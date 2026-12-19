@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Tooltip, Typography } from '@openmetadata/ui-core-components';
+import { Box, Tooltip, Typography } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -24,19 +24,22 @@ import {
   getRelativeTime,
 } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import {
-  getFrontEndFormat,
-  MarkdownToHTMLConverter,
-} from '../../../utils/FeedUtilsPure';
+import { getFrontEndFormat } from '../../../utils/FeedUtilsPure';
 import { getUserPath } from '../../../utils/RouterUtils';
+import { getSettingsLink } from '../../../utils/SettingsModalLinkUtils';
 import UserPopOverCard from '../../common/PopOverCard/UserPopOverCard';
 import ProfilePicture from '../../common/ProfilePicture/ProfilePicture';
 import RichTextEditorPreviewerV1 from '../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import '../ActivityFeedTab/activity-feed-tab.less';
 import Reactions from '../Reactions/Reactions';
 import ActivityFeedActions from '../Shared/ActivityFeedActions';
-const ActivityFeedEditor = withSuspenseFallback(
-  lazy(() => import('../ActivityFeedEditor/ActivityFeedEditorNew'))
+import { getReplyLayout } from './CommentCard.utils';
+const CommentEditForm = withSuspenseFallback(
+  lazy(() =>
+    import('../../common/CommentComposer/CommentComposer').then((module) => ({
+      default: module.CommentEditForm,
+    }))
+  )
 );
 
 /**
@@ -73,6 +76,8 @@ interface CommentCardProps {
    * outside the activity feed have no second editor to close.
    */
   closeFeedEditor?: () => void;
+  /** In the activity thread panels the reply is laid out as a compact row. */
+  isThreadPanel?: boolean;
 }
 
 const CommentCard = ({
@@ -84,13 +89,12 @@ const CommentCard = ({
   onDelete,
   onReaction,
   closeFeedEditor,
+  isThreadPanel,
 }: CommentCardProps) => {
   // Unpacked once here so the rest of the component reads the same field names
   // regardless of which comment shape the caller handed over.
   const { author, createdAt, message, reactions } = reply;
   const [isEditPost, setIsEditPost] = useState<boolean>(false);
-  const [postMessage, setPostMessage] = useState<string>('');
-  const [isSaving, setIsSaving] = useState(false);
   const seperator = '.';
   const editorRef = useRef<HTMLDivElement>(null);
   const authorName = author.name ?? author.fullyQualifiedName ?? '';
@@ -123,43 +127,25 @@ const CommentCard = ({
     setIsEditPost(!isEditPost);
   };
 
-  const handleSave = useCallback(async () => {
-    // The editor stays open while the save is in flight, so guard against a
-    // second submit firing a concurrent edit.
-    if (isSaving) {
-      return;
-    }
-
-    setIsSaving(true);
-    try {
-      await onEdit(postMessage ?? '');
+  const handleFormSave = useCallback(
+    async (updatedMessage: string) => {
+      await onEdit(updatedMessage);
       setIsEditPost(false);
-    } catch {
-      // Keep the editor open and the draft intact so the edit can be retried.
-      // The caller owns reporting the failure.
-    } finally {
-      setIsSaving(false);
-    }
-  }, [isSaving, onEdit, postMessage]);
-
-  const defaultValue = useMemo(
-    () => MarkdownToHTMLConverter.makeHtml(getFrontEndFormat(message)),
-    [message]
+    },
+    [onEdit]
   );
 
   const feedBodyRender = useMemo(() => {
     if (isEditPost) {
       return (
-        <div ref={editorRef}>
-          <ActivityFeedEditor
-            focused
-            className="mb-8 reply-feed-editor"
-            defaultValue={defaultValue}
-            editorClass="is_edit_post"
-            onSave={handleSave}
-            onTextChange={(message) => setPostMessage(message)}
+        <Box direction="col" ref={editorRef}>
+          <CommentEditForm
+            message={message}
+            testId="edit-message"
+            onCancel={() => setIsEditPost(false)}
+            onSave={handleFormSave}
           />
-        </div>
+        </Box>
       );
     }
 
@@ -169,43 +155,44 @@ const CommentCard = ({
         markdown={getFrontEndFormat(message)}
       />
     );
-  }, [isEditPost, postMessage, handleSave]);
+  }, [isEditPost, message, handleFormSave]);
+
+  const layout = getReplyLayout(isThreadPanel, isLastReply);
 
   return (
-    <div
-      className={classNames(
-        'd-flex items-start justify-start relative reply-card gap-2',
-        {
-          'reply-card-border-bottom': !isLastReply,
-        }
-      )}
-      data-testid="feed-reply-card">
-      <div className="profile-picture">
+    <div className={layout.root} data-testid="feed-reply-card">
+      <div className={layout.avatar}>
         <UserPopOverCard userName={authorName}>
           <div className="d-flex items-center">
-            <ProfilePicture name={authorName} width="32" />
+            <ProfilePicture name={authorName} size={layout.avatarSize} />
           </div>
         </UserPopOverCard>
       </div>
-      <div className="w-full">
+      <div className={layout.body}>
         <div className="d-flex items-center gap-2 tw:justify-between">
-          <div className="d-flex items-center gap-2 flex-wrap">
-            <Typography className="activity-feed-user-name reply-card-user-name not-prose">
+          <div className={layout.header}>
+            <Typography
+              className={classNames(
+                'activity-feed-user-name reply-card-user-name not-prose',
+                layout.name
+              )}>
               <UserPopOverCard userName={authorName}>
                 <Link
                   className="reply-card-user-name"
-                  to={getUserPath(authorName)}>
+                  to={getSettingsLink(getUserPath(authorName))}>
                   {getEntityName(user)}
                 </Link>
               </UserPopOverCard>
             </Typography>
-            <Typography
-              className="m-b-xss"
-              color="secondary"
-              size="text-lg"
-              weight="bold">
-              {seperator}
-            </Typography>
+            {layout.showSeparator && (
+              <Typography
+                className="m-b-xss"
+                color="secondary"
+                size="text-lg"
+                weight="bold">
+                {seperator}
+              </Typography>
+            )}
             <Tooltip
               excludeTriggerFromTabOrder
               title={formatDateTime(createdAt)}>
@@ -229,14 +216,12 @@ const CommentCard = ({
         {feedBodyRender}
 
         {onReaction && (
-          <div className="m-y-md">
-            <div className="w-full" data-testid="feed-card-footer">
-              <div className="d-flex items-center gap-2 w-full">
-                <Reactions
-                  reactions={reactions ?? []}
-                  onReactionSelect={onReaction}
-                />
-              </div>
+          <div className="w-full" data-testid="feed-card-footer">
+            <div className="d-flex items-center gap-2 w-full">
+              <Reactions
+                reactions={reactions ?? []}
+                onReactionSelect={onReaction}
+              />
             </div>
           </div>
         )}

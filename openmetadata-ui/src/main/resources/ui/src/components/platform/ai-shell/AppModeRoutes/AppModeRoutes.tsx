@@ -12,7 +12,7 @@
  */
 
 import { lazy, useMemo } from 'react';
-import { Route } from 'react-router-dom';
+import { Route, Routes } from 'react-router-dom';
 import { ROUTES } from '../../../../constants/constants';
 import applicationRoutesClass from '../../../../utils/ApplicationRoutesClassBase';
 import { withPageSuspenseFallback } from '../../../AppRouter/withSuspenseFallback';
@@ -23,11 +23,14 @@ import { AppShell } from '../AppShell';
 import KeepAliveRoutes from '../KeepAliveRoutes/KeepAliveRoutes';
 import { useAllAppModules } from '../sharedAppModules';
 import { useSyncActiveModule } from '../state/useActiveModule';
+import { CLASSIC_ONLY_ROUTE_PATHS } from './AppModeRoutes.constants';
 import { resolveAppModuleRoutes } from './AppModeRoutes.utils';
 
 // The app-mode shell owns its own /404 so an unknown URL lands on the branded
 // AI not-found page (testid `ai-not-found-page`) instead of the fallback
-// router's `Navigate → /404` resolving to nothing and going blank.
+// router's `Navigate → /404` resolving to nothing and going blank. Like the
+// classic `PageNotFound` (mounted outside `AppContainer`), it renders full
+// page, outside the `AppShell` chrome — no sidebar.
 const AINotFoundPage = withPageSuspenseFallback(
   lazy(() => import('../AINotFoundPage/AINotFoundPage'))
 );
@@ -62,21 +65,20 @@ export const AppModeRoutes = () => {
   // register once `/api/v1/apps/installed` resolves. Until then the route table
   // is incomplete, so their paths would hit the catch-all fallback and get
   // redirected to /404 — destroying a deep link or reload. Hold the route table
-  // (chrome stays, content shows a loader) until the apps fetch settles so the
-  // requested URL survives and resolves against the complete table.
-  const {
-    isLoading: isApplicationsLoading,
-    extensionRegistry,
-    contributionsVersion,
-  } = useApplicationsProvider() ?? {};
+  // (chrome stays, content shows a loader) until plugins have contributed
+  // their routes, so the requested URL survives and resolves against the
+  // complete table. The apps fetch settling is not enough: contribution runs
+  // in an effect after it, and Collate's AgentJob route lands only then.
+  const { contributionsReady, extensionRegistry, contributionsVersion } =
+    useApplicationsProvider() ?? {};
 
   // The catch-all page route table. Mirrors how the classic `AppContainer`
   // renders its content: the same `applicationRoutesClass.getRouteElements()`
   // (OSS `AuthenticatedAppRouter`, or `CollateRouter` in Collate), just wrapped
   // in the AI `AppShell` chrome instead of the classic sidebar. So every
   // canonical page (Explore, Glossary, Settings, entity details…) renders
-  // inside the shell, and `/` redirects to `/my-data` via that table's own
-  // ROUTES.HOME rule. A plugin-contributed fallback still takes precedence.
+  // inside the shell, including the home landing page at ROUTES.HOME. A
+  // plugin-contributed fallback still takes precedence.
   const RouteElements = applicationRoutesClass.getRouteElements();
 
   // A module that owns a `resolveRoutes` resolver (e.g. `connectionsModule`)
@@ -100,20 +102,30 @@ export const AppModeRoutes = () => {
   );
 
   return (
-    <AppShell>
-      {isApplicationsLoading ? (
-        <Loader />
-      ) : (
-        <KeepAliveRoutes routes={routes}>
-          <Route element={<AINotFoundPage />} path={ROUTES.NOT_FOUND} />
-          {fallback ? (
-            <Route element={fallback.element} path="/*" />
-          ) : (
-            <Route element={<RouteElements />} path="/*" />
-          )}
-        </KeepAliveRoutes>
-      )}
-    </AppShell>
+    <Routes>
+      <Route element={<AINotFoundPage />} path={ROUTES.NOT_FOUND} />
+      {CLASSIC_ONLY_ROUTE_PATHS.map((path) => (
+        <Route element={<AINotFoundPage />} key={path} path={path} />
+      ))}
+      <Route
+        element={
+          <AppShell>
+            {contributionsReady === false ? (
+              <Loader />
+            ) : (
+              <KeepAliveRoutes routes={routes}>
+                {fallback ? (
+                  <Route element={fallback.element} path="/*" />
+                ) : (
+                  <Route element={<RouteElements />} path="/*" />
+                )}
+              </KeepAliveRoutes>
+            )}
+          </AppShell>
+        }
+        path="/*"
+      />
+    </Routes>
   );
 };
 

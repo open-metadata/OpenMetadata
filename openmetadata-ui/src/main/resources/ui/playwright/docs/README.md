@@ -6,10 +6,10 @@
 
 | Metric | Count |
 |--------|-------|
-| **Components** | 33 |
-| **Test Files** | 207 |
-| **Test Cases** | 3482 |
-| **Total Scenarios** | 5146 🚀 |
+| **Components** | 32 |
+| **Test Files** | 204 |
+| **Test Cases** | 3467 |
+| **Total Scenarios** | 5126 🚀 |
 
 ---
 
@@ -28,13 +28,13 @@
 
 ## Platform
 
-> **13 Components** | **1622 Tests** | **2327 Scenarios**
+> **12 Components** | **1608 Tests** | **2311 Scenarios**
 
 | Component | Files | Tests | Total Scenarios | Skipped |
 |-----------|-------|-------|-----------------|---------|
-| [Entities](./Platform.md#entities) | 17 | 978 | 1265 | 0 |
+| [Entities](./Platform.md#entities) | 17 | 977 | 1262 | 0 |
 | [Other](./Platform.md#other) | 29 | 264 | 429 | 0 |
-| [Users & Teams](./Platform.md#users-teams) | 12 | 111 | 159 | 0 |
+| [Users & Teams](./Platform.md#users-teams) | 11 | 101 | 149 | 0 |
 | [Navigation](./Platform.md#navigation) | 4 | 59 | 59 | 0 |
 | [Lineage (UI)](./Platform.md#lineage-ui-) | 3 | 59 | 118 | 0 |
 | [Personas & Customizations](./Platform.md#personas-customizations) | 5 | 50 | 152 | 0 |
@@ -44,7 +44,6 @@
 | [General](./Platform.md#general) | 1 | 13 | 32 | 0 |
 | [Authentication](./Platform.md#authentication) | 2 | 7 | 7 | 0 |
 | [App Marketplace](./Platform.md#app-marketplace) | 2 | 5 | 11 | 0 |
-| [Onboarding](./Platform.md#onboarding) | 1 | 3 | 3 | 0 |
 
 ## Discovery
 
@@ -75,11 +74,11 @@
 
 ## Integration
 
-> **1 Components** | **61 Tests** | **66 Scenarios**
+> **1 Components** | **60 Tests** | **62 Scenarios**
 
 | Component | Files | Tests | Total Scenarios | Skipped |
 |-----------|-------|-------|-----------------|---------|
-| [Connectors](./Integration.md#connectors) | 7 | 61 | 66 | 0 |
+| [Connectors](./Integration.md#connectors) | 6 | 60 | 62 | 0 |
 
 
 *Last updated: 2026-03-09*

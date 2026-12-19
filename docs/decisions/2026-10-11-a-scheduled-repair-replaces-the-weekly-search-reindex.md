@@ -5,7 +5,7 @@
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `SearchRepairIT`, `SearchIndexRecoveryIT`, `SearchRepairJobTest`,
   `ChangedDocumentsRepairTest`, `SearchIndexCheckTest`, `RepairByEntityTypeTest`,
-  `ReindexScheduleMigrationTest`
+  `ReindexScheduleMigrationTest`, `ReindexScheduleMigrationIT`
 - **Related:** `docs/plans/2026-10-06-database-search-indexing-design.md`,
   `docs/plans/2026-10-06-database-projection-implementation.md` (step 3),
   ADR:2026-10-10-the-api-never-waits-for-search

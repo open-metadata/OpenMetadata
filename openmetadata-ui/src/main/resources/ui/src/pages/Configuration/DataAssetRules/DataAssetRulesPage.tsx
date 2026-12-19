@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import React, { useCallback, useMemo } from 'react';
+import React, { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import TitleBreadcrumb from '../../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import {
@@ -24,25 +24,22 @@ import {
   GlobalSettingOptions,
   GlobalSettingsMenuCategory,
 } from '../../../constants/GlobalSettings.constants';
-import { SemanticsRule } from '../../../generated/settings/settings';
 import { getSettingPath } from '../../../utils/RouterUtils';
-import './DataAssetRulesPage.less';
 
 const DataAssetRulesPage: React.FC = () => {
   const { t } = useTranslation();
-  const { semanticsRules, isLoading, isSaveLoading, updateSemanticsRules } =
-    useSemanticsRulesState();
-
-  const onSemanticsRuleChange = useCallback(
-    async (updatedSemanticsRules: SemanticsRule[]) => {
-      await updateSemanticsRules(updatedSemanticsRules);
-    },
-    []
-  );
+  const {
+    semanticsRules,
+    isLoading,
+    isSaveLoading,
+    updateSemanticsRules,
+    toggleRuleEnabled,
+  } = useSemanticsRulesState();
 
   const { addSemanticsRuleButton, semanticsRuleList } = useSemanticsRuleList({
     semanticsRules,
-    onSemanticsRuleChange,
+    onSemanticsRuleChange: updateSemanticsRules,
+    onToggleRuleEnabled: toggleRuleEnabled,
     isSaveLoading,
     isLoading,
   });
@@ -66,23 +63,21 @@ const DataAssetRulesPage: React.FC = () => {
         ),
       },
     ],
-    []
+    [t]
   );
 
   return (
     <PageLayoutV1 pageTitle={t('label.data-asset-rules')}>
       <div data-testid="data-asset-rules-page">
         <TitleBreadcrumb titleLinks={breadcrumb} />
-        <div className="m-t-md data-asset-rules-header">
+        <div className="m-t-md tw:flex">
           <PageHeader
             data={{
               header: t('label.data-asset-rules'),
               subHeader: t('message.data-asset-rules-message'),
             }}
           />
-          <div className="m-l-auto data-asset-rules-add-button">
-            {addSemanticsRuleButton}
-          </div>
+          <div className="m-l-auto">{addSemanticsRuleButton}</div>
         </div>
         {semanticsRuleList}
       </div>

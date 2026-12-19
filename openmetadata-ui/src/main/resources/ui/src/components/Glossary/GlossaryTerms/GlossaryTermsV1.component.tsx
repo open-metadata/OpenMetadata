@@ -10,12 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Tabs } from '@openmetadata/ui-core-components';
+import { Box, ButtonUtility, Tabs } from '@openmetadata/ui-core-components';
+import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 
+import classNames from 'classnames';
 import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { AssetsOfEntity } from '../../../enums/Assets.enum';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
@@ -29,9 +30,10 @@ import {
   GlossaryTerm,
 } from '../../../generated/entity/data/glossaryTerm';
 import { PageType } from '../../../generated/system/ui/page';
+import { useIsAiMode } from '../../../hooks/useAppMode';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../../hooks/useFqn';
-import { FeedCounts } from '../../../interface/feed.interface';
 import { MOCK_GLOSSARY_NO_PERMISSIONS } from '../../../mocks/Glossary.mock';
 import { searchQuery } from '../../../rest/searchAPI';
 import {
@@ -41,11 +43,6 @@ import {
   getTabLabelMapFromTabs,
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityVersionByField } from '../../../utils/EntityVersionUtilsPure';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import glossaryTermClassBase from '../../../utils/Glossary/GlossaryTermClassBase';
 import { getQueryFilterToExcludeTerm } from '../../../utils/GlossaryPureUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
@@ -56,12 +53,12 @@ import {
 import { getTermQuery } from '../../../utils/SearchPureUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
-import { AlignRightIconButton } from '../../common/IconButtons/EditIconButton';
 import Loader from '../../common/Loader/Loader';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import { GenericProvider } from '../../Customization/GenericProvider/GenericProvider';
 import { AssetSelectionModal } from '../../DataAssets/AssetsSelectionModal/AssetSelectionModal';
 import { EntityDetailsObjectInterface } from '../../Explore/ExplorePage.interface';
+import GlossaryTermAiDraftNotice from '../../governance/glossary/GlossaryReview/GlossaryTermAiDraftNotice';
 import { useGlossaryStore } from '../useGlossary.store';
 import { GlossaryTermsV1Props } from './GlossaryTermsV1.interface';
 import { AssetsTabRef } from './tabs/AssetsTabs.component';
@@ -88,11 +85,15 @@ const GlossaryTermsV1 = ({
   }>();
   const { fqn: glossaryFqn } = useFqn();
   const navigate = useNavigate();
+  const isAiMode = useIsAiMode();
   const assetTabRef = useRef<AssetsTabRef>(null);
   const [assetModalVisible, setAssetModalVisible] = useState(false);
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(
+      EntityType.GLOSSARY_TERM,
+      glossaryTerm.fullyQualifiedName,
+      { enabled: !isVersionView }
+    );
   const [assetCount, setAssetCount] = useState<number>(0);
   const [previewAsset, setPreviewAsset] =
     useState<EntityDetailsObjectInterface>();
@@ -120,32 +121,6 @@ const GlossaryTermsV1 = ({
       { replace: true }
     );
   };
-
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    getFeedCounts(
-      EntityType.GLOSSARY_TERM,
-      glossaryTerm.fullyQualifiedName ?? '',
-      handleFeedCount
-    );
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    const fqn = glossaryTerm.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityTaskCountsInto(fqn, setFeedCount);
-    }
-  }, [glossaryTerm.fullyQualifiedName]);
-
-  const fetchActivityCount = useCallback(() => {
-    const fqn = glossaryTerm.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityActivityCountInto(EntityType.GLOSSARY_TERM, fqn, setFeedCount);
-    }
-  }, [glossaryTerm.fullyQualifiedName]);
 
   const fetchGlossaryTermAssets = async () => {
     if (glossaryTerm) {
@@ -213,6 +188,7 @@ const GlossaryTermsV1 = ({
       handleAssetClick,
       handleAssetSave,
       getEntityFeedCount,
+      handleFeedCount,
       refreshActiveGlossaryTerm,
       setAssetModalVisible,
       setPreviewAsset,
@@ -232,6 +208,7 @@ const GlossaryTermsV1 = ({
     assetCount,
     feedCount.conversationCount,
     feedCount.totalTasksCount,
+    handleFeedCount,
     isSummaryPanelOpen,
     isVersionView,
     assetPermissions,
@@ -242,12 +219,12 @@ const GlossaryTermsV1 = ({
 
   useEffect(() => {
     // Adding manual wait for ES to update assets when glossary term is renamed
-    setTimeout(() => {
+    const assetCountTimer = setTimeout(() => {
       fetchGlossaryTermAssets();
     }, 500);
-    if (!isVersionView) {
-      Promise.all([fetchTaskCounts(), fetchActivityCount()]);
-    }
+
+    // A term left within the wait must not search for its assets afterwards.
+    return () => clearTimeout(assetCountTimer);
   }, [glossaryFqn, isVersionView]);
 
   const updatedGlossaryTerm = useMemo(() => {
@@ -280,6 +257,9 @@ const GlossaryTermsV1 = ({
     [tabItems[0], activeTab]
   );
 
+  const renderedActiveTab = getRenderedActiveTab(tabItems, activeTab);
+  const isRelationsGraphTab = renderedActiveTab === EntityTabs.RELATIONS_GRAPH;
+
   if (isLoading) {
     return <Loader />;
   }
@@ -293,7 +273,15 @@ const GlossaryTermsV1 = ({
       permissions={permissions}
       type={EntityType.GLOSSARY_TERM}
       onUpdate={onTermUpdate}>
-      <Box data-testid="glossary-term" direction="col" gap={3}>
+      <Box
+        // The graph pins its toolbar to its own bottom edge, so while it is
+        // open the page is held to the viewport instead of growing and scrolling.
+        className={classNames({
+          'content-height-with-resizable-panel': isRelationsGraphTab,
+        })}
+        data-testid="glossary-term"
+        direction="col"
+        gap={3}>
         <div>
           <GlossaryHeader
             updateVote={updateVote}
@@ -303,17 +291,24 @@ const GlossaryTermsV1 = ({
           />
         </div>
 
-        <div className="glossary-term-page-tabs">
+        <div
+          className={classNames('glossary-term-page-tabs', {
+            'tw:flex tw:min-h-0 tw:flex-1 tw:flex-col': isRelationsGraphTab,
+          })}>
           <Tabs
-            className="tw:gap-3"
-            selectedKey={getRenderedActiveTab(tabItems, activeTab)}
+            className={classNames('tw:gap-3', {
+              'tw:min-h-0 tw:flex-1': isRelationsGraphTab,
+            })}
+            selectedKey={renderedActiveTab}
             onSelectionChange={(key) => activeTabHandler(String(key))}>
             <Tabs.List
               actions={
                 isExpandViewSupported && (
-                  <AlignRightIconButton
-                    className={isTabExpanded ? 'rotate-180' : ''}
-                    title={
+                  <ButtonUtility
+                    data-testid="tab-expand-button"
+                    icon={isTabExpanded ? Collapse : Expand}
+                    size="lg"
+                    tooltip={
                       isTabExpanded ? t('label.collapse') : t('label.expand')
                     }
                     onClick={toggleTabExpanded}
@@ -331,9 +326,24 @@ const GlossaryTermsV1 = ({
             </Tabs.List>
             {tabItems.map(({ key, children }) => (
               <Tabs.Panel
-                className="tw:h-[calc(100vh-176px-var(--ant-navbar-height))] tw:overflow-y-auto tw:has-[.glossary-terms-empty-container]:flex tw:has-[.glossary-terms-empty-container]:flex-col"
+                className={classNames({
+                  'tw:flex tw:min-h-0 tw:flex-1 tw:flex-col tw:overflow-hidden':
+                    key === EntityTabs.RELATIONS_GRAPH,
+                  // In AI mode the feed fits itself to the page's scroll, which
+                  // a fixed-height panel would cut short by the header's height.
+                  'tw:h-[calc(100vh-176px-var(--navbar-height))] tw:overflow-y-auto tw:has-[.glossary-terms-empty-container]:flex tw:has-[.glossary-terms-empty-container]:flex-col':
+                    key !== EntityTabs.RELATIONS_GRAPH &&
+                    !(isAiMode && key === EntityTabs.ACTIVITY_FEED),
+                })}
                 id={key}
                 key={key}>
+                {key === EntityTabs.OVERVIEW && (
+                  <GlossaryTermAiDraftNotice
+                    isVersionView={isVersionView}
+                    term={glossaryTerm}
+                    onDecided={refreshActiveGlossaryTerm}
+                  />
+                )}
                 {children}
               </Tabs.Panel>
             ))}

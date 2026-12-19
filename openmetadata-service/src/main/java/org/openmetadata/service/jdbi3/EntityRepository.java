@@ -65,6 +65,7 @@ import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTag
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsGracefully;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkDisabledTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusive;
+import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusiveForUserAppliedTags;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.populateTagLabel;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
@@ -83,10 +84,9 @@ import static org.openmetadata.service.util.EntityUtil.objectMatch;
 import static org.openmetadata.service.util.EntityUtil.tagLabelMatch;
 import static org.openmetadata.service.util.EntityUtil.validateCustomPropertyEntityReference;
 import static org.openmetadata.service.util.EntityUtil.validateCustomPropertyEntityReferenceList;
-import static org.openmetadata.service.util.LineageUtil.addDataProductsLineage;
-import static org.openmetadata.service.util.LineageUtil.addDomainLineage;
-import static org.openmetadata.service.util.LineageUtil.removeDataProductsLineage;
-import static org.openmetadata.service.util.LineageUtil.removeDomainLineage;
+import static org.openmetadata.service.util.LineageUtil.adjustDataProductsLineage;
+import static org.openmetadata.service.util.LineageUtil.dataProductPairs;
+import static org.openmetadata.service.util.LineageUtil.recountDataProductsLineage;
 import static org.openmetadata.service.util.jdbi.JdbiUtils.getAfterOffset;
 import static org.openmetadata.service.util.jdbi.JdbiUtils.getBeforeOffset;
 import static org.openmetadata.service.util.jdbi.JdbiUtils.getOffset;
@@ -95,6 +95,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.databind.util.TokenBuffer;
+import com.github.benmanes.caffeine.cache.Caffeine;
 import com.google.common.annotations.VisibleForTesting;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
@@ -108,13 +109,16 @@ import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.Timer;
 import jakarta.json.JsonPatch;
+import jakarta.json.JsonValue;
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.WebApplicationException;
 import jakarta.ws.rs.core.Response.Status;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.io.IOException;
 import java.io.StringWriter;
+import java.lang.reflect.Method;
 import java.net.URI;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -127,6 +131,7 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.TemporalAccessor;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -142,6 +147,7 @@ import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
@@ -153,13 +159,17 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
+import java.util.function.BiFunction;
 import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.function.ToLongFunction;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import lombok.Getter;
@@ -173,14 +183,18 @@ import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
+import org.openmetadata.csv.CsvEntityDiff;
 import org.openmetadata.csv.CsvExportProgressCallback;
 import org.openmetadata.csv.CsvImportProgressCallback;
+import org.openmetadata.csv.EntityCsv;
 import org.openmetadata.schema.BulkAssetsRequestInterface;
 import org.openmetadata.schema.CreateEntity;
 import org.openmetadata.schema.CreationAudited;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.ExtensibleFieldInterface;
 import org.openmetadata.schema.FieldInterface;
 import org.openmetadata.schema.api.VoteRequest;
 import org.openmetadata.schema.api.VoteRequest.VoteType;
@@ -190,10 +204,15 @@ import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.entity.type.Style;
+import org.openmetadata.schema.exception.JsonParsingException;
+import org.openmetadata.schema.governance.changeRequest.MutationOp;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.system.EntityError;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.AssetCertification;
+import org.openmetadata.schema.type.BulkCreateConflictPolicy;
+import org.openmetadata.schema.type.BulkCreateItemResult;
+import org.openmetadata.schema.type.BulkCreateResult;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.ChangeSummaryMap;
@@ -229,24 +248,35 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.TypeRegistry;
 import org.openmetadata.service.cache.CacheBundle;
+import org.openmetadata.service.cache.CacheConfig;
 import org.openmetadata.service.cache.CachedEntityDao;
 import org.openmetadata.service.cache.CachedReadBundle;
 import org.openmetadata.service.cache.CachedRelationshipDao;
+import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.cache.ListCountCache;
 import org.openmetadata.service.cache.NotFoundCache;
 import org.openmetadata.service.config.CacheConfiguration;
+import org.openmetadata.service.events.ChangeEvents;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
+import org.openmetadata.service.exception.BadCursorException;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityLockedException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.EntityRelationshipNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
-import org.openmetadata.service.formatter.util.FormatterUtil;
 import org.openmetadata.service.governance.EntityLifecycle;
+import org.openmetadata.service.governance.approval.ApprovalGate;
+import org.openmetadata.service.governance.approval.ApprovalGate.Edit;
+import org.openmetadata.service.governance.approval.ApprovedApplication;
+import org.openmetadata.service.governance.approval.ChangeRequestService;
+import org.openmetadata.service.governance.approval.StagedChange;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
+import org.openmetadata.service.governance.workflows.LifecycleTransitionRuns;
 import org.openmetadata.service.governance.workflows.StageOwnership;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.jdbi3.ApprovedGlossaryTermGuard.HeldTerm;
+import org.openmetadata.service.jdbi3.ApprovedGlossaryTermGuard.TaggedEntity;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityVersionPair;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.ExtensionRecord;
@@ -264,17 +294,36 @@ import org.openmetadata.service.search.SearchListFilter;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
+import org.openmetadata.service.secrets.masker.MaskedFields;
 import org.openmetadata.service.security.AuthorizationException;
+import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ChangeActor;
+import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.security.PatchRequester;
+import org.openmetadata.service.security.SecurityUtil;
+import org.openmetadata.service.security.ViewPermissionFilter;
+import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.PolicyEvaluator;
+import org.openmetadata.service.security.policyevaluator.ResourceContext;
+import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.security.policyevaluator.UpdatedDomainsResourceContext;
 import org.openmetadata.service.seeding.SeedDataGate;
+import org.openmetadata.service.util.ChildFieldResolver;
 import org.openmetadata.service.util.EntityETag;
+import org.openmetadata.service.util.EntityFieldPath;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FreshReadScope;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.JsonStorageUtils;
+import org.openmetadata.service.util.LifeCycles;
+import org.openmetadata.service.util.LineageDomainCoordinator;
+import org.openmetadata.service.util.LineageDomainInheritors;
+import org.openmetadata.service.util.LineageDomainRollups;
+import org.openmetadata.service.util.LineageDomainRollups.DomainMove;
 import org.openmetadata.service.util.ListWithOffsetFunction;
 import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RequestEntityCache;
@@ -321,6 +370,7 @@ import software.amazon.awssdk.utils.Either;
 public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   public static final String BULK_IMPORT = "bulkImport";
+  private static final String DEFAULT_CERTIFICATION_VALIDITY = "P30D";
   private static final int RELATION_DELETE_BATCH_SIZE = 500;
 
   /**
@@ -329,7 +379,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * deadlock window so a large ingestion batch can't pin one connection for thousands of rows.
    * Atomicity is per-chunk, which is far better than today's per-DAO-call autocommit.
    */
-  private static final int BULK_CREATE_TXN_CHUNK_SIZE = 100;
+  static final int BULK_CREATE_TXN_CHUNK_SIZE = 100;
 
   /**
    * Max entities hydrated + purged per chunk in {@link #bulkHardDeleteSubtree(List, String)}. The
@@ -388,6 +438,31 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   @VisibleForTesting
   static long readEpochByName(String entityType, String fqn) {
     return readEpochByName(cacheNameKey(entityType, fqn));
+  }
+
+  /**
+   * Loads a cache miss without {@code cache.get(key)}: Guava runs the loader's Redis and database
+   * reads inside a per-entry {@code synchronized}, which on JDK 21 pins a virtual thread to its
+   * carrier. Writers bump the epoch before evicting, so re-checking it after the put drops a copy
+   * that raced a write. Failures come back wrapped, as {@code LoadingCache.get} throws them. See
+   * ADR:2026-10-14-cache-misses-that-do-io-load-outside-the-cache-lock.
+   */
+  @VisibleForTesting
+  static <K> String loadOutsideCacheLock(
+      Cache<K, String> cache, K key, CacheLoader<K, String> loader, ToLongFunction<K> epoch)
+      throws ExecutionException {
+    try {
+      long startEpoch = epoch.applyAsLong(key);
+      String json = loader.load(key);
+      cache.put(key, json);
+      if (epoch.applyAsLong(key) != startEpoch) {
+        cache.invalidate(key);
+        throw new LoaderRaceException("Concurrent write while caching %s".formatted(key));
+      }
+      return json;
+    } catch (Exception e) {
+      throw new ExecutionException(e);
+    }
   }
 
   private static void bumpWriteEpoch(String entityType, UUID id, String fqn) {
@@ -551,7 +626,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   protected final boolean supportsExtension;
   protected final boolean supportsVotes;
   @Getter protected final boolean supportsDomains;
-  protected final boolean supportsDataProducts;
+  @Getter protected final boolean supportsDataProducts;
   protected final boolean supportsDataContract;
   @Getter protected final boolean supportsReviewers;
   @Getter protected final boolean supportsExperts;
@@ -617,7 +692,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    *       {@code service.id} / parent-id in a single delete-by-query;
    *   <li>satellites: the root's {@code cleanup()} deletes field_relationship / tag_usage for the
    *       whole subtree by FQN prefix in a single statement (only valid when descendant FQNs are
-   *       nested under the root FQN).
+   *       nested under the root FQN). When an entity the delete leaves in place holds rows under
+   *       the root's FQN, the root keeps them and each descendant removes its own instead (see
+   *       {@code CASCADE_ROOT_FQN_SHARED}).
    * </ul>
    *
    * <p>When {@code true}, {@link #bulkHardDeleteSubtree(List, String)} skips the per-entity search
@@ -651,6 +728,19 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   // Static setter for lock manager initialization
   public static void setLockManager(HierarchicalLockManager manager) {
     lockManager = manager;
+  }
+
+  /** Rejects a write to {@code entity} while a parent's cascade deletion holds its lock. */
+  public static void checkModificationAllowedByLock(EntityInterface<?> entity) {
+    if (lockManager != null) {
+      lockManager.checkModificationAllowed(entity);
+    }
+  }
+
+  protected final void checkModificationsAllowed(final List<T> entities) {
+    if (lockManager != null) {
+      lockManager.checkModificationsAllowed(entities);
+    }
   }
 
   public boolean isSupportsOwners() {
@@ -903,17 +993,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   protected abstract void storeRelationships(T entity);
 
   /**
-   * Helper method to batch delete relationships where entities are the "to" side.
-   * Wraps the DAO method for convenience.
+   * Batch-deletes the relationships where {@code toIds} are the "to" side ({@code fromEntity} null
+   * means any type), queueing each cleared live row for the graph to check again after the commit.
    */
   protected void deleteToMany(
       List<UUID> toIds, String toEntity, Relationship relationship, String fromEntity) {
-    if (toIds.isEmpty()) return;
     for (int i = 0; i < toIds.size(); i += RELATION_DELETE_BATCH_SIZE) {
-      List<String> idBatch =
-          toIds.subList(i, Math.min(i + RELATION_DELETE_BATCH_SIZE, toIds.size())).stream()
-              .map(UUID::toString)
-              .toList();
+      List<String> idBatch = idBatch(toIds, i);
+      List<EntityRelationship> cleared =
+          RdfUpdater.mirrorsRelationship(fromEntity, toEntity, relationship)
+              ? liveEdgesToMany(idBatch, toEntity, relationship, fromEntity)
+              : List.of();
       if (fromEntity != null) {
         daoCollection
             .relationshipDAO()
@@ -921,21 +1011,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       } else {
         daoCollection.relationshipDAO().deleteToMany(idBatch, toEntity, relationship.ordinal());
       }
+      RdfUpdater.refreshRelationships(cleared);
     }
   }
 
   /**
-   * Helper method to batch delete relationships where entities are the "from" side.
-   * Wraps the DAO method for convenience.
+   * Batch-deletes the relationships where {@code fromIds} are the "from" side ({@code toEntity}
+   * null means any type), queueing each cleared live row for the graph to check again after the commit.
    */
   protected void deleteFromMany(
       List<UUID> fromIds, String fromEntity, Relationship relationship, String toEntity) {
-    if (fromIds.isEmpty()) return;
     for (int i = 0; i < fromIds.size(); i += RELATION_DELETE_BATCH_SIZE) {
-      List<String> idBatch =
-          fromIds.subList(i, Math.min(i + RELATION_DELETE_BATCH_SIZE, fromIds.size())).stream()
-              .map(UUID::toString)
-              .toList();
+      List<String> idBatch = idBatch(fromIds, i);
+      List<EntityRelationship> cleared =
+          RdfUpdater.mirrorsRelationship(fromEntity, toEntity, relationship)
+              ? liveEdgesFromMany(idBatch, fromEntity, relationship, toEntity)
+              : List.of();
       if (toEntity != null) {
         daoCollection
             .relationshipDAO()
@@ -943,7 +1034,55 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       } else {
         daoCollection.relationshipDAO().deleteFromMany(idBatch, fromEntity, relationship.ordinal());
       }
+      RdfUpdater.refreshRelationships(cleared);
     }
+  }
+
+  private static List<String> idBatch(List<UUID> ids, int start) {
+    return ids.subList(start, Math.min(start + RELATION_DELETE_BATCH_SIZE, ids.size())).stream()
+        .map(UUID::toString)
+        .toList();
+  }
+
+  /** The batch queries leave the known end's type unfiltered, so it is checked here. */
+  private List<EntityRelationship> liveEdgesToMany(
+      List<String> toIds, String toEntity, Relationship relationship, String fromEntity) {
+    List<CollectionDAO.EntityRelationshipObject> rows =
+        fromEntity == null
+            ? daoCollection.relationshipDAO().findFromBatch(toIds, relationship.ordinal())
+            : daoCollection
+                .relationshipDAO()
+                .findFromBatch(toIds, relationship.ordinal(), fromEntity);
+    return rows.stream()
+        .filter(row -> toEntity.equals(row.getToEntity()))
+        .map(row -> relationshipEdge(row, relationship))
+        .toList();
+  }
+
+  private List<EntityRelationship> liveEdgesFromMany(
+      List<String> fromIds, String fromEntity, Relationship relationship, String toEntity) {
+    List<CollectionDAO.EntityRelationshipObject> rows =
+        toEntity == null
+            ? daoCollection
+                .relationshipDAO()
+                .findToBatchAllTypes(fromIds, relationship.ordinal(), Include.NON_DELETED)
+            : daoCollection
+                .relationshipDAO()
+                .findToBatch(fromIds, relationship.ordinal(), fromEntity, toEntity);
+    return rows.stream()
+        .filter(row -> fromEntity.equals(row.getFromEntity()))
+        .map(row -> relationshipEdge(row, relationship))
+        .toList();
+  }
+
+  private static EntityRelationship relationshipEdge(
+      CollectionDAO.EntityRelationshipObject row, Relationship relationship) {
+    return relationshipEdge(
+        UUID.fromString(row.getFromId()),
+        row.getFromEntity(),
+        UUID.fromString(row.getToId()),
+        row.getToEntity(),
+        relationship);
   }
 
   /**
@@ -957,7 +1096,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     if (supportsTags) {
       List<String> fqns = entities.stream().map(EntityInterface<?>::getFullyQualifiedName).toList();
-      daoCollection.tagUsageDAO().deleteTagsByTargets(fqns);
+      daoCollection.tagUsageDAO().deleteShownTagsByTargets(fqns);
     }
     if (supportsOwners) {
       deleteToMany(ids, entityType, Relationship.OWNS, null);
@@ -996,6 +1135,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * @see TableRepository#setInheritedFields(Table, Fields) for an example implementation
    */
   @SuppressWarnings("unused")
+  /**
+   * Runs inheritance on a single already-loaded entity, for a caller outside this package such as
+   * the authorization {@code ResourceContext}, which must see inherited tags for a deny rule.
+   */
+  public void setInheritedFieldsInternal(T entity, Fields fields) {
+    setInheritedFields(entity, fields);
+  }
+
   protected void setInheritedFields(T entity, Fields fields) {
     if (!requiresParentForInheritance(entity, fields)) {
       return;
@@ -1073,6 +1220,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return "domains";
   }
 
+  /** Whether an entity of this type with no owners of its own takes its parent's. */
+  public final boolean inheritsOwners() {
+    String inheritableFields = getInheritableFields();
+    return inheritableFields != null
+        && List.of(inheritableFields.split(",")).contains(FIELD_OWNERS);
+  }
+
   /**
    * Fields to load on a parent of the given type. Entities whose parent may be one of several types
    * override this when a field is only valid on some of them; requesting a field a parent type does
@@ -1114,6 +1268,28 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             FIELD_DISPLAY_NAME,
             PropagationDescriptor.PropagationType.NESTED_FIELD,
             entityType + "." + FIELD_DISPLAY_NAME));
+  }
+
+  /**
+   * The descriptors of an entity that other documents hold in a reference list (domains[],
+   * dataProducts[]) rather than under a field named after its type, where the nested display-name
+   * script would fail. SearchRepository relabels those copies by id, so the name and the display
+   * name only have to open the propagation pass.
+   */
+  protected static List<PropagationDescriptor> relabeledByReference(
+      List<PropagationDescriptor> descriptors) {
+    List<PropagationDescriptor> relabeled =
+        new ArrayList<>(
+            descriptors.stream()
+                .filter(descriptor -> !FIELD_DISPLAY_NAME.equals(descriptor.fieldName()))
+                .toList());
+    relabeled.add(
+        new PropagationDescriptor(
+            Entity.FIELD_NAME, PropagationDescriptor.PropagationType.EXTERNAL_HANDLER, null));
+    relabeled.add(
+        new PropagationDescriptor(
+            FIELD_DISPLAY_NAME, PropagationDescriptor.PropagationType.EXTERNAL_HANDLER, null));
+    return relabeled;
   }
 
   /**
@@ -1266,6 +1442,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (entities.isEmpty()) return;
     if (fields.contains(FIELD_OWNERS)) fetchAndSetOwners(entities, fields);
     fetchAndSetDomains(entities, fields);
+    // Reviewers are relationships too, so a listed glossary term would otherwise inherit none of
+    // its glossary's while a single read of the same term inherits them all.
+    fetchAndSetReviewers(entities, fields);
     // An ancestor loaded for inheritance comes from find(), which reads the entity JSON only --
     // tags live in tag_usage and so arrive null. Leaving them that way makes each hop contribute
     // nothing but what it inherited in turn, and a tag set on a service never reaches a table.
@@ -1467,6 +1646,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   protected void validatePatch(T original, T updated, JsonPatch patch) {}
 
   /**
+   * Checks a PUT that restores a soft-deleted entity before the restore commits. The restore runs
+   * in its own transaction, so a rule the update breaks would otherwise leave the entity restored.
+   */
+  protected void validateBeforeRestore(T original, T updated) {}
+
+  /**
    * This function updates the Elasticsearch indexes wherever the specific entity is present.
    * It is typically invoked when there are changes in the entity that might affect its indexing in Elasticsearch.
    * The function ensures that the indexes are kept up-to-date with the latest state of the entity across all relevant Elasticsearch indexes.
@@ -1490,6 +1675,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   protected Enum<?> initialEntityStatus(T entity) {
     return entity.getEntityStatus() == null ? defaultEntityStatus : entity.getEntityStatus();
+  }
+
+  /** A published lifecycle playbook enrols every new entity it applies to at its first stage. */
+  protected boolean playbookOwnsStage(T entity) {
+    return workflowsOwnEntityStatus && stageOwnership.playbookOwnsStageOf(entityType, entity);
   }
 
   /** Puts a new entity in the stage it starts in; every create path calls it before storing. */
@@ -1521,11 +1711,41 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         : List.of();
   }
 
+  /**
+   * Stages a user can request for this entity now: the on-request transitions that leave its stage
+   * in the lifecycle that owns it.
+   */
+  public List<String> getRequestableStages(T entity) {
+    List<String> requestable = List.of();
+    if (supportsEntityStatus && workflowsOwnEntityStatus) {
+      requestable =
+          stageOwnership.requestableStagesOf(
+              entityType, entity, entityLifecycle.adapter().read(entity));
+    }
+    return requestable;
+  }
+
+  /** As {@link #getRequestableStages(EntityInterface)}, read with the fields a trigger filter sees. */
+  public List<String> getRequestableStages(UUID id) {
+    return getRequestableStages(get(null, id, getFields("*")));
+  }
+
   private void validateEntityStatusChange(T current, T change, String from, String to) {
     requireMoveInLifecycle(from, to);
     checkEntityStatusNotOwnedByWorkflow(current, change);
-    // A workflow's approval task already decided who may approve (reviewers, owners or named
-    // candidates), so the reviewer rule only guards direct edits and imports.
+    checkReviewerLeavesReview(current, change, from, to);
+    checkStageDecision(current, change, from, to);
+  }
+
+  /**
+   * Entity-specific rules on who may make a stage move. Unlike the ownership rule above, they also
+   * apply to a workflow's own writes, which act for the user a workflow variable names.
+   */
+  protected void checkStageDecision(T current, T change, String from, String to) {}
+
+  // A workflow's approval task already decided who may approve (reviewers, owners or named
+  // candidates), so the reviewer rule only guards direct edits and imports.
+  private void checkReviewerLeavesReview(T current, T change, String from, String to) {
     if (EntityStatus.IN_REVIEW.value().equals(from)
         && (EntityStatus.APPROVED.value().equals(to) || EntityStatus.REJECTED.value().equals(to))
         && !EntityStatusWorkflows.isWorkflowChange(change)) {
@@ -1592,6 +1812,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   // An entity saved before it had a stage can take any stage of its lifecycle
+  /** Rejects (400) a stage change the type's lifecycle has no move for. */
+  public final void validateEntityStatusMove(String from, String to) {
+    if (supportsEntityStatus && !Objects.equals(from, to)) {
+      requireMoveInLifecycle(from, to);
+    }
+  }
+
   private void requireMoveInLifecycle(String from, String to) {
     if (from == null) {
       requireStageInLifecycle(to);
@@ -1642,6 +1869,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (approvalTaskReviewsEntityStatus && updated.getUpdatedBy() != null) {
       approvalTaskClosingComment(entityType, original.getEntityStatus(), updated.getEntityStatus())
           .ifPresent(comment -> closeApprovalTask(updated, comment));
+    }
+  }
+
+  /** A move one of its lifecycle's transitions makes ends that lifecycle's other runs on the entity. */
+  private void endLifecycleRunsOnTransition(T original, T updated) {
+    if (supportsEntityStatus && workflowsOwnEntityStatus) {
+      String from = entityLifecycle.adapter().read(original);
+      String to = entityLifecycle.adapter().read(updated);
+      if (to != null && !to.equals(from)) {
+        LifecycleTransitionRuns.endRuns(updated, entityType, from, to);
+      }
     }
   }
 
@@ -1766,7 +2004,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     entity.setUpdatedAt(System.currentTimeMillis());
     entity.setReviewers(request.getReviewers());
 
-    RuleEngine.getInstance().evaluate(entity);
+    if (!RuleEngine.dependsOnInheritedDomains(entity)) {
+      RuleEngine.getInstance().evaluate(entity);
+    }
     return entity;
   }
 
@@ -1958,7 +2198,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           throw new EntityNotFoundException(entityNotFound(entityType, id));
         }
         try (var ignored = phase("cacheGet")) {
-          cachedJson = CACHE_WITH_ID.get(cacheKey);
+          cachedJson =
+              loadOutsideCacheLock(
+                  CACHE_WITH_ID,
+                  cacheKey,
+                  new EntityLoaderWithId(),
+                  EntityRepository::readEpochById);
         }
       } else if (include == NON_DELETED
           && notFoundCache != null
@@ -2185,6 +2430,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     boolean relationsFilledFromCache = false;
     boolean tagsFilledFromCache = false;
     boolean certificationFilledFromCache = false;
+    boolean tagsCacheable = bundleCache != null && bundleCache.isTagCachingEnabled();
     final CachedReadBundle.Dto dto = initialDto;
     if (dto != null) {
       if (dto.relations != null && readPlanCoversRelations(readPlan, dto.relations)) {
@@ -2198,11 +2444,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                 });
         relationsFilledFromCache = true;
       }
-      if (dto.tagsLoaded && readPlan.shouldLoadTags()) {
+      if (tagsCacheable && dto.tagsLoaded && readPlan.shouldLoadTags()) {
         bundle.putTags(entity.getId(), dto.tags == null ? Collections.emptyList() : dto.tags);
         tagsFilledFromCache = true;
       }
-      if (dto.certificationLoaded && supportsCertification) {
+      if (dto.certificationLoaded && supportsCertification && hasBothDates(dto.certification)) {
         bundle.putCertification(entity.getId(), dto.certification);
         certificationFilledFromCache = true;
       }
@@ -2294,10 +2540,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       prefetchEntitySpecificReadData(entity, readPlan, bundle);
     }
 
+    boolean needTagsCacheFill = tagsCacheable && readPlan.shouldLoadTags() && !tagsFilledFromCache;
     if (bundleCache != null
-        && (!relationsFilledFromCache || !tagsFilledFromCache || !certificationFilledFromCache)) {
+        && (!relationsFilledFromCache || needTagsCacheFill || !certificationFilledFromCache)) {
       CachedReadBundle.Dto populated =
-          buildBundleDto(entity, readPlan, bundle, supportsCertification);
+          buildBundleDto(entity, readPlan, bundle, supportsCertification, tagsCacheable);
       if (populated != null) {
         try (var ignored = phase("readBundleCachePut")) {
           bundleCache.put(entityType, entity.getId(), populated);
@@ -2305,6 +2552,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
     }
     return bundle;
+  }
+
+  /** Bundles cached by an older server can hold a certification without dates; rebuild those. */
+  private static boolean hasBothDates(AssetCertification certification) {
+    return certification == null
+        || (certification.getAppliedDate() != null && certification.getExpiryDate() != null);
   }
 
   private static boolean isReadPlanNonDeletedOnly(ReadPlan readPlan) {
@@ -2326,7 +2579,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       EntityInterface<?> entity,
       ReadPlan readPlan,
       ReadBundle bundle,
-      boolean supportsCertification) {
+      boolean supportsCertification,
+      boolean includeTags) {
     CachedReadBundle.Dto dto = new CachedReadBundle.Dto();
     dto.relations = new HashMap<>();
     readPlan
@@ -2341,7 +2595,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       dto.certificationLoaded = true;
       dto.certification = bundle.getCertificationOrNull(entity.getId());
     }
-    if (readPlan.shouldLoadTags()) {
+    if (includeTags && readPlan.shouldLoadTags()) {
       bundle
           .getTags(entity.getId())
           .ifPresent(
@@ -2607,7 +2861,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           throw new EntityNotFoundException(entityNotFound(entityType, fqn));
         }
         try (var ignored = phase("cacheGet")) {
-          cachedJson = CACHE_WITH_NAME.get(cacheKey);
+          cachedJson =
+              loadOutsideCacheLock(
+                  CACHE_WITH_NAME,
+                  cacheKey,
+                  new EntityLoaderWithName(),
+                  EntityRepository::readEpochByName);
         }
       } else if (include == NON_DELETED
           && notFoundCache != null
@@ -2688,14 +2947,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return entities;
   }
 
-  public final List<T> listAllForCSV(Fields fields, String parentFqn) {
+  /** Lists the entities below {@code parentFqn} that {@code user} may view, for a CSV export. */
+  public final List<T> listAllForCSV(Fields fields, String parentFqn, String user) {
     ListFilter filter = new ListFilter(NON_DELETED);
     List<String> jsons = listAllByParentFqn(parentFqn, filter);
-    List<T> entities = new ArrayList<>();
+    List<T> all = new ArrayList<>();
     for (String json : jsons) {
-      T entity = JsonUtils.readValue(json, entityClass);
-      entities.add(entity);
+      all.add(JsonUtils.readValue(json, entityClass));
     }
+    List<T> entities = retainViewableForExport(all, user);
     // TODO: Ensure consistent behavior with setFieldsInBulk when all repositories implement it
     fetchAndSetFields(entities, fields);
     setInheritedFields(entities, fields);
@@ -2703,6 +2963,25 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       clearFieldsInternal(entity, fields);
     }
     return entities;
+  }
+
+  /**
+   * An export authorizes only the entity named in the request, so each row it writes must also be
+   * one the exporting user may view in full; a new mutable list, as the exports go on to sort it.
+   */
+  public static <E extends EntityInterface<?>> List<E> retainViewableForExport(
+      List<E> entities, String user) {
+    List<E> viewable = new ArrayList<>(listOrEmpty(entities));
+    if (!viewable.isEmpty() && !SubjectContext.getSubjectContext(user).isAdmin()) {
+      Set<UUID> viewableIds =
+          new ViewPermissionFilter(Entity.getAuthorizer())
+              .viewableIds(
+                  user,
+                  MetadataOperation.VIEW_ALL,
+                  viewable.stream().map(EntityInterface::getEntityReference).toList());
+      viewable.removeIf(entity -> !viewableIds.contains(entity.getId()));
+    }
+    return viewable;
   }
 
   /**
@@ -2719,10 +2998,31 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     setFieldsInBulk(fields, entities);
   }
 
+  /**
+   * Loads {@code fieldNames} onto {@code entities} with the field fetchers and leaves every other
+   * field as it is, unlike {@link #setFieldsInBulk}, which clears what it was not asked for. For
+   * search documents built from entities that never carried those computed fields. A field with no
+   * registered fetcher would load nothing and be indexed as 0, so it fails the write instead.
+   */
+  @SuppressWarnings("unchecked")
+  public final void loadFieldsForSearchIndex(
+      List<? extends EntityInterface<?>> entities, Set<String> fieldNames) {
+    List<String> unfetchable =
+        fieldNames.stream().filter(field -> !fieldFetchers.containsKey(field)).toList();
+    if (!unfetchable.isEmpty()) {
+      throw new IllegalStateException(
+          String.format("%s has no field fetcher for %s", entityType, unfetchable));
+    }
+    // Only the asked-for fetchers: fetchAndSetFields would also run fetchers that ignore `fields`.
+    Fields fields = getFields(String.join(",", fieldNames));
+    fieldNames.forEach(field -> fieldFetchers.get(field).accept((List<T>) entities, fields));
+  }
+
   public void setFieldsInBulk(Fields fields, List<T> entities) {
     if (entities == null || entities.isEmpty()) {
       return;
     }
+    refreshStoredParentReferences(entities);
     try (var ignored = phase("fetchFields")) {
       fetchAndSetFields(entities, fields);
     }
@@ -2750,43 +3050,60 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
-   * Batch-rewrite {@code task_entity.aboutFqnHash} from old to new for a set of
-   * {@code oldHash -> newHash} pairs (one per entity in a moved/renamed subtree). Tasks are keyed by
-   * an opaque FQN hash that cannot be prefix-matched, so each entity is rewritten by exact hash.
-   * No-op when empty.
+   * Entity types whose FQNs nest under this entity's FQN and change with it on a rename or move.
+   * Empty when the FQN is the bare name: metric {@code X.Y} hashes under metric {@code X} without
+   * being nested in it. See ADR:2026-10-26-tasks-follow-fqn-changes-from-store-update.
    */
-  protected void updateTaskAboutFqnHashes(Map<String, String> fqnHashUpdates) {
-    if (nullOrEmpty(fqnHashUpdates)) {
-      return;
-    }
-    int rows = 0;
-    int[] counts =
+  protected Set<String> getNestedFqnEntityTypes() {
+    return Set.of();
+  }
+
+  /**
+   * Carry the tasks and workflow instances that find an entity by FQN over to its new FQN: the
+   * entity itself by exact FQN, and the nested entity types under it by FQN prefix.
+   */
+  private void repointTasksAndWorkflowInstancesForFqnChange(String oldFqn, String newFqn) {
+    List<String> nestedTypes = List.copyOf(getNestedFqnEntityTypes());
+    int tasks =
         daoCollection
             .taskDAO()
-            .updateAboutFqnHashBatch(
-                new ArrayList<>(fqnHashUpdates.keySet()), new ArrayList<>(fqnHashUpdates.values()));
-    for (int count : counts) {
-      rows += count;
+            .repointAboutFqnHash(
+                FullyQualifiedName.buildHash(oldFqn),
+                FullyQualifiedName.buildHash(newFqn),
+                entityType,
+                Relationship.MENTIONED_IN.ordinal(),
+                nestedTypes);
+    // One statement per type, so a link the exact match moves is not matched again by the prefix.
+    repointWorkflowInstancesForFqnChange(
+        entityType, oldFqn, newFqn, nestedTypes.contains(entityType));
+    nestedTypes.stream()
+        .filter(type -> !type.equals(entityType))
+        .forEach(type -> repointWorkflowInstancesForFqnChange(type, oldFqn, newFqn, true));
+    if (tasks > 0) {
+      LOG.info("[fqn-change] repointed tasks {} -> {} rows={}", oldFqn, newFqn, tasks);
     }
-    LOG.info(
-        "[fqn-change] task aboutFqnHash updates={} rowsUpdated={}", fqnHashUpdates.size(), rows);
   }
 
   /**
    * Repoint workflow-instance {@code relatedEntity} (the history-card filter key) for a moved or
-   * renamed subtree in a single set-based statement: the root entity itself (exact link) plus every
-   * descendant ({@code entityLink LIKE oldStem.%}). The workflow instance stores the FQN as a
-   * readable {@link MessageParser.EntityLink}, so unlike the opaque task hash the whole subtree is
-   * covered at once. The {@code .}-suffixed prefix is collision-safe (a move of {@code a.b} never
-   * touches sibling {@code a.bc}).
+   * renamed entity in a single set-based statement: the entity itself (exact link) plus, with
+   * {@code includeNested}, every descendant ({@code entityLink LIKE oldStem.%}). The
+   * {@code .}-suffixed prefix is collision-safe (a move of {@code a.b} never touches sibling
+   * {@code a.bc}).
    */
   protected void repointWorkflowInstancesForFqnChange(
-      String entityType, String oldFqn, String newFqn) {
+      String entityType, String oldFqn, String newFqn, boolean includeNested) {
     String oldLink = new MessageParser.EntityLink(entityType, oldFqn).getLinkString();
     String newLink = new MessageParser.EntityLink(entityType, newFqn).getLinkString();
     String oldStem = oldLink.substring(0, oldLink.length() - 1);
     String newStem = newLink.substring(0, newLink.length() - 1);
-    String oldChildPrefix = oldStem + Entity.SEPARATOR + "%";
+    // Entity names may contain the LIKE wildcards % and _; escape them so the pattern only matches
+    // this link, or the links nested under it.
+    String escapedStem = ListFilter.escapeLikeBindValue(oldStem);
+    String oldChildPrefix =
+        includeNested
+            ? escapedStem + Entity.SEPARATOR + "%"
+            : ListFilter.escapeLikeBindValue(oldLink);
     int instances =
         daoCollection
             .workflowInstanceTimeSeriesDAO()
@@ -2922,17 +3239,48 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return new ResultList<>(entities, errors, null, null, entities.size());
   }
 
-  @SuppressWarnings("unchecked")
+  private static final String INVALID_CURSOR = "Invalid pagination cursor";
+
   Map<String, String> parseCursorMap(String param) {
-    Map<String, String> cursorMap;
+    Map<String, String> cursorMap = new HashMap<>();
     if (param == null) {
-      cursorMap = Map.of("name", null, "id", null);
-    } else if (nullOrEmpty(param)) {
-      cursorMap = Map.of("name", "", "id", "");
+      cursorMap.put("name", null);
+      cursorMap.put("id", null);
+    } else if (param.isEmpty()) {
+      cursorMap.put("name", "");
+      cursorMap.put("id", "");
     } else {
-      cursorMap = JsonUtils.readValue(param, Map.class);
+      cursorMap = readCursorFields(param);
     }
     return cursorMap;
+  }
+
+  /** A cursor the server issued is a JSON object of string (or null) fields; reject anything else. */
+  private static Map<String, String> readCursorFields(String decodedCursor) {
+    JsonNode cursor = readCursorJson(decodedCursor);
+    if (!cursor.isObject()) {
+      throw new BadCursorException(INVALID_CURSOR);
+    }
+    Map<String, String> fields = new HashMap<>();
+    cursor.properties().forEach(field -> fields.put(field.getKey(), cursorText(field.getValue())));
+    return fields;
+  }
+
+  private static JsonNode readCursorJson(String decodedCursor) {
+    JsonNode cursor;
+    try {
+      cursor = JsonUtils.readTree(decodedCursor);
+    } catch (JsonParsingException e) {
+      throw new BadCursorException(INVALID_CURSOR);
+    }
+    return cursor;
+  }
+
+  private static String cursorText(JsonNode value) {
+    if (!value.isNull() && !value.isTextual()) {
+      throw new BadCursorException(INVALID_CURSOR);
+    }
+    return value.isNull() ? null : value.asText();
   }
 
   public ResultList<T> listBefore(
@@ -3012,6 +3360,33 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           filter.getCondition(dao.getTableName()));
       return null;
     }
+    return toCursor(row);
+  }
+
+  /**
+   * The cursors {@link #getCursorAtOffset} returns for each of {@code offsets}, read in one forward
+   * keyset pass rather than one scan from the first row per offset. Each step reads only the key at
+   * the next offset, so no entity document is loaded however far apart the offsets are; loading
+   * them made a reindex of a large table catalog run out of heap before it indexed anything.
+   * Offsets past the last row have no entry.
+   */
+  public Map<Integer, String> getCursorsAtOffsets(ListFilter filter, Collection<Integer> offsets) {
+    Map<Integer, String> cursors = new HashMap<>();
+    Iterator<Integer> ascending = offsets.stream().sorted().distinct().iterator();
+    EntityDAO.CursorRow previous = new EntityDAO.CursorRow("", "");
+    int nextOffset = 0;
+    while (previous != null && ascending.hasNext()) {
+      final int offset = ascending.next();
+      previous = dao.getCursorAfter(filter, previous.name(), previous.id(), offset - nextOffset);
+      if (previous != null) {
+        cursors.put(offset, toCursor(previous));
+      }
+      nextOffset = offset + 1;
+    }
+    return Map.copyOf(cursors);
+  }
+
+  private String toCursor(EntityDAO.CursorRow row) {
     return RestUtil.encodeCursor(getCursorValue(row.name(), row.id()));
   }
 
@@ -3022,12 +3397,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // Get previous version from version history
     String json = daoCollection.entityExtensionDAO().getExtension(id, extension);
     if (json != null) {
-      return JsonUtils.readValue(json, entityClass);
+      return JsonUtils.readValue(withoutFieldsHiddenFromHistory(json), entityClass);
     }
     // If requested the latest version, return it from current version of the entity
     T entity = setFieldsInternal(find(id, ALL), putFields);
     if (entity.getVersion().equals(requestedVersion)) {
-      return entity;
+      return withoutFieldsHiddenFromHistory(entity);
     }
     throw EntityNotFoundException.byMessage(
         CatalogExceptionMessage.entityVersionNotFound(entityType, id, requestedVersion));
@@ -3048,10 +3423,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     final List<Object> versions = new ArrayList<>();
 
     if (offset == 0) {
-      versions.add(JsonUtils.pojoToJson(latest));
+      versions.add(withoutFieldsHiddenFromHistory(JsonUtils.pojoToJson(latest)));
     }
 
-    oldVersions.forEach(version -> versions.add(version.getEntityJson()));
+    oldVersions.forEach(
+        version -> versions.add(withoutFieldsHiddenFromHistory(version.getEntityJson())));
     return new EntityHistoryWithOffset(
         new EntityHistory().withEntityType(entityType).withVersions(versions), offset + limit);
   }
@@ -3111,8 +3487,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     oldVersions.sort(EntityUtil.compareVersion.reversed());
 
     final List<Object> allVersions = new ArrayList<>();
-    allVersions.add(JsonUtils.pojoToJson(latest));
-    oldVersions.forEach(version -> allVersions.add(version.getEntityJson()));
+    allVersions.add(withoutFieldsHiddenFromHistory(JsonUtils.pojoToJson(latest)));
+    oldVersions.forEach(
+        version -> allVersions.add(withoutFieldsHiddenFromHistory(version.getEntityJson())));
     return new EntityHistory().withEntityType(entityType).withVersions(allVersions);
   }
 
@@ -3130,6 +3507,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
+  private static final Pattern HISTORY_CURSOR =
+      Pattern.compile(
+          "\\d{1,19}:\\p{XDigit}{8}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{4}-\\p{XDigit}{12}");
   private static final String HISTORY_SORT_NEWEST_FIRST = "DESC";
   private static final String HISTORY_SORT_OLDEST_FIRST = "ASC";
   private static final String HISTORY_OLDER_THAN_CURSOR =
@@ -3206,7 +3586,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // before its last page.
     String firstCursor = pageRows.isEmpty() ? null : historyCursor(pageRows.getFirst());
     String lastCursor = pageRows.isEmpty() ? null : historyCursor(pageRows.getLast());
-    List<T> entities = hydrateHistoryPage(pageRows);
+    List<T> entities =
+        hydrateHistoryPage(pageRows).stream().map(this::withoutFieldsHiddenFromHistory).toList();
 
     int total = getVersionCountCached(tableName, startTs, endTs, entityType);
     return historyPageResult(
@@ -3285,29 +3666,31 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // No additional hydration by default.
   }
 
-  private static String decodeAndValidateCursor(String cursor) {
-    if (cursor == null) {
-      throw new RuntimeException("Cursor is null");
-    }
+  static String decodeAndValidateCursor(String cursor) {
     String decodedCursor = RestUtil.decodeCursor(cursor);
-    if (!decodedCursor.contains(":")) {
-      throw new RuntimeException("Cursor is not a valid cursor: " + cursor);
-    }
-    String[] parts = decodedCursor.split(":");
-    try {
-      Long.parseLong(parts[0]);
-      UUID.fromString(parts[1]);
-    } catch (IllegalArgumentException e) {
-      throw new IllegalArgumentException("Cursor is not a valid cursor: " + cursor);
+    if (decodedCursor == null || !HISTORY_CURSOR.matcher(decodedCursor).matches()) {
+      throw new BadCursorException(INVALID_CURSOR);
     }
     return decodedCursor;
   }
 
+  /** Returns newly created entities, skipping conflicts and rejecting validation errors. */
   public final List<T> createMany(UriInfo uriInfo, List<T> entities) {
-    for (T e : entities) {
-      prepareInternal(e, false);
-    }
-    return createManyEntities(entities);
+    final BulkCreateResult result =
+        new BulkEntityCreator<>(
+                this, this::createManyEntities, BulkCreateConflictPolicy.SKIP, false)
+            .create(entities, Function.identity());
+    return result.getResults().stream()
+        .filter(item -> item.getStatus() == BulkCreateItemResult.Status.CREATED)
+        .map(item -> entities.get(item.getIndex()))
+        .toList();
+  }
+
+  /** Applies the conflict policy per input; valid non-conflicting inputs continue. */
+  public final <C> BulkCreateResult createMany(
+      List<C> requests, Function<C, T> mapper, BulkCreateConflictPolicy onConflict) {
+    return new BulkEntityCreator<>(this, this::createManyEntities, onConflict, true)
+        .create(requests, mapper);
   }
 
   public final T create(UriInfo uriInfo, T entity) {
@@ -3321,7 +3704,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   public final T createInternal(T entity) {
-    return createInternal(entity, null, null);
+    return createInternal(entity, null, ImpersonationContext.getImpersonatedBy());
   }
 
   private T createInternal(T entity, String updatedBy, String impersonatedBy) {
@@ -3345,12 +3728,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
     // Always set impersonatedBy to clear it when null (regular user operations)
     entity.setImpersonatedBy(impersonatedBy);
+    authorizeUserWrite(
+        null, entity, ChangeActor.recorded(entity.getUpdatedBy(), impersonatedBy), null);
 
     return createNewEntity(entity);
   }
 
   public final void prepareInternal(T entity, boolean update) {
     validateTags(entity);
+    entity.setLifeCycle(LifeCycles.withoutPlaceholderTimestamps(entity.getLifeCycle()));
     prepare(entity, update);
     setFullyQualifiedName(entity);
     validateExtension(entity, update);
@@ -3367,11 +3753,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * Stamp who created the entity and when, derived from updatedAt/updatedBy so a freshly created
    * entity satisfies createdAt == updatedAt and createdBy == updatedBy.
    *
-   * <p>This is called from {@link #createNewEntity(Object)} rather than from prepare: PUT reaches
-   * the create path through {@code EntityResource.createOrUpdate}, which calls
-   * {@code prepareInternal(entity, true)}, so a prepare-time hook would skip every entity created
-   * by ingestion. createNewEntity is the one funnel all create paths share, and by then the
-   * late updatedBy override in {@code createInternal} has already been applied.
+   * <p>This is called from {@link #createNewEntity(Object)} rather than from prepare: {@link
+   * #createOrUpdate} creates a missing entity through createNewEntity without a prepare pass, so a
+   * prepare-time hook would skip every entity created that way. createNewEntity is the one funnel
+   * all create paths share, and by then the late updatedBy override in {@code createInternal} has
+   * already been applied.
    *
    * <p>Entities whose schema does not declare these fields fall through to the no-op
    * EntityInterface defaults.
@@ -3452,7 +3838,28 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
               .thenComparing(
                   CollectionDAO.EntityRelationshipObject::getToEntity,
                   Comparator.nullsLast(String::compareTo)));
-      daoCollection.relationshipDAO().bulkInsertTo(orderedRelationships);
+      flushInOneTransaction(
+          () -> {
+            final var endpoints = new EntityRelationshipLocks();
+            for (var edge : orderedRelationships) {
+              endpoints.add(edge.getFromEntity(), edge.getFromId());
+              endpoints.add(edge.getToEntity(), edge.getToId());
+            }
+            endpoints.lockForWrite();
+            final var writable =
+                orderedRelationships.stream()
+                    .filter(
+                        edge ->
+                            endpoints.bothExist(
+                                edge.getFromEntity(),
+                                edge.getFromId(),
+                                edge.getToEntity(),
+                                edge.getToId()))
+                    .toList();
+            if (!writable.isEmpty()) {
+              daoCollection.relationshipDAO().bulkInsertTo(writable);
+            }
+          });
     }
   }
 
@@ -3512,7 +3919,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                   .toEntity(entityType)
                   .relation(Relationship.HAS.ordinal())
                   .build());
-          addDomainLineage(domain.getId(), entityType, domain);
         }
       }
     }
@@ -3569,6 +3975,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
     }
     if (!allRelationships.isEmpty()) {
+      lockDataProducts(
+          entities.stream()
+              .flatMap(entity -> listOrEmpty(entity.getDataProducts()).stream())
+              .toList());
       bulkInsertRelationships(allRelationships);
     }
   }
@@ -3582,7 +3992,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     for (T entity : entities) {
       List<TagLabel> nonDerivedTags =
           listOrEmpty(entity.getTags()).stream()
-              .filter(t -> !t.getLabelType().equals(TagLabel.LabelType.DERIVED))
+              .filter(t -> !TagLabelUtil.isSystemGenerated(t))
               .toList();
       if (nonDerivedTags.isEmpty()) {
         continue;
@@ -3650,6 +4060,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     entity.setVotes(fields.contains(FIELD_VOTES) ? getVotes(entity) : entity.getVotes());
 
     setFields(entity, fields, relationIncludes);
+    refreshStoredParentReferences(entity);
     return entity;
   }
 
@@ -3742,11 +4153,36 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         entityType);
   }
 
+  /**
+   * A rename or move rewrites every descendant's FQN in the database without running their
+   * updaters, so their search documents still carry the old FQN. Rebuild them from the renamed
+   * rows once the transaction commits. Matching by the ids captured before the rewrite stays
+   * boundary-safe, unlike a prefix rewrite over the raw FQN. If the rebuild fails, the retry is
+   * filed under the renamed entity, whose retry re-indexes its contained descendants.
+   */
+  protected final void reindexRenamedDescendants(
+      String descendantType, List<EntityDAO.EntityIdFqnPair> descendants, String newFqn) {
+    if (nullOrEmpty(descendants)) {
+      return;
+    }
+    List<EntityReference> references =
+        descendants.stream()
+            .map(descendant -> new EntityReference().withId(descendant.id).withType(descendantType))
+            .toList();
+    searchRepository.queueFanOut(
+        () -> searchRepository.updateEntitiesByReference(references, Include.ALL),
+        "reindexRenamedDescendants",
+        null,
+        newFqn,
+        entityType);
+  }
+
   private static void dropDescendantCacheEntries(
       String entityType, List<EntityDAO.EntityIdFqnPair> affected) {
     // Rename cascades run inside the rename flush transaction. Route each descendant through
     // invalidateCacheForEntity so the Guava-L1 eviction stays inline (cheap) while the Redis-L2
-    // round trip is deferred to the post-commit drain when a flush scope is open — never issued
+    // round trip is deferred to the drain that runs once the transaction commits or rolls back
+    // when a flush scope is open — never issued
     // while the pooled connection is held. The previous per-row pub/sub reason label was
     // informational only (remote listeners evict L1 regardless), so the unified path is equivalent.
     for (EntityDAO.EntityIdFqnPair row : affected) {
@@ -3759,8 +4195,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * records the Redis-L2 invalidation key here instead of issuing the (blocking, syncCommands)
    * Redis round trip inline. The flush opens a scope before its DB transaction so no Redis call
    * runs while a pooled connection is held — only the cheap local Guava-L1 invalidate stays inline
-   * — then drains the de-duplicated keys after commit, on the request thread, preserving
-   * read-your-write. {@code null} means "no scope active" and the Redis-L2 work runs inline.
+   * — then drains the de-duplicated keys once the transaction commits or rolls back, on the request
+   * thread, preserving read-your-write. {@code null} means "no scope active" and the Redis-L2 work
+   * runs inline.
    */
   private static final ThreadLocal<Map<CacheInvalidationKey, CacheInvalidationKey>>
       DEFERRED_CACHE_INVALIDATIONS = new ThreadLocal<>();
@@ -3778,9 +4215,23 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
+   * Set while a recursive hard delete cascades under a root that keeps some FQN-keyed rows under
+   * its FQN because an entity it leaves in place holds them: another type's entity with the same
+   * FQN, or one that nests under it. The root's prefix delete then misses its descendants' rows,
+   * so each descendant removes its own.
+   */
+  private static final ThreadLocal<Boolean> CASCADE_ROOT_FQN_SHARED = new ThreadLocal<>();
+
+  private boolean reliesOnCascadeRootFqnCleanup() {
+    return descendantsCoveredByAncestorCascade
+        && !Boolean.TRUE.equals(CASCADE_ROOT_FQN_SHARED.get());
+  }
+
+  /**
    * De-duplication key for a deferred Redis-L2 cache invalidation. Equality is on {@code
    * (entityType, id)} only so repeated relationship writes touching the same entity collapse to one
-   * post-commit invalidation; the {@code fqn} is carried along (best non-null wins) so the by-name
+   * invalidation when the transaction ends; the {@code fqn} is carried along (best non-null wins) so
+   * the by-name
    * Redis variant is evicted when any caller knew the FQN.
    */
   private static final class CacheInvalidationKey {
@@ -3818,8 +4269,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * #invalidateCacheForEntity} records keys instead of issuing the blocking Redis round trip.
    * Returns {@code true} if this call opened the scope (caller owns draining/closing it), {@code
    * false} if a scope was already open (nested call — the outer owner stays responsible). Pair a
-   * {@code true} result with {@link #drainCacheInvalidations()} after commit and {@link
-   * #clearCacheInvalidations()} on failure.
+   * {@code true} result with {@link #drainCacheInvalidations()} once the transaction ends, whether
+   * it committed or rolled back.
    */
   static boolean beginCacheInvalidationDeferral() {
     boolean opened = DEFERRED_CACHE_INVALIDATIONS.get() == null;
@@ -3834,30 +4285,38 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     Map<CacheInvalidationKey, CacheInvalidationKey> deferred = DEFERRED_CACHE_INVALIDATIONS.get();
     DEFERRED_CACHE_INVALIDATIONS.remove();
     if (deferred != null) {
-      evictCommittedWrites(List.copyOf(deferred.values()));
+      evictTransactionWrites(List.copyOf(deferred.values()));
     }
   }
 
   /**
-   * Post-commit eviction of everything the transaction wrote. The entity keys leave Redis in one
-   * DEL: evicted one entity at a time, a restored database read fresh while its schemas still served
-   * their soft-deleted copies. The write epochs move before that DEL so a loader holding the
-   * pre-commit row cannot write it back afterwards, and L1 is evicted after it because a reader in
-   * the window re-populated L1 from the stale Redis entry. The repair is re-armed from the commit:
-   * the one armed inside the transaction may already have fired.
+   * Eviction of everything the transaction wrote, once it has committed or rolled back. The entity
+   * keys leave Redis in one DEL: evicted one entity at a time, a restored database read fresh while
+   * its schemas still served their soft-deleted copies. The write epochs move before that DEL so a
+   * loader holding the pre-commit row cannot write it back afterwards, and L1 is evicted after it
+   * because a reader in the window re-populated L1 from the stale Redis entry. They move again
+   * before the L1 eviction: a reader that took its epoch after the first move and fetched the stale
+   * entry before the DEL would otherwise pass its re-check after putting that entry into L1. The
+   * repair is re-armed once the transaction ends: the one armed inside it may already have fired.
    */
-  private static void evictCommittedWrites(List<CacheInvalidationKey> writes) {
+  private static void evictTransactionWrites(List<CacheInvalidationKey> writes) {
     writes.forEach(write -> bumpWriteEpoch(write.entityType, write.id, write.fqn));
     evictRedisEntityKeys(writes.stream().map(CacheInvalidationKey::toEntityKey).toList());
     for (CacheInvalidationKey write : writes) {
+      bumpWriteEpoch(write.entityType, write.id, write.fqn);
       evictLocalCopies(write.entityType, write.id, write.fqn);
-      invalidateDerivedRedisL2(write.entityType, write.id);
+      invalidateDerivedRedisL2(write.entityType, write.id, write.fqn);
       publishRefChange(write.entityType, write.id, write.fqn);
       EntityCacheRepair.scheduleRepair(write.entityType, write.id, write.fqn, null);
     }
   }
 
-  /** Discard captured keys and close the scope without running them (failed transaction). */
+  /**
+   * Close the scope without evicting its keys. Only tests reset a scope this way: a transaction that
+   * fails still evicts the keys its writes recorded, see
+   * ADR:2026-10-19-a-rolled-back-transaction-evicts-the-cache-keys-it-wrote.
+   */
+  @VisibleForTesting
   static void clearCacheInvalidations() {
     DEFERRED_CACHE_INVALIDATIONS.remove();
   }
@@ -3872,7 +4331,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * <p>The Guava-L1 eviction always runs inline (local, cheap). The Redis-L2 portion (base/by-name
    * hash, relationship, bundle, lineage, pub/sub) issues a blocking {@code syncCommands} round
    * trip, so when a deferral scope is active (a flush is holding a pooled DB connection) it is
-   * recorded and replayed post-commit on the request thread instead — never inside the handle.
+   * recorded and replayed on the request thread once the transaction commits or rolls back instead
+   * — never inside the handle.
    */
   public static void invalidateCacheForEntity(String entityType, UUID id, String fqn) {
     if (entityType == null || id == null) {
@@ -3920,7 +4380,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   static void invalidateRedisL2ForEntity(String entityType, UUID id, String fqn) {
     evictRedisEntityKeys(List.of(new CachedEntityDao.EntityKey(entityType, id, fqn)));
-    invalidateDerivedRedisL2(entityType, id);
+    invalidateDerivedRedisL2(entityType, id, fqn);
     publishRefChange(entityType, id, fqn);
   }
 
@@ -3932,7 +4392,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /** The Redis caches built from the entity: its relationships, read bundle, lineage and tags. */
-  private static void invalidateDerivedRedisL2(String entityType, UUID id) {
+  private static void invalidateDerivedRedisL2(String entityType, UUID id, String fqn) {
     var cachedRelationshipDao = CacheBundle.getCachedRelationshipDao();
     if (cachedRelationshipDao != null) {
       cachedRelationshipDao.invalidateOwners(entityType, id);
@@ -3947,6 +4407,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (cachedLineage != null) {
       cachedLineage.invalidate(id);
     }
+    RedisLineageGraphCache.invalidator().invalidate(entityType, id, fqn);
     var cachedTagUsageDao = CacheBundle.getCachedTagUsageDao();
     if (cachedTagUsageDao != null) {
       cachedTagUsageDao.invalidateTags(entityType, id);
@@ -3961,22 +4422,24 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
-   * Issue the Redis-L2 eviction now, or record it for the post-commit drain when a deferral scope is
-   * open. Every writer must go through here rather than calling the cache DAOs directly: a {@code
+   * Issue the Redis-L2 eviction now, or record it for the drain that runs once the transaction
+   * commits or rolls back, when a deferral scope is open. Every writer must go through here rather than calling the cache DAOs directly: a {@code
    * DEL} sent while the writer's transaction is still open is undone by any concurrent reader, which
    * takes the resulting miss, reads the not-yet-committed row, and re-populates the key with the
    * pre-write value. That stale entry then outlives the commit (until TTL), which is how a restored
    * table kept answering {@code deleted=true} and 404ing — see issue #33860.
    */
   private static void deferOrInvalidateRedisL2(String entityType, UUID id, String fqn) {
-    if (!isCacheableEntityType(entityType)) {
-      return;
-    }
-    Map<CacheInvalidationKey, CacheInvalidationKey> deferred = DEFERRED_CACHE_INVALIDATIONS.get();
-    if (deferred != null) {
-      recordCacheInvalidation(deferred, entityType, id, fqn);
-    } else {
-      invalidateRedisL2ForEntity(entityType, id, fqn);
+    if (isCacheableEntityType(entityType)) {
+      Map<CacheInvalidationKey, CacheInvalidationKey> deferred = DEFERRED_CACHE_INVALIDATIONS.get();
+      if (deferred != null) {
+        recordCacheInvalidation(deferred, entityType, id, fqn);
+      } else {
+        invalidateRedisL2ForEntity(entityType, id, fqn);
+      }
+    } else if (fqn != null && !fqn.isEmpty()) {
+      PostCommitActionQueue.runOrDefer(
+          () -> RedisLineageGraphCache.invalidator().invalidate(entityType, id, fqn));
     }
   }
 
@@ -4067,7 +4530,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     try {
       page =
           ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
-              "tags.tagFQN", ReindexingUtil.escapeDoubleQuotes(tagFqn), from);
+              "tags.tagFQN", ReindexingUtil.escapeQueryStringPhrase(tagFqn), from);
     } catch (Exception e) {
       LOG.warn("Search-based cache invalidation failed for tag={}", tagFqn, e);
       page = List.of();
@@ -4170,7 +4633,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   protected void invalidateCache(T entity) {
     try {
       // Guava L1 is a local map eviction, so it stays inline. The Redis L2 round trip does not:
-      // deferOrInvalidateRedisL2 holds it until the transaction commits when a scope is open.
+      // deferOrInvalidateRedisL2 holds it until the transaction ends when a scope is open.
       CACHE_WITH_ID.invalidate(new ImmutablePair<>(entityType, entity.getId()));
       CACHE_WITH_NAME.invalidate(cacheNameKey(entityType, entity.getFullyQualifiedName()));
       deferOrInvalidateRedisL2(entityType, entity.getId(), entity.getFullyQualifiedName());
@@ -4196,7 +4659,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   public final PutResponse<T> createOrUpdate(UriInfo uriInfo, T updated, String updatedBy) {
-    return createOrUpdate(uriInfo, updated, updatedBy, null);
+    return createOrUpdate(uriInfo, updated, updatedBy, ImpersonationContext.getImpersonatedBy());
   }
 
   public final PutResponse<T> createOrUpdate(
@@ -4217,8 +4680,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * use this overload with the edited field name — routing such a partial entity through {@link
    * #createOrUpdate(UriInfo, Object, String)} runs the whole-entity PUT diff with {@code
    * patchedFields == null}, which compares nulled-out relationship collections against the stored
-   * values and unconditionally deletes them (e.g. glossary-term attribute edits wiping
-   * reviewers/relatedTerms/realizedIn).
+   * values and unconditionally deletes them (e.g. glossary-term mapping edits wiping
+   * reviewers/relatedTerms).
    *
    * @param patchedFields field names to compare and persist; {@code null} diffs every field
    *     (whole-entity PUT semantics, identical to {@link #createOrUpdate(UriInfo, Object, String)})
@@ -4239,45 +4702,51 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
     }
 
-    T original;
-    try (var ignored = phase("upsertFindOriginal")) {
-      original = findByNameOrNull(updated.getFullyQualifiedName(), ALL);
-    }
-    if (original == null) { // If an original entity does not exist then create it, else update
-      // Always set impersonatedBy to clear it when null (regular user operations)
-      updated.setImpersonatedBy(impersonatedBy);
-      T created;
-      try (var ignored = phase("upsertCreate")) {
-        created = withHref(uriInfo, createNewEntity(updated));
+    try (var populateGuard = skipPopulateOnUpsert()) {
+      T original;
+      try (var ignored = phase("upsertFindOriginal")) {
+        original = findByNameOrNull(updated.getFullyQualifiedName(), ALL);
       }
-      return new PutResponse<>(Status.CREATED, created, ENTITY_CREATED);
-    }
-    try (var ignored = phase("upsertUpdate")) {
-      return update(uriInfo, original, updated, updatedBy, impersonatedBy, patchedFields);
+      if (original == null) { // If an original entity does not exist then create it, else update
+        // Always set impersonatedBy to clear it when null (regular user operations)
+        updated.setImpersonatedBy(impersonatedBy);
+        authorizeUserWrite(null, updated, ChangeActor.recorded(updatedBy, impersonatedBy), null);
+        T created;
+        try (var ignored = phase("upsertCreate")) {
+          created = withHref(uriInfo, createNewEntity(updated));
+        }
+        return new PutResponse<>(Status.CREATED, created, ENTITY_CREATED);
+      }
+      try (var ignored = phase("upsertUpdate")) {
+        return update(uriInfo, original, updated, updatedBy, impersonatedBy, patchedFields);
+      }
     }
   }
 
   public PutResponse<T> createOrUpdateForImport(UriInfo uriInfo, T updated, String updatedBy) {
-    return createOrUpdateForImport(uriInfo, updated, updatedBy, null);
+    return createOrUpdateForImport(
+        uriInfo, updated, updatedBy, ImpersonationContext.getImpersonatedBy());
   }
 
   public PutResponse<T> createOrUpdateForImport(
       UriInfo uriInfo, T updated, String updatedBy, String impersonatedBy) {
-    T original;
-    try (var ignored = phase("upsertFindOriginalImport")) {
-      original = findByNameOrNull(updated.getFullyQualifiedName(), ALL);
-    }
-    if (original == null) { // If an original entity does not exist then create it, else update
-      // Always set impersonatedBy to clear it when null (regular user operations)
-      updated.setImpersonatedBy(impersonatedBy);
-      T created;
-      try (var ignored = phase("upsertCreateImport")) {
-        created = withHref(uriInfo, createNewEntity(updated));
+    try (var populateGuard = skipPopulateOnUpsert()) {
+      T original;
+      try (var ignored = phase("upsertFindOriginalImport")) {
+        original = findByNameOrNull(updated.getFullyQualifiedName(), ALL);
       }
-      return new PutResponse<>(Status.CREATED, created, ENTITY_CREATED);
-    }
-    try (var ignored = phase("upsertUpdateImport")) {
-      return updateForImport(uriInfo, original, updated, updatedBy, impersonatedBy);
+      if (original == null) { // If an original entity does not exist then create it, else update
+        // Always set impersonatedBy to clear it when null (regular user operations)
+        updated.setImpersonatedBy(impersonatedBy);
+        T created;
+        try (var ignored = phase("upsertCreateImport")) {
+          created = withHref(uriInfo, createNewEntity(updated));
+        }
+        return new PutResponse<>(Status.CREATED, created, ENTITY_CREATED);
+      }
+      try (var ignored = phase("upsertUpdateImport")) {
+        return updateForImport(uriInfo, original, updated, updatedBy, impersonatedBy);
+      }
     }
   }
 
@@ -4296,30 +4765,39 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     List<T> originals = new ArrayList<>();
     List<PutResponse<T>> responses = new ArrayList<>();
 
-    // Separate entities into creates vs updates
-    for (T entity : entities) {
-      T original = findByNameOrNull(entity.getFullyQualifiedName(), ALL);
-      if (original == null) {
-        toCreate.add(entity);
-      } else {
-        toUpdate.add(entity);
-        originals.add(original);
+    try (var populateGuard = skipPopulateOnUpsert()) {
+      // Separate entities into creates vs updates
+      for (T entity : entities) {
+        T original = findByNameOrNull(entity.getFullyQualifiedName(), ALL);
+        if (original == null) {
+          toCreate.add(entity);
+        } else {
+          toUpdate.add(entity);
+          originals.add(original);
+        }
       }
-    }
 
-    // Batch create new entities
-    if (!toCreate.isEmpty()) {
-      List<T> created = createManyEntitiesForImport(toCreate);
-      for (T entity : created) {
-        responses.add(new PutResponse<>(Status.CREATED, entity, ENTITY_CREATED));
+      // Batch create new entities
+      if (!toCreate.isEmpty()) {
+        List<T> created = createManyEntitiesForImport(toCreate);
+        for (T entity : created) {
+          responses.add(new PutResponse<>(Status.CREATED, entity, ENTITY_CREATED));
+        }
       }
-    }
 
-    // Batch update existing entities
-    if (!toUpdate.isEmpty()) {
-      List<T> updated = updateManyEntitiesForImport(originals, toUpdate, updatedBy);
-      for (T entity : updated) {
-        responses.add(new PutResponse<>(Status.OK, entity, ENTITY_UPDATED));
+      // Batch update existing entities
+      if (!toUpdate.isEmpty()) {
+        List<T> updated = updateManyEntitiesForImport(originals, toUpdate, updatedBy);
+        Set<UUID> updatedIds =
+            updated.stream().map(EntityInterface::getId).collect(Collectors.toSet());
+        for (T entity : updated) {
+          responses.add(new PutResponse<>(Status.OK, entity, ENTITY_UPDATED));
+        }
+        for (T original : originals) {
+          if (!updatedIds.contains(original.getId())) {
+            responses.add(new PutResponse<>(Status.OK, original, ENTITY_NO_CHANGE));
+          }
+        }
       }
     }
 
@@ -4328,7 +4806,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   @Transaction
   public List<T> createManyEntitiesForImport(List<T> entities) {
-    return createManyEntitiesForImport(entities, null);
+    return createManyEntitiesForImport(entities, ImpersonationContext.getImpersonatedBy());
   }
 
   @Transaction
@@ -4338,9 +4816,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
 
     // 1. Batch lock manager check
-    if (lockManager != null) {
-      lockManager.checkModificationsAllowed(entities);
-    }
+    checkModificationsAllowed(entities);
 
     // 2. Set impersonatedBy and the creation audit for each entity
     for (T entity : entities) {
@@ -4350,10 +4826,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     entities.forEach(this::assignInitialEntityStatus);
 
     // 3. Store entities and relationships in one atomic transaction. Cache invalidations issued by
-    // storeRelationshipsInternal are recorded and drained post-commit (no Redis round trip while
-    // the
-    // handle is held).
+    // storeRelationshipsInternal are recorded and drained once the transaction ends (no Redis round
+    // trip while the handle is held).
     flushInOneTransaction(
+        entities,
         () -> {
           storeEntities(entities);
           storeExtensions(entities);
@@ -4368,29 +4844,64 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   @Transaction
   public List<T> updateManyEntitiesForImport(List<T> originals, List<T> updates, String updatedBy) {
-    return updateManyEntitiesForImport(originals, updates, updatedBy, null);
+    return updateManyEntitiesForImport(
+        originals, updates, updatedBy, ImpersonationContext.getImpersonatedBy());
   }
 
   @Transaction
   public List<T> updateManyEntitiesForImport(
       List<T> originals, List<T> updates, String updatedBy, String impersonatedBy) {
+    final List<T> result;
     if (updates == null || updates.isEmpty()) {
-      return updates;
-    }
+      result = updates;
+    } else {
+      // 1. Batch lock manager check
+      checkModificationsAllowed(updates);
+      authorizeImportedDomains(originals, updates, ChangeActor.recorded(updatedBy, impersonatedBy));
 
-    // 1. Batch lock manager check
-    if (lockManager != null) {
-      lockManager.checkModificationsAllowed(updates);
-    }
+      // Each original is a fresh read that nothing else holds, so it takes the relationships a PUT
+      // or PATCH records in history in place. Serializing here keeps the transaction to the
+      // inserts.
+      setFieldsInBulk(putFields, originals);
 
-    List<T> updatedEntities = new ArrayList<>();
-    for (int i = 0; i < originals.size(); i++) {
-      T original = originals.get(i);
-      T updated = updates.get(i);
+      // Filter out rows whose CSV-imported state is strictly identical to the stored entity
+      // (including custom properties, tags, and relationships), avoiding unnecessary DB writes,
+      // version bumps, and search re-indexing across all entity types.
+      List<T> changedOriginals = new ArrayList<>(originals.size());
+      List<T> changedUpdates = new ArrayList<>(updates.size());
+      for (int i = 0; i < originals.size(); i++) {
+        T original = originals.get(i);
+        T updated = updates.get(i);
+        if (!CsvEntityDiff.isUnchanged(original, updated)) {
+          changedOriginals.add(original);
+          changedUpdates.add(updated);
+        }
+      }
+
+      if (changedUpdates.isEmpty()) {
+        result = Collections.emptyList();
+      } else {
+        result =
+            persistChangedImportUpdates(
+                changedOriginals, changedUpdates, updatedBy, impersonatedBy);
+      }
+    }
+    return result;
+  }
+
+  private List<T> persistChangedImportUpdates(
+      List<T> changedOriginals, List<T> changedUpdates, String updatedBy, String impersonatedBy) {
+    VersionRows previousVersions = versionRows(changedOriginals);
+    List<T> updatedEntities = new ArrayList<>(changedUpdates.size());
+    for (int i = 0; i < changedOriginals.size(); i++) {
+      T original = changedOriginals.get(i);
+      T updated = changedUpdates.get(i);
       // Copy ID and version from original
       updated.setId(original.getId());
       carryCreationAudit(original, updated);
       updated.setVersion(nextVersion(original.getVersion()));
+      updated.setChangeDescription(importChangeDescription(original));
+      updated.setIncrementalChangeDescription(null);
       updated.setUpdatedBy(updatedBy);
       updated.setUpdatedAt(System.currentTimeMillis());
       // 2. Set impersonatedBy
@@ -4398,23 +4909,134 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       updatedEntities.add(updated);
     }
 
+    // Data product lineage is recounted from the HAS rows, so the pairs the rewrite can change are
+    // read before it as well as after it.
+    Set<Pair<UUID, UUID>> dataProductPairs =
+        importDataProductPairs(changedOriginals, updatedEntities);
+
+    // The batch path never runs postUpdate, so it checks for moves itself, reading the counting
+    // parents before the flush rewrites their edges.
+    List<List<EntityReference>> previousParents =
+        changedOriginals.stream().map(this::getCountingParents).toList();
+    List<DomainMove> domainMoves = importDomainMoves(changedOriginals, updatedEntities);
+
     // Store the row, extension, and relationship rewrites in one atomic transaction. The cache
-    // invalidations issued here are recorded and drained post-commit so no Redis round trip runs
-    // while the handle is held.
+    // invalidations issued here are recorded and drained once the transaction ends so no Redis
+    // round trip runs while the handle is held.
+    boolean movesDomains = domainMoves.stream().anyMatch(DomainMove::changes);
     flushInOneTransaction(
         () -> {
+          if (movesDomains) {
+            LineageDomainCoordinator.lockDomainMoves();
+          }
+          LineageDomainInheritors inheritors = LineageDomainInheritors.ofMoved(domainMoves);
+          storeVersions(previousVersions);
           updateMany(updatedEntities);
-          replaceExtensions(originals, updatedEntities);
+          replaceExtensions(changedOriginals, updatedEntities);
           clearRelationshipsForUpdateMany(updatedEntities);
           storeRelationshipsInternal(updatedEntities);
+          LineageDomainRollups.move(inheritors.followedBy(domainMoves));
+          inheritors.recordDriftWhenOverCap();
           // Drop every cached variant for each updated entity so the next GET rebuilds from the
           // freshly-stored row + relationships.
           for (T entity : updatedEntities) {
             invalidateCacheForEntity(entityType, entity.getId(), entity.getFullyQualifiedName());
           }
+          recountImportedDataProductLineage(dataProductPairs, changedOriginals, updatedEntities);
         });
 
+    refreshCountingParentsMovedInBatch(previousParents, updatedEntities);
     return updatedEntities;
+  }
+
+  private List<DomainMove> importDomainMoves(final List<T> originals, final List<T> updates) {
+    return supportsDomains
+        ? IntStream.range(0, originals.size())
+            .mapToObj(i -> domainMove(originals.get(i), updates.get(i)))
+            .toList()
+        : List.of();
+  }
+
+  // Inheritance is resolved only when the entity's own domains changed: it costs a parent read.
+  private DomainMove domainMove(final T original, final T update) {
+    final List<EntityReference> ownBefore =
+        EntityUpdater.getEntityReferences(original.getDomains());
+    final List<EntityReference> ownAfter = EntityUpdater.getEntityReferences(update.getDomains());
+    final DomainMove own = new DomainMove(original.getEntityReference(), ownBefore, ownAfter);
+    return own.changes()
+        ? new DomainMove(
+            own.entity(), domainsInEffect(original, ownBefore), domainsInEffect(update, ownAfter))
+        : own;
+  }
+
+  /**
+   * The domains an entity's lineage rolls up under: its own, or else the ones it inherits now. The
+   * inherited ones are resolved on a scratch copy, as {@link #withInheritedOwnersAndDomains} does,
+   * so the entity being written keeps its references.
+   */
+  private List<EntityReference> domainsInEffect(
+      final T entity, final List<EntityReference> ownDomains) {
+    return nullOrEmpty(ownDomains) ? inheritedDomains(entity) : ownDomains;
+  }
+
+  private List<EntityReference> inheritedDomains(final T entity) {
+    final T inheriting = JsonUtils.deepCopy(entity, entityClass);
+    inheriting.setDomains(new ArrayList<>());
+    setInheritedFields(inheriting, new Fields(allowedFields, FIELD_DOMAINS, true));
+    return listOrEmpty(inheriting.getDomains());
+  }
+
+  /**
+   * The change description of an imported entity. It follows the stored version, so an edit in the
+   * same session consolidates against that version, and it keeps the per-field change summary.
+   */
+  private ChangeDescription importChangeDescription(T original) {
+    ChangeSummaryMap changeSummary =
+        Optional.ofNullable(original.getChangeDescription())
+            .map(ChangeDescription::getChangeSummary)
+            .orElse(null);
+    return new ChangeDescription()
+        .withPreviousVersion(original.getVersion())
+        .withChangeSummary(changeSummary);
+  }
+
+  /**
+   * The data product pairs an import can change: each product a changed entity gains or loses,
+   * against each product its lineage neighbours hold when this runs. Read before and after the HAS
+   * rewrite, they cover the neighbours' products on both sides too.
+   */
+  private Set<Pair<UUID, UUID>> importDataProductPairs(List<T> originals, List<T> updates) {
+    Set<Pair<UUID, UUID>> pairs = new HashSet<>();
+    for (int i = 0; i < originals.size(); i++) {
+      Set<UUID> moved =
+          movedDataProducts(originals.get(i).getDataProducts(), updates.get(i).getDataProducts());
+      pairs.addAll(dataProductPairs(originals.get(i).getId(), entityType, moved));
+    }
+    return pairs;
+  }
+
+  private void recountImportedDataProductLineage(
+      Set<Pair<UUID, UUID>> pairsBefore, List<T> originals, List<T> updates) {
+    Set<Pair<UUID, UUID>> pairs = new HashSet<>(pairsBefore);
+    pairs.addAll(importDataProductPairs(originals, updates));
+    recountDataProductsLineage(pairs);
+  }
+
+  private static Set<UUID> missingFrom(Set<UUID> ids, Set<UUID> others) {
+    Set<UUID> missing = new HashSet<>(ids);
+    missing.removeAll(others);
+    return missing;
+  }
+
+  // A product the entity keeps changes no pair of its own: a changed neighbour's entry covers it.
+  private static Set<UUID> movedDataProducts(
+      List<EntityReference> beforeRefs, List<EntityReference> afterRefs) {
+    Set<UUID> before = referenceIds(listOrEmpty(beforeRefs));
+    Set<UUID> after = referenceIds(listOrEmpty(afterRefs));
+    Set<UUID> moved = new HashSet<>(before);
+    moved.addAll(after);
+    moved.removeIf(product -> before.contains(product) && after.contains(product));
+    return moved;
   }
 
   @SuppressWarnings("unused")
@@ -4423,6 +5045,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       EntityLifecycleEventDispatcher.getInstance().onEntityCreated(entity, null);
     }
     RdfUpdater.updateEntity(entity);
+    getCountingParents(entity).forEach(this::refreshCountingParent);
     ListCountCache.invalidate(entityType);
     // Drop any negative-cache markers (P2.4) for this just-created entity. Without this, a
     // create-then-immediately-read flow would 404 for up to notFoundTtlSeconds because a
@@ -4474,7 +5097,19 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           Entity.DATA_PRODUCT);
 
   static boolean isCacheableEntityType(String entityType) {
-    return entityType != null && !UNCACHED_ENTITY_TYPES.contains(entityType);
+    if (entityType == null || UNCACHED_ENTITY_TYPES.contains(entityType)) {
+      return false;
+    }
+    CacheConfig cacheConfig = CacheBundle.getCacheConfig();
+    return cacheConfig == null || !cacheConfig.isEntityTypeExcluded(entityType);
+  }
+
+  public static EntityCacheBypass.Handle skipPopulateOnUpsert() {
+    CacheConfig cacheConfig = CacheBundle.getCacheConfig();
+    if (cacheConfig != null && cacheConfig.populateOnUpsert) {
+      return () -> {};
+    }
+    return EntityCacheBypass.skipPopulate();
   }
 
   /**
@@ -4524,11 +5159,24 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           .onEntitiesCreated(new ArrayList<>(uniqueEntities), null);
     }
 
+    Set<String> refreshedParents = new HashSet<>();
     for (T entity : uniqueEntities) {
       RdfUpdater.updateEntity(entity);
       CacheBundle.invalidateEntity(entityType, entity.getId(), entity.getFullyQualifiedName());
+      getCountingParents(entity).stream()
+          .filter(parent -> refreshedParents.add(countingKey(parent)))
+          .forEach(this::refreshCountingParent);
     }
     ListCountCache.invalidate(entityType);
+  }
+
+  /**
+   * Runs instead of {@link #postUpdate(Object, Object)} when an update changes nothing, so a
+   * repository can still fill the response-only fields postUpdate would have filled. It must not
+   * write anything: nothing changed.
+   */
+  protected void postUnchangedUpdate(T updated) {
+    // Most entities carry no response-only fields.
   }
 
   protected void postUpdate(T original, T updated) {
@@ -4538,6 +5186,85 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
     RdfUpdater.updateEntity(updated);
     closeApprovalTaskOnEntityStatusChange(original, updated);
+    endLifecycleRunsOnTransition(original, updated);
+    invalidateListCountsOnStageChange(original, updated);
+    refreshCountingParentsOnMove(original, updated);
+  }
+
+  /**
+   * The entities whose search documents count this one, such as a parent metric, every ancestor
+   * glossary term, or a folder. They are re-indexed whenever this one is created, deleted, restored
+   * or moved, or their counts go stale until the next reindex. A reference needs a type and either
+   * an id or a fully qualified name. Empty, the default, for entities nothing counts.
+   *
+   * <p>ADR:2026-10-29-counted-parents-are-reindexed-when-a-child-changes
+   */
+  protected List<EntityReference> getCountingParents(T entity) {
+    return List.of();
+  }
+
+  private void refreshCountingParentsOnMove(T original, T updated) {
+    refreshIfCountingParentsMoved(
+        getCountingParents(original), getCountingParents(updated), new HashSet<>());
+  }
+
+  private void refreshCountingParentsMovedInBatch(
+      List<List<EntityReference>> previousParents, List<T> updated) {
+    Set<String> refreshed = new HashSet<>();
+    for (int i = 0; i < updated.size(); i++) {
+      refreshIfCountingParentsMoved(
+          previousParents.get(i), getCountingParents(updated.get(i)), refreshed);
+    }
+  }
+
+  private void refreshIfCountingParentsMoved(
+      List<EntityReference> before, List<EntityReference> after, Set<String> refreshed) {
+    if (!countingKeys(before).equals(countingKeys(after))) {
+      Stream.concat(before.stream(), after.stream())
+          .filter(parent -> refreshed.add(countingKey(parent)))
+          .forEach(this::refreshCountingParent);
+    }
+  }
+
+  private static Set<String> countingKeys(List<EntityReference> parents) {
+    return parents.stream().map(EntityRepository::countingKey).collect(Collectors.toSet());
+  }
+
+  private static String countingKey(EntityReference parent) {
+    return parent.getId() != null
+        ? parent.getId().toString()
+        : parent.getType() + ":" + parent.getFullyQualifiedName();
+  }
+
+  /**
+   * Re-reads the parent rather than trusting the reference: a reference kept in stored JSON can
+   * call a deleted parent live. A deleted or missing parent is skipped, since the refresh could not
+   * load it, and so is every child of a hard-delete cascade, whose parent goes with it.
+   */
+  protected final void refreshCountingParent(EntityReference parent) {
+    if (parent != null && !isInHardDeleteCascade()) {
+      EntityInterface current = currentCountingParent(parent);
+      if (current != null && !Boolean.TRUE.equals(current.getDeleted())) {
+        EntityLifecycleEventDispatcher.getInstance()
+            .onEntityUpdated(current.getEntityReference(), null);
+      }
+    }
+  }
+
+  private static EntityInterface currentCountingParent(EntityReference parent) {
+    return parent.getId() != null
+        ? Entity.getEntityOrNull(parent.getType(), parent.getId(), "", ALL)
+        : Entity.findByNameOrNull(parent.getType(), parent.getFullyQualifiedName(), ALL);
+  }
+
+  // Listing totals are cached per filter and dropped only on create or delete, but a stage change
+  // moves the entity between stage-filtered listings, such as a glossary's terms awaiting review.
+  private void invalidateListCountsOnStageChange(T original, T updated) {
+    if (supportsEntityStatus
+        && !Objects.equals(
+            entityLifecycle.adapter().read(original), entityLifecycle.adapter().read(updated))) {
+      ListCountCache.invalidate(entityType);
+    }
   }
 
   @SuppressWarnings("unused")
@@ -4560,7 +5287,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   @Transaction
   public final PutResponse<T> update(UriInfo uriInfo, T original, T updated, String updatedBy) {
-    return update(uriInfo, original, updated, updatedBy, null);
+    return update(uriInfo, original, updated, updatedBy, ImpersonationContext.getImpersonatedBy());
   }
 
   public final PutResponse<T> update(
@@ -4585,7 +5312,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   public final PutResponse<T> updateIfCurrent(
       UriInfo uriInfo, T original, T updated, String updatedBy) {
-    return updateInternal(uriInfo, original, updated, updatedBy, null, true, null);
+    return updateInternal(
+        uriInfo,
+        original,
+        updated,
+        updatedBy,
+        ImpersonationContext.getImpersonatedBy(),
+        true,
+        null);
   }
 
   private PutResponse<T> updateInternal(
@@ -4615,12 +5349,49 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     updated.setUpdatedAt(System.currentTimeMillis());
     // Always set impersonatedBy to clear it when null (regular user operations)
     updated.setImpersonatedBy(impersonatedBy);
-    // If the entity state is soft-deleted, recursively undelete the entity and it's children
-    if (Boolean.TRUE.equals(original.getDeleted())) {
-      try (var ignored = phase("putRestoreEntity")) {
-        restoreEntity(updated.getUpdatedBy(), original.getId());
-      }
-    }
+    // A PUT body carries a fresh id; the stored asset keeps its own, as EntityUpdater applies it.
+    updated.setId(original.getId());
+    evaluatePutRulesDeferredUntilInherited(original, updated);
+    Optional<StagedChange> staged =
+        admit(original, updated, ChangeActor.recorded(updatedBy, impersonatedBy), Edit.put());
+    return staged
+        .map(change -> stagedPutResponse(uriInfo, original, change))
+        .orElseGet(
+            () -> putAndStore(uriInfo, original, updated, requireCurrentVersion, patchedFields));
+  }
+
+  private PutResponse<T> stagedPutResponse(UriInfo uriInfo, T original, StagedChange change) {
+    UUID requestId = ChangeRequestService.submit(change).getId();
+    return new PutResponse<>(Status.ACCEPTED, withHref(uriInfo, original), ENTITY_NO_CHANGE)
+        .withPendingChangeRequestId(requestId);
+  }
+
+  private PutResponse<T> putAndStore(
+      UriInfo uriInfo,
+      T original,
+      T updated,
+      boolean requireCurrentVersion,
+      Set<String> patchedFields) {
+    Supplier<PutResponse<T>> write =
+        () ->
+            applyWithRestoreLock(
+                original,
+                updated,
+                requireCurrentVersion,
+                (before, after) ->
+                    applyPut(uriInfo, before, after, requireCurrentVersion, patchedFields));
+    return Boolean.TRUE.equals(original.getDeleted())
+        ? executeEntityWrite(List.of(original), write)
+        : write.get();
+  }
+
+  private PutResponse<T> applyPut(
+      UriInfo uriInfo,
+      T original,
+      T updated,
+      boolean requireCurrentVersion,
+      Set<String> patchedFields) {
+    boolean restoredBeforeUpdate = restoreBeforeUpdate(original, updated, requireCurrentVersion);
 
     // Update the attributes and relationships of an entity. When patchedFields is non-null, only
     // those fields are compared and persisted (EntityUpdater.shouldCompare returns false for the
@@ -4639,8 +5410,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
     }
     EventType change = entityUpdater.getChangeType();
-    try (var ignored = phase("putSetInheritedFields")) {
-      setInheritedFields(updated, new Fields(allowedFields));
+    if (restoredBeforeUpdate && change == ENTITY_NO_CHANGE) {
+      change = ENTITY_RESTORED;
+    }
+    if (!entityUpdater.isAllInheritedFieldsSet()) {
+      try (var ignored = phase("putSetInheritedFields")) {
+        setInheritedFields(updated, new Fields(allowedFields));
+      }
     }
     if (change == ENTITY_UPDATED) {
       updated.setChangeDescription(entityUpdater.getIncrementalChangeDescription());
@@ -4648,13 +5424,91 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return new PutResponse<>(Status.OK, withHref(uriInfo, updated), change);
   }
 
+  private PutResponse<T> applyWithRestoreLock(
+      T original,
+      T updated,
+      boolean requireCurrentVersion,
+      BiFunction<T, T, PutResponse<T>> write) {
+    PutResponse<T> response;
+    if (requireCurrentVersion && Boolean.TRUE.equals(original.getDeleted())) {
+      response =
+          executeInTransaction(
+              () -> {
+                lockAndValidateVersion(entityDAOForWrite(), original, original.getVersion());
+                try (var ignored = FreshReadScope.enter()) {
+                  // A retry must start from the version that was authorized, before restoration.
+                  return write.apply(
+                      JsonUtils.deepCopy(original, entityClass),
+                      JsonUtils.deepCopy(updated, entityClass));
+                }
+              });
+    } else {
+      response = write.apply(original, updated);
+    }
+    return response;
+  }
+
+  private boolean restoreBeforeUpdate(T original, T updated, boolean requireCurrentVersion) {
+    boolean restoredWithVersionCheck = false;
+    if (Boolean.TRUE.equals(original.getDeleted())) {
+      validateBeforeRestore(original, updated);
+      try (var ignored = phase("putRestoreEntity")) {
+        PutResponse<T> restored = restoreEntity(updated.getUpdatedBy(), original.getId());
+        if (requireCurrentVersion) {
+          if (restored == null || restored.getEntity() == null) {
+            throw new PreconditionFailedException(
+                "The entity has been modified by another user. Please refresh and retry.");
+          }
+          original.setVersion(restored.getEntity().getVersion());
+          original.setUpdatedAt(restored.getEntity().getUpdatedAt());
+          original.setDeleted(false);
+          restoredWithVersionCheck = true;
+        }
+      }
+    }
+    return restoredWithVersionCheck;
+  }
+
+  public final PutResponse<T> createForImport(UriInfo uriInfo, T updated, String updatedBy) {
+    return createForImport(uriInfo, updated, updatedBy, ImpersonationContext.getImpersonatedBy());
+  }
+
+  public final PutResponse<T> createForImport(
+      UriInfo uriInfo, T updated, String updatedBy, String impersonatedBy) {
+    try (var populateGuard = skipPopulateOnUpsert()) {
+      updated.setImpersonatedBy(impersonatedBy);
+      T created;
+      try (var ignored = phase("upsertCreateImport")) {
+        created = withHref(uriInfo, createNewEntity(updated));
+      }
+      return new PutResponse<>(Status.CREATED, created, ENTITY_CREATED);
+    }
+  }
+
   public final PutResponse<T> updateForImport(
       UriInfo uriInfo, T original, T updated, String updatedBy) {
-    return updateForImport(uriInfo, original, updated, updatedBy, null);
+    return updateForImport(
+        uriInfo, original, updated, updatedBy, ImpersonationContext.getImpersonatedBy());
+  }
+
+  public final PutResponse<T> updateForImportIfCurrent(
+      UriInfo uriInfo, T original, T updated, String updatedBy) {
+    return updateForImportInternal(
+        uriInfo, original, updated, updatedBy, ImpersonationContext.getImpersonatedBy(), true);
   }
 
   public final PutResponse<T> updateForImport(
       UriInfo uriInfo, T original, T updated, String updatedBy, String impersonatedBy) {
+    return updateForImportInternal(uriInfo, original, updated, updatedBy, impersonatedBy, false);
+  }
+
+  private PutResponse<T> updateForImportInternal(
+      UriInfo uriInfo,
+      T original,
+      T updated,
+      String updatedBy,
+      String impersonatedBy,
+      boolean requireCurrentVersion) {
     // Get all the fields in the original entity that can be updated during PUT operation
     try (var ignored = phase("putHydrateOriginalImport")) {
       setFieldsInternal(original, putFields);
@@ -4663,21 +5517,50 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     updated.setUpdatedAt(System.currentTimeMillis());
     // Always set impersonatedBy to clear it when null (regular user operations)
     updated.setImpersonatedBy(impersonatedBy);
-    // If the entity state is soft-deleted, recursively undelete the entity and it's children
-    if (Boolean.TRUE.equals(original.getDeleted())) {
-      try (var ignored = phase("putRestoreEntityImport")) {
-        restoreEntity(updated.getUpdatedBy(), original.getId());
-      }
-    }
+    // A PUT body carries a fresh id; the stored asset keeps its own, as EntityUpdater applies it.
+    updated.setId(original.getId());
+    Optional<StagedChange> staged =
+        admit(
+            original,
+            updated,
+            ChangeActor.recorded(updatedBy, impersonatedBy),
+            Edit.importUpdate());
+    return staged
+        .map(change -> stagedPutResponse(uriInfo, original, change))
+        .orElseGet(
+            () ->
+                applyWithRestoreLock(
+                    original,
+                    updated,
+                    requireCurrentVersion,
+                    (before, after) ->
+                        putForImportAndStore(uriInfo, before, after, requireCurrentVersion)));
+  }
+
+  private PutResponse<T> putForImportAndStore(
+      UriInfo uriInfo, T original, T updated, boolean requireCurrentVersion) {
+    boolean restoredBeforeUpdate = restoreBeforeUpdate(original, updated, requireCurrentVersion);
 
     // Update the attributes and relationships of an entity
-    EntityUpdater entityUpdater = getUpdater(original, updated, Operation.PUT, null);
+    EntityUpdater entityUpdater =
+        requireCurrentVersion
+            ? getUpdater(original, updated, Operation.PUT, null, true)
+            : getUpdater(original, updated, Operation.PUT, null);
     try (var ignored = phase("putEntityUpdateImport")) {
-      entityUpdater.updateForImport();
+      if (requireCurrentVersion) {
+        entityUpdater.updateForImportWithOptimisticLocking();
+      } else {
+        entityUpdater.updateForImport();
+      }
     }
     EventType change = entityUpdater.getChangeType();
-    try (var ignored = phase("putSetInheritedFieldsImport")) {
-      setInheritedFields(updated, new Fields(allowedFields));
+    if (restoredBeforeUpdate && change == ENTITY_NO_CHANGE) {
+      change = ENTITY_RESTORED;
+    }
+    if (!entityUpdater.isAllInheritedFieldsSet()) {
+      try (var ignored = phase("putSetInheritedFieldsImport")) {
+        setInheritedFields(updated, new Fields(allowedFields));
+      }
     }
     if (change == ENTITY_UPDATED) {
       updated.setChangeDescription(entityUpdater.getIncrementalChangeDescription());
@@ -4690,12 +5573,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   @Deprecated
   public final PatchResponse<T> patch(UriInfo uriInfo, UUID id, String user, JsonPatch patch) {
-    return patch(uriInfo, id, user, patch, null, null, null);
+    return patch(uriInfo, id, user, patch, null, null, ImpersonationContext.getImpersonatedBy());
   }
 
   public final PatchResponse<T> patch(
       UriInfo uriInfo, UUID id, String user, JsonPatch patch, ChangeSource changeSource) {
-    return patch(uriInfo, id, user, patch, changeSource, null, null);
+    return patch(
+        uriInfo, id, user, patch, changeSource, null, ImpersonationContext.getImpersonatedBy());
   }
 
   public final PatchResponse<T> patch(
@@ -4716,8 +5600,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       ChangeSource changeSource,
       String ifMatchHeader,
       String impersonatedBy) {
-    Set<String> patchedFieldNames = JsonUtils.extractPatchedFields(patch);
+    return patch(
+        uriInfo,
+        id,
+        ChangeActor.recorded(user, impersonatedBy),
+        patch,
+        changeSource,
+        ifMatchHeader);
+  }
 
+  public final PatchResponse<T> patch(
+      final UriInfo uriInfo,
+      final UUID id,
+      final ChangeActor actor,
+      final JsonPatch patch,
+      final ChangeSource changeSource,
+      final String ifMatchHeader) {
     // Get only the fields relevant to this patch operation
     T original;
     try (var ignored = phase("patchLoadOriginal")) {
@@ -4737,27 +5635,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
 
     // Apply JSON patch to the original entity to get the updated entity
-    return patchCommonWithOptimisticLocking(
-        original,
-        patch,
-        patchedFieldNames,
-        user,
-        uriInfo,
-        changeSource,
-        useOptimisticLocking,
-        impersonatedBy);
+    return withInheritedTags(
+        patchCommonWithOptimisticLocking(
+            original, patch, actor, uriInfo, changeSource, useOptimisticLocking, null));
   }
 
   /**
    * PATCH using fully qualified name
    */
   public final PatchResponse<T> patch(UriInfo uriInfo, String fqn, String user, JsonPatch patch) {
-    return patch(uriInfo, fqn, user, patch, null, null, null);
+    return patch(uriInfo, fqn, user, patch, null, null, ImpersonationContext.getImpersonatedBy());
   }
 
   public final PatchResponse<T> patch(
       UriInfo uriInfo, String fqn, String user, JsonPatch patch, ChangeSource changeSource) {
-    return patch(uriInfo, fqn, user, patch, changeSource, null, null);
+    return patch(
+        uriInfo, fqn, user, patch, changeSource, null, ImpersonationContext.getImpersonatedBy());
   }
 
   public final PatchResponse<T> patch(
@@ -4767,7 +5660,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       JsonPatch patch,
       ChangeSource changeSource,
       String ifMatchHeader) {
-    return patch(uriInfo, fqn, user, patch, changeSource, ifMatchHeader, null);
+    return patch(
+        uriInfo,
+        fqn,
+        user,
+        patch,
+        changeSource,
+        ifMatchHeader,
+        ImpersonationContext.getImpersonatedBy());
   }
 
   public final PatchResponse<T> patch(
@@ -4778,8 +5678,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       ChangeSource changeSource,
       String ifMatchHeader,
       String impersonatedBy) {
-    Set<String> patchedFieldNames = JsonUtils.extractPatchedFields(patch);
+    return patch(
+        uriInfo,
+        fqn,
+        ChangeActor.recorded(user, impersonatedBy),
+        patch,
+        changeSource,
+        ifMatchHeader);
+  }
 
+  public final PatchResponse<T> patch(
+      final UriInfo uriInfo,
+      final String fqn,
+      final ChangeActor actor,
+      final JsonPatch patch,
+      final ChangeSource changeSource,
+      final String ifMatchHeader) {
     // Get only the fields relevant to this patch operation
     T original;
     try (var ignored = phase("patchLoadOriginalByName")) {
@@ -4799,26 +5713,177 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
 
     // Apply JSON patch to the original entity to get the updated entity
-    return patchCommonWithOptimisticLocking(
-        original,
-        patch,
-        patchedFieldNames,
-        user,
-        uriInfo,
-        changeSource,
-        useOptimisticLocking,
-        impersonatedBy);
+    return withInheritedTags(
+        patchCommonWithOptimisticLocking(
+            original, patch, actor, uriInfo, changeSource, useOptimisticLocking, null));
+  }
+
+  /**
+   * Answers a PATCH with the tags a read of the same entity returns. {@code prepareInternal} drops
+   * the DERIVED labels it is given, since none is stored, so the patched entity carries only its
+   * own tags and the ones they imply, while a read also merges in the tags it inherits from its
+   * parents. A client that renders the response would otherwise show the inherited tags as removed
+   * until it reads the entity again. A held change answers with the entity as it was read, which
+   * already carries them.
+   */
+  private PatchResponse<T> withInheritedTags(final PatchResponse<T> response) {
+    // ADR:2026-11-14-a-patch-answers-with-the-tags-a-read-returns
+    if (supportsTags && response.status() == Status.OK && response.entity() != null) {
+      setInheritedFields(response.entity(), getFields(FIELD_TAGS));
+    }
+    return response;
   }
 
   private PatchResponse<T> patchCommonWithOptimisticLocking(
       T original,
-      JsonPatch patch,
-      Set<String> patchedFieldNames,
-      String user,
+      JsonPatch sent,
+      ChangeActor actor,
       UriInfo uriInfo,
       ChangeSource changeSource,
       boolean useOptimisticLocking,
-      String impersonatedBy) {
+      ApprovedApplication approval) {
+    // An approved change was checked when it was requested, as admitOrVerify does below, and its
+    // patch is the one that check left.
+    final JsonPatch patch = approval == null ? authorizedPatch(original, sent, actor) : sent;
+    final Set<String> patchedFieldNames = JsonUtils.extractPatchedFields(patch);
+    T updated = preparePatched(original, patch, actor.userName(), actor.impersonatedBy());
+    Optional<StagedChange> staged =
+        admitOrVerify(original, updated, actor, approval, patchedFieldNames);
+    return staged
+        .map(change -> stagedPatchResponse(uriInfo, original, change))
+        .orElseGet(
+            () ->
+                patchAndStore(
+                    original,
+                    updated,
+                    patchedFieldNames,
+                    uriInfo,
+                    changeSource,
+                    useOptimisticLocking,
+                    approval != null));
+  }
+
+  /**
+   * PATCH of an entity the caller has already loaded with the patch fields: the same steps as the
+   * PATCH endpoint, without the load. Bulk edits load their entities in groups and save each one
+   * through here ({@link EntityPatchBatch}), so a single edit and a bulk one run the same code,
+   * approval gating included.
+   */
+  final PatchResponse<T> patch(T original, JsonPatch patch, ChangeActor actor) {
+    return patchCommonWithOptimisticLocking(original, patch, actor, null, null, false, null);
+  }
+
+  /**
+   * What approval gating would decide for a PATCH by {@code user}, computed on the same prepared
+   * entity a real PATCH admits, without storing anything.
+   */
+  public final Optional<StagedChange> previewPatch(UUID id, String user, JsonPatch patch) {
+    T original = get(null, id, patchFields, NON_DELETED, false);
+    return previewPatch(original, patch, ChangeActor.recorded(user, null));
+  }
+
+  /**
+   * {@link #previewPatch(UUID, String, JsonPatch)} of an entity the caller has already loaded with
+   * the patch fields. It runs every check {@link #patch(EntityInterface, JsonPatch, ChangeActor)}
+   * runs, and saves nothing.
+   */
+  final Optional<StagedChange> previewPatch(T original, JsonPatch sent, ChangeActor actor) {
+    final JsonPatch patch = authorizedPatch(original, sent, actor);
+    T updated = preparePatched(original, patch, actor.userName(), actor.impersonatedBy());
+    authorizeDomainWrite(original, updated, actor, Edit.Kind.PATCH);
+    final Edit edit = Edit.patch(JsonUtils.extractPatchedFields(patch));
+    authorizeUserWrite(original, updated, actor, edit);
+    return ApprovalGate.preview(original, updated, actor.userName(), edit);
+  }
+
+  /** The ops a PATCH by {@code user} would make, gated or not, without storing anything. */
+  public final List<MutationOp> previewPatchOps(UUID id, String user, JsonPatch patch) {
+    T original = get(null, id, patchFields, NON_DELETED, false);
+    T updated = preparePatched(original, patch, user, null);
+    // The updater cleans a changed description before saving it; preview the text that is saved.
+    if (!Objects.equals(updated.getDescription(), original.getDescription())) {
+      updated.setDescription(
+          org.openmetadata.service.util.DescriptionSanitizer.sanitize(updated.getDescription()));
+    }
+    return ApprovalGate.previewOps(
+        original, updated, Edit.patch(JsonUtils.extractPatchedFields(patch)));
+  }
+
+  /** Runs the preparation and validation a PATCH by {@code user} would, without storing anything. */
+  public final void validatePatch(UUID id, String user, JsonPatch patch) {
+    T original = get(null, id, patchFields, NON_DELETED, false);
+    preparePatched(original, patch, user, null);
+  }
+
+  /**
+   * The patched entity as the rules see it: its own owners and domains plus the ones it inherits
+   * now. The patched copy still carries the inherited refs of the original, which may be stale, so
+   * they are dropped and inheritance is resolved again on a scratch copy. Only owners and domains
+   * are taken from it, because some types' setInheritedFields also reload other stored state, such
+   * as an alert's template, which would hide the patch from the rules. A type that resolves its
+   * inheritance elsewhere, such as a task taking its target's domains in prepare, inherits nothing
+   * here, so it keeps the refs it already carries.
+   */
+  private T withInheritedOwnersAndDomains(final T updated) {
+    final T inheriting = JsonUtils.deepCopy(updated, entityClass);
+    inheriting.setOwners(EntityUpdater.getEntityReferences(updated.getOwners()));
+    inheriting.setDomains(EntityUpdater.getEntityReferences(updated.getDomains()));
+    setInheritedFields(inheriting, new Fields(allowedFields, "owners,domains", true));
+    final T ruleFacts = JsonUtils.deepCopy(updated, entityClass);
+    ruleFacts.setOwners(resolvedOrCarried(inheriting.getOwners(), updated.getOwners()));
+    ruleFacts.setDomains(resolvedOrCarried(inheriting.getDomains(), updated.getDomains()));
+    return ruleFacts;
+  }
+
+  private static List<EntityReference> resolvedOrCarried(
+      final List<EntityReference> resolved, final List<EntityReference> carried) {
+    return nullOrEmpty(resolved) ? carried : resolved;
+  }
+
+  /** The rules copy() left for now: the entity's parent is attached, so it inherits. */
+  private void evaluateRulesDeferredUntilInherited(final T entity) {
+    if (RuleEngine.dependsOnInheritedDomains(entity)) {
+      RuleEngine.getInstance().evaluate(withInheritedOwnersAndDomains(entity));
+    }
+  }
+
+  /**
+   * The rules copy() left for now, on a PUT of an existing entity. A PUT that sends no owners or
+   * domains keeps the stored ones, so the rules see those, and inherited ones only when the entity
+   * has none of its own.
+   */
+  private void evaluatePutRulesDeferredUntilInherited(final T original, final T sent) {
+    if (RuleEngine.dependsOnInheritedDomains(sent)) {
+      final T asStored = JsonUtils.deepCopy(sent, entityClass);
+      asStored.setDomains(EntityUpdater.getEntityReferences(original.getDomains()));
+      if (EntityUpdater.getEntityReferences(sent.getOwners()).isEmpty()) {
+        asStored.setOwners(EntityUpdater.getEntityReferences(original.getOwners()));
+      }
+      RuleEngine.getInstance().evaluate(withInheritedOwnersAndDomains(asStored));
+    }
+  }
+
+  // A PUT loads the stored entity without inheritance, so an entity whose domain comes from its
+  // parent shows none here; it only belongs to no domain if it inherits none either.
+  private boolean belongsToNoDomain(final T entity) {
+    return nullOrEmpty(entity.getDomains())
+        && nullOrEmpty(withInheritedOwnersAndDomains(entity).getDomains());
+  }
+
+  /** An entity the patch leaves with no domain of its own still belongs to its inherited ones. */
+  private void keepInheritedDomainsWhenNoneOwn(final T updated, final T ruleFacts) {
+    if (EntityUpdater.getEntityReferences(updated.getDomains()).isEmpty()) {
+      updated.setDomains(EntityUpdater.inheritedOnly(ruleFacts.getDomains()));
+    }
+  }
+
+  private T preparePatched(T original, JsonPatch patch, String user, String impersonatedBy) {
+    // A patch to the document root replaces the whole entity, skipping the per-field checks below.
+    // It is refused: a client edits fields (ADR:2026-11-03-input-parsing-is-bounded).
+    if (replacesWholeDocument(patch)) {
+      throw new IllegalArgumentException(
+          "A JSON Patch operation on the document root (\"path\": \"\") is not allowed");
+    }
     T updated;
     try (var ignored = phase("patchApplyJson")) {
       updated = JsonUtils.applyPatch(original, patch, entityClass);
@@ -4830,12 +5895,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     updated.setUpdatedBy(user);
     updated.setUpdatedAt(System.currentTimeMillis());
+    // The patched copy carries the stored impersonatedBy. Replace it (null for a regular user)
+    // before prepare, so validation sees who makes this change rather than who made the last one.
+    updated.setImpersonatedBy(impersonatedBy);
+    updated.setLifeCycle(
+        LifeCycles.withoutPlaceholderTimestamps(updated.getLifeCycle(), original.getLifeCycle()));
 
     try (var ignored = phase("patchPrepareInternal")) {
       prepareInternal(updated, true);
     }
+    final T ruleFacts;
+    try (var ignored = phase("patchInheritance")) {
+      ruleFacts = withInheritedOwnersAndDomains(updated);
+      keepInheritedDomainsWhenNoneOwn(updated, ruleFacts);
+    }
     try (var ignored = phase("patchRuleEvaluation")) {
-      RuleEngine.getInstance().evaluateUpdate(original, updated);
+      RuleEngine.getInstance().evaluateUpdate(original, ruleFacts);
     }
 
     // Validate and populate owners
@@ -4851,34 +5926,97 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       validatedDomains = getValidatedDomains(updated.getDomains());
     }
     updated.setDomains(validatedDomains);
+    String patchedName = updated.getName();
     try (var ignored = phase("patchRestoreAttributes")) {
       restorePatchAttributes(original, updated);
     }
+    if (!Objects.equals(patchedName, updated.getName())) {
+      // A rejected rename: prepareInternal derived child FQNs (e.g. columns) from the patched name.
+      // Derive them again from the restored name; the entity keeps its stored FQN.
+      setFullyQualifiedName(updated);
+      updated.setFullyQualifiedName(original.getFullyQualifiedName());
+    }
+    return updated;
+  }
 
-    // Always set impersonatedBy to the passed value (which can be null)
-    // This ensures that when regular users make changes (impersonatedBy=null),
-    // any existing impersonatedBy value is cleared, preventing it from persisting
-    updated.setImpersonatedBy(impersonatedBy);
+  private static boolean replacesWholeDocument(JsonPatch patch) {
+    return patch.toJsonArray().stream()
+        .anyMatch(
+            operation ->
+                operation.getValueType() == JsonValue.ValueType.OBJECT
+                    && "".equals(operation.asJsonObject().getString("path", null)));
+  }
 
+  private Optional<StagedChange> admitOrVerify(
+      T original,
+      T updated,
+      ChangeActor actor,
+      ApprovedApplication approval,
+      Set<String> patchedFieldNames) {
+    Optional<StagedChange> staged = Optional.empty();
+    if (approval == null) {
+      staged = admit(original, updated, actor, Edit.patch(patchedFieldNames));
+    } else {
+      ApprovalGate.verifyApproved(approval, original);
+    }
+    return staged;
+  }
+
+  private PatchResponse<T> stagedPatchResponse(UriInfo uriInfo, T original, StagedChange change) {
+    UUID requestId = ChangeRequestService.submit(change).getId();
+    return new PatchResponse<>(
+        Status.ACCEPTED, withHref(uriInfo, original), ENTITY_NO_CHANGE, requestId);
+  }
+
+  /**
+   * Publishes an approved change request revision as its requester, in the caller's transaction.
+   * The gate re-verifies the request is Approved for this revision inside the same transaction, so
+   * no caller-supplied flag can bypass admission. Bot attribution requires actor-specific pending
+   * requests (#37892).
+   */
+  public final PatchResponse<T> applyApprovedChange(ApprovedApplication approval, JsonPatch patch) {
+    T original = get(null, approval.entityId(), patchFields, NON_DELETED, false);
+    PatchResponse<T> response =
+        patchCommonWithOptimisticLocking(
+            original,
+            patch,
+            ChangeActor.recorded(approval.requestedBy(), null),
+            null,
+            null,
+            false,
+            approval);
+    createAndInsertChangeEvent(
+        original,
+        response.entity(),
+        response.entity().getChangeDescription(),
+        response.changeType());
+    return response;
+  }
+
+  private PatchResponse<T> patchAndStore(
+      T original,
+      T updated,
+      Set<String> patchedFieldNames,
+      UriInfo uriInfo,
+      ChangeSource changeSource,
+      boolean useOptimisticLocking,
+      boolean approvedChange) {
     // Update the attributes and relationships of an entity
     EntityUpdater entityUpdater;
     try (var ignored = phase("patchEntityUpdate")) {
       if (useOptimisticLocking) {
         entityUpdater = getUpdater(original, updated, Operation.PATCH, changeSource, true);
         entityUpdater.setPatchedFields(patchedFieldNames);
+        entityUpdater.setApprovedChange(approvedChange);
         entityUpdater.updateWithOptimisticLocking();
       } else {
         entityUpdater = getUpdater(original, updated, Operation.PATCH, changeSource);
         entityUpdater.setPatchedFields(patchedFieldNames);
+        entityUpdater.setApprovedChange(approvedChange);
         entityUpdater.update();
       }
     }
 
-    if (entityUpdater.fieldsChanged()) {
-      try (var ignored = phase("patchSetInheritedFields")) {
-        setInheritedFields(updated, patchFields);
-      }
-    }
     updated.setChangeDescription(entityUpdater.getIncrementalChangeDescription());
     return new PatchResponse<>(
         Status.OK, withHref(uriInfo, updated), entityUpdater.getChangeType());
@@ -4923,18 +6061,23 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // unchanged here, so only its provenance is stale.
   }
 
-  @Transaction
   public final PutResponse<T> addFollower(String updatedBy, UUID entityId, UUID userId) {
-    T entity = find(entityId, NON_DELETED);
+    return executeInTransaction(() -> addFollowerInTransaction(updatedBy, entityId, userId));
+  }
+
+  private PutResponse<T> addFollowerInTransaction(String updatedBy, UUID entityId, UUID userId) {
+    // Locking reads bypass the cache and see a delete that committed while we waited.
+    final T entity = dao.lockActiveEntity(entityId);
 
     // Validate follower
-    User user = daoCollection.userDAO().findEntityById(userId);
+    final User user = daoCollection.userDAO().lockActiveEntity(userId);
     if (Boolean.TRUE.equals(user.getDeleted())) {
       throw new IllegalArgumentException(CatalogExceptionMessage.deletedUser(userId));
     }
 
     // Add relationship
-    addRelationship(userId, entityId, USER, entityType, Relationship.FOLLOWS);
+    insertLockedRelationship(
+        userId, entityId, USER, entityType, Relationship.FOLLOWS, "", null, false);
 
     ChangeDescription change = new ChangeDescription().withPreviousVersion(entity.getVersion());
     fieldAdded(change, FIELD_FOLLOWERS, List.of(user.getEntityReference()));
@@ -4958,7 +6101,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     entity.setChangeDescription(change);
     // Populate followers before postUpdate to ensure propagation to children
     entity.setFollowers(getFollowers(entity));
-    postUpdate(entity, entity);
+    PostCommitActionQueue.runOrDefer(() -> postUpdate(entity, entity));
     return new PutResponse<>(Status.OK, changeEvent, ENTITY_FIELDS_CHANGED);
   }
 
@@ -4992,6 +6135,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
 
     setFieldsInternal(originalEntity, new Fields(allowedFields, "votes"));
+    // The search update rewrites only the votes when the entity carries this change. Without it,
+    // the document would be rebuilt from this bare read, blanking owners, domains and tags, and the
+    // last stored change would be replayed to the children.
+    originalEntity.setIncrementalChangeDescription(change);
+    originalEntity.setChangeDescription(change);
     ChangeEvent changeEvent =
         new ChangeEvent()
             .withId(UUID.randomUUID())
@@ -5056,16 +6204,54 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return DeleteLifecycle.NOOP;
   }
 
+  /**
+   * Captures cleanup inputs before hard deletion removes relationships. The returned action runs
+   * after the owning row deletion succeeds, or after an enclosing transaction commits.
+   */
+  protected Runnable preparePostDeleteCleanup(List<T> entities) {
+    return () -> {};
+  }
+
+  /**
+   * This repository's post-delete cleanup and every lifecycle handler's, both captured while the
+   * entities' rows still exist. The handlers' cleanup runs even when the repository's fails. Call it
+   * before removing references and queue the result with {@link PostCommitActionQueue#runOrDefer}
+   * (ADR:2026-11-09-lifecycle-handlers-prepare-a-hard-delete-before-its-rows-are-removed).
+   */
+  protected final Runnable prepareHardDeleteCleanup(List<T> entities) {
+    Runnable repositoryCleanup = preparePostDeleteCleanup(entities);
+    Runnable handlerCleanup =
+        EntityLifecycleEventDispatcher.getInstance().prepareHardDelete(entities);
+    return () -> {
+      try {
+        repositoryCleanup.run();
+      } finally {
+        handlerCleanup.run();
+      }
+    };
+  }
+
   protected void postDelete(T entity, boolean hardDelete) {
+    // A bulk hard-delete cascade cancels the change requests of each chunk in one query; an entity
+    // without an id was never stored, so it has none.
+    if (!isInHardDeleteCascade() && entity.getId() != null) {
+      ChangeRequestService.cancelForDeletedEntities(List.of(entity.getId()));
+    }
     // Delete from RDF only on hard delete
     if (hardDelete) {
       RdfUpdater.deleteEntity(entity.getEntityReference());
     }
     // Both hard and soft delete change the count of non-deleted entities returned by listings.
     ListCountCache.invalidate(entityType);
+    getCountingParents(entity).forEach(this::refreshCountingParent);
   }
 
-  protected void postRestore(T entity) {}
+  protected void postRestore(T entity) {
+    getCountingParents(entity).forEach(this::refreshCountingParent);
+  }
+
+  /** Checked by the restore endpoint only; upserts and cascades that restore do not call it. */
+  public void validateRestore(UUID id) {}
 
   @FunctionalInterface
   protected interface DeleteLifecycle extends AutoCloseable {
@@ -5204,6 +6390,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   @Transaction
   private DeleteResponse<T> delete(
       String deletedBy, T original, boolean recursive, boolean hardDelete) {
+    return executeEntityWrite(
+        List.of(original), () -> deleteContents(deletedBy, original, recursive, hardDelete));
+  }
+
+  private DeleteResponse<T> deleteContents(
+      String deletedBy, T original, boolean recursive, boolean hardDelete) {
     checkSystemEntityDeletion(original);
     try (DeleteLifecycle ignored = beginDeleteLifecycle(original, deletedBy)) {
       setFieldsForDelete(original);
@@ -5225,12 +6417,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
 
       try {
-        deleteChildren(original.getId(), recursive, hardDelete, deletedBy);
+        deleteChildrenOf(original, recursive, hardDelete, deletedBy);
 
         EventType changeType;
         T updated = loadForDelete(original.getId());
+        // A hard delete stores nothing, but its response and async change event carry the entity.
+        // Its time stays the stored one: ontology deletes check it against the locked row.
+        EntityUtil.recordWriter(updated, deletedBy);
         if (supportsSoftDelete && !hardDelete) {
-          updated.setUpdatedBy(deletedBy);
           updated.setUpdatedAt(System.currentTimeMillis());
           updated.setDeleted(true);
           EntityUpdater updater = getUpdater(original, updated, Operation.SOFT_DELETE, null);
@@ -5246,7 +6440,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           // need to walk HAS to discover linked entities. Mirrors bulkHardDeleteSubtree
           // ordering for direct-entity hard delete.
           hardDeleteAdditionalChildren(original.getId(), deletedBy);
+          Runnable postDeleteCleanup = prepareHardDeleteCleanup(List.of(updated));
           cleanup(updated);
+          PostCommitActionQueue.runOrDefer(postDeleteCleanup);
           changeType = ENTITY_DELETED;
         }
         LOG.info("{} deleted {}", hardDelete ? "Hard" : "Soft", updated.getFullyQualifiedName());
@@ -5327,6 +6523,26 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // Validate entity
     T entity = find(id, ALL);
     return delete(updatedBy, entity, recursive, hardDelete);
+  }
+
+  /** Runs {@link #deleteChildren} with the cascade told whether this root's FQN is shared. */
+  private void deleteChildrenOf(T root, boolean recursive, boolean hardDelete, String deletedBy) {
+    Boolean outerCascadeRootShared = CASCADE_ROOT_FQN_SHARED.get();
+    CASCADE_ROOT_FQN_SHARED.set(
+        recursive && hardDelete && rootKeepsDescendantRows(root.getFullyQualifiedName()));
+    try {
+      deleteChildren(root.getId(), recursive, hardDelete, deletedBy);
+    } finally {
+      if (outerCascadeRootShared == null) {
+        CASCADE_ROOT_FQN_SHARED.remove();
+      } else {
+        CASCADE_ROOT_FQN_SHARED.set(outerCascadeRootShared);
+      }
+    }
+  }
+
+  private boolean rootKeepsDescendantRows(String fqn) {
+    return shouldCleanupFqnDependents() && fqnKeyedRowCleanup().rootKeepsDescendantRows(fqn);
   }
 
   @Transaction
@@ -5422,7 +6638,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   protected final void cleanup(String deletedBy, T entityInterface) {
     AtomicReference<Set<UUID>> holders = new AtomicReference<>(Set.of());
-    flushInOneTransaction(() -> holders.set(cleanupFlushBody(deletedBy, entityInterface)));
+    flushInOneTransaction(
+        List.of(entityInterface), () -> holders.set(cleanupFlushBody(deletedBy, entityInterface)));
     removeCustomPropertyReferencesFromSearch(holders.get(), List.of(entityInterface.getId()));
     // Flowable commits on its own connection, so cancel only once the owning entity transaction
     // has committed: a rolled-back delete must not leave a live entity without its workflow. An
@@ -5440,6 +6657,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   /** Returns the holders whose custom-property values referenced the deleted entity. */
   private Set<UUID> cleanupFlushBody(String deletedBy, T entityInterface) {
+    EntityRelationshipLocks.lockExclusively(dao, List.of(entityInterface.getId()));
     // Perform Entity Specific Cleanup
     entitySpecificCleanup(deletedBy, entityInterface);
 
@@ -5462,13 +6680,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // field_relationship in opposite orders is an AB-BA deadlock the database cannot avoid for us.
     // Neither table depends on the other here; only the feed-artifact ordering above is required.
     if (shouldCleanupFqnDependents()) {
-      daoCollection
-          .fieldRelationshipDAO()
-          .deleteAllByPrefix(entityInterface.getFullyQualifiedName());
-      daoCollection
-          .tagUsageDAO()
-          .deleteTagLabelsByTargetPrefix(entityInterface.getFullyQualifiedName());
-      daoCollection.tagUsageDAO().deleteTagLabelsByFqn(entityInterface.getFullyQualifiedName());
+      fqnKeyedRowCleanup().delete(List.of(entityInterface.getFullyQualifiedName()));
     }
     // Delete all the usage data
     daoCollection.usageDAO().delete(id);
@@ -5524,8 +6736,41 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   protected void entitySpecificCleanup(T entityInterface) {}
 
+  /**
+   * Whether a hard delete removes the FQN-keyed rows under this entity: its field relationships,
+   * and for a taggable type the tag labels of it and its nested parts. Those rows are keyed by FQN
+   * alone, which is unique only within a type, so only types that carry such rows run the delete,
+   * and tag labels, whose table records no type, are removed only for taggable types
+   * (ADR:2026-11-03-a-hard-delete-removes-only-rows-of-the-deleted-entity).
+   */
   protected boolean shouldCleanupFqnDependents() {
-    return true;
+    return supportsTags;
+  }
+
+  /**
+   * Whether an FQN of this type can nest under an FQN that none of its ancestors has: a bare name
+   * with dots ("sales.revenue"), or a fixed segment after the parent (data models under
+   * "service.model"). Such an entity sits under the FQN of an unrelated entity, so a hard delete of
+   * that entity keeps its FQN-keyed rows. Its own FQN can also equal a field's (a table column's),
+   * so its own hard delete keeps the rows of the fields it shares an FQN with (see {@link
+   * FqnKeyedRowCleanup}).
+   */
+  protected boolean nestsUnderUnrelatedFqns() {
+    return false;
+  }
+
+  /**
+   * For a type that {@link #nestsUnderUnrelatedFqns()}, the type whose cascade-covered descendants
+   * its entities are when their FQN nests under its FQN (data models under their dashboard service),
+   * or {@code null}. Before a recursive delete from such a parent, they do not count as unrelated, so
+   * its descendants keep relying on its single prefix delete.
+   */
+  protected String fqnParentType() {
+    return null;
+  }
+
+  private FqnKeyedRowCleanup fqnKeyedRowCleanup() {
+    return new FqnKeyedRowCleanup(daoCollection, this);
   }
 
   /**
@@ -5600,6 +6845,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   protected T createNewEntity(T entity) {
+    evaluateRulesDeferredUntilInherited(entity);
     setCreationAudit(entity);
     createNewEntityFlush(entity);
     try (var ignored = phase("createPostCreate")) {
@@ -5609,11 +6855,129 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   private void createNewEntityFlush(T entity) {
+    List<HeldTerm> heldTerms = holdUnapprovedGlossaryTerms(null, entity);
     assignInitialEntityStatus(entity);
-    flushInOneTransaction(() -> createNewEntityFlushBody(entity));
+    flushInOneTransaction(
+        List.of(entity),
+        () -> {
+          createNewEntityFlushBody(entity);
+          storePendingGlossaryTerms(heldTerms, entity.getUpdatedBy());
+        });
     try (var ignored = phase("createSetInheritedFields")) {
       setInheritedFields(entity, new Fields(allowedFields));
     }
+  }
+
+  /**
+   * Takes out of {@code entity} each glossary term that is not Approved and that it newly applies
+   * to the entity or one of its fields, for {@link #storePendingGlossaryTerms} to keep as pending
+   * (ADR:2026-11-06-only-approved-glossary-terms-can-be-newly-applied-to-an-asset). {@code stored}
+   * is the entity as stored, or null for a create.
+   */
+  final List<HeldTerm> holdUnapprovedGlossaryTerms(T stored, T entity) {
+    return ApprovedGlossaryTermGuard.holdNewlyApplied(
+        new TaggedEntity(entity, taggedFieldContainers(entity)),
+        stored == null ? null : new TaggedEntity(stored, taggedFieldContainers(stored)));
+  }
+
+  /**
+   * Stores held terms as pending labels, which no tag read returns until the term is approved. Once
+   * the write commits, a term approved while it ran is shown: its approval may have finished before
+   * these labels existed.
+   */
+  final void storePendingGlossaryTerms(List<HeldTerm> heldTerms, String appliedBy) {
+    if (!heldTerms.isEmpty()) {
+      Map<String, List<TagLabel>> labelsByTarget = new HashMap<>();
+      heldTerms.forEach(
+          held ->
+              labelsByTarget
+                  .computeIfAbsent(held.targetFqn(), target -> new ArrayList<>())
+                  .add(JsonUtils.deepCopy(held.label(), TagLabel.class).withAppliedBy(appliedBy)));
+      daoCollection.tagUsageDAO().applyPendingTagsBatch(labelsByTarget);
+      Set<String> termFqns = new HashSet<>();
+      heldTerms.forEach(held -> termFqns.add(held.label().getTagFQN()));
+      PostCommitActionQueue.runOrDefer(() -> GlossaryTermPendingLabels.showIfApproved(termFqns));
+    }
+  }
+
+  /**
+   * Shows an approved glossary term the entity holds as pending, as an ordinary edit by {@code
+   * user}: the term is added to the targets {@code labelsByTargetHash} names and the entity is
+   * patched, so it records a version and a change event and updates the cache, search and RDF like
+   * any other edit. The write's upsert turns the pending rows into shown ones. Returns whether there
+   * was anything to add.
+   */
+  public final boolean showApprovedTerm(
+      UUID id, Map<String, TagLabel> labelsByTargetHash, String user) {
+    T original = get(null, id, patchFields, NON_DELETED, false);
+    T updated = JsonUtils.deepCopy(original, entityClass);
+    boolean added =
+        ApprovedGlossaryTermGuard.addToTargets(
+                new TaggedEntity(updated, taggedFieldContainers(updated)), labelsByTargetHash)
+            > 0;
+    if (added) {
+      // The patch names columns by position, so it applies only to the version it was built from: a
+      // newer one is refused and the asset stays pending for the next attempt.
+      PatchResponse<T> response =
+          patch(
+              null,
+              id,
+              user,
+              JsonUtils.getJsonPatch(original, updated),
+              null,
+              EntityETag.generateWeakETag(original),
+              null);
+      // A background write has no response for the response filter to record a change event from.
+      storeChangeEventForAsyncOperation(response.entity(), response.changeType(), false, user);
+    }
+    return added;
+  }
+
+  /**
+   * The FQNs of the entity and of every inline field it holds labels on: its own targets, not those
+   * of other entities nested under its FQN.
+   */
+  public final Set<String> ownTargetFqns(UUID id) {
+    T entity = find(id, ALL);
+    return new HashSet<>(glossaryTagsByTarget(entity).keySet());
+  }
+
+  /** Labels on the entity and its tagged inline fields, keyed by target FQN. */
+  final Map<String, List<TagLabel>> glossaryTagsByTarget(T entity) {
+    return ApprovedGlossaryTermGuard.tagsByTarget(entity, taggedFieldContainers(entity));
+  }
+
+  /**
+   * Whether entities of this type have inline fields that carry their own tags: the type-level
+   * answer to {@link #taggedFieldContainers}, so a repository that overrides that hook for fields
+   * outside the {@link ChildFieldResolver} registry overrides this one too.
+   */
+  protected boolean hasTaggedFields() {
+    return ChildFieldResolver.supports(entityType);
+  }
+
+  /**
+   * The inline fields that carry their own tags, by the container path that holds them. The
+   * default reads the {@link ChildFieldResolver} registry; a repository whose tagged fields are not
+   * registered there overrides it, or the approved-term guard would not see their labels.
+   */
+  protected Map<String, List<? extends FieldInterface>> taggedFieldContainers(T entity) {
+    Map<String, List<? extends FieldInterface>> fieldsByContainer = new LinkedHashMap<>();
+    if (ChildFieldResolver.supports(entityType)) {
+      for (String containerPath : ChildFieldResolver.specFor(entityType).containerPaths()) {
+        fieldsByContainer.put(containerPath, fieldsAt(entity, containerPath));
+      }
+    }
+    return fieldsByContainer;
+  }
+
+  // The registry declares each container's element class as a FieldInterface type, but walks the
+  // POJO reflectively and hands the list back untyped.
+  @SuppressWarnings("unchecked")
+  private static List<? extends FieldInterface> fieldsAt(
+      EntityInterface<?> entity, String containerPath) {
+    return (List<? extends FieldInterface>)
+        listOrEmpty(ChildFieldResolver.containerListFor(entity, containerPath));
   }
 
   private void createNewEntityFlushBody(T entity) {
@@ -5629,15 +6993,37 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   /** Commits the mutation before publishing deferred search, RDF and cache effects. */
   protected void flushInOneTransaction(final Runnable flushBody) {
-    new RepositoryTransactionRunner(daoCollection).run(flushBody);
+    new RepositoryTransactionRunner(daoCollection, transactionIsolation()).run(flushBody);
   }
 
   /** Runs a multi-repository unit through the same transaction and retry boundary as entity flushes. */
   public final <R> R executeInTransaction(final Supplier<R> work) {
-    return new RepositoryTransactionRunner(daoCollection).execute(work);
+    return new RepositoryTransactionRunner(daoCollection, transactionIsolation()).execute(work);
+  }
+
+  /** The isolation level this repository's transactions need; null keeps the connection's own. */
+  protected TransactionIsolationLevel transactionIsolation() {
+    return null;
+  }
+
+  /** Adds entity-specific locking around a complete mutation, including cascades and imports. */
+  protected <R> R executeEntityWrite(List<T> entities, Supplier<R> work) {
+    return work.get();
+  }
+
+  protected void flushInOneTransaction(List<T> entities, Runnable work) {
+    executeEntityWrite(
+        entities,
+        () -> {
+          flushInOneTransaction(work);
+          return null;
+        });
   }
 
   private List<T> createManyEntities(List<T> entities) {
+    String impersonatedBy = ImpersonationContext.getImpersonatedBy();
+    entities.forEach(entity -> entity.setImpersonatedBy(impersonatedBy));
+    entities.forEach(this::evaluateRulesDeferredUntilInherited);
     entities.forEach(this::setCreationAudit);
     createManyEntitiesFlush(entities);
     try (var ignored = phase("postCreate")) {
@@ -5648,14 +7034,48 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   private void createManyEntitiesFlush(List<T> entities) {
+    // Each chunk commits on its own, so each stores its own held terms with its entities.
+    List<List<HeldTerm>> heldTerms = new ArrayList<>();
+    entities.forEach(entity -> heldTerms.add(holdUnapprovedGlossaryTerms(null, entity)));
     entities.forEach(this::assignInitialEntityStatus);
     for (int start = 0; start < entities.size(); start += BULK_CREATE_TXN_CHUNK_SIZE) {
       int end = Math.min(start + BULK_CREATE_TXN_CHUNK_SIZE, entities.size());
       List<T> chunk = entities.subList(start, end);
-      flushInOneTransaction(() -> createManyEntitiesFlushBody(chunk));
+      List<List<HeldTerm>> chunkHeldTerms = heldTerms.subList(start, end);
+      try {
+        flushInOneTransaction(
+            chunk,
+            () -> {
+              createManyEntitiesFlushBody(chunk);
+              for (int i = 0; i < chunk.size(); i++) {
+                storePendingGlossaryTerms(chunkHeldTerms.get(i), chunk.get(i).getUpdatedBy());
+              }
+            });
+      } catch (RuntimeException e) {
+        // The rollback dropped this chunk's pending rows and later chunks never ran, and callers
+        // retry or fall back with these same entities: give them their terms back so that write
+        // holds them again.
+        restoreHeldTerms(
+            entities.subList(start, entities.size()), heldTerms.subList(start, entities.size()));
+        throw e;
+      }
     }
     try (var ignored = phase("setInheritedFields")) {
       setInheritedFields(entities, new Fields(allowedFields));
+    }
+  }
+
+  private void restoreHeldTerms(List<T> entities, List<List<HeldTerm>> heldTerms) {
+    for (int i = 0; i < entities.size(); i++) {
+      TaggedEntity tagged =
+          new TaggedEntity(entities.get(i), taggedFieldContainers(entities.get(i)));
+      heldTerms
+          .get(i)
+          .forEach(
+              held ->
+                  ApprovedGlossaryTermGuard.addToTargets(
+                      tagged,
+                      Map.of(FullyQualifiedName.buildHash(held.targetFqn()), held.label())));
     }
   }
 
@@ -5684,8 +7104,171 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           "reviewers",
           "certification");
 
+  /** The top-level fields stored in the entity's own row, which a PUT or an import rewrites. */
+  public Set<String> getStoredFieldNames(UUID id) {
+    Set<String> names = new HashSet<>();
+    String json = dao.findById(dao.getTableName(), id, dao.getCondition(ALL));
+    if (json != null) {
+      JsonUtils.readTree(json).fieldNames().forEachRemaining(names::add);
+    }
+    return names;
+  }
+
+  /** Relationship fields a human PUT replaces with what it sends, so leaving one out clears it. */
+  public Set<String> getRelationsReplacedByPut() {
+    return Set.of(FIELD_REVIEWERS, FIELD_EXPERTS, FIELD_DATA_PRODUCTS, FIELD_CERTIFICATION);
+  }
+
+  /** Stored fields a human PUT keeps when it leaves them out. */
+  public Set<String> getFieldsKeptByPut() {
+    return Set.of(FIELD_STYLE, FIELD_LIFE_CYCLE, FIELD_ENTITY_STATUS, FIELD_EXTENSION);
+  }
+
+  /** Relationship fields a CSV import replaces with the row's values. */
+  public Set<String> getRelationsReplacedByImport() {
+    return Set.of(FIELD_TAGS, FIELD_OWNERS, FIELD_DOMAINS, FIELD_REVIEWERS, FIELD_DATA_PRODUCTS);
+  }
+
+  /**
+   * Relations an approval can hold that the entity's JSON does not carry, such as a data product's
+   * ports. A change request names them as list fields of the entity.
+   * ADR:2026-10-19-a-data-product-port-change-is-held-as-a-list-field-of-the-data-product
+   */
+  public Set<String> getStagedRelationFields() {
+    return Set.of();
+  }
+
+  /** Adds {@code fields}, relations of {@link #getStagedRelationFields()}, to the entity's JSON. */
+  public void addStagedRelations(
+      final ObjectNode entityJson, final UUID entityId, final Set<String> fields) {
+    // Entities without staged relations carry everything a change request names in their JSON.
+  }
+
+  /** Refuses, without saving anything, staged relation changes that can no longer be made. */
+  public void validateStagedRelations(final UUID entityId, final List<MutationOp> ops) {
+    throw new IllegalArgumentException(
+        "%s has no relations an approval can hold".formatted(entityType));
+  }
+
+  /**
+   * Publishes approved changes of staged relations, as {@code requestedBy} would have. {@code
+   * withFieldChanges}: the same approval has just published field changes, which the relation
+   * changes join in the entity's change description.
+   */
+  public void applyStagedRelations(
+      final UUID entityId,
+      final List<MutationOp> ops,
+      final String requestedBy,
+      final boolean withFieldChanges) {
+    throw new IllegalArgumentException(
+        "%s has no relations an approval can hold".formatted(entityType));
+  }
+
   protected List<String> getFieldsStrippedFromStorageJson() {
     return Collections.emptyList();
+  }
+
+  /**
+   * A parent reference kept in a child's stored JSON carries the parent's name, displayName and
+   * description from when the child was last written. Re-read it so a parent renamed since then
+   * shows its current labels; a parent that is gone keeps its stored copy
+   * (ADR:2026-11-27-stored-parent-references-are-resolved-on-read).
+   */
+  protected static EntityReference currentReference(EntityReference storedReference) {
+    EntityReference current = storedReference;
+    if (storedReference != null && storedReference.getId() != null) {
+      try {
+        current =
+            Entity.getEntityReferenceById(storedReference.getType(), storedReference.getId(), ALL);
+      } catch (EntityNotFoundException e) {
+        LOG.debug("Stored parent reference not found, keeping stored copy: {}", e.getMessage());
+      }
+    }
+    return current;
+  }
+
+  /**
+   * Bulk form of {@link #currentReference}: one query per parent type for the parents of a page of
+   * entities. A field can point at several types (a data contract's entity), so ids are grouped by
+   * the type each stored reference names.
+   */
+  protected static <E> void refreshStoredReferences(
+      List<E> entities,
+      Function<E, EntityReference> getter,
+      BiConsumer<E, EntityReference> setter) {
+    final Map<String, Set<UUID>> parentIdsByType = new HashMap<>();
+    entities.stream()
+        .map(getter)
+        .filter(EntityRepository::isResolvableReference)
+        .forEach(
+            ref ->
+                parentIdsByType
+                    .computeIfAbsent(ref.getType(), type -> new LinkedHashSet<>())
+                    .add(ref.getId()));
+    final Map<UUID, EntityReference> currentById = new HashMap<>();
+    parentIdsByType.forEach(
+        (type, ids) ->
+            Entity.getEntityReferencesByIds(type, List.copyOf(ids), ALL)
+                .forEach(ref -> currentById.put(ref.getId(), ref)));
+    entities.forEach(
+        entity -> {
+          final EntityReference stored = getter.apply(entity);
+          if (isResolvableReference(stored)) {
+            setter.accept(entity, currentById.getOrDefault(stored.getId(), stored));
+          }
+        });
+  }
+
+  // A reference whose type has no repository (a pseudo-type) keeps its stored copy instead of
+  // failing the whole read.
+  private static boolean isResolvableReference(EntityReference reference) {
+    return reference != null
+        && reference.getId() != null
+        && reference.getType() != null
+        && Entity.hasEntityRepository(reference.getType());
+  }
+
+  /**
+   * A parent reference an entity keeps in its stored JSON
+   * (ADR:2026-11-27-stored-parent-references-are-resolved-on-read). {@code readsReferenceRow} reads
+   * a single entity's parent with the reference-only query instead of the entity cache, for parents
+   * whose JSON can be large (a data contract's table): the cache holds JSON, and rebuilding the
+   * reference from it deserializes the whole parent.
+   */
+  public record StoredParentReference<E>(
+      Function<E, EntityReference> getter,
+      BiConsumer<E, EntityReference> setter,
+      boolean readsReferenceRow) {
+    public StoredParentReference(
+        Function<E, EntityReference> getter, BiConsumer<E, EntityReference> setter) {
+      this(getter, setter, false);
+    }
+  }
+
+  /**
+   * The parent references this entity keeps in its stored JSON. Every read replaces them with the
+   * parent's current reference: {@link #setFieldsInternal} for one entity and the default {@link
+   * #setFieldsInBulk(Fields, List)} for a page. A repository that overrides the bulk method without
+   * calling it keeps the declared references current itself (StoredParentReferenceCoverageTest
+   * lists those repositories and the test that covers each).
+   */
+  protected List<StoredParentReference<T>> getStoredParentReferences() {
+    return List.of();
+  }
+
+  protected final void refreshStoredParentReferences(List<T> entities) {
+    getStoredParentReferences()
+        .forEach(parent -> refreshStoredReferences(entities, parent.getter(), parent.setter()));
+  }
+
+  private void refreshStoredParentReferences(T entity) {
+    for (StoredParentReference<T> parent : getStoredParentReferences()) {
+      if (parent.readsReferenceRow()) {
+        refreshStoredReferences(List.of(entity), parent.getter(), parent.setter());
+      } else if (isResolvableReference(parent.getter().apply(entity))) {
+        parent.setter().accept(entity, currentReference(parent.getter().apply(entity)));
+      }
+    }
   }
 
   protected ObjectNode storageJsonNode(T entity) {
@@ -5705,12 +7288,115 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return node;
   }
 
-  protected String serializeForStorage(T entity) {
-    return JsonStorageUtils.sanitizeNulCharacters(storageJsonNode(entity).toString());
+  /** Applies entity-specific preparation to ordinary, conditional, and bulk storage writes. */
+  protected T prepareForStorage(T entity) {
+    return entity;
   }
 
-  protected String serializeForVersionHistory(T entity) {
-    return JsonUtils.pojoToJson(entity);
+  protected boolean isStoragePreparationSideEffecting() {
+    return false;
+  }
+
+  protected String serializeForStorage(T entity) {
+    return JsonStorageUtils.sanitizeNulCharacters(
+        storageJsonNode(prepareForStorage(entity)).toString());
+  }
+
+  /** Fields of this entity type that no version shows, besides the ones its schema masks. */
+  protected List<String> getFieldsHiddenFromHistory() {
+    return Collections.emptyList();
+  }
+
+  /**
+   * Fields its schema masks that its versions still hold. A mask keeps a field out of change
+   * events. A version is read through the entity's own endpoints, which decide who may read it, so
+   * an entity whose masked field is its content, such as the operations of a draft, keeps it there.
+   */
+  protected List<String> getMaskedFieldsShownInHistory() {
+    return Collections.emptyList();
+  }
+
+  /** Stores each entity as the version it was before an update. The only writer of versions. */
+  protected final void storeVersions(final List<T> originals) {
+    storeVersions(versionRows(originals));
+  }
+
+  /**
+   * The rows {@link #storeVersions(List)} writes, column by column. Only {@link #versionRows} builds
+   * them, so every stored version goes through {@link #serializeForVersionHistory}.
+   */
+  private record VersionRows(List<UUID> ids, List<String> extensions, List<String> jsons) {}
+
+  /** Serializes the versions ahead of the write, so a caller can keep that work out of its transaction. */
+  private VersionRows versionRows(final List<T> originals) {
+    final List<UUID> ids = new ArrayList<>(originals.size());
+    final List<String> extensions = new ArrayList<>(originals.size());
+    final List<String> jsons = new ArrayList<>(originals.size());
+    for (T original : originals) {
+      ids.add(original.getId());
+      extensions.add(EntityUtil.getVersionExtension(entityType, original.getVersion()));
+      jsons.add(serializeForVersionHistory(original));
+    }
+    return new VersionRows(ids, extensions, jsons);
+  }
+
+  private void storeVersions(final VersionRows rows) {
+    if (!rows.ids().isEmpty()) {
+      daoCollection
+          .entityExtensionDAO()
+          .insertMany(rows.ids(), rows.extensions(), entityType, rows.jsons());
+    }
+  }
+
+  /** The copy of an entity a version stores, before the fields no version shows leave it. */
+  protected T prepareForVersionHistory(final T entity) {
+    return entity;
+  }
+
+  final String serializeForVersionHistory(final T entity) {
+    return withoutFieldsHiddenFromHistory(JsonUtils.pojoToJson(prepareForVersionHistory(entity)));
+  }
+
+  /**
+   * Fields no version of this entity shows: the ones its schema marks secret as a whole, and the
+   * ones its repository hides. Versions are stored without them, and every read of a version or of
+   * the entity history leaves them out, older rows included. A field that only holds secrets inside
+   * it, such as a service connection, stays; its resource masks those secrets for each caller.
+   */
+  private List<String> fieldsHiddenFromHistory() {
+    final List<String> hidden = new ArrayList<>(MaskedFields.wholeFieldsOf(entityClass));
+    hidden.removeAll(getMaskedFieldsShownInHistory());
+    hidden.addAll(getFieldsHiddenFromHistory());
+    return hidden;
+  }
+
+  private String withoutFieldsHiddenFromHistory(final String versionJson) {
+    final List<String> hidden = fieldsHiddenFromHistory();
+    final ObjectNode node =
+        nullOrEmpty(hidden) ? null : (ObjectNode) JsonUtils.readTree(versionJson);
+    return node == null ? versionJson : node.remove(hidden).toString();
+  }
+
+  private T withoutFieldsHiddenFromHistory(final T entity) {
+    return nullOrEmpty(fieldsHiddenFromHistory())
+        ? entity
+        : JsonUtils.readValue(
+            withoutFieldsHiddenFromHistory(JsonUtils.pojoToJson(entity)), entityClass);
+  }
+
+  // A stored version has no hidden fields, so one read back to merge a session's edits takes the
+  // current values: otherwise the merged change would report them as changed.
+  private String withHiddenFieldsOf(final T current, final String versionJson) {
+    final List<String> hidden = fieldsHiddenFromHistory();
+    final boolean shouldRestore = versionJson != null && !nullOrEmpty(hidden);
+    final ObjectNode version = shouldRestore ? (ObjectNode) JsonUtils.readTree(versionJson) : null;
+    if (shouldRestore) {
+      final JsonNode currentNode = JsonUtils.valueToTree(current);
+      hidden.stream()
+          .filter(currentNode::hasNonNull)
+          .forEach(field -> version.set(field, currentNode.get(field)));
+    }
+    return shouldRestore ? version.toString() : versionJson;
   }
 
   @Transaction
@@ -5723,8 +7409,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   protected void store(T entity, boolean update, Double expectedVersion) {
-    String json = serializeForStorage(entity);
     EntityDAO<T> writeDAO = entityDAOForWrite();
+    if (update && expectedVersion != null && isStoragePreparationSideEffecting()) {
+      lockAndValidateVersion(writeDAO, entity, expectedVersion);
+    }
+    String json = serializeForStorage(entity);
 
     if (update) {
       if (expectedVersion != null) {
@@ -5760,6 +7449,16 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           entity.getFullyQualifiedName(),
           json);
       LOG.info("Created {}:{}:{}", entityType, entity.getId(), entity.getFullyQualifiedName());
+    }
+  }
+
+  private void lockAndValidateVersion(EntityDAO<T> writeDAO, T entity, Double expectedVersion) {
+    // Secret preparation can mutate an external vault before the conditional SQL update.
+    String currentVersion =
+        writeDAO.findVersionByIdForUpdate(writeDAO.getTableName(), entity.getId());
+    if (!expectedVersion.toString().equals(currentVersion)) {
+      throw new PreconditionFailedException(
+          "The entity has been modified by another user. Please refresh and retry.");
     }
   }
 
@@ -5955,7 +7654,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return JsonUtils.treeToValue(jsonNode, Object.class);
   }
 
-  private void validateExtension(T entity, boolean update) {
+  protected void validateExtension(T entity, boolean update) {
     // Validate complete extension field only on POST
     if (entity.getExtension() == null || update) {
       return;
@@ -5965,7 +7664,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     entity.setExtension(transformedExtension);
   }
 
-  private static void validateHyperlinkUrl(JsonNode fieldValue, String fieldName) {
+  /** A hyperlink custom property's URL must use http or https; the CSV import checks it too. */
+  public static void validateHyperlinkUrl(JsonNode fieldValue, String fieldName) {
     if (fieldValue == null || fieldValue.isNull()) {
       return;
     }
@@ -6188,8 +7888,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return new CustomPropertyReferences(daoCollection);
   }
 
-  /** Columns whose extensions are persisted on initial create. Default: empty. */
-  protected List<Column> getColumnsForExtensionPersistence(T entity) {
+  /** Enrichment of a page served by the generic child-field endpoint. Default: none. */
+  public ChildFieldPageReader.ChildPageEnricher childPageEnricher() {
+    return ChildFieldPageReader.ChildPageEnricher.NONE;
+  }
+
+  /** Columns (or schema fields) whose extensions are persisted on initial create. Default: empty. */
+  protected List<? extends ExtensibleFieldInterface> getColumnsForExtensionPersistence(T entity) {
     return Collections.emptyList();
   }
 
@@ -6197,7 +7902,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * Replaces one column's stored value; the update path calls it for a changed column. Reference
    * properties go to their own rows, the rest to the column's {@code entity_extension} row.
    */
-  protected final void storeColumnExtension(UUID entityId, Column column) {
+  protected final void storeColumnExtension(UUID entityId, ExtensibleFieldInterface column) {
     if (entityId == null
         || column == null
         || column.getExtension() == null
@@ -6213,7 +7918,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
-  private void dropUnstored(Column column, Set<String> dropped) {
+  private void dropUnstored(ExtensibleFieldInterface column, Set<String> dropped) {
     if (!dropped.isEmpty()) {
       column.setExtension(
           CustomPropertyReferences.withoutTargets(
@@ -6222,12 +7927,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /** Persists the values of new columns (and nested children); nothing is stored for them yet. */
-  protected final void storeColumnExtensions(UUID entityId, List<Column> columns) {
+  protected final void storeColumnExtensions(
+      UUID entityId, List<? extends ExtensibleFieldInterface> columns) {
     if (entityId == null || columns == null || columns.isEmpty()) {
       return;
     }
     Map<CustomPropertyReferences.Scope, ObjectNode> references = new LinkedHashMap<>();
-    for (Column column : EntityUtil.getFlattenedEntityField(columns)) {
+    for (ExtensibleFieldInterface column : EntityUtil.getFlattenedEntityField(columns)) {
       if (column.getExtension() == null || column.getFullyQualifiedName() == null) {
         continue;
       }
@@ -6257,12 +7963,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
+   * Removes everything stored for a dropped column and every column nested under it. Values are
+   * keyed by FQN, so a nested row left behind would come back if the column were re-added.
+   */
+  protected final void deleteColumnTreeExtensions(
+      UUID entityId, ExtensibleFieldInterface droppedColumn) {
+    EntityUtil.getFlattenedEntityField(List.of(droppedColumn))
+        .forEach(column -> deleteColumnExtension(entityId, column.getFullyQualifiedName()));
+  }
+
+  /**
    * Stores a column's non-reference values in its {@code entity_extension} row and returns its
    * reference values, name-only ones completed with their id. {@code replace} also deletes the row
    * when no non-reference value is left.
    */
   private ObjectNode storeColumnValues(
-      UUID entityId, String extensionKey, Column column, boolean replace) {
+      UUID entityId, String extensionKey, ExtensibleFieldInterface column, boolean replace) {
     ObjectNode values = columnExtensionFields(column);
     ObjectNode references =
         CustomPropertyReferences.extractReferences(values, columnReferenceTyped());
@@ -6281,7 +7997,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return references;
   }
 
-  private static ObjectNode columnExtensionFields(Column column) {
+  private static ObjectNode columnExtensionFields(ExtensibleFieldInterface column) {
     JsonNode node = JsonUtils.valueToTree(column.getExtension());
     return node instanceof ObjectNode objectNode
         ? objectNode.deepCopy()
@@ -6297,7 +8013,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /** Reference values are kept out of the inline column copy; their rows are the only home. */
-  private void stripColumnReferences(JsonNode columns) {
+  protected final void stripColumnReferences(JsonNode columns) {
     if (!(columns instanceof ArrayNode columnArray)) {
       return;
     }
@@ -6319,7 +8035,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * the caller asked for {@code extension}, and dropped otherwise.
    */
   protected final void applyColumnReferences(
-      List<T> entities, Function<T, List<Column>> columnsOf, boolean includeReferences) {
+      List<T> entities,
+      Function<T, List<? extends ExtensibleFieldInterface>> columnsOf,
+      boolean includeReferences) {
     String columnType = CustomPropertyReferences.columnTypeOf(entityType);
     if (columnType == null || nullOrEmpty(entities)) {
       return;
@@ -6331,7 +8049,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     Predicate<String> isReference = columnReferenceTyped();
     for (T entity : entities) {
       Map<String, ObjectNode> byColumn = referencesByHolder.getOrDefault(entity.getId(), Map.of());
-      for (Column column :
+      for (ExtensibleFieldInterface column :
           EntityUtil.getFlattenedEntityField(listOrEmpty(columnsOf.apply(entity)))) {
         ObjectNode values =
             column.getFullyQualifiedName() == null
@@ -6473,7 +8191,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   @Transaction
   public final void applyTags(List<TagLabel> tagLabels, String targetFQN) {
     for (TagLabel tagLabel : listOrEmpty(tagLabels)) {
-      if (!tagLabel.getLabelType().equals(TagLabel.LabelType.DERIVED)) {
+      if (!TagLabelUtil.isSystemGenerated(tagLabel)) {
         daoCollection
             .tagUsageDAO()
             .applyTag(
@@ -6501,7 +8219,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // Filter out DERIVED tags as they are system-generated
     List<TagLabel> nonDerivedTags =
         tagLabels.stream()
-            .filter(tag -> !tag.getLabelType().equals(TagLabel.LabelType.DERIVED))
+            .filter(tag -> !TagLabelUtil.isSystemGenerated(tag))
             .collect(Collectors.toList());
 
     if (!nonDerivedTags.isEmpty()) {
@@ -6520,7 +8238,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // Filter out DERIVED tags as they are system-generated
     List<TagLabel> nonDerivedTags =
         tagLabels.stream()
-            .filter(tag -> !tag.getLabelType().equals(TagLabel.LabelType.DERIVED))
+            .filter(tag -> !TagLabelUtil.isSystemGenerated(tag))
             .collect(Collectors.toList());
 
     if (!nonDerivedTags.isEmpty()) {
@@ -6603,13 +8321,48 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     bundle.putCertification(entity.getId(), certification);
   }
 
+  /**
+   * Certification is read from any tag_usage row under the configured classification, but rows
+   * applied as plain tags (on create, by a dbt data model, or under a classification that became the
+   * certification one later) carry no expiry. The schema requires both dates, so a row that lacks
+   * them reads as the server would have stamped it
+   * (ADR:2026-11-20-certification-reads-derive-a-missing-expiry-from-the-validity-period).
+   */
   private static AssetCertification buildCertificationFromCertTag(TagLabel tagLabel) {
     TagLabelUtil.applyTagCommonFieldsGracefully(tagLabel);
+    // appliedAt is NULL on pre-1.11.5 Postgres rows and on rows the 1.12.5 migration moved with no
+    // appliedDate; the epoch makes them read as expired.
+    long appliedDate = tagLabel.getAppliedAt() != null ? tagLabel.getAppliedAt().getTime() : 0L;
+    Long storedExpiry =
+        tagLabel.getMetadata() != null ? tagLabel.getMetadata().getExpiryDate() : null;
     return new AssetCertification()
         .withTagLabel(tagLabel)
-        .withAppliedDate(tagLabel.getAppliedAt() != null ? tagLabel.getAppliedAt().getTime() : null)
+        .withAppliedDate(appliedDate)
         .withExpiryDate(
-            tagLabel.getMetadata() != null ? tagLabel.getMetadata().getExpiryDate() : null);
+            storedExpiry != null
+                ? storedExpiry
+                : derivedExpiry(appliedDate, getCertificationSettings().getValidityPeriod()));
+  }
+
+  /** A read must not fail on a validity period that today only breaks certification writes. */
+  static long derivedExpiry(long appliedDate, String validityPeriod) {
+    String period = Objects.requireNonNullElse(validityPeriod, DEFAULT_CERTIFICATION_VALIDITY);
+    try {
+      return expiryFor(appliedDate, period);
+    } catch (DateTimeParseException e) {
+      LOG.warn(
+          "Certification validityPeriod '{}' is not an ISO-8601 period; deriving expiry with {}",
+          period,
+          DEFAULT_CERTIFICATION_VALIDITY);
+      return expiryFor(appliedDate, DEFAULT_CERTIFICATION_VALIDITY);
+    }
+  }
+
+  static long expiryFor(long appliedDate, String validityPeriod) {
+    return LocalDateTime.ofInstant(Instant.ofEpochMilli(appliedDate), ZoneOffset.UTC)
+        .plus(Period.parse(validityPeriod))
+        .toInstant(ZoneOffset.UTC)
+        .toEpochMilli();
   }
 
   /**
@@ -6630,10 +8383,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     long appliedDate = System.currentTimeMillis();
     certification.setAppliedDate(appliedDate);
-    LocalDateTime appliedDateTime =
-        LocalDateTime.ofInstant(Instant.ofEpochMilli(appliedDate), ZoneOffset.UTC);
-    LocalDateTime expiryDateTime = appliedDateTime.plus(Period.parse(settings.getValidityPeriod()));
-    certification.setExpiryDate(expiryDateTime.toInstant(ZoneOffset.UTC).toEpochMilli());
+    certification.setExpiryDate(expiryFor(appliedDate, settings.getValidityPeriod()));
   }
 
   protected static void validateCertification(
@@ -6659,7 +8409,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * #applyCertification} in tolerating a certification with no usable tag rather than failing the
    * create — that shape is already a no-op downstream.
    */
-  private void prepareCertification(T entity) {
+  protected void prepareCertification(T entity) {
     if (!supportsCertification || entity.getCertification() == null) {
       return;
     }
@@ -6750,7 +8500,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   protected void deleteTagsPreservingCertification(String entityFQN) {
     String certClassification = getCertificationClassification();
     if (certClassification == null) {
-      daoCollection.tagUsageDAO().deleteTagsByTarget(entityFQN);
+      daoCollection.tagUsageDAO().deleteShownTagsByTarget(entityFQN);
     } else {
       daoCollection
           .tagUsageDAO()
@@ -6768,15 +8518,18 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             TagLabel.TagSource.CLASSIFICATION.ordinal(), certClassification + ".%", entityFQN);
   }
 
+  private static AssetCertificationSettings getCertificationSettings() {
+    return SettingsCache.getSettingOrDefault(
+        SettingsType.ASSET_CERTIFICATION_SETTINGS,
+        new AssetCertificationSettings()
+            .withAllowedClassification("Certification")
+            .withValidityPeriod(DEFAULT_CERTIFICATION_VALIDITY),
+        AssetCertificationSettings.class);
+  }
+
   protected String getCertificationClassification() {
     if (!supportsCertification) return null;
-    return SettingsCache.getSettingOrDefault(
-            SettingsType.ASSET_CERTIFICATION_SETTINGS,
-            new AssetCertificationSettings()
-                .withAllowedClassification("Certification")
-                .withValidityPeriod("P30D"),
-            AssetCertificationSettings.class)
-        .getAllowedClassification();
+    return getCertificationSettings().getAllowedClassification();
   }
 
   private Optional<List<EntityReference>> getRelationsFromReadBundle(
@@ -7001,7 +8754,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // a clean 404 instead of running children / hooks against a non-existent id and
     // potentially surfacing a 500 from a hook side-effect.
     T restoredEntity = find(id, ALL);
+    return RdfUpdater.restoring(
+        () ->
+            executeEntityWrite(
+                List.of(restoredEntity), () -> restoreLoadedEntity(updatedBy, id, restoredEntity)));
+  }
 
+  private PutResponse<T> restoreLoadedEntity(String updatedBy, UUID id, T restoredEntity) {
     // If an entity being restored contains other **deleted** children entities, restore them
     restoreChildren(id, updatedBy);
 
@@ -7023,10 +8782,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       setFieldsInternal(original, putFields, ALL);
       setInheritedFields(original, putFields);
       T updated = JsonUtils.readValue(JsonUtils.pojoToJson(original), entityClass);
-      updated.setUpdatedBy(updatedBy);
+      EntityUtil.recordWriter(updated, updatedBy);
       updated.setUpdatedAt(System.currentTimeMillis());
       EntityUpdater updater = getUpdater(original, updated, Operation.PUT, null);
       updater.update();
+      RdfUpdater.recordRestored(List.of(updated));
       // Restore moves the row from deleted=true to deleted=false, changing the listing total.
       ListCountCache.invalidate(entityType);
       response = new PutResponse<>(Status.OK, updated, ENTITY_RESTORED);
@@ -7064,8 +8824,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       idsByType.computeIfAbsent(record.getType(), k -> new ArrayList<>()).add(record.getId());
     }
     for (var entry : idsByType.entrySet()) {
-      EntityRepository<?> repo = Entity.getEntityRepository(entry.getKey());
-      repo.bulkRestoreSubtree(entry.getValue(), updatedBy);
+      // Time-series children (e.g., TestCase --PARENT_OF--> testCaseResolutionStatus) carry no
+      // deleted flag and have no repository in ENTITY_REPOSITORY_MAP — skip them, mirroring
+      // dispatchToContainedChildren, instead of failing the whole subtree restore.
+      String childType = entry.getKey();
+      if (!Entity.isTimeSeriesEntity(childType)) {
+        EntityRepository<?> repo = Entity.getEntityRepository(childType);
+        repo.bulkRestoreSubtree(entry.getValue(), updatedBy);
+      }
     }
   }
 
@@ -7108,6 +8874,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (entities.isEmpty()) {
       return;
     }
+    executeEntityWrite(
+        entities,
+        () -> {
+          restoreSubtreeContents(entities, updatedBy);
+          return null;
+        });
+  }
+
+  private void restoreSubtreeContents(List<T> entities, String updatedBy) {
     dispatchToContainedChildren(
         entities,
         "bulkRestoreFindChildren",
@@ -7133,6 +8908,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       List<EntityUpdater> changed = filterChanged(updaters);
       if (!changed.isEmpty()) {
         persistBulkUpdaters(changed, "bulkRestore");
+        RdfUpdater.recordRestored(changed.stream().map(EntityUpdater::getUpdated).toList());
         ListCountCache.invalidate(entityType);
       }
     }
@@ -7288,6 +9064,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
     List<T> entities =
         allEntities.stream().filter(e -> !Boolean.TRUE.equals(e.getDeleted())).toList();
+    executeEntityWrite(
+        allEntities,
+        () -> {
+          softDeleteSubtreeContents(allEntities, entities, updatedBy);
+          return null;
+        });
+  }
+
+  private void softDeleteSubtreeContents(List<T> allEntities, List<T> entities, String updatedBy) {
     for (T entity : entities) {
       checkSystemEntityDeletion(entity);
     }
@@ -7406,6 +9191,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (entities.isEmpty()) {
       return;
     }
+    executeEntityWrite(
+        entities,
+        () -> {
+          hardDeleteSubtreeContents(entities, updatedBy);
+          return null;
+        });
+  }
+
+  private void hardDeleteSubtreeContents(List<T> entities, String updatedBy) {
     Runnable exitHardDeleteCascade = enterBulkHardDeleteCascade(entities);
     // Restored rather than cleared: this method recurses through dispatchToContainedChildren, so
     // an inner frame must not un-flag the outer cascade on its way out.
@@ -7438,7 +9232,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         // bulkCleanupReferences skips the FQN-keyed satellite deletes for cascade-covered types
         // (see descendantsCoveredByAncestorCascade) and batches usage by id-set. Children were
         // already deleted by the recursion above, so this transaction is bounded to this chunk.
+        Runnable postDeleteCleanup = prepareHardDeleteCleanup(entities);
         bulkDeleteReferencesAndRows(entities);
+        PostCommitActionQueue.runOrDefer(postDeleteCleanup);
         bulkInvalidate(entities);
         // When an ancestor's deleteFromSearch cascade already removes these docs in a single
         // delete-by-query (SearchRepository.deleteOrUpdateChildren wipes child indexes by
@@ -7450,6 +9246,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         // skip the per-entity dispatch; the root entity's own deleteFromSearch (fired by the
         // top-level delete()) still runs and triggers the covering cascade.
         boolean skipPerEntitySearch = descendantsCoveredByAncestorCascade;
+        ChangeRequestService.cancelForDeletedEntities(
+            entities.stream().map(EntityInterface::getId).toList());
         for (T entity : entities) {
           postDelete(entity, true);
           if (!skipPerEntitySearch) {
@@ -7527,6 +9325,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     AtomicReference<Set<UUID>> holders = new AtomicReference<>(Set.of());
     flushInOneTransaction(
         () -> {
+          EntityRelationshipLocks.lockExclusively(dao, ids);
           bulkCleanupReferences(entities);
           bulkDeleteEntityRows(entities);
           // After the entity rows' X locks, like the single-entity cleanup.
@@ -7590,16 +9389,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // deleteTagLabelsByTargetPrefix
     // on the root FQN covers every descendant), making these per-entity calls redundant — N no-op
     // round-trips for an N-entity subtree. Skip them for cascade-covered types and rely on the root
-    // cleanup() prefix delete. Types not FQN-nested under their delete root (e.g. flat-FQN teams)
-    // keep the per-entity path.
-    if (shouldCleanupFqnDependents() && !descendantsCoveredByAncestorCascade) {
+    // cleanup() prefix delete, unless the root keeps rows under its FQN for an entity the delete
+    // leaves in place (CASCADE_ROOT_FQN_SHARED). Types not FQN-nested under their delete root
+    // (e.g. flat-FQN teams) keep the per-entity path.
+    if (shouldCleanupFqnDependents() && !reliesOnCascadeRootFqnCleanup()) {
       try (var ignored = phase("bulkHardDeleteFqnDependents")) {
-        for (T entity : entities) {
-          String fqn = entity.getFullyQualifiedName();
-          daoCollection.fieldRelationshipDAO().deleteAllByPrefix(fqn);
-          daoCollection.tagUsageDAO().deleteTagLabelsByTargetPrefix(fqn);
-          daoCollection.tagUsageDAO().deleteTagLabelsByFqn(fqn);
-        }
+        fqnKeyedRowCleanup()
+            .delete(entities.stream().map(EntityInterface::getFullyQualifiedName).toList());
       }
     }
     try (var ignored = phase("bulkHardDeleteUsage")) {
@@ -7746,7 +9542,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     try (var ignored = phase(phaseName)) {
       for (T original : originals) {
         T updated = JsonUtils.readValue(JsonUtils.pojoToJson(original), entityClass);
-        updated.setUpdatedBy(updatedBy);
+        EntityUtil.recordWriter(updated, updatedBy);
         updated.setUpdatedAt(now);
         if (mutator != null) {
           mutator.accept(updated);
@@ -7776,7 +9572,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * charts attached to dashboards) and entity types without a {@code parent.id} field in
    * their ES mapping would otherwise drift — DB shows restored / soft-deleted, but ES still
    * reflects the previous state. {@code SearchIndexHandler.onEntitiesUpdated} batches the
-   * writes via {@code updateEntitiesIndex}, so this is still bulk on the ES side.
+   * writes via {@code updateEntitiesIndex}, so this is still bulk on the ES side. The RDF graph
+   * gets the same descendants for the same reason: no cascade hook reaches it otherwise.
    */
   private void persistBulkUpdaters(List<EntityUpdater> changed, String phasePrefix) {
     writeBulkVersionHistory(changed, phasePrefix);
@@ -7788,33 +9585,105 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       invalidateMany(changedEntities);
     }
     try (var ignored = phase(phasePrefix + "LifecycleDispatch")) {
+      hydrateForSearchIndex(changedEntities);
       EntityLifecycleEventDispatcher.getInstance().onEntitiesUpdated(changedEntities, null, null);
     }
+    RdfUpdater.updateEntities(changedEntities);
     // Cascade children of a recursive delete/restore intentionally do NOT emit per-entity change
     // events. A single change event is recorded for the user-targeted root entity (see the delete
     // and restore paths in EntityResource). This keeps deleting a service with 100k descendants to
     // one audit-log entry and avoids 100k change_event inserts on the delete hot path.
   }
 
-  private void writeBulkVersionHistory(List<EntityUpdater> changed, String phasePrefix) {
-    try (var ignored = phase(phasePrefix + "VersionHistory")) {
-      List<UUID> historyIds = new ArrayList<>();
-      List<String> historyExtensions = new ArrayList<>();
-      List<String> historyJsons = new ArrayList<>();
-      for (EntityUpdater u : changed) {
-        if (u.isVersionChanged()) {
-          historyIds.add(u.getOriginal().getId());
-          historyExtensions.add(
-              EntityUtil.getVersionExtension(entityType, u.getOriginal().getVersion()));
-          historyJsons.add(serializeForVersionHistory(u.getOriginal()));
-        }
-      }
-      if (!historyIds.isEmpty()) {
-        daoCollection
-            .entityExtensionDAO()
-            .insertMany(historyIds, historyExtensions, entityType, historyJsons);
+  /**
+   * The search handler indexes the dispatched entities as they are, and a bulk updater loads only
+   * what a PUT touches. Without the rest of what their documents carry (followers, votes, the owners
+   * and domains a descendant inherits), the rewrite would blank those fields.
+   */
+  public final void hydrateForSearchIndex(List<T> entities) {
+    if (!supportsSearch || searchRepository == null) {
+      return;
+    }
+    setFieldsInBulk(
+        getOnlySupportedFields(
+            String.join(
+                ",", searchRepository.getSearchIndexFactory().getReindexFieldsFor(entityType))),
+        entities);
+  }
+
+  /**
+   * Loads each indexed field that any of {@code entities} lacks, for the whole batch, and {@code
+   * alwaysLoaded}. A write after a narrow read (e.g. a CSV import) then keeps the rest of its search
+   * document without reloading the fields every entity holds (e.g. a table's columns). An unset
+   * field the read covers (a patch field) is stored as written, so it is not read again. Returns
+   * false, loading nothing, when an unset field is neither a patch field nor has a fetcher.
+   */
+  public final boolean loadUnsetFieldsForSearchIndex(List<T> entities, Set<String> alwaysLoaded) {
+    Set<String> indexed =
+        getOnlySupportedFields(
+                String.join(
+                    ",", searchRepository.getSearchIndexFactory().getReindexFieldsFor(entityType)))
+            .getFieldList();
+    Set<String> unset =
+        indexed.stream()
+            .filter(field -> entities.stream().anyMatch(entity -> isUnset(entity, field)))
+            .collect(Collectors.toCollection(TreeSet::new));
+    Set<String> toLoad = new TreeSet<>(alwaysLoaded);
+    unset.stream().filter(fieldFetchers::containsKey).forEach(toLoad::add);
+    boolean loadable =
+        fieldFetchers.keySet().containsAll(alwaysLoaded)
+            && unset.stream()
+                .allMatch(
+                    field ->
+                        fieldFetchers.containsKey(field)
+                            || patchFields.getFieldList().contains(field));
+    if (loadable && !entities.isEmpty()) {
+      loadFieldsForSearchIndex(entities, toLoad);
+      // Owners and domains an entity has none of come from its parent, as a read fills them in
+      Set<String> inherited = new TreeSet<>(toLoad);
+      Stream.of(FIELD_OWNERS, FIELD_DOMAINS).filter(indexed::contains).forEach(inherited::add);
+      setInheritedFields(entities, getFields(inherited));
+    }
+    return loadable;
+  }
+
+  // The getter of each indexed field, keyed by entity class and field name
+  private static final Map<String, Optional<Method>> FIELD_GETTERS =
+      Caffeine.newBuilder().maximumSize(1000).<String, Optional<Method>>build().asMap();
+
+  private static boolean isUnset(EntityInterface<?> entity, String field) {
+    Optional<Method> getter =
+        FIELD_GETTERS.computeIfAbsent(
+            entity.getClass().getName() + "#" + field, key -> getterOf(entity.getClass(), field));
+    boolean unset = true;
+    if (getter.isPresent()) {
+      try {
+        unset = getter.get().invoke(entity) == null;
+      } catch (ReflectiveOperationException e) {
+        LOG.debug("Could not read {} of {}", field, entity.getClass().getSimpleName(), e);
       }
     }
+    return unset;
+  }
+
+  private static Optional<Method> getterOf(Class<?> type, String field) {
+    String name = "get" + Character.toUpperCase(field.charAt(0)) + field.substring(1);
+    return Arrays.stream(type.getMethods())
+        .filter(method -> method.getName().equals(name) && method.getParameterCount() == 0)
+        .findFirst();
+  }
+
+  private void writeBulkVersionHistory(List<EntityUpdater> changed, String phasePrefix) {
+    try (var ignored = phase(phasePrefix + "VersionHistory")) {
+      storeVersions(originalsOfNewVersions(changed));
+    }
+  }
+
+  private List<T> originalsOfNewVersions(final List<EntityUpdater> updaters) {
+    return updaters.stream()
+        .filter(EntityUpdater::isVersionChanged)
+        .map(EntityUpdater::getOriginal)
+        .toList();
   }
 
   public final void addRelationship(
@@ -7853,6 +9722,35 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       String relationType,
       String json,
       boolean bidirectional) {
+    flushInOneTransaction(
+        () -> {
+          final var endpoints = new EntityRelationshipLocks();
+          endpoints.add(fromEntity, fromId.toString());
+          endpoints.add(toEntity, toId.toString());
+          endpoints.lockForWrite();
+          if (endpoints.bothExist(fromEntity, fromId.toString(), toEntity, toId.toString())) {
+            insertLockedRelationship(
+                fromId,
+                toId,
+                fromEntity,
+                toEntity,
+                relationship,
+                relationType,
+                json,
+                bidirectional);
+          }
+        });
+  }
+
+  private void insertLockedRelationship(
+      UUID fromId,
+      UUID toId,
+      String fromEntity,
+      String toEntity,
+      Relationship relationship,
+      String relationType,
+      String json,
+      boolean bidirectional) {
     UUID from = fromId;
     UUID to = toId;
     if (bidirectional && fromId.compareTo(toId) > 0) {
@@ -7880,7 +9778,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             .withFromEntity(fromEntity)
             .withToEntity(toEntity)
             .withRelationshipType(relationship);
-    RdfUpdater.addRelationship(entityRelationship, bidirectional);
+    RdfUpdater.addRelationship(entityRelationship);
 
     if (bidirectional) {
       // Also add the reverse relationship to RDF
@@ -7891,7 +9789,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
               .withFromEntity(toEntity)
               .withToEntity(fromEntity)
               .withRelationshipType(relationship);
-      RdfUpdater.addRelationship(reverseRelationship, true);
+      RdfUpdater.addRelationship(reverseRelationship);
     }
     // Drop cached bundle/owners/domains/container for both sides — relationship just changed and
     // any cached EntityReference list on either side is now stale. The FQN is unknown here so
@@ -7903,10 +9801,31 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   @Transaction
   public final void bulkAddToRelationship(
       UUID fromId, List<UUID> toId, String fromEntity, String toEntity, Relationship relationship) {
-    daoCollection
-        .relationshipDAO()
-        .bulkInsertToRelationship(fromId, toId, fromEntity, toEntity, relationship.ordinal());
-    invalidateForBulkRelationship(fromId, toId, fromEntity, toEntity);
+    if (!nullOrEmpty(toId)) {
+      flushInOneTransaction(
+          () -> {
+            final var endpoints = new EntityRelationshipLocks();
+            endpoints.add(fromEntity, fromId.toString());
+            toId.forEach(id -> endpoints.add(toEntity, id.toString()));
+            endpoints.lockForWrite();
+            final List<UUID> writable =
+                toId.stream()
+                    .filter(
+                        id ->
+                            endpoints.bothExist(
+                                fromEntity, fromId.toString(), toEntity, id.toString()))
+                    .toList();
+            if (!writable.isEmpty()) {
+              daoCollection
+                  .relationshipDAO()
+                  .bulkInsertToRelationship(
+                      fromId, writable, fromEntity, toEntity, relationship.ordinal());
+              RdfUpdater.addRelationships(
+                  edgesTo(fromId, fromEntity, writable, toEntity, relationship));
+              invalidateForBulkRelationship(fromId, writable, fromEntity, toEntity);
+            }
+          });
+    }
   }
 
   @Transaction
@@ -7915,7 +9834,33 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     daoCollection
         .relationshipDAO()
         .bulkRemoveToRelationship(fromId, toId, fromEntity, toEntity, relationship.ordinal());
+    RdfUpdater.removeRelationships(edgesTo(fromId, fromEntity, toId, toEntity, relationship));
     invalidateForBulkRelationship(fromId, toId, fromEntity, toEntity);
+  }
+
+  /**
+   * The graph mirrors relationship rows edge by edge, so a bulk SQL write that skipped it would
+   * leave the graph's edges, team membership among them, diverged until the next reindex.
+   */
+  private static List<EntityRelationship> edgesTo(
+      UUID fromId,
+      String fromEntity,
+      List<UUID> toIds,
+      String toEntity,
+      Relationship relationship) {
+    return listOrEmpty(toIds).stream()
+        .map(toId -> relationshipEdge(fromId, fromEntity, toId, toEntity, relationship))
+        .toList();
+  }
+
+  private static EntityRelationship relationshipEdge(
+      UUID fromId, String fromEntity, UUID toId, String toEntity, Relationship relationship) {
+    return new EntityRelationship()
+        .withFromId(fromId)
+        .withToId(toId)
+        .withFromEntity(fromEntity)
+        .withToEntity(toEntity)
+        .withRelationshipType(relationship);
   }
 
   private static void invalidateForBulkRelationship(
@@ -7961,7 +9906,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return daoCollection
         .relationshipDAO()
         .findFromBatch(
-            new ArrayList<>(toIds), relationship.ordinal(), toEntityType, fromEntityType);
+            new ArrayList<>(toIds), relationship.ordinal(), fromEntityType, toEntityType);
   }
 
   public final List<CollectionDAO.EntityRelationshipObject> findToRecordsBatch(
@@ -8116,7 +10061,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // parent identity is stable. Other relationship types (OWNS, HAS, FOLLOWS, ...) change
     // per-write and must always hit the DB so downstream inheritance sees the freshest record.
     CachedRelationshipDao cacheDao =
-        (fromEntityType == null && relationship == Relationship.CONTAINS)
+        (fromEntityType == null
+                && relationship == Relationship.CONTAINS
+                && isCacheableEntityType(toEntity))
             ? CacheBundle.getCachedRelationshipDao()
             : null;
     if (cacheDao != null) {
@@ -8287,6 +10234,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   public final void deleteTo(
       UUID toId, String toEntityType, Relationship relationship, String fromEntityType) {
+    final List<EntityRelationship> removed =
+        RdfUpdater.mirrorsRelationship(fromEntityType, toEntityType, relationship)
+            ? liveEdgesTo(toId, toEntityType, relationship, fromEntityType)
+            : List.of();
     if (fromEntityType == null) {
       daoCollection.relationshipDAO().deleteTo(toId, toEntityType, relationship.ordinal());
     } else {
@@ -8294,14 +10245,44 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           .relationshipDAO()
           .deleteTo(toId, toEntityType, relationship.ordinal(), fromEntityType);
     }
+    RdfUpdater.removeRelationships(removed);
   }
 
   public final void deleteFrom(
       UUID fromId, String fromEntityType, Relationship relationship, String toEntityType) {
-    // Remove relationships from original
+    final List<EntityRelationship> removed =
+        RdfUpdater.mirrorsRelationship(fromEntityType, toEntityType, relationship)
+            ? liveEdgesFrom(fromId, fromEntityType, relationship, toEntityType)
+            : List.of();
     daoCollection
         .relationshipDAO()
         .deleteFrom(fromId, fromEntityType, relationship.ordinal(), toEntityType);
+    RdfUpdater.removeRelationships(removed);
+  }
+
+  private List<EntityRelationship> liveEdgesTo(
+      UUID toId, String toEntityType, Relationship relationship, String fromEntityType) {
+    final List<EntityRelationshipRecord> rows =
+        fromEntityType == null
+            ? daoCollection.relationshipDAO().findFrom(toId, toEntityType, relationship.ordinal())
+            : daoCollection
+                .relationshipDAO()
+                .findFrom(toId, toEntityType, relationship.ordinal(), fromEntityType);
+    return rows.stream()
+        .map(row -> relationshipEdge(row.getId(), row.getType(), toId, toEntityType, relationship))
+        .toList();
+  }
+
+  private List<EntityRelationship> liveEdgesFrom(
+      UUID fromId, String fromEntityType, Relationship relationship, String toEntityType) {
+    return daoCollection
+        .relationshipDAO()
+        .findTo(fromId, fromEntityType, relationship.ordinal(), toEntityType)
+        .stream()
+        .map(
+            row ->
+                relationshipEdge(fromId, fromEntityType, row.getId(), row.getType(), relationship))
+        .toList();
   }
 
   public final void validateUsers(List<EntityReference> entityReferences) {
@@ -8392,7 +10373,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
 
     // Try to get from cache first (only for NON_DELETED as cache stores non-deleted data)
-    var cachedRelationshipDao = CacheBundle.getCachedRelationshipDao();
+    var cachedRelationshipDao =
+        isCacheableEntityType(entityType) ? CacheBundle.getCachedRelationshipDao() : null;
     if (include == NON_DELETED && cachedRelationshipDao != null) {
       List<EntityReference> cached = cachedRelationshipDao.getOwners(entityType, entity.getId());
       if (cached != null) {
@@ -8446,7 +10428,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
 
     // Try to get from cache first (only for NON_DELETED as cache stores non-deleted data)
-    var cachedRelationshipDao = CacheBundle.getCachedRelationshipDao();
+    var cachedRelationshipDao =
+        isCacheableEntityType(entityType) ? CacheBundle.getCachedRelationshipDao() : null;
     if (include == NON_DELETED && cachedRelationshipDao != null) {
       List<EntityReference> cached = cachedRelationshipDao.getDomains(entityType, entity.getId());
       if (cached != null) {
@@ -8644,17 +10627,26 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       return;
     }
     List<TagLabel> inherited = inheritedTagLabels(parent.getTags());
-    if (inherited.isEmpty()) {
-      return;
+    if (!inherited.isEmpty()) {
+      entity.setTags(mergeInheritedTags(entity.getTags(), inherited));
     }
-    List<TagLabel> merged = new ArrayList<>(listOrEmpty(entity.getTags()));
+  }
+
+  /**
+   * Adds labels inherited from a parent to an asset's own. Shared by entity inheritance and by the
+   * glossary terms a field inherits from its entity ({@code Entity#populateEntityFieldTags}), so the
+   * two follow the same rules.
+   */
+  public static List<TagLabel> mergeInheritedTags(
+      List<TagLabel> ownTags, List<TagLabel> inherited) {
+    List<TagLabel> merged = new ArrayList<>(listOrEmpty(ownTags));
     Set<String> existing =
         merged.stream().map(TagLabel::getTagFQN).collect(Collectors.toCollection(HashSet::new));
     Set<String> ownParents =
         merged.stream()
             .map(tag -> FullyQualifiedName.getParentFQN(tag.getTagFQN()))
             .collect(Collectors.toSet());
-    for (TagLabel tag : inherited) {
+    for (TagLabel tag : listOrEmpty(inherited)) {
       // The asset's own label wins; an inherited duplicate would otherwise shadow it as read-only.
       if (existing.contains(tag.getTagFQN()) || conflictsWithOwnTag(tag, ownParents)) {
         continue;
@@ -8662,7 +10654,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       existing.add(tag.getTagFQN());
       merged.add(tag);
     }
-    entity.setTags(merged);
+    return merged;
   }
 
   /**
@@ -8685,7 +10677,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /** Copies so the parent's own labels are not mutated, and marks the copies as derived. */
-  private static List<TagLabel> inheritedTagLabels(List<TagLabel> tags) {
+  public static List<TagLabel> inheritedTagLabels(List<TagLabel> tags) {
     if (nullOrEmpty(tags)) {
       return Collections.emptyList();
     }
@@ -8771,6 +10763,300 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return refs;
   }
 
+  /**
+   * The own domains an update leaves on {@code original}, or null when it keeps the stored ones:
+   * only a PATCH clears them by sending none, and a bot's PUT never replaces a non-empty
+   * assignment. The updater stores domains by this rule, and a domain move is authorized against
+   * it.
+   */
+  protected List<EntityReference> writtenDomains(
+      final T original, final T updated, final Operation operation, final boolean byBot) {
+    final List<EntityReference> sent = EntityUpdater.getEntityReferences(updated.getDomains());
+    final boolean keepsStored =
+        (!operation.isPatch() && sent.isEmpty())
+            || (operation.isPut() && byBot && !nullOrEmpty(original.getDomains()));
+    return keepsStored ? null : sent;
+  }
+
+  public final boolean preservesOwnersOnPut(T original, String updatedBy) {
+    return updatedBy != null
+        && !nullOrEmpty(original.getOwners())
+        && preservesOwnersOnPut(
+            original.getOwners(), Boolean.TRUE.equals(authorOf(updatedBy).getIsBot()), false);
+  }
+
+  private boolean preservesOwnersOnPut(
+      List<EntityReference> owners, boolean byBot, boolean overrideMetadata) {
+    return byBot && !overrideMetadata && !EntityUpdater.getEntityReferences(owners).isEmpty();
+  }
+
+  /** The user a write records as its author; {@code admin} is the system, an unknown name a user. */
+  protected static User authorOf(final String userName) {
+    final User author =
+        SecurityUtil.sameIdentifier(userName, ADMIN_USER_NAME)
+            ? new User().withName(ADMIN_USER_NAME).withIsAdmin(true)
+            : findEntityByNameOrNull(USER, userName, ALL);
+    return author == null ? new User().withName(userName).withIsAdmin(false) : author;
+  }
+
+  /**
+   * Refuses a write that moves {@code original} into domains its author may not move it into:
+   * EditDomains, evaluated on the entity as the write leaves it. Every way of writing an entity
+   * calls this before the write is stored or held for approval. A system write is not checked.
+   */
+  private void authorizeDomainWrite(
+      final T original, final T updated, final ChangeActor actor, final Edit.Kind kind) {
+    final List<EntityReference> written =
+        checksDomainsWrittenBy(actor) ? domainsWrittenBy(original, updated, actor, kind) : null;
+    final List<EntityReference> own = EntityUpdater.getEntityReferences(original.getDomains());
+    final List<List<EntityReference>> targets =
+        written == null ? List.of() : moveTargets(own, domainsLeftBy(original, own, written));
+    if (!targets.isEmpty()) {
+      authorizeDomains(original, targets, actor);
+    }
+  }
+
+  /**
+   * The domains a write leaves the entity in. Clearing its own domains leaves it in the ones it then
+   * inherits, so the clear is authorized as a move into them.
+   */
+  private List<EntityReference> domainsLeftBy(
+      final T original, final List<EntityReference> own, final List<EntityReference> written) {
+    return written.isEmpty() && !own.isEmpty() ? inheritedDomains(original) : written;
+  }
+
+  /**
+   * The domain lists a write is authorized against, given the entity's own domains and the ones the
+   * write leaves. Each domain the write adds is a target of its own, because hasDomain() passes when
+   * any domain matches. A write that only removes domains is authorized against the domains it
+   * leaves, and one that keeps them needs no check. See
+   * ADR:2026-10-21-domain-moves-are-authorized-in-the-write-pipeline.
+   */
+  static List<List<EntityReference>> moveTargets(
+      final List<EntityReference> ownDomains, final List<EntityReference> written) {
+    final Set<UUID> storedIds = referenceIds(ownDomains);
+    final List<List<EntityReference>> added =
+        written.stream()
+            .filter(domain -> !storedIds.contains(domain.getId()))
+            .map(List::of)
+            .toList();
+    final boolean removesOnly = added.isEmpty() && !storedIds.equals(referenceIds(written));
+    return removesOnly ? List.of(written) : added;
+  }
+
+  private boolean checksDomainsWrittenBy(final ChangeActor actor) {
+    return authorDecidesDomains() && !actor.system();
+  }
+
+  /**
+   * Whether the author of a write decides this entity's domains. A repository whose entities take
+   * them from another entity on every write returns false, so following that entity into a new
+   * domain is never authorized as the author's move.
+   */
+  protected boolean authorDecidesDomains() {
+    return supportsDomains;
+  }
+
+  private List<EntityReference> domainsWrittenBy(
+      final T original, final T updated, final ChangeActor actor, final Edit.Kind kind) {
+    return switch (kind) {
+      case PATCH -> writtenDomains(original, updated, Operation.PATCH, false);
+      case PUT -> writtenDomains(
+          original,
+          updated,
+          Operation.PUT,
+          Boolean.TRUE.equals(authorOf(actor.userName()).getIsBot()));
+      case IMPORT_UPDATE, IMPORT_ROW -> EntityUpdater.getEntityReferences(updated.getDomains());
+    };
+  }
+
+  private static Set<UUID> referenceIds(final List<EntityReference> references) {
+    return references.stream().map(EntityReference::getId).collect(Collectors.toSet());
+  }
+
+  // A user's write is never let through unchecked: without an authorizer it is refused.
+  private void authorizeDomains(
+      final T original, final List<List<EntityReference>> targets, final ChangeActor actor) {
+    final Authorizer authorizer = Entity.getAuthorizer();
+    if (authorizer == null) {
+      throw new IllegalStateException(
+          "No authorizer is registered to check the domain change by " + actor.userName());
+    }
+    // Loaded by id as a request is authorized: a PUT or bulk original carries no inherited owners,
+    // so an owner through the parent would not be seen.
+    final ResourceContextInterface stored =
+        new ResourceContext<>(entityType, original.getId(), null, ALL);
+    for (final List<EntityReference> target : targets) {
+      authorizeMove(authorizer, actor, stored, target);
+    }
+  }
+
+  private void authorizeMove(
+      final Authorizer authorizer,
+      final ChangeActor actor,
+      final ResourceContextInterface stored,
+      final List<EntityReference> target) {
+    final OperationContext editDomains =
+        new OperationContext(entityType, MetadataOperation.EDIT_DOMAINS);
+    try {
+      authorizer.authorizeActor(
+          actor, editDomains, new UpdatedDomainsResourceContext(stored, target));
+    } catch (AuthorizationException e) {
+      throw new AuthorizationException(
+          CatalogExceptionMessage.domainPermissionNotAllowed(
+              actor.userName(), target, List.of(MetadataOperation.EDIT_DOMAINS)),
+          e);
+    }
+  }
+
+  private static final Set<Edit.Kind> CSV_IMPORT_KINDS =
+      Set.of(Edit.Kind.IMPORT_UPDATE, Edit.Kind.IMPORT_ROW);
+
+  /**
+   * Admits a write of {@code original}, loaded with the fields policies read: its domain move and
+   * the repository's own write checks are authorized, then an approval workflow may hold it.
+   */
+  public final Optional<StagedChange> admit(
+      final T original, final T updated, final ChangeActor actor, final Edit edit) {
+    authorizeDomainWrite(original, updated, actor, edit.kind());
+    if (!CSV_IMPORT_KINDS.contains(edit.kind())) {
+      authorizeUserWrite(original, updated, actor, edit);
+    }
+    return ApprovalGate.admit(original, updated, actor.userName(), actor.impersonatedBy(), edit);
+  }
+
+  /**
+   * The checks a repository adds to a user's write of one of its entities, on top of the request's
+   * policy check and the domain move check. {@code original} is the entity as stored, with the
+   * fields the write loads, and {@code edit} the kind of write; both are null for a create. {@code
+   * updated} is the prepared entity the write stores. {@code createInternal}, the create branch of
+   * {@code createOrUpdate}, {@code admit} (PUT and PATCH), the patch preview and bulk PUT run it;
+   * {@code createMany} does not, and a CSV row is checked by the entity's {@code EntityCsv}
+   * instead, because a dry run checks rows against earlier rows that are not stored. A system write
+   * is not checked. See ADR:2026-11-03-metric-writes-run-the-same-checks-through-rest-and-mcp.
+   */
+  protected void authorizeWrite(
+      final T original, final T updated, final ChangeActor actor, final Edit edit) {}
+
+  private void authorizeUserWrite(
+      final T original, final T updated, final ChangeActor actor, final Edit edit) {
+    if (!actor.system()) {
+      authorizeWrite(original, updated, actor, edit);
+    }
+  }
+
+  /**
+   * The checks a repository adds to a patch before the patch is applied. Applying it reads {@code
+   * original}, the entity as stored with the patch fields, so a check on what an operation may
+   * read, which a failed {@code test} or a JSON-P error would otherwise answer, runs here rather
+   * than in {@link #authorizeWrite}. PATCH, bulk edits and the patch preview run it for every
+   * actor, so a refusal of the patch itself holds for every account; a permission check skips
+   * {@code actor.system()}, as {@code authorizeWrite} does, since REST records {@code admin} as
+   * one. The publishing of an approved change is not checked. See
+   * ADR:2026-11-03-metric-hierarchy-and-membership-patches-are-authorized-before-they-apply.
+   */
+  protected void authorizePatch(final T original, final JsonPatch patch, final ChangeActor actor) {}
+
+  /**
+   * The patch that makes, on {@code original} as stored, the change {@code patch} makes on the
+   * entity as its author was shown it. A repository whose reads hide part of a field from a caller
+   * overrides this, so an index, a {@code test} and a {@code copy} mean what the author saw and the
+   * write keeps what the author was not shown. PATCH, bulk edits and the patch preview apply the
+   * patch returned here and hand it to {@link #authorizePatch}; the default is the patch as sent.
+   * See ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view.
+   */
+  protected JsonPatch patchAsShownTo(
+      final T original, final JsonPatch patch, final ChangeActor actor) {
+    return patch;
+  }
+
+  private JsonPatch authorizedPatch(
+      final T original, final JsonPatch sent, final ChangeActor actor) {
+    JsonPatch patch = sent;
+    // preparePatched refuses a document-root patch with a 400, which must come before any check.
+    if (!replacesWholeDocument(sent)) {
+      patch = patchAsShownTo(original, sent, actor);
+      authorizePatch(original, patch, actor);
+    }
+    return patch;
+  }
+
+  /**
+   * Whether the author of a write answers for it to the checks a repository adds. The author of a
+   * system write does not. REST and MCP record every write by the account named {@code admin} as
+   * one, so that account still answers when it exists and is not an admin.
+   */
+  protected static boolean answersForWrite(final ChangeActor actor) {
+    return !actor.system() || isAccountWithoutAdminRights(actor.userName());
+  }
+
+  private static boolean isAccountWithoutAdminRights(final String userName) {
+    final User account =
+        SecurityUtil.sameIdentifier(userName, ADMIN_USER_NAME)
+            ? findEntityByNameOrNull(USER, userName, ALL)
+            : null;
+    return account != null && !Boolean.TRUE.equals(account.getIsAdmin());
+  }
+
+  /** Authorizes the author of a write; without a registered authorizer the write is refused. */
+  protected static void authorizeAuthor(
+      final ChangeActor actor,
+      final OperationContext operation,
+      final ResourceContextInterface resource) {
+    final Authorizer authorizer = Entity.getAuthorizer();
+    if (authorizer == null) {
+      throw new IllegalStateException(
+          "No authorizer is registered to check the write by " + actor.userName());
+    }
+    authorizer.authorizeActor(actor, operation, resource);
+  }
+
+  /**
+   * Refuses imported rows that move their entities into domains the importer may not move them
+   * into. A batched import replaces each row's domains, and only a row that sends some can move an
+   * entity into one. Every such row is checked, two rows for one entity included, because the batch
+   * stores the domains of both. Each entity is loaded once, with the fields a PATCH authorizes on. A
+   * CSV dry run calls this too, so it refuses what the import would.
+   */
+  public final void authorizeImportedDomains(
+      final List<T> originals, final List<T> updates, final ChangeActor actor) {
+    final List<Integer> rows =
+        checksDomainsWrittenBy(actor) ? rowsSendingDomains(updates) : List.of();
+    if (!rows.isEmpty()) {
+      final Map<UUID, T> stored = storedEntities(originals, rows);
+      for (final int row : rows) {
+        authorizeDomainWrite(
+            storedEntity(stored, originals.get(row).getId()),
+            updates.get(row),
+            actor,
+            Edit.Kind.IMPORT_UPDATE);
+      }
+    }
+  }
+
+  private List<Integer> rowsSendingDomains(final List<T> updates) {
+    return IntStream.range(0, updates.size())
+        .filter(row -> !EntityUpdater.getEntityReferences(updates.get(row).getDomains()).isEmpty())
+        .boxed()
+        .toList();
+  }
+
+  private Map<UUID, T> storedEntities(final List<T> originals, final List<Integer> rows) {
+    final List<UUID> ids = rows.stream().map(row -> originals.get(row).getId()).distinct().toList();
+    return get(null, ids, patchFields, ALL).stream()
+        .collect(Collectors.toMap(EntityInterface::getId, Function.identity()));
+  }
+
+  // An entity deleted while the import ran is refused, not let through unchecked.
+  private T storedEntity(final Map<UUID, T> stored, final UUID id) {
+    final T entity = stored.get(id);
+    if (entity == null) {
+      throw EntityNotFoundException.byMessage(
+          CatalogExceptionMessage.entityNotFound(entityType, id));
+    }
+    return entity;
+  }
+
   @Transaction
   protected void storeOwners(T entity, List<EntityReference> owners) {
     if (supportsOwners && !nullOrEmpty(owners)) {
@@ -8806,7 +11092,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             entityType,
             entity.getId());
         addRelationship(domain.getId(), entity.getId(), DOMAIN, entityType, Relationship.HAS);
-        addDomainLineage(domain.getId(), entityType, domain);
       }
     }
   }
@@ -8835,6 +11120,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   @Transaction
   protected void storeDataProducts(T entity, List<EntityReference> dataProducts) {
     if (supportsDataProducts && !nullOrEmpty(dataProducts)) {
+      lockDataProducts(dataProducts);
       // Batch add all data product relationships
       LOG.info(
           "Adding {} data products for entity {}:{}",
@@ -8885,7 +11171,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (nullOrEmpty(request.getAssets())) {
       // Nothing to Validate — schema marks assets optional, so a request without it is valid
       return result.withSuccessRequest(
-          List.of(new BulkResponse().withMessage("Nothing to Validate.")));
+          List.of(new BulkResponse().withMessage(AssetEditService.NOTHING_TO_VALIDATE)));
     }
 
     // Validate Assets
@@ -8926,17 +11212,53 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     // Create a Change Event on successful addition/removal of assets (skip when dryRun)
     if (!dryRun && result.getStatus().equals(ApiStatus.SUCCESS)) {
-      EntityInterface<?> entityInterface = Entity.getEntity(fromEntity, entityId, "id", ALL);
-      ChangeDescription change =
-          addBulkAddRemoveChangeDescription(
-              entityInterface.getVersion(), isAdd, request.getAssets(), null);
-      String eventUserName = userName != null ? userName : entityInterface.getUpdatedBy();
-      ChangeEvent changeEvent =
-          getChangeEvent(
-              entityInterface, change, fromEntity, entityInterface.getVersion(), eventUserName);
-      Entity.getCollectionDAO().changeEventDAO().insert(JsonUtils.pojoToJson(changeEvent));
+      recordBulkAssetsChange(fromEntity, entityId, isAdd, request.getAssets(), userName);
     }
 
+    return result;
+  }
+
+  /**
+   * Records assets added to or removed from an entity as one change event on that entity, named for
+   * the request's user and its bot. Without a user, it names the entity's last writer.
+   */
+  protected void recordBulkAssetsChange(
+      String fromEntity,
+      UUID entityId,
+      boolean isAdd,
+      List<EntityReference> assets,
+      String userName) {
+    EntityInterface<?> entityInterface = Entity.getEntity(fromEntity, entityId, "id", ALL);
+    ChangeDescription change =
+        addBulkAddRemoveChangeDescription(entityInterface.getVersion(), isAdd, assets, null);
+    ChangeEvent changeEvent =
+        getChangeEvent(entityInterface, change, fromEntity, entityInterface.getVersion());
+    if (userName != null) {
+      changeEvent
+          .withUserName(userName)
+          .withImpersonatedBy(ImpersonationContext.getImpersonatedBy());
+    }
+    Entity.getCollectionDAO().changeEventDAO().insert(JsonUtils.pojoToJson(changeEvent));
+  }
+
+  /**
+   * Applies an edit made on this entity's Assets tab to each selected asset, as that asset's own
+   * PATCH, then records the assets it changed as one "assets" change on this entity.
+   */
+  protected final BulkOperationResult applyAssetEdit(
+      UUID entityId,
+      BulkAssets request,
+      boolean isAdd,
+      AssetEditService.AssetEdit edit,
+      PatchRequester requester) {
+    boolean dryRun = Boolean.TRUE.equals(request.getDryRun());
+    BulkOperationResult result =
+        AssetEditService.apply(
+            new AssetEditService.Request(request.getAssets(), dryRun, requester), edit);
+    List<EntityReference> changed = AssetEditService.succeededAssets(result);
+    if (!dryRun && !changed.isEmpty()) {
+      recordBulkAssetsChange(entityType, entityId, isAdd, changed, requester.actor().userName());
+    }
     return result;
   }
 
@@ -8953,9 +11275,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return change;
   }
 
+  /** A change event naming the entity's writer: the user it records and that user's bot. */
   protected ChangeEvent getChangeEvent(
       EntityInterface<?> updated, ChangeDescription change, String entityType, Double prevVersion) {
-    return getChangeEvent(updated, change, entityType, prevVersion, updated.getUpdatedBy());
+    return getChangeEvent(updated, change, entityType, prevVersion, updated.getUpdatedBy())
+        .withImpersonatedBy(updated.getImpersonatedBy());
   }
 
   protected ChangeEvent getChangeEvent(
@@ -8996,11 +11320,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             .withEntityId(updated.getId())
             .withEntityFullyQualifiedName(updated.getFullyQualifiedName())
             .withUserName(updated.getUpdatedBy())
+            .withImpersonatedBy(updated.getImpersonatedBy())
             .withTimestamp(System.currentTimeMillis())
             .withCurrentVersion(updated.getVersion())
             .withPreviousVersion(changeDescription.getPreviousVersion())
             .withChangeDescription(changeDescription)
-            .withEntity(updated);
+            .withEntity(JsonUtils.pojoToMaskedJson(updated));
 
     daoCollection.changeEventDAO().insert(JsonUtils.pojoToJson(changeEvent));
     LOG.debug(
@@ -9190,6 +11515,37 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
+  /**
+   * Share-locks the data products an entity is about to be linked to, inside the writer's
+   * transaction. A concurrent hard delete of one of them, which locks the row before it sweeps the
+   * data product's relationships, then either waits for this commit and removes the new edge, or
+   * commits first and this write fails; either way no edge outlives its data product. {@link
+   * #validateDataProducts} can be answered from the cache, so it cannot give that guarantee.
+   */
+  private void lockDataProducts(List<EntityReference> dataProducts) {
+    if (!nullOrEmpty(dataProducts)) {
+      EntityDAO<?> dataProductDao = daoCollection.dataProductDAO();
+      List<String> ids =
+          dataProducts.stream()
+              .map(dataProduct -> dataProduct.getId().toString())
+              .distinct()
+              .toList();
+      Set<String> existing =
+          new HashSet<>(
+              EntityDAO.queryInChunks(
+                  ids,
+                  chunk -> dataProductDao.lockExistingIds(dataProductDao.getTableName(), chunk)));
+      ids.stream()
+          .filter(id -> !existing.contains(id))
+          .findFirst()
+          .ifPresent(
+              id -> {
+                throw EntityNotFoundException.byMessage(
+                    CatalogExceptionMessage.entityNotFound(DATA_PRODUCT, id));
+              });
+    }
+  }
+
   public static <A, B, R, ID> List<R> diffLists(
       List<A> l1, List<B> l2, Function<A, ID> aID, Function<B, ID> bID, Function<A, R> r) {
 
@@ -9268,12 +11624,43 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return entity.getTags();
   }
 
+  /**
+   * The fields {@link #getAllTags} needs loaded: the entity's tags and, in repositories whose inline
+   * children (columns, tasks, schema fields) carry tags, those children
+   * (ADR:2026-11-03-tag-conditions-see-the-tags-of-inline-children).
+   */
+  public Fields getPolicyTagFields() {
+    return supportsTags ? getFields(FIELD_TAGS) : Fields.EMPTY_FIELDS;
+  }
+
+  /** Whether a tag condition has to read tags on inline children as well as on the entity. */
+  public final boolean hasNestedPolicyTags() {
+    return getPolicyTagFields().getFieldList().size() > 1;
+  }
+
+  /**
+   * Every tag a policy condition reads for each of {@code entities}, as {@link #getAllTags} merges
+   * them, inherited ones included. Read from copies loaded with {@link #getPolicyTagFields}, so the
+   * entities themselves keep the projection they were loaded with.
+   */
+  public Map<UUID, List<TagLabel>> loadPolicyTags(List<T> entities) {
+    List<UUID> ids =
+        entities.stream().map(EntityInterface::getId).filter(Objects::nonNull).distinct().toList();
+    Map<UUID, List<TagLabel>> tags = new HashMap<>();
+    if (!ids.isEmpty()) {
+      for (T copy : get(null, ids, getPolicyTagFields(), ALL)) {
+        tags.put(copy.getId(), listOrEmpty(getAllTags(copy)));
+      }
+    }
+    return tags;
+  }
+
   protected void validateColumnTags(List<Column> columns) {
     // Add column level tags by adding tag to column relationship
     for (Column column : listOrEmpty(columns)) {
       validateTags(column.getTags());
       column.setTags(addDerivedTags(column.getTags()));
-      checkMutuallyExclusive(column.getTags());
+      checkMutuallyExclusiveForUserAppliedTags(column.getTags());
       if (column.getChildren() != null) {
         validateColumnTags(column.getChildren());
       }
@@ -9281,12 +11668,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   public BulkOperationResult bulkAddAndValidateTagsToAssets(
-      UUID glossaryTermId, BulkAssetsRequestInterface request) {
+      UUID entityId, BulkAssetsRequestInterface request, PatchRequester requester) {
     throw new UnsupportedOperationException("Bulk Add tags to Asset operation not supported");
   }
 
   public BulkOperationResult bulkRemoveAndValidateTagsToAssets(
-      UUID glossaryTermId, BulkAssetsRequestInterface request) {
+      UUID entityId, BulkAssetsRequestInterface request, PatchRequester requester) {
     throw new UnsupportedOperationException("Bulk Remove tags to Asset operation not supported");
   }
 
@@ -9340,6 +11727,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * @see TableRepository.TableUpdater::entitySpecificUpdate() for example.
    */
   public class EntityUpdater {
+    // Glossary terms updateWithDeferredStore held back, stored once the caller writes the entity,
+    // and the user whose write held them.
+    private List<HeldTerm> heldTerms = List.of();
+    private String heldBy;
+
     private static volatile long sessionTimeoutMillis = 10L * 60 * 1000; // 10 minutes
     protected T previous;
     protected T original;
@@ -9364,12 +11756,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     @Setter private boolean useOptimisticLocking;
     @Setter private Set<String> patchedFields;
 
+    // Set when the update applies a change request a reviewer approved: its stage change was
+    // decided by the review, so only the lifecycle's moves still apply to it.
+    @Setter private boolean approvedChange;
+
     // When set (bulk path with overrideMetadata=true), bot updates are allowed to overwrite
     // user-curated metadata that PUT-as-bot would otherwise preserve (description, displayName).
     // Protected so ColumnEntityUpdater can honour it for column-level description/displayName too.
     @Setter protected boolean overrideMetadata;
     private final List<Runnable> deferredReactOperations = new ArrayList<>();
     private boolean deferredReactExecuted;
+
+    /**
+     * Set once the react phase has filled {@code updated}'s inherited fields with every field, as
+     * a PUT that changed something does before indexing it; its caller need not do it again.
+     */
+    @Getter private boolean allInheritedFieldsSet;
 
     /**
      * True while the diff pass being run has the persisted entity as its baseline — the state the
@@ -9432,6 +11834,27 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       providerSetter.accept(original.getProvider());
     }
 
+    /**
+     * Keeps a system entity that may not be deleted undeletable. No create request carries
+     * allowDelete, so a PUT keeps the stored value; a PATCH that lifts a stored false on a system
+     * entity is rejected with a 400.
+     */
+    protected final void restrictAllowDeleteChange(
+        Boolean originalAllowDelete,
+        Boolean updatedAllowDelete,
+        Consumer<Boolean> allowDeleteSetter) {
+      boolean liftsSystemDeleteProtection =
+          ProviderType.SYSTEM.equals(original.getProvider())
+              && Boolean.FALSE.equals(originalAllowDelete)
+              && !Boolean.FALSE.equals(updatedAllowDelete);
+      if (operation.isPut()) {
+        allowDeleteSetter.accept(originalAllowDelete);
+      } else if (operation.isPatch() && liftsSystemDeleteProtection) {
+        throw new IllegalArgumentException(
+            CatalogExceptionMessage.systemEntityModifyNotAllowed(original.getName(), entityType));
+      }
+    }
+
     protected final void compareAndUpdate(String fieldName, Runnable updater) {
       if (shouldCompare(fieldName)) {
         updater.run();
@@ -9468,16 +11891,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       this.updated = updated;
       this.operation = operation;
       this.originalFqn = original.getFullyQualifiedName();
-      User updatingUser =
-          updated.getUpdatedBy().equalsIgnoreCase(ADMIN_USER_NAME)
-              ? new User().withName(ADMIN_USER_NAME).withIsAdmin(true)
-              : findEntityByNameOrNull(USER, updated.getUpdatedBy(), ALL);
-      if (updatingUser == null) {
-        // user not found, create a new user with name
-        // This is to handle the case where the user is not found in the system. maybe deleted
-        updatingUser = new User().withName(updated.getUpdatedBy()).withIsAdmin(false);
-      }
-      this.updatingUser = updatingUser;
+      this.updatingUser = authorOf(updated.getUpdatedBy());
       this.changeSource = changeSource;
       this.useOptimisticLocking = useOptimisticLocking;
       this.deferredReactExecuted = false;
@@ -9544,6 +11958,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
     }
 
+    public final void updateForImportWithOptimisticLocking() {
+      try (var ignored = phase("entityUpdateFlushImportOptimistic")) {
+        flushUpdate(true, true);
+      }
+      try (var ignored = phase("entityUpdateReact")) {
+        reactUpdate();
+      }
+    }
+
     /**
      * Flush phase: all canonical writes stay in one transaction (entity row, relations, tags,
      * extensions, history), wrapped in a single JDBI transaction + deadlock retry. Tag RDF and the
@@ -9558,19 +11981,91 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
      * unchanged caller POJOs avoid a redundant restore.
      */
     private void flushUpdate(boolean useOptimisticStore, boolean importMode) {
+      List<HeldTerm> heldTerms = holdUnapprovedGlossaryTerms();
+      // Read before the flush: a write that changes nothing reverts `updated`, and its updatedBy
+      // with it, to the stored version's.
+      String writer = updated.getUpdatedBy();
       UpdaterSnapshot snapshot = snapshotUpdaterState();
       boolean[] firstAttempt = {true};
+      boolean movesDomains = movesOwnDomains(importMode);
+      boolean optimistic = useOptimisticStore || useOptimisticLocking;
+      final Runnable firstLocks = locksBeforeFlush();
       flushInOneTransaction(
+          List.of(original),
           () -> {
+            if (movesDomains) {
+              LineageDomainCoordinator.lockDomainMoves();
+            }
+            firstLocks.run();
+            // Relationship writes share-lock this row as an endpoint. Two updates that both held
+            // that share would deadlock when each went on to rewrite the row.
+            EntityRelationshipLocks.lockExclusively(entityDAOForWrite(), List.of(original.getId()));
             restoreUpdaterState(snapshot, !firstAttempt[0]);
             firstAttempt[0] = false;
-            flushUpdateBody(useOptimisticStore, importMode);
+            if (importMode && optimistic) {
+              // An import can rewrite tag usage even when its entity diff is empty.
+              lockAndValidateVersion(entityDAOForWrite(), original, original.getVersion());
+            }
+            flushUpdateBody(optimistic, importMode);
+            storePendingGlossaryTerms(heldTerms, writer);
           });
       if (entityStored) {
         try (var ignored = phase("entityUpdateCacheEvict")) {
           invalidateCachesAfterStore();
         }
       }
+    }
+
+    /**
+     * The row locks this write takes as the first statements of its transaction; none by default.
+     * It is decided here, before the transaction opens and before the flush rebases {@code
+     * original} and {@code updated}, for the reason {@link #movesOwnDomains} is: on MySQL a read
+     * made before the lock fixes a snapshot that hides what committed while the write waited.
+     */
+    protected Runnable locksBeforeFlush() {
+      return () -> {};
+    }
+
+    /**
+     * Whether this write replaces the entity's own domains, so it moves domain lineage rollups. It is
+     * decided before the transaction opens, by the rule {@link #updateDomains()} or {@link
+     * #updateDomainsForImport()} applies, so the domain move lock can be the transaction's first
+     * statement: on MySQL a REPEATABLE READ snapshot taken before the lock would hide the lineage
+     * writes that committed while the write waited for it. A write this misses still takes the lock
+     * when it moves rollups, later in its transaction.
+     * ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order
+     */
+    private boolean movesOwnDomains(final boolean importMode) {
+      final List<EntityReference> written = supportsDomains ? domainsWritten(importMode) : null;
+      return written != null && !ownDomainIds(original.getDomains()).equals(ownDomainIds(written));
+    }
+
+    private List<EntityReference> domainsWritten(final boolean importMode) {
+      return importMode
+          ? getEntityReferences(updated.getDomains())
+          : writtenDomains(original, updated, operation, updatedByBot());
+    }
+
+    private static Set<UUID> ownDomainIds(final List<EntityReference> domains) {
+      return listOrEmpty(domains).stream()
+          .filter(domain -> !Boolean.TRUE.equals(domain.getInherited()))
+          .map(EntityReference::getId)
+          .collect(Collectors.toSet());
+    }
+
+    // Runs before any write, and before consolidation rebases `original` onto the pre-session
+    // version, so the baseline is the stored entity this request changes. A held term leaves
+    // `updated`, so it is not in the diff, the change description, the response or search.
+    private List<HeldTerm> holdUnapprovedGlossaryTerms() {
+      return EntityRepository.this.holdUnapprovedGlossaryTerms(original, updated);
+    }
+
+    /**
+     * Stores the terms {@link #updateWithDeferredStore} held back, once the caller has written the
+     * entity: a write that fails must not leave a pending label for its approval to show later.
+     */
+    public final void storeHeldGlossaryTerms() {
+      storePendingGlossaryTerms(heldTerms, heldBy);
     }
 
     private UpdaterSnapshot snapshotUpdaterState() {
@@ -9746,11 +12241,26 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // the search index. The incremental description captures the per-request change that
       // needs to be reconciled in ES even when the consolidated version doesn't change.
       if (!versionChanged && !entityChanged && !incrementalFieldsChanged()) {
+        postUnchangedUpdate(updated);
         return;
+      }
+      // Post-update work, search included, sees the entity as a read returns it: one that drops its
+      // own domain is indexed, and hands down to its children, the domain it now inherits. A PUT
+      // resolves every field here, which its response needs as well.
+      if (operation.isPatch()) {
+        try (var ignored = phase("updateSetInheritedFields")) {
+          setInheritedFields(updated, patchFields);
+        }
+      } else if (operation.isPut()) {
+        try (var ignored = phase("updateSetInheritedFields")) {
+          setInheritedFields(updated, new Fields(allowedFields));
+        }
+        allInheritedFieldsSet = true;
       }
       try (var ignored = phase("entityUpdatePostUpdate")) {
         postUpdate(original, updated);
       }
+      ChangeRequestService.afterEntityChanged(entityType, updated.getId());
       try (var ignored = phase("entityUpdateDeferredReact")) {
         runDeferredReactOperations();
       }
@@ -9770,6 +12280,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
      */
     @Transaction
     public final void updateWithDeferredStore() {
+      heldTerms = holdUnapprovedGlossaryTerms();
+      heldBy = updated.getUpdatedBy();
       changeDescription = new ChangeDescription();
       try (var ignored = phase("entityUpdateDiffDeferred")) {
         updateInternal();
@@ -9780,14 +12292,26 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
       versionChanged = updateVersion(original.getVersion());
       if (!versionChanged && entityChanged) {
-        if (updated.getVersion().equals(changeDescription.getPreviousVersion())) {
-          updated.setChangeDescription(original.getChangeDescription());
-        }
+        keepCurrentVersionAttribution();
       } else if (!versionChanged) {
         updated.setChangeDescription(original.getChangeDescription());
         updated.setUpdatedBy(original.getUpdatedBy());
+        updated.setImpersonatedBy(original.getImpersonatedBy());
         updated.setUpdatedAt(original.getUpdatedAt());
       }
+    }
+
+    /**
+     * A non-versioned change (lifeCycle) keeps the current version's change description, author and
+     * timestamp; otherwise the writer's next PATCH consolidates over a version it did not make.
+     */
+    private void keepCurrentVersionAttribution() {
+      if (updated.getVersion().equals(changeDescription.getPreviousVersion())) {
+        updated.setChangeDescription(original.getChangeDescription());
+      }
+      updated.setUpdatedBy(original.getUpdatedBy());
+      updated.setImpersonatedBy(original.getImpersonatedBy());
+      updated.setUpdatedAt(original.getUpdatedAt());
     }
 
     public boolean isVersionChanged() {
@@ -9880,7 +12404,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             previous.getVersion());
         changeDescription = new ChangeDescription();
         updated = previous;
-        updateInternal(true);
+        EntityRelationshipLocks.whileRestoringPrevious(() -> updateInternal(true));
         LOG.info(
             "In session change consolidation. Reverting to previous version {} completed",
             previous.getVersion());
@@ -9890,9 +12414,21 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         updateInternal();
 
         // Finally, go from previous to the latest updated entity to consolidate changes
+        deferMoveCheckAgainstRequestOriginal();
         original = previous;
         entityChanged = false;
       }
+    }
+
+    /**
+     * After a consolidation, postUpdate compares the pre-session version with the update, which
+     * misses a counting parent this request moved the entity away from. So the move is also checked
+     * against the request's own original.
+     */
+    private void deferMoveCheckAgainstRequestOriginal() {
+      T requestOriginal = original;
+      T requestUpdated = updated;
+      deferReactOperation(() -> refreshCountingParentsOnMove(requestOriginal, requestUpdated));
     }
 
     @Transaction
@@ -9907,7 +12443,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             previous.getVersion());
         changeDescription = new ChangeDescription();
         updated = previous;
-        updateInternalForImport(true);
+        EntityRelationshipLocks.whileRestoringPrevious(() -> updateInternalForImport(true));
         LOG.info(
             "In session change consolidation. Reverting to previous version {} completed",
             previous.getVersion());
@@ -9917,6 +12453,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         updateInternalForImport();
 
         // Finally, go from previous to the latest updated entity to consolidate changes
+        deferMoveCheckAgainstRequestOriginal();
         original = previous;
         entityChanged = false;
       }
@@ -9945,6 +12482,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       } else { // PUT or PATCH operations
         updated.setId(original.getId());
         carryCreationAudit(original, updated);
+        keepFieldsPutCannotChange();
         updateDeleted();
         compareAndUpdate(FIELD_DESCRIPTION, this::updateDescription);
         compareAndUpdate(FIELD_DISPLAY_NAME, this::updateDisplayName);
@@ -9954,11 +12492,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         compareAndUpdate(
             FIELD_TAGS,
             () ->
-                updateTags(
-                    updated.getFullyQualifiedName(),
-                    FIELD_TAGS,
-                    original.getTags(),
-                    updated.getTags()));
+                updated.setTags(
+                    updateTags(
+                        updated.getFullyQualifiedName(),
+                        FIELD_TAGS,
+                        original.getTags(),
+                        updated.getTags())));
         compareAndUpdate(FIELD_DOMAINS, this::updateDomains);
         compareAndUpdate(FIELD_DATA_PRODUCTS, this::updateDataProducts);
         compareAndUpdate(FIELD_EXPERTS, this::updateExperts);
@@ -9978,6 +12517,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       } else { // PUT or PATCH operations
         updated.setId(original.getId());
         carryCreationAudit(original, updated);
+        keepFieldsPutCannotChange();
         updateDeleted();
         updateDescription();
         updateDisplayName();
@@ -9995,6 +12535,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         updateCertification();
         entitySpecificUpdate(consolidatingChanges);
         updateChangeSummary();
+      }
+    }
+
+    /**
+     * Followers and votes change only through their own endpoints, so a PUT never carries them.
+     * Keep the original's on the updated entity, which is what gets indexed.
+     */
+    private void keepFieldsPutCannotChange() {
+      if (operation.isPut()) {
+        updated.setFollowers(original.getFollowers());
+        updated.setVotes(original.getVotes());
       }
     }
 
@@ -10104,7 +12655,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
 
     private void validateEntityStatusChange(String from, String to) {
-      EntityRepository.this.validateEntityStatusChange(original, updated, from, to);
+      if (approvedChange) {
+        requireMoveInLifecycle(from, to);
+      } else {
+        EntityRepository.this.validateEntityStatusChange(original, updated, from, to);
+      }
     }
 
     private void updateOwners() {
@@ -10115,9 +12670,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // reassigns them.
       boolean preserveUserOwners =
           operation.isPut()
-              && updatedByBot()
-              && !nullOrEmpty(getEntityReferences(original.getOwners()))
-              && !overrideMetadata;
+              && preservesOwnersOnPut(original.getOwners(), updatedByBot(), overrideMetadata);
       if (preserveUserOwners) {
         updated.setOwners(original.getOwners());
         return;
@@ -10162,8 +12715,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
     }
 
-    protected void updateTags(
+    /**
+     * Applies the tag changes for {@code fqn} and returns the tags it ends up with. A PUT merges the
+     * stored tags into the requested ones, and when the request carried no tags that merge lands in
+     * a new list, so callers must keep the returned list rather than the one they passed in.
+     */
+    protected List<TagLabel> updateTags(
         String fqn, String fieldName, List<TagLabel> origTags, List<TagLabel> updatedTags) {
+      final List<TagLabel> requestedTags = updatedTags;
       // `original` comes off the read path, so it carries its ancestors' tags as DERIVED, while
       // `updated` has been through prepareInternal, whose addDerivedTags strips that label class.
       // Diffing the two as-is sees an inherited label on one side only and calls it a deletion:
@@ -10180,14 +12739,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // inherited `original` and never runs it through prepareInternal, so there the derived
       // labels sit on the updated side instead -- and diffing that way records the same inherited
       // tag as an addition on every restore. `updatedTags` itself is left alone: the PUT branch
-      // merges into that list in place and the entity keeps the result, so only the two diff
-      // reads are narrowed.
+      // merges into that list and returns it, so only the two diff reads are narrowed.
       origTags = getNonDerivedTags(listOrEmpty(origTags));
       // updatedTags cannot be immutable list, as we are adding the origTags to updatedTags even if
       // its empty.
       updatedTags = Optional.ofNullable(updatedTags).orElse(new ArrayList<>());
       if (origTags.isEmpty() && updatedTags.isEmpty()) {
-        return; // Nothing to update
+        return requestedTags; // Nothing to update
       }
 
       List<TagLabel> addedTags = new ArrayList<>();
@@ -10208,7 +12766,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         // For PUT, we don't delete any existing tags
         // Merge the tags for validation and recording purposes
         EntityUtil.mergeTags(updatedTags, origTags);
-        checkMutuallyExclusive(updatedTags);
+        checkMutuallyExclusiveForUserAppliedTags(updatedTags);
       } else {
         // PATCH and an explicit PUT override replace tags.
         if (operation.isPut()) {
@@ -10231,7 +12789,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             addedTags.add(updatedTag);
           }
         }
-        checkMutuallyExclusive(updatedTags);
+        checkMutuallyExclusiveForUserAppliedTags(updatedTags);
       }
 
       // Filter out certification tags — handled exclusively by updateCertification()
@@ -10257,8 +12815,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // This diffs the two lists directly rather than reusing addedTags/deletedTags, so it needs
       // the same persistable view: the version history and the ChangeEvent are exactly what was
       // wrong before. Taken after the PUT merge above, so on that path it still sees the request's
-      // tags unioned with what already existed. `updatedTags` itself stays the live list -- the
-      // entity keeps the merged result and the sort below orders it.
+      // tags unioned with what already existed. `updatedTags` itself stays the live list -- it is
+      // what this method returns, ordered by the sort below.
       recordListChange(
           fieldName,
           origTags,
@@ -10267,6 +12825,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           new ArrayList<>(),
           tagLabelMatch);
       updatedTags.sort(compareTagLabel);
+      return updatedTags;
     }
 
     /**
@@ -10301,7 +12860,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
       // Remove current entity tags in the database. It will be added back later from the merged tag
       // list.
-      daoCollection.tagUsageDAO().deleteTagsByTarget(fqn);
+      daoCollection.tagUsageDAO().deleteShownTagsByTarget(fqn);
 
       List<TagLabel> addedTags = new ArrayList<>();
       List<TagLabel> deletedTags = new ArrayList<>();
@@ -10314,9 +12873,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       if (nullOrEmpty(tags)) {
         return Collections.emptyList();
       }
-      return tags.stream()
-          .filter(tag -> !tag.getLabelType().equals(TagLabel.LabelType.DERIVED))
-          .toList();
+      return tags.stream().filter(tag -> !TagLabelUtil.isSystemGenerated(tag)).toList();
     }
 
     protected final void applyTagsAddInFlush(List<TagLabel> tagLabels, String targetFqn) {
@@ -10335,6 +12892,39 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       daoCollection.tagUsageDAO().deleteTagsBatch(nonDerivedTags, targetFqn);
     }
 
+    /**
+     * Whether a bot PUT must keep the stored extension. Without overrideMetadata a bot never
+     * replaces it, so a scheduled re-sync cannot clobber custom properties a user curated in the
+     * UI. With overrideMetadata - an explicit bulk force-sync - a connector-supplied extension may
+     * replace it, but an empty one must not blank it: a connector that is not collecting custom
+     * properties sends no extension, and that absence is not "delete the stored ones". Matches the
+     * guard on description, displayName, tags and certification.
+     */
+    private boolean keepsStoredExtension(Object incomingExtension) {
+      return !overrideMetadata || nullOrEmpty(JsonUtils.valueToTree(incomingExtension));
+    }
+
+    /**
+     * The force-sync view of an incoming extension: the properties the connector sends win, and
+     * stored properties it does not mention are kept. Ingestion only ever sends the properties its
+     * own source produces, and the server records no ownership for a custom property, so reading an
+     * absent key as a deletion would drop the ones a user curated in the UI - the very loss the bot
+     * guard exists to prevent. A property removed at the source therefore lingers until someone
+     * deletes it; that needs per-key provenance, which is tracked separately. Do not turn this into
+     * a wholesale replace to match tags - see
+     * ADR:2026-10-16-a-force-sync-merges-connector-supplied-custom-properties.
+     */
+    private Object mergedOverStoredExtension(Object storedExtension, Object incomingExtension) {
+      JsonNode stored = JsonUtils.valueToTree(storedExtension);
+      JsonNode incoming = JsonUtils.valueToTree(incomingExtension);
+      if (!stored.isObject() || !incoming.isObject()) {
+        return incomingExtension;
+      }
+      ObjectNode merged = stored.deepCopy();
+      merged.setAll((ObjectNode) incoming);
+      return JsonUtils.treeToValue(merged, Object.class);
+    }
+
     private void updateExtension(boolean consolidatingChanges) {
       Object origExtension = original.getExtension();
       Object updatedExtension = updated.getExtension();
@@ -10342,10 +12932,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         return;
       }
       if (updatedByBot() && operation == Operation.PUT) {
-        // Revert extension field, if being updated by a bot with a PUT request to avoid overwriting
-        // custom extension
-        updated.setExtension(origExtension);
-        return;
+        if (keepsStoredExtension(updatedExtension)) {
+          // Revert extension field, if being updated by a bot with a PUT request to avoid
+          // overwriting custom extension
+          updated.setExtension(origExtension);
+          return;
+        }
+        updatedExtension = mergedOverStoredExtension(origExtension, updatedExtension);
+        updated.setExtension(updatedExtension);
       }
 
       if (operation == Operation.PUT && updatedExtension == null) {
@@ -10422,34 +13016,55 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
 
     protected void updateDomains() {
-      List<EntityReference> origDomains = getEntityReferences(original.getDomains());
-      List<EntityReference> updatedDomains = getEntityReferences(updated.getDomains());
-      List<EntityReference> addedDomains = new ArrayList<>();
-      List<EntityReference> removedDomains = new ArrayList<>();
+      storeWrittenDomains(writtenDomains(original, updated, operation, updatedByBot()));
+    }
 
-      if (origDomains == updatedDomains) {
-        return;
-      }
-      if (operation.isPut() && !nullOrEmpty(original.getDomains()) && updatedByBot()) {
-        // Revert change to non-empty domain if it is being updated by a bot
-        // This is to prevent bots from overwriting the domain. Domain need to be
-        // updated with a PATCH request
-        updated.setDomains(original.getDomains());
-        return;
-      }
-
-      if ((operation.isPatch() || !nullOrEmpty(updatedDomains))
+    // Stores the domains a write leaves, or keeps the stored ones when it leaves them alone.
+    private void storeWrittenDomains(final List<EntityReference> writtenDomains) {
+      final List<EntityReference> origDomains = getEntityReferences(original.getDomains());
+      final List<EntityReference> addedDomains = new ArrayList<>();
+      final List<EntityReference> removedDomains = new ArrayList<>();
+      if (writtenDomains != null
           && recordListChange(
               FIELD_DOMAINS,
               origDomains,
-              updatedDomains,
+              writtenDomains,
               addedDomains,
               removedDomains,
               entityReferenceMatch)) {
-        updateDomains(original, origDomains, updatedDomains);
-        updated.setDomains(updatedDomains);
+        final LineageDomainInheritors inheritors = inheritorsBeforeWrite();
+        updateDomains(original, origDomains, writtenDomains);
+        moveDomainRollups(origDomains, writtenDomains, inheritors);
+        // Inherited domains are not written, but an entity without its own still holds them.
+        updated.setDomains(
+            writtenDomains.isEmpty() ? inheritedOnly(updated.getDomains()) : writtenDomains);
       } else {
         updated.setDomains(original.getDomains());
+      }
+    }
+
+    private LineageDomainInheritors inheritorsBeforeWrite() {
+      return isIndexBaselinePass()
+          ? LineageDomainInheritors.of(List.of(original.getEntityReference()))
+          : LineageDomainInheritors.NONE;
+    }
+
+    // Consolidation replays this diff against reverted baselines the stored rollups never saw.
+    private void moveDomainRollups(
+        final List<EntityReference> ownBefore,
+        final List<EntityReference> ownAfter,
+        final LineageDomainInheritors inheritors) {
+      if (isIndexBaselinePass()) {
+        LineageDomainRollups.move(
+            inheritors.followedBy(
+                List.of(
+                    new DomainMove(
+                        original.getEntityReference(),
+                        domainsInEffect(original, ownBefore),
+                        domainsInEffect(updated, ownAfter)))));
+        inheritors.recordDriftWhenOverCap();
+        LineageDomainCoordinator.reach(
+            LineageDomainCoordinator.Stage.DOMAIN_ROLLUPS_MOVED, original.getId());
       }
     }
 
@@ -10487,53 +13102,34 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
               domain.getType(),
               domain.getFullyQualifiedName(),
               entity.getId());
-          removeDomainLineage(updated.getId(), entityType, domain);
           deleteRelationship(domain.getId(), DOMAIN, entity.getId(), entityType, Relationship.HAS);
         }
       }
     }
 
+    // An import replaces the domains with the ones it sends.
     protected void updateDomainsForImport() {
-      List<EntityReference> origDomains = getEntityReferences(original.getDomains());
-      List<EntityReference> updatedDomains = getEntityReferences(updated.getDomains());
-      List<EntityReference> addedDomains = new ArrayList<>();
-      List<EntityReference> removedDomains = new ArrayList<>();
-
-      if (origDomains == updatedDomains) {
-        return;
-      }
-
-      if (recordListChange(
-          FIELD_DOMAINS,
-          origDomains,
-          updatedDomains,
-          addedDomains,
-          removedDomains,
-          entityReferenceMatch)) {
-        updateDomains(original, origDomains, updatedDomains);
-        updated.setDomains(updatedDomains);
-      } else {
-        updated.setDomains(original.getDomains());
-      }
+      storeWrittenDomains(getEntityReferences(updated.getDomains()));
     }
 
     private void updateDataProducts() {
-      if (!supportsDataProducts) {
-        return;
+      if (supportsDataProducts) {
+        validateDataProducts(listOrEmpty(updated.getDataProducts()));
+        if (operation.isPut() && !nullOrEmpty(original.getDataProducts()) && updatedByBot()) {
+          // Revert change to non-empty DataProduct if it is being updated by a bot
+          // This is to prevent bots from overwriting the DataProduct. DataProduct need to be
+          // updated with a PATCH request
+          updated.setDataProducts(original.getDataProducts());
+        } else {
+          storeDataProductChange();
+        }
       }
+    }
+
+    private void storeDataProductChange() {
       List<EntityReference> origDataProducts = listOrEmpty(original.getDataProducts());
       List<EntityReference> updatedDataProducts = listOrEmpty(updated.getDataProducts());
-      validateDataProducts(updatedDataProducts);
-
-      if (operation.isPut() && !nullOrEmpty(original.getDataProducts()) && updatedByBot()) {
-        // Revert change to non-empty DataProduct if it is being updated by a bot
-        // This is to prevent bots from overwriting the DataProduct. DataProduct need to be
-        // updated with a PATCH request
-        updated.setDataProducts(original.getDataProducts());
-        return;
-      }
-
-      if (nullOrEmpty(updated.getDomains()) && !nullOrEmpty(updatedDataProducts)) {
+      if (!nullOrEmpty(updatedDataProducts) && belongsToNoDomain(updated)) {
         throw new IllegalArgumentException(
             "Domain cannot be empty when data products are provided.");
       }
@@ -10558,6 +13154,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
               entityReferenceListMatch)) {
         updatedDataProducts = listOrEmpty(updated.getDataProducts());
       }
+      lockDataProducts(
+          diffLists(
+              updatedDataProducts,
+              origDataProducts,
+              EntityReference::getId,
+              EntityReference::getId,
+              Function.identity()));
       updateFromRelationships(
           FIELD_DATA_PRODUCTS,
           DATA_PRODUCT,
@@ -10566,8 +13169,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           Relationship.HAS,
           entityType,
           original.getId());
-      removeDataProductsLineage(original.getId(), entityType, origDataProducts);
-      addDataProductsLineage(original.getId(), entityType, updatedDataProducts);
+      // The rollups follow the persisted entity; consolidation replays this diff against reverted
+      // baselines they never saw.
+      if (isIndexBaselinePass()) {
+        Set<UUID> before = referenceIds(origDataProducts);
+        Set<UUID> after = referenceIds(updatedDataProducts);
+        adjustDataProductsLineage(
+            original.getId(), entityType, missingFrom(after, before), missingFrom(before, after));
+      }
     }
 
     private void updateExperts() {
@@ -10575,7 +13184,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         return;
       }
       List<EntityReference> origExperts = getEntityReferences(original.getExperts());
-      List<EntityReference> updatedExperts = getEntityReferences(updated.getExperts());
+      List<EntityReference> updatedExperts =
+          keptWhenBotPutNamesNone(origExperts, getEntityReferences(updated.getExperts()));
       validateUsers(updatedExperts);
       updateToRelationships(
           FIELD_EXPERTS,
@@ -10589,12 +13199,23 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       updated.setExperts(updatedExperts);
     }
 
+    /**
+     * Users curate reviewers and experts and no connector sends them, so a bot PUT that names none
+     * keeps the stored ones. See ADR:2026-11-12-a-bot-put-never-removes-reviewers-or-experts.
+     */
+    private List<EntityReference> keptWhenBotPutNamesNone(
+        List<EntityReference> stored, List<EntityReference> requested) {
+      boolean botPutNamesNone = operation.isPut() && updatedByBot() && nullOrEmpty(requested);
+      return botPutNamesNone ? new ArrayList<>(listOrEmpty(stored)) : requested;
+    }
+
     protected void updateReviewers() {
       if (!supportsReviewers) {
         return;
       }
       List<EntityReference> origReviewers = getEntityReferences(original.getReviewers());
-      List<EntityReference> updatedReviewers = getEntityReferences(updated.getReviewers());
+      List<EntityReference> updatedReviewers =
+          keptWhenBotPutNamesNone(origReviewers, getEntityReferences(updated.getReviewers()));
       validateReviewers(updatedReviewers);
       // Either all users or team which is one team at a time, assuming all ref to have same type,
       // validateReviewer checks it
@@ -10612,6 +13233,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     private static EntityReference getEntityReference(EntityReference reference) {
       // Don't use the inherited entity reference in update
       return reference == null || Boolean.TRUE.equals(reference.getInherited()) ? null : reference;
+    }
+
+    private static List<EntityReference> inheritedOnly(List<EntityReference> references) {
+      return listOrEmpty(references).stream()
+          .filter(r -> Boolean.TRUE.equals(r.getInherited()))
+          .collect(Collectors.toList());
     }
 
     private static List<EntityReference> getEntityReferences(List<EntityReference> references) {
@@ -10667,7 +13294,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         if (origLifeCycle.getCreated() != null
             && (updatedLifeCycle.getCreated() == null
                 || updatedLifeCycle.getCreated().getTimestamp()
-                    < origLifeCycle.getCreated().getTimestamp())) {
+                    > origLifeCycle.getCreated().getTimestamp())) {
           updatedLifeCycle.setCreated(origLifeCycle.getCreated());
         }
 
@@ -10936,6 +13563,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                     typeIds, fromId, entry.getKey(), fromEntityType, relationshipType.ordinal());
           }
         }
+        RdfUpdater.removeRelationships(
+            edgesOf(fromEntityType, fromId, relationshipType, deleted, bidirectional));
       }
 
       // Batch add new relationships
@@ -10971,18 +13600,38 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                     .build());
           }
           bulkInsertRelationships(optimizedRelationships);
+          RdfUpdater.addRelationships(
+              edgesOf(fromEntityType, fromId, relationshipType, added, true));
         } else {
           // For non-bidirectional relationships, just create forward relationships
           List<UUID> addedIds =
               added.stream().map(EntityReference::getId).collect(Collectors.toList());
-          daoCollection
-              .relationshipDAO()
-              .bulkInsertToRelationship(
-                  fromId, addedIds, fromEntityType, toEntityType, relationshipType.ordinal());
+          bulkAddToRelationship(fromId, addedIds, fromEntityType, toEntityType, relationshipType);
         }
       }
       sortEntityReferencesForDeterminism(updatedToRefs);
       sortEntityReferencesForDeterminism(origToRefs);
+    }
+
+    /** A bidirectional row is projected in both directions, as addRelationship writes it. */
+    private static List<EntityRelationship> edgesOf(
+        String fromEntityType,
+        UUID fromId,
+        Relationship relationshipType,
+        List<EntityReference> toRefs,
+        boolean bidirectional) {
+      final List<EntityRelationship> edges = new ArrayList<>();
+      for (EntityReference toRef : toRefs) {
+        edges.add(
+            relationshipEdge(
+                fromId, fromEntityType, toRef.getId(), toRef.getType(), relationshipType));
+        if (bidirectional) {
+          edges.add(
+              relationshipEdge(
+                  toRef.getId(), toRef.getType(), fromId, fromEntityType, relationshipType));
+        }
+      }
+      return edges;
     }
 
     public final void updateToRelationship(
@@ -11129,9 +13778,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           storeNewVersion(); // Store the update version of the entity
         }
       } else if (entityChanged) {
-        if (updated.getVersion().equals(changeDescription.getPreviousVersion())) {
-          updated.setChangeDescription(original.getChangeDescription());
-        }
+        keepCurrentVersionAttribution();
         try (var ignored = phase("storeUpdateCurrent")) {
           storeNewVersion();
         }
@@ -11139,12 +13786,27 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         LOG.info("No version change and entityChanged=false, checking previous");
         updated.setChangeDescription(original.getChangeDescription());
         updated.setUpdatedBy(original.getUpdatedBy());
+        updated.setImpersonatedBy(original.getImpersonatedBy());
         updated.setUpdatedAt(original.getUpdatedAt());
         // Remove entity history recorded when going from previous -> original (and now back to
         // previous)
         if (previous != null && previous.getVersion().equals(updated.getVersion())) {
           revertToPreviousVersion();
         }
+      }
+      repointTasksAndWorkflowInstancesIfFqnChanged();
+    }
+
+    /**
+     * {@code originalFqn} is the FQN the entity had when this request started, which is what its
+     * tasks and workflow instances still point at; {@code original} may already be the rebased
+     * pre-session version by now. Nothing moves unless the update was stored: a dropped rename
+     * leaves the FQN in the database unchanged.
+     */
+    private void repointTasksAndWorkflowInstancesIfFqnChanged() {
+      String newFqn = updated.getFullyQualifiedName();
+      if (entityStored && originalFqn != null && newFqn != null && !originalFqn.equals(newFqn)) {
+        repointTasksAndWorkflowInstancesForFqnChange(originalFqn, newFqn);
       }
     }
 
@@ -11190,9 +13852,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           }
         }
       } else if (entityChanged) {
-        if (updated.getVersion().equals(changeDescription.getPreviousVersion())) {
-          updated.setChangeDescription(original.getChangeDescription());
-        }
+        keepCurrentVersionAttribution();
         if (isConsolidating) {
           try (var ignored = phase("storeUpdateCurrent")) {
             storeNewVersion();
@@ -11205,6 +13865,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       } else { // Update did not change the entity version
         updated.setChangeDescription(original.getChangeDescription());
         updated.setUpdatedBy(original.getUpdatedBy());
+        updated.setImpersonatedBy(original.getImpersonatedBy());
         updated.setUpdatedAt(original.getUpdatedAt());
         // Remove entity history recorded when going from previous -> original (and now back to
         // previous)
@@ -11212,14 +13873,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           revertToPreviousVersion();
         }
       }
+      repointTasksAndWorkflowInstancesIfFqnChanged();
     }
 
     private void storeEntityHistory() {
-      String extensionName = EntityUtil.getVersionExtension(entityType, original.getVersion());
-      daoCollection
-          .entityExtensionDAO()
-          .insert(
-              original.getId(), extensionName, entityType, serializeForVersionHistory(original));
+      storeVersions(List.of(original));
     }
 
     private void removeEntityHistory(Double version) {
@@ -11261,26 +13919,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
      * order those copies: a same-session revert moves both back. Evictions commute, so the order in
      * which writers finish no longer matters.
      */
-    private void invalidateCachesAfterStore() {
+    @VisibleForTesting
+    void invalidateCachesAfterStore() {
       UUID id = updated.getId();
       String fqn = updated.getFullyQualifiedName();
 
       // Bump the write-epoch BEFORE invalidating so any in-flight loader sees the new epoch
       // when it does its end-of-load check. Pair with the loader-side race guard in
       // EntityLoaderWithId / EntityLoaderWithName. Cheap (per-entity AtomicLong increment).
-      bumpWriteEpoch(entityType, id, fqn);
-      if (originalFqn != null && !originalFqn.equals(fqn)) {
-        bumpWriteEpoch(entityType, null, originalFqn);
-      }
-
-      // Evict the Guava L1 so future reads reload from Redis/DB.
-      CACHE_WITH_ID.invalidate(new ImmutablePair<>(entityType, id));
-      CACHE_WITH_NAME.invalidate(cacheNameKey(entityType, fqn));
-      // A rename leaves the old FQN pointing at the now-stale entity; drop that key too so
-      // getByName(oldFqn) misses and falls through to a 404 from DB.
-      if (originalFqn != null && !originalFqn.equals(fqn)) {
-        CACHE_WITH_NAME.invalidate(cacheNameKey(entityType, originalFqn));
-      }
+      bumpWriteEpochs(id, fqn);
 
       // Drop the Redis entries so the next read misses, goes to the DB, and loads the committed
       // row. A stale base hash field would otherwise serve old values, including old owners and
@@ -11314,8 +13961,24 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         cachedLineage.invalidate(id);
       }
 
+      // Evict L1 only once Redis has dropped the old JSON. Evicting it first let a concurrent
+      // read, in the gap before the Redis delete above, reload the pre-commit copy from Redis
+      // into L1, where it outlived this write until EntityCacheRepair ran. A read that fetched
+      // that copy before the delete can still put it after this eviction, and it took its epoch
+      // after the first bump, so bump again: its re-check after the put then drops the copy.
+      bumpWriteEpochs(id, fqn);
+      CACHE_WITH_ID.invalidate(new ImmutablePair<>(entityType, id));
+      CACHE_WITH_NAME.invalidate(cacheNameKey(entityType, fqn));
+      // A rename leaves the old FQN pointing at the now-stale entity; drop that key too so
+      // getByName(oldFqn) misses and falls through to a 404 from DB.
+      if (originalFqn != null && !originalFqn.equals(fqn)) {
+        CACHE_WITH_NAME.invalidate(cacheNameKey(entityType, originalFqn));
+      }
       RequestEntityCache.invalidate(entityType, id, fqn);
       deferCacheBundleInvalidation(entityType, id, fqn);
+      if (originalFqn != null && !originalFqn.equals(fqn)) {
+        deferCacheBundleInvalidation(entityType, id, originalFqn);
+      }
 
       EntityCacheRepair.scheduleRepair(entityType, id, fqn, originalFqn);
 
@@ -11325,6 +13988,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         if (originalFqn != null && !originalFqn.equals(fqn)) {
           pubsub.publish(entityType, id, originalFqn, "rename-old");
         }
+      }
+    }
+
+    private void bumpWriteEpochs(UUID id, String fqn) {
+      bumpWriteEpoch(entityType, id, fqn);
+      if (originalFqn != null && !originalFqn.equals(fqn)) {
+        bumpWriteEpoch(entityType, null, originalFqn);
       }
     }
 
@@ -11398,13 +14068,20 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           && operation == Operation.PATCH
           && !Boolean.TRUE.equals(original.getDeleted()) // Entity is not soft deleted
           && !operation.isDelete() // Operation must be an update
-          && original
-              .getUpdatedBy()
-              .equals(updated.getUpdatedBy()) // Must be updated by the same user
+          && isSameActor(original, updated)
           && updated.getUpdatedAt() - original.getUpdatedAt()
               <= sessionTimeoutMillis // With in session timeout
           && diffChangeSource();
       // changes to children
+    }
+
+    /**
+     * A user's own edits and the edits a bot makes on their behalf stay separate versions, so the
+     * version history keeps naming the bot behind each change instead of only the last writer.
+     */
+    private boolean isSameActor(T original, T updated) {
+      return original.getUpdatedBy().equals(updated.getUpdatedBy())
+          && Objects.equals(original.getImpersonatedBy(), updated.getImpersonatedBy());
     }
 
     private boolean wasRenamedInSession(T original) {
@@ -11455,7 +14132,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           .orElse(null);
     }
 
-    private T getPreviousVersion(T original) {
+    protected T getPreviousVersion(T original) {
       String extensionName =
           EntityUtil.getVersionExtension(
               entityType, original.getChangeDescription().getPreviousVersion());
@@ -11466,7 +14143,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // The JSON already contains the correct historical state of all fields including experts.
       // Calling setFieldsInternal would fetch current relationships from DB which is wrong.
       // The version history JSON is a complete snapshot of the entity at that point in time.
-      return JsonUtils.readValue(json, entityClass);
+      return JsonUtils.readValue(withHiddenFieldsOf(original, json), entityClass);
     }
   }
 
@@ -11507,8 +14184,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       List<Column> deletedColumns = new ArrayList<>();
       List<Column> addedColumns = new ArrayList<>();
       HashMap<String, String> originalUpdatedColumnFqns = new HashMap<>();
+      final BiPredicate<Column, Column> siblingColumnMatch =
+          ColumnUtil.disambiguateColumnMatch(origColumns, updatedColumns, columnMatch);
       recordListChange(
-          fieldName, origColumns, updatedColumns, addedColumns, deletedColumns, columnMatch);
+          fieldName, origColumns, updatedColumns, addedColumns, deletedColumns, siblingColumnMatch);
       // carry forward tags and description if deletedColumns matches added column
       Map<String, Column> addedColumnMap =
           addedColumns.stream().collect(Collectors.toMap(Column::getName, Function.identity()));
@@ -11532,8 +14211,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // Delete tags related to deleted columns
       deletedColumns.forEach(
           deleted -> {
-            daoCollection.tagUsageDAO().deleteTagsByTarget(deleted.getFullyQualifiedName());
-            deleteColumnExtension(entityId, deleted.getFullyQualifiedName());
+            daoCollection
+                .tagUsageDAO()
+                .deleteFieldTags(
+                    deleted.getFullyQualifiedName(), addedColumnMap.containsKey(deleted.getName()));
+            deleteColumnTreeExtensions(entityId, deleted);
           });
 
       // Add tags related to newly added columns
@@ -11550,7 +14232,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // Carry forward the user generated metadata from existing columns to new columns
       for (Column updated : updatedColumns) {
         Column stored =
-            origColumns.stream().filter(c -> columnMatch.test(c, updated)).findAny().orElse(null);
+            origColumns.stream()
+                .filter(c -> siblingColumnMatch.test(c, updated))
+                .findAny()
+                .orElse(null);
         if (stored == null) { // New column added
           continue;
         }
@@ -11569,18 +14254,18 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
               stored.getFullyQualifiedName(), updated.getFullyQualifiedName());
         }
 
-        String columnPrefix =
-            EntityUtil.getFieldName(fieldName, FullyQualifiedName.quoteName(updated.getName()));
+        String columnPrefix = EntityFieldPath.childKey(fieldName, updated.getName());
         updateColumnDescription(columnPrefix, stored, updated);
         updateColumnDisplayName(columnPrefix, stored, updated);
         updateColumnDataLength(columnPrefix, stored, updated);
         updateColumnPrecision(columnPrefix, stored, updated);
         updateColumnScale(columnPrefix, stored, updated);
-        updateTags(
-            stored.getFullyQualifiedName(),
-            EntityUtil.getFieldName(columnPrefix, FIELD_TAGS),
-            stored.getTags(),
-            updated.getTags());
+        updated.setTags(
+            updateTags(
+                stored.getFullyQualifiedName(),
+                EntityUtil.getFieldName(columnPrefix, FIELD_TAGS),
+                stored.getTags(),
+                updated.getTags()));
         updateColumnConstraint(columnPrefix, stored, updated);
         updateColumnExtension(entityId, columnPrefix, stored, updated);
 
@@ -11606,16 +14291,20 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     /**
      * Whether column custom-property (extension) changes are recorded as FieldChanges. Only
      * entities that hydrate column extension on read and register a column custom-property type
-     * (Table via {@code tableColumn}, DashboardDataModel via {@code dashboardDataModelColumn})
-     * override this to {@code true}. For the rest the read path never loads the baseline, so
-     * recording would emit a spurious change on every update; they keep the persist-only behavior.
+     * (Table via {@code tableColumn}, DashboardDataModel via {@code dashboardDataModelColumn},
+     * Topic schema fields via {@code topicField}) override this to {@code true}. For the rest the
+     * read path never loads the baseline, so recording would emit a spurious change on every
+     * update; they keep the persist-only behavior.
      */
     protected boolean supportsColumnExtension() {
       return false;
     }
 
-    private void updateColumnExtension(
-        UUID entityId, String columnPrefix, Column origColumn, Column updatedColumn) {
+    protected final void updateColumnExtension(
+        UUID entityId,
+        String columnPrefix,
+        ExtensibleFieldInterface origColumn,
+        ExtensibleFieldInterface updatedColumn) {
       if (!supportsColumnExtension()) {
         if (!Objects.equals(origColumn.getExtension(), updatedColumn.getExtension())) {
           storeColumnExtension(entityId, updatedColumn);
@@ -11651,7 +14340,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
      * Reads without {@code extension} serve a column's other values but not its references, so a
      * client that PUTs such a read back omits them; like a missing extension, that is not a delete.
      */
-    private void keepOmittedReferences(Column origColumn, Column updatedColumn) {
+    private void keepOmittedReferences(
+        ExtensibleFieldInterface origColumn, ExtensibleFieldInterface updatedColumn) {
       ObjectNode original = columnExtensionFields(origColumn);
       ObjectNode updatedValues = columnExtensionFields(updatedColumn);
       ObjectNode references =
@@ -11798,6 +14488,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                     entityType,
                     fqn);
                 cachedEntityDao.deleteByName(entityType, fqn);
+              } else if (!fqnMatches(entityType, fqn, entity.getFullyQualifiedName())) {
+                LOG.debug(
+                    "Stale cached name pointer (FQN mismatch), evicting and reloading from database. Type: {}, Expected: {}, Cached: {}",
+                    entityType,
+                    fqn,
+                    entity.getFullyQualifiedName());
+                cachedEntityDao.deleteByName(entityType, fqn);
               } else {
                 return cachedJson.get();
               }
@@ -11844,14 +14541,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             String.format("Invalid entity from database: %s %s", entityType, fqn));
       }
 
-      // Populate Redis on miss so subsequent reads (incl. cross-instance) can hit cache
+      // Populate Redis on miss: write the single JSON copy by ID first, then the tiny FQN -> UUID
+      // pointer so a concurrent reader following the pointer immediately sees the payload.
       if (isCacheableEntityType(entityType) && readEpochByName(fqnPair) == startEpoch) {
         var cachedEntityDao = CacheBundle.getCachedEntityDao();
-        if (cachedEntityDao != null) {
+        if (cachedEntityDao != null && entity.getId() != null) {
           try {
-            cachedEntityDao.putByName(entityType, fqn, json);
-            if (entity.getId() != null) {
-              cachedEntityDao.putBase(entityType, entity.getId(), json);
+            if (cachedEntityDao.putBase(entityType, entity.getId(), json)) {
+              cachedEntityDao.putByName(entityType, fqn, entity.getId());
             }
           } catch (Exception e) {
             LOG.debug("Failed to populate Redis on byName miss: {} {}", entityType, fqn, e);
@@ -11860,6 +14557,19 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
 
       return json;
+    }
+
+    private static boolean fqnMatches(
+        final String entityType, final String requestedFqn, final String cachedFqn) {
+      if (requestedFqn == null || cachedFqn == null) {
+        return false;
+      }
+      final String normalizedRequested =
+          USER.equals(entityType) ? requestedFqn.toLowerCase(Locale.ROOT) : requestedFqn;
+      final String normalizedCached =
+          USER.equals(entityType) ? cachedFqn.toLowerCase(Locale.ROOT) : cachedFqn;
+      return FullyQualifiedName.buildHash(normalizedRequested)
+          .equals(FullyQualifiedName.buildHash(normalizedCached));
     }
 
     private void evictExternalCache(Pair<String, String> fqnPair, String json) {
@@ -11888,13 +14598,28 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       long startEpoch = readEpochById(idPair);
       String json = loadInternal(idPair, startEpoch);
       if (readEpochById(idPair) != startEpoch) {
-        var cachedEntityDao = CacheBundle.getCachedEntityDao();
-        if (cachedEntityDao != null) {
-          cachedEntityDao.deleteBase(idPair.getLeft(), idPair.getRight());
-        }
+        evictExternalCache(idPair, json);
         throw new LoaderRaceException("Concurrent write during loadById: " + idPair);
       }
       return json;
+    }
+
+    private void evictExternalCache(Pair<String, UUID> idPair, String json) {
+      var cachedEntityDao = CacheBundle.getCachedEntityDao();
+      if (cachedEntityDao == null) {
+        return;
+      }
+      cachedEntityDao.deleteBase(idPair.getLeft(), idPair.getRight());
+      try {
+        EntityRepository<? extends EntityInterface<?>> repository =
+            Entity.getEntityRepository(idPair.getLeft());
+        EntityInterface<?> entity = JsonUtils.readValue(json, repository.getEntityClass());
+        if (entity.getFullyQualifiedName() != null) {
+          cachedEntityDao.deleteByName(idPair.getLeft(), entity.getFullyQualifiedName());
+        }
+      } catch (Exception e) {
+        LOG.debug("Failed to evict raced cache entry by name for {}", idPair, e);
+      }
     }
 
     @NonNull
@@ -11970,8 +14695,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
       if (isCacheableEntityType(entityType) && readEpochById(idPair) == startEpoch) {
         var cachedEntityDao = CacheBundle.getCachedEntityDao();
-        if (cachedEntityDao != null) {
-          cachedEntityDao.putBase(entityType, id, json);
+        if (cachedEntityDao != null
+            && cachedEntityDao.putBase(entityType, id, json)
+            && entity.getFullyQualifiedName() != null) {
+          cachedEntityDao.putByName(entityType, entity.getFullyQualifiedName(), id);
         }
       }
 
@@ -12104,9 +14831,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                 .findToBatchWithRelations(entityIds, entityType, outgoingRelations, ALL);
 
     Map<String, Map<UUID, EntityReference>> incomingRefsByType =
-        resolveRelationshipEntityReferencesByType(incomingRecords, true);
+        resolveRelationshipEntityReferencesByType(incomingRecords, true, NON_DELETED);
     Map<String, Map<UUID, EntityReference>> outgoingRefsByType =
-        resolveRelationshipEntityReferencesByType(outgoingRecords, false);
+        resolveRelationshipEntityReferencesByType(outgoingRecords, false, NON_DELETED);
 
     Map<UUID, List<EntityReference>> ownersByEntity = loadOwners ? new HashMap<>() : null;
     Map<UUID, List<EntityReference>> followersByEntity = loadFollowers ? new HashMap<>() : null;
@@ -12286,8 +15013,32 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return handledFields;
   }
 
+  /**
+   * Groups the target references of {@code records} under their source ids, keeping row order.
+   * Targets are resolved with one batched lookup per entity type rather than one read per row, so
+   * a page of teams owning thousands of assets costs a query per asset type. Rows whose target no
+   * longer exists are dropped.
+   */
+  protected Map<UUID, List<EntityReference>> resolveTargetsBySource(
+      List<CollectionDAO.EntityRelationshipObject> records, Include include) {
+    Map<String, Map<UUID, EntityReference>> refsByType =
+        resolveRelationshipEntityReferencesByType(records, false, include);
+    Map<UUID, List<EntityReference>> targetsBySource = new HashMap<>();
+    for (CollectionDAO.EntityRelationshipObject record : records) {
+      EntityReference target =
+          lookupRelationshipRef(
+              refsByType, record.getToEntity(), UUID.fromString(record.getToId()));
+      if (target != null) {
+        targetsBySource
+            .computeIfAbsent(UUID.fromString(record.getFromId()), k -> new ArrayList<>())
+            .add(target);
+      }
+    }
+    return targetsBySource;
+  }
+
   private Map<String, Map<UUID, EntityReference>> resolveRelationshipEntityReferencesByType(
-      List<CollectionDAO.EntityRelationshipObject> records, boolean fromSide) {
+      List<CollectionDAO.EntityRelationshipObject> records, boolean fromSide, Include include) {
     if (records == null || records.isEmpty()) {
       return Collections.emptyMap();
     }
@@ -12314,7 +15065,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     for (Entry<String, Set<UUID>> entry : idsByType.entrySet()) {
       List<EntityReference> refs =
           Entity.getEntityReferencesByIds(
-              entry.getKey(), new ArrayList<>(entry.getValue()), NON_DELETED);
+              entry.getKey(), new ArrayList<>(entry.getValue()), include);
       refsByType.put(
           entry.getKey(),
           refs.stream()
@@ -12457,13 +15208,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
+  /**
+   * Loads the policy fields a single-entity authorization loads ({@link
+   * ResourceContext#authorizationFields}), inherited values included, in one batch per field. Not
+   * {@link #setFieldsInBulk}: that also clears unrequested fields (e.g. a table's schemaDefinition)
+   * on these same objects, which the bulk write reuses as its originals.
+   */
   public void enrichEntitiesForAuth(List<T> entities) {
-    if (entities == null || entities.isEmpty()) return;
-    Map<UUID, List<EntityReference>> ownersMap = batchFetchOwners(entities);
-    Map<UUID, List<EntityReference>> domainsMap = batchFetchDomains(entities);
-    for (T entity : entities) {
-      entity.setOwners(ownersMap.getOrDefault(entity.getId(), entity.getOwners()));
-      entity.setDomains(domainsMap.getOrDefault(entity.getId(), entity.getDomains()));
+    if (!nullOrEmpty(entities)) {
+      Fields fields = ResourceContext.authorizationFields(this);
+      fetchAndSetFields(entities, fields);
+      setInheritedFields(entities, fields);
     }
   }
 
@@ -12472,7 +15227,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * tag policy evaluates against tags fetched once for the whole request rather than once per entity.
    */
   public void batchLoadTags(List<T> entities) {
-    fetchAndSetTags(entities, getFields(FIELD_TAGS));
+    Fields tagFields = getFields(FIELD_TAGS);
+    fetchAndSetTags(entities, tagFields);
+    // Inherited tags (from a service, database, ...) must be visible to a tag-based deny rule in
+    // the
+    // bulk authorization path too, just as the single-entity ResourceContext loads them.
+    setInheritedFields(entities, tagFields);
   }
 
   private void fetchAndSetDataProducts(List<T> entities, Fields fields) {
@@ -12488,12 +15248,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   private void fetchAndSetCertification(List<T> entities, Fields fields) {
-    if (!fields.contains(FIELD_CERTIFICATION) || !supportsCertification || nullOrEmpty(entities)) {
+    if (!supportsCertification || nullOrEmpty(entities)) {
       return;
     }
-
-    Map<UUID, AssetCertification> certificationMap = batchFetchCertification(entities);
-
+    // A raw entity-row write can leave a stale certification copy in the row, so always overwrite
+    // it: with the tag_usage value when tags or certification is requested, otherwise with null.
+    Map<UUID, AssetCertification> certificationMap =
+        fields.contains(FIELD_TAGS) || fields.contains(FIELD_CERTIFICATION)
+            ? batchFetchCertification(entities)
+            : Map.of();
     for (T entity : entities) {
       entity.setCertification(certificationMap.get(entity.getId()));
     }
@@ -12703,16 +15466,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       if (entityId == null || result.containsKey(entityId)) {
         continue;
       }
-      TagLabel tagLabel = tagWithHash.toTagLabel();
-      TagLabelUtil.applyTagCommonFieldsGracefully(tagLabel);
-      result.put(
-          entityId,
-          new AssetCertification()
-              .withTagLabel(tagLabel)
-              .withAppliedDate(
-                  tagLabel.getAppliedAt() != null ? tagLabel.getAppliedAt().getTime() : null)
-              .withExpiryDate(
-                  tagLabel.getMetadata() != null ? tagLabel.getMetadata().getExpiryDate() : null));
+      result.put(entityId, buildCertificationFromCertTag(tagWithHash.toTagLabel()));
     }
 
     LOG.debug(
@@ -13231,6 +15985,46 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
+  /**
+   * Has each field inherit its entity's glossary terms, as {@link Entity#populateEntityFieldTags}
+   * does on a single read, so a list returns the same field tags as a get. Expects the fields' tags
+   * to be loaded already. The entities' own tags are read here rather than taken from the entities:
+   * the bulk field fetchers run in no fixed order, so the tags fetcher may not have run yet, and a
+   * list may not ask for {@code tags} at all.
+   */
+  protected <F extends FieldInterface> void inheritEntityTermsOnFields(
+      List<T> entities, Function<T, List<F>> fieldExtractor) {
+    List<String> entityFqns =
+        listOrEmpty(entities).stream().map(EntityInterface::getFullyQualifiedName).toList();
+    inheritEntityTermsOnFields(entities, fieldExtractor, batchFetchTags(entityFqns));
+  }
+
+  /**
+   * {@link #inheritEntityTermsOnFields(List, Function)} for a caller that has just read the
+   * entities' own tags with {@link #batchFetchTags}, keyed by entity FQN.
+   */
+  protected static <E extends EntityInterface<?>, F extends FieldInterface>
+      void inheritEntityTermsOnFields(
+          List<E> entities,
+          Function<E, List<F>> fieldExtractor,
+          Map<String, List<TagLabel>> ownTagsByEntityFqn) {
+    for (E entity : listOrEmpty(entities)) {
+      inheritEntityTerms(
+          ownTagsByEntityFqn.get(entity.getFullyQualifiedName()), fieldExtractor.apply(entity));
+    }
+  }
+
+  /** One entity's step of {@link #inheritEntityTermsOnFields}. Package-private for tests. */
+  static <F extends FieldInterface> void inheritEntityTerms(
+      List<TagLabel> entityTags, List<F> fields) {
+    List<TagLabel> inheritedTerms = Entity.inheritedParentTerms(entityTags);
+    if (!inheritedTerms.isEmpty() && fields != null) {
+      for (F field : EntityUtil.getFlattenedEntityField(fields)) {
+        field.setTags(mergeInheritedTags(field.getTags(), inheritedTerms));
+      }
+    }
+  }
+
   protected List<UUID> entityListToUUID(List<T> entities) {
     return entities.stream().map(EntityInterface<?>::getId).toList();
   }
@@ -13278,22 +16072,19 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
     updated.setChangeDescription(change);
     updated.setVersion(EntityUtil.nextVersion(original.getVersion())); // Manually bump version ONCE
-    updated.setUpdatedBy(updatedBy);
+    EntityUtil.recordWriter(updated, updatedBy);
     updated.setUpdatedAt(System.currentTimeMillis());
 
-    // Store history of the previous version
-    String extensionName = EntityUtil.getVersionExtension(entityType, original.getVersion());
-    daoCollection
-        .entityExtensionDAO()
-        .insert(original.getId(), extensionName, entityType, serializeForVersionHistory(original));
+    storeVersions(List.of(original));
 
     // Directly update the entity in the database without calling other versioning methods
-    dao.update(updated.getId(), updated.getFullyQualifiedName(), JsonUtils.pojoToJson(updated));
+    dao.update(updated.getId(), updated.getFullyQualifiedName(), serializeForStorage(updated));
     invalidate(updated); // Invalidate cache
 
     // Create a ChangeEvent for the feed
     ChangeEvent changeEvent =
         getChangeEvent(updated, change, entityType, change.getPreviousVersion());
+    changeEvent.setEntity(JsonUtils.pojoToMaskedJson(updated));
     daoCollection.changeEventDAO().insert(JsonUtils.pojoToJson(changeEvent));
   }
 
@@ -13379,23 +16170,26 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     LOG.info(
         "Submitting async bulk operation with jobId: {} for {} entities", jobId, entities.size());
 
+    // Policy conditions such as isImpersonated() read the impersonation from the thread, so the
+    // job carries the request's into the write checks it runs and clears it when it ends.
     CompletableFuture<BulkOperationResult> job;
     try {
       job =
           CompletableFuture.supplyAsync(
-              () -> {
-                try {
-                  return bulkCreateOrUpdateEntitiesSequential(
-                      uriInfo, entities, userName, existingByFqn, overrideMetadata);
-                } catch (Exception e) {
-                  LOG.error("Async bulk operation failed for jobId: {}", jobId, e);
-                  BulkOperationResult errorResult = new BulkOperationResult();
-                  errorResult.setStatus(ApiStatus.FAILURE);
-                  errorResult.setNumberOfRowsFailed(entities.size());
-                  errorResult.setNumberOfRowsPassed(0);
-                  return errorResult;
-                }
-              },
+              ImpersonationContext.propagateResult(
+                  () -> {
+                    try {
+                      return bulkCreateOrUpdateEntitiesSequential(
+                          uriInfo, entities, userName, existingByFqn, overrideMetadata);
+                    } catch (Exception e) {
+                      LOG.error("Async bulk operation failed for jobId: {}", jobId, e);
+                      BulkOperationResult errorResult = new BulkOperationResult();
+                      errorResult.setStatus(ApiStatus.FAILURE);
+                      errorResult.setNumberOfRowsFailed(entities.size());
+                      errorResult.setNumberOfRowsPassed(0);
+                      return errorResult;
+                    }
+                  }),
               BulkExecutor.getInstance().getExecutor());
     } catch (Exception e) {
       BULK_JOB_PERMITS.release();
@@ -13461,8 +16255,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * Returns true when a connector-supplied entity is provably unchanged from what is stored, so
    * the bulk update path can skip field hydration and per-field diffing. Requires a non-empty
    * sourceHash on both the incoming entity and the stored original that match, an existing
-   * non-deleted original, and that the FQN appears only once in the batch (duplicate FQNs need
-   * the full updater path so each occurrence diffs against a fresh snapshot).
+   * non-deleted original, that the FQN appears only once in the batch (duplicate FQNs need the
+   * full updater path so each occurrence diffs against a fresh snapshot), and that the original
+   * still holds what the hash covered (see {@link #hasLostSourceFields}).
    */
   private boolean isSourceHashUnchanged(
       T entity, Map<String, T> hydratedOriginalByFqn, Map<String, Integer> updateFrequencyByFqn) {
@@ -13478,7 +16273,16 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (original == null || Boolean.TRUE.equals(original.getDeleted())) {
       return false;
     }
-    return incomingHash.equals(original.getSourceHash());
+    return incomingHash.equals(original.getSourceHash()) && !hasLostSourceFields(original, entity);
+  }
+
+  /**
+   * Whether the stored row lacks a field the incoming entity carries although their sourceHash
+   * matches. A write outside the updater can drop such a field and keep the hash, and skipping on
+   * the hash would then keep the field missing for good.
+   */
+  protected boolean hasLostSourceFields(T stored, T incoming) {
+    return false;
   }
 
   private void bulkUpdateEntities(
@@ -13576,9 +16380,13 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
               updateFrequencyByFqn.getOrDefault(fqn, 0) > 1
                   ? JsonUtils.deepCopy(hydratedOriginal, entityClass)
                   : hydratedOriginal;
-          entity.setUpdatedBy(userName);
+          EntityUtil.recordWriter(entity, userName);
           entity.setUpdatedAt(System.currentTimeMillis());
+          final ChangeActor actor = ChangeActor.recorded(userName, entity.getImpersonatedBy());
+          authorizeDomainWrite(original, entity, actor, Edit.Kind.PUT);
+          authorizeUserWrite(original, entity, actor, Edit.bulkPut(overrideMetadata));
 
+          evaluatePutRulesDeferredUntilInherited(original, entity);
           if (Boolean.TRUE.equals(original.getDeleted())) {
             restoreEntity(entity.getUpdatedBy(), original.getId());
           }
@@ -13587,6 +16395,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           updater.setOverrideMetadata(overrideMetadata);
           updater.updateWithDeferredStore();
           updaters.add(updater);
+        } catch (AuthorizationException e) {
+          failedRequests.add(
+              new BulkResponse()
+                  .withRequest(entity.getFullyQualifiedName())
+                  .withStatus(Status.FORBIDDEN.getStatusCode())
+                  .withMessage(e.getMessage()));
         } catch (Exception e) {
           failedRequests.add(
               new BulkResponse()
@@ -13607,23 +16421,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // Batch DB writes
     try {
       try (var ignored = phase("batchDbWrites")) {
-        // Batch version history inserts
-        List<UUID> historyIds = new ArrayList<>();
-        List<String> historyExtensions = new ArrayList<>();
-        List<String> historyJsons = new ArrayList<>();
-        for (EntityUpdater updater : changedUpdaters) {
-          if (updater.isVersionChanged()) {
-            historyIds.add(updater.getOriginal().getId());
-            historyExtensions.add(
-                EntityUtil.getVersionExtension(entityType, updater.getOriginal().getVersion()));
-            historyJsons.add(JsonUtils.pojoToJson(updater.getOriginal()));
-          }
-        }
-        if (!historyIds.isEmpty()) {
-          daoCollection
-              .entityExtensionDAO()
-              .insertMany(historyIds, historyExtensions, entityType, historyJsons);
-        }
+        storeVersions(originalsOfNewVersions(changedUpdaters));
 
         // Batch entity row updates
         List<T> entitiesToStore = new ArrayList<>();
@@ -13633,6 +16431,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         if (!entitiesToStore.isEmpty()) {
           updateMany(entitiesToStore);
         }
+        updaters.forEach(EntityUpdater::storeHeldGlossaryTerms);
       }
 
       List<T> changedEntities = changedUpdaters.stream().map(EntityUpdater::getUpdated).toList();
@@ -13677,6 +16476,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             updater.storeUpdate();
             invalidate(updater.getUpdated());
           }
+          updater.storeHeldGlossaryTerms();
           succeededUpdaters.add(updater);
         } catch (Exception e) {
           failedRequests.add(
@@ -13751,6 +16551,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         newEntities.add(entity);
       }
     }
+
+    // A refused create fails alone, with the 403 a refused update in this request gets.
+    newEntities.removeIf(entity -> refusesBulkCreate(entity, userName, failedRequests));
 
     // Batch create new entities
     if (!newEntities.isEmpty()) {
@@ -13842,6 +16645,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
     }
 
+    int pendingApproval =
+        stageGatedBulkUpdates(
+            updateEntities,
+            existingByFqn,
+            userName,
+            overrideMetadata,
+            successRequests,
+            failedRequests);
+
     // Batch update existing entities
     bulkUpdateEntities(
         uriInfo,
@@ -13858,6 +16670,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     result.setNumberOfRowsProcessed(entities.size());
     result.setNumberOfRowsPassed(successRequests.size());
     result.setNumberOfRowsFailed(failedRequests.size());
+    result.setNumberOfRowsPendingApproval(pendingApproval);
     result.setSuccessRequest(successRequests);
     result.setFailedRequest(failedRequests);
 
@@ -13895,6 +16708,111 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return result;
   }
 
+  /**
+   * Bulk updates that change a field gated by an approval workflow are submitted as change requests
+   * instead of being written. Each is removed from {@code updateEntities} and reported as a
+   * successful item carrying its change request id. An update that cannot be admitted or submitted
+   * is removed and reported as a failed item, so it never stops the rest of the bulk request.
+   * Returns how many were staged.
+   */
+  private int stageGatedBulkUpdates(
+      List<T> updateEntities,
+      Map<String, T> existingByFqn,
+      String userName,
+      boolean overrideMetadata,
+      List<BulkResponse> successRequests,
+      List<BulkResponse> failedRequests) {
+    int staged = 0;
+    if (ApprovalGate.mayHold(entityType, userName)) {
+      Map<String, T> publishedByFqn = publishedWithPutFields(updateEntities, existingByFqn);
+      Iterator<T> candidates = updateEntities.iterator();
+      while (candidates.hasNext()) {
+        T entity = candidates.next();
+        T published = publishedByFqn.get(entity.getFullyQualifiedName());
+        entity.setId(published.getId());
+        try {
+          Optional<StagedChange> change =
+              admit(
+                  published,
+                  entity,
+                  ChangeActor.recorded(userName, ImpersonationContext.getImpersonatedBy()),
+                  Edit.bulkPut(overrideMetadata));
+          if (change.isPresent()) {
+            candidates.remove();
+            successRequests.add(pendingApprovalResponse(entity, change.get()));
+            staged++;
+          }
+        } catch (AuthorizationException e) {
+          candidates.remove();
+          failedRequests.add(
+              failedBulkItem(entity, Status.FORBIDDEN.getStatusCode(), e.getMessage()));
+        } catch (WebApplicationException e) {
+          candidates.remove();
+          failedRequests.add(failedBulkItem(entity, e.getResponse().getStatus(), e.getMessage()));
+        } catch (IllegalArgumentException e) {
+          // The entity updater rejects the same invalid update this way, and the bulk write
+          // reports it as a failed item.
+          candidates.remove();
+          failedRequests.add(
+              failedBulkItem(entity, Status.BAD_REQUEST.getStatusCode(), e.getMessage()));
+        }
+      }
+    }
+    return staged;
+  }
+
+  private boolean refusesBulkCreate(
+      final T entity, final String userName, final List<BulkResponse> failedRequests) {
+    boolean refused = false;
+    try {
+      authorizeUserWrite(
+          null,
+          entity,
+          ChangeActor.recorded(userName, ImpersonationContext.getImpersonatedBy()),
+          null);
+    } catch (AuthorizationException e) {
+      failedRequests.add(failedBulkItem(entity, Status.FORBIDDEN.getStatusCode(), e.getMessage()));
+      refused = true;
+    } catch (EntityNotFoundException | IllegalArgumentException e) {
+      // A parent or group deleted since the request was prepared fails this item, not the batch.
+      failedRequests.add(
+          failedBulkItem(entity, Status.BAD_REQUEST.getStatusCode(), e.getMessage()));
+      refused = true;
+    }
+    return refused;
+  }
+
+  private BulkResponse failedBulkItem(T entity, int status, String message) {
+    return new BulkResponse()
+        .withRequest(entity.getFullyQualifiedName())
+        .withStatus(status)
+        .withMessage(message);
+  }
+
+  // The pre-fetched originals carry no relationship fields and are hydrated later by the bulk
+  // update itself; copies are hydrated in one batch with the fields a PUT compares, so each change
+  // request records the published values it is based on.
+  private Map<String, T> publishedWithPutFields(
+      List<T> updateEntities, Map<String, T> existingByFqn) {
+    Map<String, T> publishedByFqn = new LinkedHashMap<>();
+    for (T entity : updateEntities) {
+      publishedByFqn.computeIfAbsent(
+          entity.getFullyQualifiedName(),
+          fqn -> JsonUtils.deepCopy(existingByFqn.get(fqn), entityClass));
+    }
+    setFieldsInBulk(getPutFields(), new ArrayList<>(publishedByFqn.values()));
+    return publishedByFqn;
+  }
+
+  private BulkResponse pendingApprovalResponse(T entity, StagedChange change) {
+    UUID requestId = ChangeRequestService.submit(change).getId();
+    return new BulkResponse()
+        .withRequest(entity.getFullyQualifiedName())
+        .withStatus(Status.OK.getStatusCode())
+        .withMessage(
+            "%s: change request %s".formatted(EntityCsv.ENTITY_PENDING_APPROVAL, requestId));
+  }
+
   public Optional<BulkOperationResult> getBulkJobStatus(String jobId) {
     CompletableFuture<BulkOperationResult> job = BULK_JOBS.get(jobId);
     if (job == null) {
@@ -13923,10 +16841,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       lockManager.checkModificationAllowed(updated);
     }
     if (original == null) {
+      EntityUtil.recordWriter(updated, updatedBy);
       return new PutResponse<>(
           Status.CREATED, withHref(uriInfo, createNewEntity(updated)), ENTITY_CREATED);
     }
-    return update(uriInfo, original, updated, updatedBy, null);
+    return update(uriInfo, original, updated, updatedBy, ImpersonationContext.getImpersonatedBy());
   }
 
   /**
@@ -13943,6 +16862,16 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       buildChangeEventJsonForBulkOperation(entity, eventType, userName, recursive)
           .ifPresent(this::insertChangeEvent);
     }
+  }
+
+  /**
+   * The entity as a change event this repository writes records it. A response filter records the
+   * change event of a synchronous write from the response, which a resource may mask; an
+   * asynchronous or bulk write has no response, so a repository whose entity carries values that
+   * must not be served returns the copy its responses would show.
+   */
+  protected T forChangeEvent(T entity) {
+    return entity;
   }
 
   private void createChangeEventForBulkOperation(T entity, EventType eventType, String userName) {
@@ -13971,7 +16900,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
 
       ChangeEvent changeEvent =
-          FormatterUtil.createChangeEventForEntity(userName, eventType, entity);
+          ChangeEvents.createChangeEventForEntity(userName, eventType, forChangeEvent(entity));
 
       if (changeEvent.getEntity() != null) {
         Object entityObject = changeEvent.getEntity();
@@ -14046,18 +16975,20 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * hard-delete the stale entities.
    *
    * <p>FQNs are compared by hash so quoting or case differences between the connector-supplied and
-   * stored values never cause spurious deletes. An empty scope yields zero deletions - it is never
-   * interpreted as "everything is stale". Each delete runs in its own transaction so a single
-   * failure does not roll back the rest of the batch.
+   * stored values never cause spurious deletes. An empty {@code seenFqns} yields zero deletions
+   * unless the connector sets {@code allowEmptySeenFqns}, confirming its listing was complete
+   * (ADR:2026-10-30-an-empty-seen-set-deletes-the-scope-only-when-the-connector-confirms-its-listing).
+   * Each delete runs in its own transaction so a single failure does not roll back the rest of the
+   * batch.
    */
   public BulkOperationResult bulkDeleteStaleEntities(
       BulkDeleteStaleRequest request, String deletedBy) {
     validateScopeRequest(request.getScopeEntityType(), request.getScopeFqn());
-    if (nullOrEmpty(request.getSeenFqns())) {
-      // An empty seen-set cannot be distinguished from a connector run that crashed or discovered
-      // nothing, so it must never be interpreted as "every entity under the scope is stale" - that
-      // would silently delete the whole service/database. Treat it as zero deletions, mirroring the
-      // scope-not-found path.
+    if (isAmbiguousEmptySeenSet(request)) {
+      // An unconfirmed empty seen-set cannot be distinguished from a connector run that crashed or
+      // discovered nothing, so it must never be interpreted as "every entity under the scope is
+      // stale" - that would silently delete the whole service/database. Treat it as zero
+      // deletions, mirroring the scope-not-found path.
       LOG.warn(
           "deleteStale for scope {} '{}' received an empty seenFqns; treating as zero deletions "
               + "rather than marking the entire scope stale",
@@ -14088,7 +17019,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         continue;
       }
       try {
-        deleteInternal(deletedBy, stale.id, recursive, hardDelete);
+        // The full delete, not deleteInternal: its post-delete steps take the entity out of search.
+        DeleteResponse<T> deleted = delete(deletedBy, stale.id, recursive, hardDelete);
+        // A bulk result carries no entity for the response filter to record a change event from,
+        // so record it here, as an asynchronous delete does.
+        storeChangeEventForAsyncOperation(
+            deleted.entity(), deleted.changeType(), recursive, deletedBy);
         deletedHashes.add(fqnHash);
         successRequests.add(staleSuccess(stale.fqn));
       } catch (Exception e) {
@@ -14103,12 +17039,18 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return buildStaleDeletionResult(dryRun, successRequests, failedRequests);
   }
 
+  private static boolean isAmbiguousEmptySeenSet(BulkDeleteStaleRequest request) {
+    return nullOrEmpty(request.getSeenFqns())
+        && !Boolean.TRUE.equals(request.getAllowEmptySeenFqns());
+  }
+
   /**
    * Rejects a malformed request before any work runs: {@code scopeFqn} and {@code scopeEntityType}
    * must be present and {@code scopeEntityType} must resolve to a registered entity type. These are
-   * caller mistakes (typos, swapped fields) and fail with 400. An empty {@code seenFqns} is handled
-   * separately in {@link #bulkDeleteStaleEntities} as a safe zero-deletion no-op rather than a 400,
-   * since it is a well-formed request whose intent is genuinely ambiguous.
+   * caller mistakes (typos, swapped fields) and fail with 400. An empty {@code seenFqns} without
+   * {@code allowEmptySeenFqns} is handled separately in {@link #bulkDeleteStaleEntities} as a safe
+   * zero-deletion no-op rather than a 400, since it is a well-formed request whose intent is
+   * genuinely ambiguous.
    */
   private void validateScopeRequest(String scopeEntityType, String scopeFqn) {
     if (nullOrEmpty(scopeFqn)) {
@@ -14206,7 +17148,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return result;
   }
 
-  private static boolean isDuplicateKeyException(Exception e) {
+  public static boolean isDuplicateKeyException(Exception e) {
     Throwable cause = e.getCause();
     if (cause instanceof SQLException sqlEx) {
       // MySQL: error code 1062 = ER_DUP_ENTRY

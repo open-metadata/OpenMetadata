@@ -11,12 +11,19 @@
  *  limitations under the License.
  */
 
-import { Tabs } from '@openmetadata/ui-core-components';
-import { Drawer } from 'antd';
+import {
+  SlideoutMenu,
+  Tabs,
+  Typography,
+} from '@openmetadata/ui-core-components';
+
 import classNames from 'classnames';
-import { FC, useEffect, useState } from 'react';
+import { FC, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { PanelTab } from '../../../constants/Feeds.constants';
+import {
+  FEED_DRAWER_WIDTH,
+  PanelTab,
+} from '../../../constants/Feeds.constants';
 import { useVisitedTabs } from '../../../hooks/useVisitedTabs';
 import { ActivityThreadPanelProp } from './ActivityThreadPanel.interface';
 import ActivityThreadPanelBody from './ActivityThreadPanelBody';
@@ -26,12 +33,9 @@ const ActivityThreadPanel: FC<ActivityThreadPanelProp> = ({
   className,
   onCancel,
   open,
-  initialView = 'conversations',
 }) => {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<PanelTab>(
-    initialView === 'conversations' ? PanelTab.CONVERSATIONS : PanelTab.TASKS
-  );
+  const [activeTab, setActiveTab] = useState<PanelTab>(PanelTab.CONVERSATIONS);
 
   // Keeps an unsent conversation or task draft when switching tabs.
   const visitedTabs = useVisitedTabs(activeTab);
@@ -40,57 +44,65 @@ const ActivityThreadPanel: FC<ActivityThreadPanelProp> = ({
     setActiveTab(key as PanelTab);
   };
 
-  useEffect(() => {
-    setActiveTab(
-      initialView === 'conversations' ? PanelTab.CONVERSATIONS : PanelTab.TASKS
-    );
-  }, [initialView]);
-
-  useEffect(() => {
-    document.body.style.overflow = 'hidden';
-  }, []);
-
+  // Popup portals belong to the drawer even though they render outside its DOM tree.
   return (
-    <Drawer
-      className={classNames('feed-drawer', className)}
-      closable={false}
-      open={open}
-      width={576}
-      onClose={onCancel}>
-      <div id="thread-panel">
-        <Tabs
-          className="tw:gap-4"
-          selectedKey={activeTab}
-          onSelectionChange={(key) => onTabChange(String(key))}>
-          <Tabs.List className="tw:gap-8 tw:px-4" size="sm" type="underline">
-            <Tabs.Item id={PanelTab.TASKS}>{t('label.task-plural')}</Tabs.Item>
-            <Tabs.Item id={PanelTab.CONVERSATIONS}>
-              {t('label.conversation-plural')}
-            </Tabs.Item>
-          </Tabs.List>
-          <Tabs.Panel
-            className="tw:data-inert:hidden"
-            id={PanelTab.TASKS}
-            shouldForceMount={visitedTabs.has(PanelTab.TASKS)}>
-            <ActivityThreadPanelBody
-              threadLink={threadLink}
-              view="tasks"
-              onCancel={onCancel}
-            />
-          </Tabs.Panel>
-          <Tabs.Panel
-            className="tw:data-inert:hidden"
-            id={PanelTab.CONVERSATIONS}
-            shouldForceMount={visitedTabs.has(PanelTab.CONVERSATIONS)}>
-            <ActivityThreadPanelBody
-              threadLink={threadLink}
-              view="conversations"
-              onCancel={onCancel}
-            />
-          </Tabs.Panel>
-        </Tabs>
-      </div>
-    </Drawer>
+    <SlideoutMenu
+      isDismissable
+      aria-label={t('label.activity-feed')}
+      dialogClassName={classNames('feed-drawer', className)}
+      isOpen={open}
+      shouldCloseOnInteractOutside={(element) =>
+        !element.closest('[data-react-aria-top-layer]')
+      }
+      width={FEED_DRAWER_WIDTH}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          onCancel?.();
+        }
+      }}>
+      <SlideoutMenu.Header closeButtonTestId="closeDrawer" onClose={onCancel}>
+        <Typography size="text-lg" weight="semibold">
+          {t('label.activity-feed')}
+        </Typography>
+      </SlideoutMenu.Header>
+      <SlideoutMenu.Content role="region">
+        <div id="thread-panel">
+          <Tabs
+            className="tw:gap-4"
+            selectedKey={activeTab}
+            onSelectionChange={(key) => onTabChange(String(key))}>
+            <Tabs.List className="tw:gap-8 tw:px-4" size="sm" type="underline">
+              <Tabs.Item id={PanelTab.TASKS}>
+                {t('label.task-plural')}
+              </Tabs.Item>
+              <Tabs.Item id={PanelTab.CONVERSATIONS}>
+                {t('label.conversation-plural')}
+              </Tabs.Item>
+            </Tabs.List>
+            <Tabs.Panel
+              className="tw:data-inert:hidden"
+              id={PanelTab.TASKS}
+              shouldForceMount={visitedTabs.has(PanelTab.TASKS)}>
+              <ActivityThreadPanelBody
+                threadLink={threadLink}
+                view="tasks"
+                onCancel={onCancel}
+              />
+            </Tabs.Panel>
+            <Tabs.Panel
+              className="tw:data-inert:hidden"
+              id={PanelTab.CONVERSATIONS}
+              shouldForceMount={visitedTabs.has(PanelTab.CONVERSATIONS)}>
+              <ActivityThreadPanelBody
+                threadLink={threadLink}
+                view="conversations"
+                onCancel={onCancel}
+              />
+            </Tabs.Panel>
+          </Tabs>
+        </div>
+      </SlideoutMenu.Content>
+    </SlideoutMenu>
   );
 };
 

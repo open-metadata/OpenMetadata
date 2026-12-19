@@ -88,13 +88,12 @@ class EntityLinkGrammarTest {
           Entity.SUGGESTION,
           // Standalone UUID-addressed resource; its about field links to the target entity instead
           Entity.CONVERSATION,
-          // Feed entity derived from scheduling windows, not addressed via EntityLinks
-          Entity.ANNOUNCEMENT,
           // Admin-only task form configuration entity, not a content entity link target
           Entity.TASK_FORM_SCHEMA,
           // Column entity types - sub-entity types for custom properties, not top-level
           Entity.TABLE_COLUMN,
           Entity.DASHBOARD_DATA_MODEL_COLUMN,
+          Entity.TOPIC_FIELD,
           // Sub-entity of Pipeline, not independently linkable
           Entity.TASK,
           // Plural alias for policy field, not an entity type

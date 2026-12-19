@@ -21,7 +21,12 @@ import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.util.LineageUtil;
 import org.openmetadata.service.util.PostCommitActionQueue;
 
-/** Keeps external effects outside the SQL handle and discards effects from rolled-back attempts. */
+/**
+ * Keeps external effects outside the SQL handle and discards effects from rolled-back attempts. Cache
+ * evictions are the exception: every key any attempt wrote is evicted once the transaction ends,
+ * because a read inside it may have cached a row the rollback undid
+ * (ADR:2026-10-19-a-rolled-back-transaction-evicts-the-cache-keys-it-wrote).
+ */
 @Slf4j
 final class RepositorySideEffectScope {
   private boolean opened;
@@ -61,10 +66,6 @@ final class RepositorySideEffectScope {
     resetLineage();
     resetSearch();
     resetPostCommit();
-    if (ownsCache) {
-      EntityRepository.clearCacheInvalidations();
-      EntityRepository.beginCacheInvalidationDeferral();
-    }
   }
 
   private void resetRdf() {
@@ -138,11 +139,11 @@ final class RepositorySideEffectScope {
     if (ownsSearch) {
       SearchRepository.clearSearchWriteDeferred();
     }
-    if (ownsCache) {
-      EntityRepository.clearCacheInvalidations();
-    }
     if (ownsPostCommit) {
       PostCommitActionQueue.clear();
+    }
+    if (ownsCache) {
+      runGuarded(EntityRepository::drainCacheInvalidations);
     }
   }
 

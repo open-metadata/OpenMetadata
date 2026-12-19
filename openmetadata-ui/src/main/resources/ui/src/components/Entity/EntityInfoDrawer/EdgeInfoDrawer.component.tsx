@@ -13,15 +13,19 @@
 
 import {
   ButtonUtility,
+  Card,
+  Dropdown,
   Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { GitMerge, X } from '@openmetadata/ui-core-components/icons';
-import classNames from 'classnames';
-import { TFunction } from 'i18next';
+import {
+  Edit01,
+  GitMerge,
+  Trash01,
+  XClose,
+} from '@openmetadata/ui-core-components/icons';
 import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Edge, Node } from 'reactflow';
 import DescriptionSection from '../../../components/common/DescriptionSection/DescriptionSection';
 import OverviewSection from '../../../components/common/OverviewSection/OverviewSection';
 import SectionWithEdit from '../../../components/common/SectionWithEdit/SectionWithEdit';
@@ -30,19 +34,15 @@ import { LINEAGE_SOURCE } from '../../../constants/Lineage.constants';
 import { CSMode } from '../../../enums/codemirror.enum';
 import { EntityType } from '../../../enums/entity.enum';
 import { AddLineage } from '../../../generated/api/lineage/addLineage';
+import { ColumnLineage, Source } from '../../../generated/type/entityLineage';
 import {
-  EntityReference as LineagePipelineReference,
-  LineageDetails,
-  Source,
-} from '../../../generated/type/entityLineage';
-import { getRelativeTime } from '../../../utils/date-time/DateTimeUtils';
-import { getLineageDetailsObject } from '../../../utils/EntityLineageEdgeUtils';
+  getLineageDetailsObject,
+  updateColumnLineageFunction,
+} from '../../../utils/EntityLineageEdgeUtils';
 import { getColumnFunctionValue } from '../../../utils/EntityLineagePureUtils';
-import { getEntityName } from '../../../utils/EntityNameUtils';
-import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
-import { getNameFromFQN } from '../../../utils/FqnUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import Loader from '../../common/Loader/Loader';
+import { buildEdgeOverviewData } from './EdgeInfoDrawer.utils';
 import { EdgeInfoDrawerInfo } from './EntityInfoDrawer.interface';
 const SchemaEditor = withSuspenseFallback(
   lazy(() => import('../../Database/SchemaEditor/SchemaEditor'))
@@ -64,128 +64,44 @@ const ModalWithQueryEditor = withSuspenseFallback(
   )
 );
 
-const getUserTimeValue = (user?: string, timestamp?: number) => {
-  const valueParts = [user, getRelativeTime(timestamp)].filter(Boolean);
+const EdgeActionsMenu = ({
+  onEditPipeline,
+  onDelete,
+}: Pick<EdgeInfoDrawerInfo, 'onEditPipeline' | 'onDelete'>) => {
+  const { t } = useTranslation();
 
-  return valueParts.length > 0 ? valueParts.join(' ') : NO_DATA_PLACEHOLDER;
-};
-
-type OverviewDataItem = {
-  name: string;
-  value?: unknown;
-  url?: string;
-  isLink?: boolean;
-  visible?: string[];
-};
-
-const getSourceOverviewItem = (
-  sourceData: Node | undefined,
-  t: TFunction
-): OverviewDataItem | undefined => {
-  if (!sourceData) {
-    return undefined;
-  }
-  const {
-    entityType: sourceEntityType = '',
-    fullyQualifiedName: sourceFqn = '',
-  } = sourceData?.data?.node ?? {};
-
-  return {
-    name: t('label.source'),
-    value: getEntityName(sourceData?.data?.node),
-    url: entityUtilClassBase.getEntityLink(sourceEntityType, sourceFqn),
-    isLink: true,
-  };
-};
-
-const getTargetOverviewItem = (
-  targetData: Node | undefined,
-  t: TFunction
-): OverviewDataItem | undefined => {
-  if (!targetData) {
-    return undefined;
-  }
-  const {
-    entityType: targetEntityType = '',
-    fullyQualifiedName: targetFqn = '',
-  } = targetData?.data?.node ?? {};
-
-  return {
-    name: t('label.target'),
-    value: getEntityName(targetData?.data?.node),
-    url: entityUtilClassBase.getEntityLink(targetEntityType, targetFqn),
-    isLink: true,
-  };
-};
-
-const getHandleOverviewItem = (
-  handle: string | null | undefined,
-  labelKey: string,
-  t: TFunction
-): OverviewDataItem | undefined =>
-  handle ? { name: t(labelKey), value: getNameFromFQN(handle) } : undefined;
-
-const getPipelineOverviewItem = (
-  pipeline: LineagePipelineReference | undefined,
-  pipelineEntityType: string | undefined,
-  t: TFunction
-): OverviewDataItem | undefined => {
-  if (!pipeline) {
-    return undefined;
+  if (!onEditPipeline && !onDelete) {
+    return null;
   }
 
-  return {
-    name: t('label.edge'),
-    value: getEntityName(pipeline),
-    url: entityUtilClassBase.getEntityLink(
-      pipelineEntityType as string,
-      pipeline.fullyQualifiedName as string
-    ),
-    isLink: true,
-  };
-};
-
-const getCreatedByOverviewItem = (
-  edgeInfo: LineageDetails | undefined,
-  t: TFunction
-): OverviewDataItem | undefined =>
-  edgeInfo?.createdBy || edgeInfo?.createdAt
-    ? {
-        name: t('label.created-by'),
-        value: getUserTimeValue(edgeInfo?.createdBy, edgeInfo?.createdAt),
-      }
-    : undefined;
-
-const getUpdatedByOverviewItem = (
-  edgeInfo: LineageDetails | undefined,
-  t: TFunction
-): OverviewDataItem | undefined =>
-  edgeInfo?.updatedBy || edgeInfo?.updatedAt
-    ? {
-        name: t('label.updated-by'),
-        value: getUserTimeValue(edgeInfo?.updatedBy, edgeInfo?.updatedAt),
-      }
-    : undefined;
-
-const buildEdgeOverviewData = (
-  edge: Edge,
-  sourceData: Node | undefined,
-  targetData: Node | undefined,
-  t: TFunction
-): OverviewDataItem[] => {
-  const { sourceHandle, targetHandle, data } = edge;
-  const edgeInfo: LineageDetails | undefined = data?.edge;
-  const { pipeline, pipelineEntityType } = edgeInfo ?? {};
-
-  return [
-    getSourceOverviewItem(sourceData, t),
-    getHandleOverviewItem(sourceHandle, 'label.source-column', t),
-    getTargetOverviewItem(targetData, t),
-    getHandleOverviewItem(targetHandle, 'label.target-column', t),
-    getPipelineOverviewItem(pipeline, pipelineEntityType, t),
-    getCreatedByOverviewItem(edgeInfo, t),
-    getUpdatedByOverviewItem(edgeInfo, t),
-  ].filter((item): item is OverviewDataItem => Boolean(item));
+  return (
+    <Dropdown.Root>
+      <Dropdown.DotsButton
+        aria-label={t('label.action-plural')}
+        data-testid="edge-drawer-menu"
+      />
+      <Dropdown.Popover>
+        <Dropdown.Menu
+          aria-label={t('label.action-plural')}
+          disallowEmptySelection={false}
+          selectionMode="none"
+          onAction={(key) =>
+            key === 'edit-pipeline' ? onEditPipeline?.() : onDelete?.()
+          }>
+          {onEditPipeline ? (
+            <Dropdown.Item icon={Edit01} id="edit-pipeline">
+              {t('label.edit-entity', { entity: t('label.pipeline') })}
+            </Dropdown.Item>
+          ) : null}
+          {onDelete ? (
+            <Dropdown.Item icon={Trash01} id="delete">
+              {t('label.delete')}
+            </Dropdown.Item>
+          ) : null}
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown.Root>
+  );
 };
 
 const EdgeInfoDrawer = ({
@@ -195,11 +111,13 @@ const EdgeInfoDrawer = ({
   nodes,
   hasEditAccess,
   onEdgeDetailsUpdate,
+  onEditPipeline,
+  onDelete,
 }: EdgeInfoDrawerInfo) => {
   const [edgeData, setEdgeData] = useState<
     Array<{
       name: string;
-      value?: unknown;
+      value?: React.ReactNode;
       url?: string;
       isLink?: boolean;
       visible?: string[];
@@ -272,20 +190,15 @@ const EdgeInfoDrawer = ({
     async (updatedFunction: string) => {
       if (edge) {
         const { sourceHandle, targetHandle } = edge;
-        const updatedColumnLineage = [...(edgeEntity.columns || [])];
-
-        // Find and update the function for the specific column connection
-        const columnIndex = updatedColumnLineage.findIndex(
-          (col) =>
-            col.fromColumns.includes(sourceHandle) &&
-            col.toColumn === targetHandle
+        const currentColumnLineage: ColumnLineage[] = edgeEntity.columns ?? [];
+        const updatedColumnLineage = updateColumnLineageFunction(
+          currentColumnLineage,
+          sourceHandle ?? '',
+          targetHandle ?? '',
+          updatedFunction
         );
 
-        if (columnIndex >= 0) {
-          updatedColumnLineage[columnIndex] = {
-            ...updatedColumnLineage[columnIndex],
-            function: updatedFunction,
-          };
+        if (updatedColumnLineage !== currentColumnLineage) {
           const lineageDetails = {
             ...getLineageDetailsObject(edge),
             columnsLineage: updatedColumnLineage,
@@ -390,14 +303,10 @@ const EdgeInfoDrawer = ({
   const getEdgeInfo = () => {
     const { source, target } = edge;
 
-    let sourceData: Node | undefined, targetData: Node | undefined;
-    nodes.forEach((node) => {
-      if (source === node.id) {
-        sourceData = node;
-      } else if (target === node.id) {
-        targetData = node;
-      }
-    });
+    // A self-edge (column to column inside one data model) has the same
+    // source and target node.
+    const sourceData = nodes.find((node) => node.id === source);
+    const targetData = nodes.find((node) => node.id === target);
 
     setEdgeData(buildEdgeOverviewData(edge, sourceData, targetData, t));
     setIsLoading(false);
@@ -442,74 +351,70 @@ const EdgeInfoDrawer = ({
     <>
       {visible && (
         <div
-          className="tw:flex tw:h-full tw:flex-col tw:bg-utility-gray-blue-50"
+          className="tw:flex tw:h-full tw:flex-col"
           data-testid="edge-info-drawer-container">
-          <div className="tw:flex tw:items-center tw:justify-between">
-            <div className="tw:sticky tw:top-0 tw:z-999 tw:flex-1 tw:p-1">
-              <div className="tw:flex tw:h-[49px] tw:items-center tw:justify-between tw:rounded-lg tw:bg-utility-gray-blue-50 tw:px-3 tw:dark:bg-secondary_subtle">
-                <Tooltip
-                  excludeTriggerFromTabOrder
-                  delay={500}
-                  placement="bottom left"
-                  title={t('label.edge-information')}
-                  triggerClassName="tw:flex tw:items-center tw:gap-2">
-                  <span className="tw:flex tw:items-center tw:gap-2">
-                    <span className="tw:flex">
-                      <GitMerge height={16} width={16} />
-                    </span>
-                    <Typography
-                      className="tw:block tw:text-[15px] tw:leading-[1.5715] tw:font-semibold tw:text-utility-gray-800"
-                      data-testid="edge-header-title">
-                      {t('label.edge-information')}
-                    </Typography>
-                  </span>
-                </Tooltip>
-              </div>
+          {/* Insets line the icon and the × up with the card's edges. */}
+          <div className="tw:flex tw:h-14 tw:shrink-0 tw:items-center tw:gap-1 tw:pr-1.5 tw:pl-3">
+            <div className="tw:min-w-0 tw:flex-1">
+              <Tooltip
+                excludeTriggerFromTabOrder
+                delay={500}
+                placement="bottom left"
+                title={t('label.edge-information')}
+                triggerClassName="tw:flex tw:items-center tw:gap-2">
+                <GitMerge className="tw:size-5 tw:shrink-0" />
+                <Typography
+                  className="tw:block"
+                  data-testid="edge-header-title"
+                  size="text-lg"
+                  weight="semibold">
+                  {t('label.edge-information')}
+                </Typography>
+              </Tooltip>
             </div>
+            <EdgeActionsMenu
+              onDelete={onDelete}
+              onEditPipeline={onEditPipeline}
+            />
             <ButtonUtility
               aria-label={t('label.close')}
-              className="tw:mr-2 tw:size-9 tw:rounded-lg tw:p-0 tw:text-primary tw:hover:bg-transparent tw:hover:text-primary"
-              color="tertiary"
               data-testid="drawer-close-icon"
-              icon={X}
-              size="xs"
+              icon={XClose}
+              size="lg"
               onClick={onClose}
             />
           </div>
-          <div
-            className={classNames(
-              'tw:mx-3 tw:max-h-[calc(100vh-70px)] tw:flex-1 tw:overflow-x-hidden tw:overflow-y-auto',
-              'tw:rounded-lg tw:border tw:border-utility-gray-blue-100 tw:bg-primary tw:dark:border-subtle',
-              'tw:[scrollbar-width:none] tw:[&::-webkit-scrollbar]:hidden'
-            )}>
-            {isLoading ? (
-              <Loader />
-            ) : (
-              <div className="d-flex flex-col">
-                <div className="tw:mt-4 tw:last:border-b-0 tw:[&_.description-section]:mt-0">
-                  <DescriptionSection
-                    description={edgeEntity?.description ?? ''}
-                    entityFqn={edgeEntity.fromEntity.fullyQualifiedName}
-                    entityType={EntityType.LINEAGE_EDGE}
-                    hasPermission={hasEditAccess}
-                    showEditButton={hasEditAccess}
-                    onDescriptionUpdate={onDescriptionUpdate}
-                  />
-                </div>
-                {edgeData && edgeData.length > 0 && (
+          <Card className="tw:mx-3 tw:flex tw:max-h-[calc(100vh-70px)] tw:min-h-0 tw:flex-1 tw:flex-col">
+            <div className="tw:min-h-0 tw:flex-1 tw:overflow-x-hidden tw:overflow-y-auto tw:[scrollbar-width:none] tw:[&::-webkit-scrollbar]:hidden">
+              {isLoading ? (
+                <Loader />
+              ) : (
+                <div className="d-flex flex-col">
                   <div className="tw:mt-4 tw:last:border-b-0">
-                    <OverviewSection
-                      componentType=""
-                      entityInfoV1={edgeData}
-                      showEditButton={false}
+                    <DescriptionSection
+                      description={edgeEntity?.description ?? ''}
+                      entityFqn={edgeEntity.fromEntity.fullyQualifiedName}
+                      entityType={EntityType.LINEAGE_EDGE}
+                      hasPermission={hasEditAccess}
+                      showEditButton={hasEditAccess}
+                      onDescriptionUpdate={onDescriptionUpdate}
                     />
                   </div>
-                )}
+                  {edgeData && edgeData.length > 0 && (
+                    <div className="tw:mt-4 tw:last:border-b-0">
+                      <OverviewSection
+                        componentType=""
+                        entityInfoV1={edgeData}
+                        showEditButton={false}
+                      />
+                    </div>
+                  )}
 
-                {edgeDetailsSection}
-              </div>
-            )}
-          </div>
+                  {edgeDetailsSection}
+                </div>
+              )}
+            </div>
+          </Card>
         </div>
       )}
       {showSqlQueryModal && (

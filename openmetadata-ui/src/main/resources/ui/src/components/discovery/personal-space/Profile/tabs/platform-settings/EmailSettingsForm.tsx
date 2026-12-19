@@ -12,7 +12,7 @@
  */
 
 import type { FieldProp } from '@openmetadata/ui-core-components';
-import { FieldTypes, getField } from '@openmetadata/ui-core-components';
+import { Box, FieldTypes, getField } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
@@ -25,6 +25,7 @@ import {
   TransportationStrategy,
 } from '../../../../../../generated/email/smtpSettings';
 import { SettingType } from '../../../../../../generated/settings/settings';
+import { useFormFieldDocs } from '../../../../../../hooks/useFormFieldDocs';
 import {
   getSettingsConfigFromConfigType,
   updateSettingsConfig,
@@ -34,6 +35,7 @@ import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import SettingsSourceBanner from '../../../../../platform/settings/SettingsSourceBanner/SettingsSourceBanner';
 import type { PlatformSettingsFormProps } from './PlatformSettings.types';
 import SettingsFormLayout, {
@@ -41,7 +43,6 @@ import SettingsFormLayout, {
   SettingsSkeleton,
 } from './SettingsFormLayout';
 import { useDeploymentManagedFields } from './useDeploymentManagedFields';
-import { useFormFieldDocs } from './useFormFieldDocs';
 import { useSettingsFetch } from './useSettingsFetch';
 
 interface SelectOption {
@@ -132,6 +133,7 @@ const EmailSettingsForm = ({
   const {
     data: config,
     isLoading,
+    isFetchFailed,
     reload,
   } = useSettingsFetch(fetchEmailConfig);
   const {
@@ -274,6 +276,14 @@ const EmailSettingsForm = ({
     }
   };
 
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
+
   if (isLoading) {
     return (
       <div className="tw:p-8 tw:pt-0">
@@ -284,6 +294,7 @@ const EmailSettingsForm = ({
 
   return (
     <SettingsFormLayout
+      centered
       form={form}
       isSaveDisabled={isFullyManaged}
       isSaving={isSaving}

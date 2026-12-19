@@ -16,7 +16,7 @@ import { RecentlySearchedData, RecentlyViewedData } from 'Models';
 import { useCallback, useMemo } from 'react';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import { PAGE_SIZE_BASE } from '../../constants/constants';
+import { GRID_PAGE_SIZE_BASE, PAGE_SIZE_BASE } from '../../constants/constants';
 import { deleteUserPreference, putUserPreference } from '../../rest/userAPI';
 import { showErrorToast } from '../../utils/ToastUtils';
 import { useApplicationStore } from '../useApplicationStore';
@@ -30,6 +30,7 @@ export interface UserPreferences {
   isSidebarCollapsed: boolean;
   selectedEntityTableColumns: Record<string, string[]>;
   globalPageSize: number;
+  globalGridPageSize: number;
   recentlyViewed: RecentlyViewedData[];
   recentlySearched: RecentlySearchedData[];
   recentlyViewedQuickLinks: RecentlyViewedData[];
@@ -48,6 +49,19 @@ export interface UserPreferences {
    */
   appMode: string | null;
   timeFormat?: '12h' | '24h';
+  /**
+   * Whether the entity Lineage tab draws temporary tables between two tables
+   * (the lineage config dialog). Unset means shown.
+   */
+  showLineageTempTables?: boolean;
+  /** Whether the Ontology Studio health card is collapsed to its one-line strip. */
+  isOntologyHealthMinimized?: boolean;
+  /**
+   * Whether the user has dismissed the "Classic to AI mode" intro video that
+   * opens on their first visit to AI mode. Synced to the server, so it stays
+   * dismissed on every browser and device.
+   */
+  hasSeenAiModeIntroVideo?: boolean;
 }
 
 interface Store {
@@ -64,6 +78,7 @@ const defaultPreferences: UserPreferences = {
   isSidebarCollapsed: false,
   selectedEntityTableColumns: {},
   globalPageSize: PAGE_SIZE_BASE,
+  globalGridPageSize: GRID_PAGE_SIZE_BASE,
   recentlyViewed: [],
   recentlySearched: [],
   recentlyViewedQuickLinks: [],
@@ -116,9 +131,12 @@ export const usePersistentStorage = create<Store>()(
 // Preference keys that are synced to the backend (the standalone
 // `user_preferences` side table, via `putUserPreference` /
 // `deleteUserPreference`) in addition to being persisted locally. Everything
-// else in UserPreferences stays purely on-device. Keep this to a single entry
-// for now — see the task brief for the rollout plan of additional keys.
-export const BACKEND_SYNCED_KEYS = new Set<keyof UserPreferences>(['appMode']);
+// else in UserPreferences stays purely on-device.
+export const BACKEND_SYNCED_KEYS = new Set<keyof UserPreferences>([
+  'appMode',
+  'hasSeenAiModeIntroVideo',
+]);
+const AI_MODE_INTRO_VIDEO_PREFERENCE = 'aiModeIntroVideo';
 const DEBOUNCE_MS = 300;
 
 /**
@@ -129,7 +147,7 @@ const DEBOUNCE_MS = 300;
  */
 interface WirePreferenceEntry {
   type?: string;
-  config?: { value?: string | null };
+  config?: { value?: string | null; seen?: boolean };
 }
 
 /**
@@ -143,6 +161,9 @@ function preferenceTypeFor(key: keyof UserPreferences): string | null {
   if (key === 'appMode') {
     return 'appMode';
   }
+  if (key === 'hasSeenAiModeIntroVideo') {
+    return AI_MODE_INTRO_VIDEO_PREFERENCE;
+  }
 
   return null;
 }
@@ -154,6 +175,9 @@ function buildPreferenceConfig(
 ): unknown {
   if (key === 'appMode') {
     return { value };
+  }
+  if (key === 'hasSeenAiModeIntroVideo') {
+    return { seen: value };
   }
 
   return undefined;
@@ -172,6 +196,9 @@ function deriveKeyedPreferences(
   for (const item of entries ?? []) {
     if (item?.type === 'appMode') {
       keyed.appMode = item.config?.value ?? null;
+    }
+    if (item?.type === AI_MODE_INTRO_VIDEO_PREFERENCE) {
+      keyed.hasSeenAiModeIntroVideo = item.config?.seen ?? false;
     }
     // future preference types get their own branch here.
   }
@@ -399,12 +426,18 @@ export function resetBackendSyncState(): void {
   serverKnown = {};
 }
 
-// Hook to easily access current user's preferences
-export const useCurrentUserPreferences = () => {
+/**
+ * Saves the current user's preferences without subscribing to them, for
+ * callers that only write (a toggle on every page shouldn't re-render on
+ * each recent-view write).
+ */
+export const useSetCurrentUserPreference = () => {
   const currentUser = useApplicationStore((state) => state.currentUser);
-  const { preferences, setUserPreference } = usePersistentStorage();
   const userName = currentUser?.name;
   const currentUserId = currentUser?.id;
+  const setUserPreference = usePersistentStorage(
+    (state) => state.setUserPreference
+  );
 
   // Memoized (deps: userName, currentUserId, stable store action) so
   // consumers such as usePaging, which capture setPreference in the
@@ -429,6 +462,16 @@ export const useCurrentUserPreferences = () => {
     },
     [userName, currentUserId, setUserPreference]
   );
+
+  return setPreference;
+};
+
+// Hook to easily access current user's preferences
+export const useCurrentUserPreferences = () => {
+  const currentUser = useApplicationStore((state) => state.currentUser);
+  const userName = currentUser?.name;
+  const preferences = usePersistentStorage((state) => state.preferences);
+  const setPreference = useSetCurrentUserPreference();
 
   const resolvedPreferences = useMemo(
     () =>

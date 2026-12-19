@@ -11,16 +11,21 @@
  *  limitations under the License.
  */
 import { FormSelectItem } from '@openmetadata/ui-core-components';
+import { EntityType } from '../../../enums/entity.enum';
 import { TagSource } from '../../../generated/entity/data/container';
-import { GlossaryTerm } from '../../../generated/entity/data/glossaryTerm';
+import {
+  GlossaryTerm,
+  TermRelation,
+} from '../../../generated/entity/data/glossaryTerm';
 import {
   CustomProperty,
   EntityReference,
 } from '../../../generated/entity/type';
-import { serializeExtensionValue } from '../../../utils/CustomProperty.utils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import { InheritedPropertyEntry } from '../../../utils/governance/glossary/GlossaryTermProperties.types';
+import { buildCreatePropertyFields } from '../../../utils/governance/glossary/GlossaryTermProperties.utils';
+import { serializeIntakeFormExtension } from '../../../utils/IntakeFormExtensionUtils';
 import { GlossaryPickerValue } from '../../common/GlossaryTermPicker/GlossaryTagSuggestionUtils';
-import { getExtensionPropertyNameFromFormKey } from '../../Domain/AddDomainForm/AddDomainFormExtensionFields.utils';
 import {
   getOwnersOrCurrentUser,
   toEntityReferenceOption,
@@ -45,6 +50,8 @@ export const GLOSSARY_TERM_FORM_DEFAULTS: GlossaryTermFormValues = {
   owners: [],
   reviewers: [],
   extensionFormValues: {},
+  propertyRows: [],
+  appliedPropertyValues: {},
 };
 
 export const getGlossaryTermFqn = (
@@ -104,46 +111,52 @@ export const getGlossaryTermFormValues = (
   };
 };
 
-// Create takes FQNs; edit takes ids, which a picked term carries as its entity.
+// On edit, carry the existing `TermRelation` metadata (relationType, provenance,
+// status, edge id, createdBy, createdAt) through so the server's strict matcher
+// preserves the stored edge instead of delete-and-recreating it as a plain
+// `relatedTo`. Newly picked terms have no existing edge to preserve. On create,
+// the server resolves related terms by FQN, so each entry carries only the FQN.
 export const resolveRelatedTerms = (
   editMode: boolean,
   relatedTerms: GlossaryPickerValue[],
   glossaryTerm: GlossaryTerm | undefined
-): string[] =>
-  editMode
-    ? relatedTerms
-        .map(
-          (term) =>
-            term.entity?.id ??
-            glossaryTerm?.relatedTerms?.find(
-              (related) => related.term.fullyQualifiedName === term.tagFQN
-            )?.term.id
-        )
-        .filter((id): id is string => Boolean(id))
-    : relatedTerms.map((term) => term.tagFQN);
+): TermRelation[] => {
+  if (editMode) {
+    return relatedTerms
+      .map((picker) => {
+        const source = glossaryTerm?.relatedTerms?.find(
+          (rel) =>
+            rel.term?.fullyQualifiedName === picker.tagFQN ||
+            (picker.entity?.id !== undefined &&
+              rel.term?.id === picker.entity.id)
+        );
+        if (source) {
+          return { ...source };
+        }
+        const id = picker.entity?.id;
+        if (!id) {
+          return undefined;
+        }
 
-export const buildGlossaryTermExtension = (
-  extensionFormValues: Record<string, unknown> = {},
-  customProperties: CustomProperty[]
-): Record<string, unknown> =>
-  Object.entries(extensionFormValues).reduce<Record<string, unknown>>(
-    (extension, [formKey, rawValue]) => {
-      const propertyName = getExtensionPropertyNameFromFormKey(formKey);
-      const definition = customProperties.find(
-        (property) => property.name === propertyName
-      );
-      const value = definition
-        ? serializeExtensionValue(definition, rawValue)
-        : rawValue;
+        return {
+          term: { id, type: EntityType.GLOSSARY_TERM } as EntityReference,
+        } as TermRelation;
+      })
+      .filter((rel): rel is TermRelation => rel !== undefined);
+  }
 
-      if (value !== undefined) {
-        extension[propertyName] = value;
-      }
-
-      return extension;
-    },
-    {}
+  return relatedTerms.map(
+    (picker) =>
+      ({
+        term: {
+          fullyQualifiedName: picker.tagFQN,
+          type: EntityType.GLOSSARY_TERM,
+        } as EntityReference,
+      } as TermRelation)
   );
+};
+
+export const buildGlossaryTermExtension = serializeIntakeFormExtension;
 
 interface BuildGlossaryTermSavePayloadParams {
   values: GlossaryTermFormValues;
@@ -151,6 +164,7 @@ interface BuildGlossaryTermSavePayloadParams {
   glossaryTerm?: GlossaryTerm;
   currentUserId?: string;
   customProperties?: CustomProperty[];
+  inheritedProperties?: InheritedPropertyEntry[];
 }
 
 const buildStyle = ({
@@ -171,6 +185,7 @@ export const buildGlossaryTermSavePayload = ({
   glossaryTerm,
   currentUserId,
   customProperties = [],
+  inheritedProperties = [],
 }: BuildGlossaryTermSavePayloadParams): GlossaryTermForm => {
   const {
     name,
@@ -205,5 +220,13 @@ export const buildGlossaryTermSavePayload = ({
         ),
     style: buildStyle(values),
     ...(Object.keys(extension).length > 0 ? { extension } : {}),
+    // Existing terms change properties from their own page, not from this form.
+    ...(editMode
+      ? {}
+      : buildCreatePropertyFields(
+          values.propertyRows ?? [],
+          values.appliedPropertyValues,
+          inheritedProperties
+        )),
   };
 };

@@ -44,6 +44,7 @@ import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
 public class TestCaseResultRepository extends EntityTimeSeriesRepository<TestCaseResult> {
+  static final String AUTO_RESOLVED_COMMENT = "AutoResolved";
   public static final String TESTCASE_RESULT_EXTENSION = "testCase.testCaseResult";
   private static final String TEST_CASE_RESULT_FIELD = "testCaseResult";
   private static final String CLEAR_INDEXED_STATUS_OPERATION = "clearIndexedStatus";
@@ -71,7 +72,7 @@ public class TestCaseResultRepository extends EntityTimeSeriesRepository<TestCas
   private final TestCaseRepository testCaseRepository;
   private final TestCaseDimensionResultRepository dimensionResultRepository;
   public static String INCLUDE_SEARCH_FIELDS =
-      "id,testCaseFQN,timestamp,testCaseStatus,result,sampleData,testResultValue,passedRows,failedRows,passedRowsPercentage,failedRowsPercentage,incidentId,maxBound,minBound,duration,errorDetails,evaluationScope";
+      "id,testCaseFQN,timestamp,testCaseStatus,result,sampleData,testResultValue,passedRows,failedRows,passedRowsPercentage,failedRowsPercentage,incidentId,maxBound,minBound,duration,errorDetails,evaluationScope,configuredMaxBound,configuredMinBound,appliedThreshold";
 
   public enum OperationType {
     CREATE,
@@ -178,7 +179,7 @@ public class TestCaseResultRepository extends EntityTimeSeriesRepository<TestCas
             TaskResolutionType.Completed,
             null,
             null,
-            "AutoResolved",
+            AUTO_RESOLVED_COMMENT,
             WorkflowEventConsumer.GOVERNANCE_BOT);
   }
 
@@ -394,20 +395,25 @@ public class TestCaseResultRepository extends EntityTimeSeriesRepository<TestCas
         .getLiveWrites()
         .queue(
             new OrderedLaneTask(
-                () ->
-                    searchRepository
-                        .getSearchClient()
-                        .updateEntity(
-                            searchRepository.getWriteIndexName(
-                                searchRepository.getIndexMapping(TEST_CASE)),
-                            testCaseId,
-                            Map.of("deletedTimestamp", deleted.getTimestamp()),
-                            CLEAR_INDEXED_STATUS_SCRIPT,
-                            TEST_CASE),
+                () -> clearIndexedStatus(testCaseId, deleted.getTimestamp()),
                 CLEAR_INDEXED_STATUS_OPERATION,
                 testCaseId,
                 testCase.getFullyQualifiedName(),
                 TEST_CASE));
+  }
+
+  private void clearIndexedStatus(final String testCaseId, final Long deletedTimestamp) {
+    for (final String indexName :
+        searchRepository.getWriteIndexNames(searchRepository.getIndexMapping(TEST_CASE))) {
+      searchRepository
+          .getSearchClient()
+          .updateEntity(
+              indexName,
+              testCaseId,
+              Map.of("deletedTimestamp", deletedTimestamp),
+              CLEAR_INDEXED_STATUS_SCRIPT,
+              TEST_CASE);
+    }
   }
 
   @Override
@@ -474,6 +480,8 @@ public class TestCaseResultRepository extends EntityTimeSeriesRepository<TestCas
       dimResult.setTimestamp(testCaseResult.getTimestamp());
       // A dimension is a group of the rows the run read, so it was measured on the same scope.
       dimResult.setEvaluationScope(testCaseResult.getEvaluationScope());
+      // The threshold is the run's, not the group's: every dimension was judged by the same one.
+      dimResult.setAppliedThreshold(testCaseResult.getAppliedThreshold());
 
       // Store each dimensional result
       dimensionResultRepository.storeDimensionResult(testCaseFQN, dimResult);

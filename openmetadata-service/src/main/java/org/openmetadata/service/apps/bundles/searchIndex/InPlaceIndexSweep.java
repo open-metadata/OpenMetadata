@@ -31,7 +31,7 @@ import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityTimeSeriesDAO;
 import org.openmetadata.service.search.SearchVersionGuard;
 import org.openmetadata.service.search.vector.VectorIndexService;
-import org.openmetadata.service.search.vector.utils.AvailableEntityTypes;
+import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 
 /**
  * Removes what an in-place reindex leaves behind: documents whose row is gone from the database. A
@@ -138,7 +138,7 @@ final class InPlaceIndexSweep {
   }
 
   private void deleteChunks(final String entityType, final List<String> ids) {
-    if (vectorIndexService != null && AvailableEntityTypes.isVectorIndexable(entityType)) {
+    if (vectorIndexService != null && EmbeddedEntityTypes.isEmbedded(entityType)) {
       ids.forEach(vectorIndexService::deleteEntityChunks);
     }
   }

@@ -8,18 +8,22 @@ import static org.openmetadata.schema.entity.events.SubscriptionDestination.Subs
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.EventSubscriptionOffset;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.apps.bundles.changeEvent.ServerStopping;
+import org.openmetadata.service.events.consumer.ServerStopping;
+import org.quartz.JobExecutionContext;
+import org.quartz.SchedulerException;
 import org.quartz.Trigger;
 
 /**
@@ -39,6 +43,38 @@ class AlertRunningTickIT {
       held.finish();
 
       assertEquals("edited while running", held.stored().getDescription());
+    }
+  }
+
+  // An edit schedules the alert to run at once. When a scheduled tick is running, that run waits
+  // for it, and the end of the tick must leave it due rather than push it a poll interval away.
+  @Test
+  void editDuringScheduledTickStillRunsAtOnce(TestNamespace ns) throws Exception {
+    EventSubscription alert =
+        AlertFixtures.tableAlert(
+            ns,
+            "edit_during_scheduled_tick",
+            LatchedConsumer.ID,
+            List.of(AlertFixtures.external(WEBHOOK, "http://localhost:9/unused")));
+    QuietAlert.awaitScheduledTickIsOver(alert);
+    LatchedConsumer.Gate gate = LatchedConsumer.arm(alert.getId());
+    try {
+      FixtureEvents.insert(FixtureEvents.tableEvents());
+      describe(alert, "the edit that runs the alert at once");
+      assertTrue(gate.awaitReached(), "the scheduled tick never reached the point where it sends");
+      describe(alert, "the edit made while that tick is held");
+
+      gate.open();
+      awaitNoTickRunning(alert);
+
+      Trigger trigger =
+          AlertFixtures.scheduler().getTrigger(AlertFixtures.triggerKey(alert.getId()));
+      assertTrue(
+          trigger.getPreviousFireTime() != null
+              || trigger.getNextFireTime().getTime() <= System.currentTimeMillis(),
+          "the edit's run was pushed to " + trigger.getNextFireTime());
+    } finally {
+      LatchedConsumer.disarm(alert.getId());
     }
   }
 
@@ -107,14 +143,36 @@ class AlertRunningTickIT {
     }
   }
 
-  // Quartz loads whatever class the job was stored with. The consumer that runs is the one the
-  // alert's row names, which is what lets a later release store every job with AlertPublisher.
+  // Every job is stored with the consumer job. The consumer that runs is the one the alert's row
+  // names, by its registered id.
   @Test
-  void jobStoredWithAlertPublisherRunsTheNamedConsumer(TestNamespace ns) throws Exception {
+  void theConsumerJobRunsTheNamedConsumer(TestNamespace ns) throws Exception {
     try (HeldTick held = HeldTick.of(ns, "named_consumer")) {
-      assertTrue(held.reachedTheNamedConsumer, "DirectTick always loads AlertPublisher");
+      assertTrue(held.reachedTheNamedConsumer, "DirectTick always runs the consumer job");
       held.finish();
     }
+  }
+
+  private static void describe(EventSubscription alert, String description) {
+    String patch =
+        JsonUtils.pojoToJson(
+            List.of(Map.of("op", "add", "path", "/description", "value", description)));
+    SdkClients.adminClient().eventSubscriptions().patch(alert.getId(), JsonUtils.readTree(patch));
+  }
+
+  private static void awaitNoTickRunning(EventSubscription alert) {
+    String jobName = alert.getId().toString();
+    Awaitility.await("the held tick of " + alert.getName() + " to end")
+        .atMost(Duration.ofSeconds(60))
+        .until(() -> !isRunning(jobName));
+  }
+
+  private static boolean isRunning(String jobName) throws SchedulerException {
+    boolean running = false;
+    for (JobExecutionContext context : AlertFixtures.scheduler().getCurrentlyExecutingJobs()) {
+      running = running || jobName.equals(context.getJobDetail().getKey().getName());
+    }
+    return running;
   }
 
   /** An alert whose tick is running and held just before it sends. */
@@ -142,7 +200,7 @@ class AlertRunningTickIT {
           AlertFixtures.tableAlert(
               ns,
               name,
-              LatchedConsumer.class.getName(),
+              LatchedConsumer.ID,
               List.of(AlertFixtures.external(WEBHOOK, "http://localhost:9/unused"))));
     }
 

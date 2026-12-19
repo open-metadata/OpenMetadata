@@ -19,6 +19,8 @@ import static org.openmetadata.schema.type.EventType.ENTITY_RESTORED;
 import static org.openmetadata.schema.type.EventType.ENTITY_UPDATED;
 import static org.openmetadata.schema.type.EventType.LOGICAL_TEST_CASE_ADDED;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+import com.fasterxml.jackson.annotation.JsonValue;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.Response.ResponseBuilder;
@@ -40,6 +42,7 @@ import java.util.TimeZone;
 import java.util.UUID;
 import lombok.Getter;
 import org.openmetadata.common.utils.CommonUtil;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.configuration.OpenMetadataBaseUrlConfiguration;
 import org.openmetadata.schema.settings.SettingsType;
 import org.openmetadata.schema.type.ChangeEvent;
@@ -50,6 +53,8 @@ import org.openmetadata.service.resources.settings.SettingsCache;
 
 public final class RestUtil {
   public static final String CHANGE_CUSTOM_HEADER = "X-OpenMetadata-Change";
+  public static final String PENDING_CHANGE_HEADER = "X-OpenMetadata-Pending-Change";
+  public static final String PENDING_CHANGE_COUNT_HEADER = "X-OpenMetadata-Pending-Change-Count";
   public static final String SIGNATURE_HEADER = "X-OM-Signature";
   public static final DateFormat DATE_TIME_FORMAT;
   public static final DateTimeFormatter DATE_FORMAT;
@@ -127,6 +132,7 @@ public final class RestUtil {
     private ChangeEvent changeEvent;
     @Getter private final Response.Status status;
     @Getter private final EventType changeType;
+    @Getter private UUID pendingChangeRequestId;
 
     /**
      * Response.Status.CREATED when PUT operation creates a new entity or Response.Status.OK when PUT operation updates
@@ -145,9 +151,17 @@ public final class RestUtil {
       this.changeType = changeType;
     }
 
+    public PutResponse<T> withPendingChangeRequestId(UUID changeRequestId) {
+      this.pendingChangeRequestId = changeRequestId;
+      return this;
+    }
+
     public Response toResponse() {
       ResponseBuilder responseBuilder =
           Response.status(status).header(CHANGE_CUSTOM_HEADER, changeType);
+      if (pendingChangeRequestId != null) {
+        responseBuilder.header(PENDING_CHANGE_HEADER, pendingChangeRequestId.toString());
+      }
       if (changeType.equals(ENTITY_CREATED)
           || changeType.equals(ENTITY_UPDATED)
           || changeType.equals(ENTITY_NO_CHANGE)
@@ -160,18 +174,32 @@ public final class RestUtil {
     }
   }
 
-  public record PatchResponse<T>(Status status, T entity, EventType changeType) {
+  public record PatchResponse<T>(
+      Status status, T entity, EventType changeType, UUID pendingChangeRequestId) {
+    public PatchResponse(Status status, T entity, EventType changeType) {
+      this(status, entity, changeType, null);
+    }
+
     public Response toResponse() {
       ResponseBuilder responseBuilder =
           Response.status(status).header(CHANGE_CUSTOM_HEADER, changeType.value()).entity(entity);
-
-      // Add ETag header if entity implements EntityInterface
-      if (entity != null && entity instanceof org.openmetadata.schema.EntityInterface<?>) {
-        EntityETag.addETagHeader(
-            responseBuilder, (org.openmetadata.schema.EntityInterface<?>) entity);
+      if (pendingChangeRequestId != null) {
+        responseBuilder.header(PENDING_CHANGE_HEADER, pendingChangeRequestId.toString());
       }
-
+      // EntityInterface is an optional capability of T; the ETag applies when the body is an
+      // entity.
+      if (entity instanceof EntityInterface<?> entityInterface) {
+        EntityETag.addETagHeader(responseBuilder, entityInterface);
+      }
       return responseBuilder.build();
+    }
+  }
+
+  /** Keeps the stored entity available to change events while serializing only the masked view. */
+  public record MaskedEntity<T extends EntityInterface<?>>(@JsonIgnore T original, T masked) {
+    @JsonValue
+    public T serializedEntity() {
+      return masked;
     }
   }
 

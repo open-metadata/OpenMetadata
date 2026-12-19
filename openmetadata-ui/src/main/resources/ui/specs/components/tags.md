@@ -8,7 +8,7 @@
 | **Category** | Base / metadata |
 | **Status** | Stable |
 | **Styles** | [`src/styles/components/tags.less`](../../src/styles/components/tags.less) |
-| **Component** | `@openmetadata/ui-core-components` → `Tag`, `TagGroup`, `TagList` (new work); Ant Design `Tag` / legacy `tier-tag` (legacy) |
+| **Component** | `@openmetadata/ui-core-components` → `Tag`, `TagGroup`, `TagList` (replaced the removed Ant Design `Tag`). Legacy `tier-tag` LESS remains |
 
 ## Overview
 

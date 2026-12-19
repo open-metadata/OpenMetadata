@@ -15,7 +15,6 @@ import {
   Box,
   Button,
   ButtonUtility,
-  EmptyPlaceholder,
   PaginationCardWithControls,
   Popover,
   PopoverTrigger,
@@ -26,7 +25,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { Trash01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { isEmpty, isUndefined } from 'lodash';
+import { isEmpty } from 'lodash';
 import React, {
   useCallback,
   useEffect,
@@ -36,9 +35,8 @@ import React, {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
-  PAGE_SIZE_BASE,
-  PAGE_SIZE_LARGE,
-  PAGE_SIZE_MEDIUM,
+  LIST_PAGE_SIZE_OPTIONS,
+  NO_DATA_PLACEHOLDER,
 } from '../../../../../../constants/constants';
 import {
   NO_PERMISSION_FOR_ACTION,
@@ -53,18 +51,23 @@ import {
 } from '../../../../../../generated/entity/policies/policy';
 import { EntityReference } from '../../../../../../generated/entity/type';
 import { Paging } from '../../../../../../generated/type/paging';
-import { useHashPagingParams } from '../../../../../../hooks/useSettingsHash';
-import { getPolicies } from '../../../../../../rest/rolesAPIV1';
-import { hardDeleteEntity } from '../../../../../../utils/DeleteWidget/DeleteWidgetUtils';
+import {
+  useHashPagingParams,
+  useSettingsHash,
+} from '../../../../../../hooks/useSettingsHash';
+import { getPolicies, searchPolicies } from '../../../../../../rest/rolesAPIV1';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
+import { shouldShowPager } from '../../../../../../utils/PaginationUtils';
 import {
   checkPermission,
   LIST_CAP,
   userPermissions,
 } from '../../../../../../utils/PermissionsUtils';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
-import DeleteModal from '../../../../../common/DeleteModal/DeleteModal';
+import DeleteEntityPopover from '../../../../../common/DeleteWidget/DeleteEntityPopover';
+import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import RichTextEditorPreviewerV1 from '../../../../../common/RichTextEditor/RichTextEditorPreviewerV1';
+import Searchbar from '../../../../../common/SearchBarComponent/SearchBar.component';
 import type { AccessControlView } from './AccessControl.types';
 
 const MAX_CURSOR_CACHE_PAGES = 100;
@@ -82,27 +85,24 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
   const { t } = useTranslation();
   const {
     page: currentPage,
-    pageSize: hashPageSize,
+    resolvedPageSize: pageSize,
+    savePageSize,
     cursor: hashCursor,
     cursorType: hashCursorType,
     setPage: setHashPage,
-  } = useHashPagingParams();
-  const pageSize = hashPageSize || PAGE_SIZE_BASE;
+  } = useHashPagingParams(LIST_PAGE_SIZE_OPTIONS);
 
   const [policies, setPolicies] = useState<Policy[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-  const [selectedPolicy, setSelectedPolicy] = useState<Policy>();
-  const [isDeleting, setIsDeleting] = useState(false);
   const [paging, setPaging] = useState<Paging>({ total: 0 });
   const [cursorCache, setCursorCache] = useState<Map<number, Paging>>(
     new Map()
   );
+  const { state: hashState, updateParams } = useSettingsHash();
+  const [searchValue, setSearchValue] = useState(hashState.params.search ?? '');
   const fetchRequestIdRef = useRef(0);
 
-  const showPagination = useMemo(
-    () => Boolean(paging.before || paging.after) || paging.total > pageSize,
-    [paging, pageSize]
-  );
+  const showPagination = shouldShowPager(policies);
 
   const { permissions } = usePermissionProvider();
 
@@ -175,28 +175,54 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
     }
   };
 
-  const handleAfterDeleteAction = useCallback(() => {
-    setHashPage(1, undefined, undefined, pageSize);
-    setCursorCache(new Map());
-    fetchPolicies(undefined, 1);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [setHashPage, pageSize]);
+  const fetchSearchedPolicies = async (query: string, targetPage: number) => {
+    const requestId = ++fetchRequestIdRef.current;
+    setIsLoading(true);
+    try {
+      const data = await searchPolicies(query, {
+        fields: 'roles',
+        limit: pageSize,
+        offset: (targetPage - 1) * pageSize,
+      });
 
-  const handlePolicyDelete = useCallback(async () => {
-    setIsDeleting(true);
-    const isSuccess = await hardDeleteEntity(
-      getEntityName(selectedPolicy),
-      selectedPolicy?.id ?? '',
-      EntityType.POLICY
-    );
-
-    if (isSuccess) {
-      handleAfterDeleteAction();
+      if (requestId === fetchRequestIdRef.current) {
+        setPolicies(data.data ?? []);
+        setPaging(data.paging);
+      }
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+    } finally {
+      if (requestId === fetchRequestIdRef.current) {
+        setIsLoading(false);
+      }
     }
+  };
 
-    setSelectedPolicy(undefined);
-    setIsDeleting(false);
-  }, [selectedPolicy, handleAfterDeleteAction]);
+  const loadFirstPage = (query: string) => {
+    updateParams({
+      search: query || undefined,
+      page: '1',
+      cursorType: undefined,
+      cursor: undefined,
+      pageSize: String(pageSize),
+    });
+    setCursorCache(new Map());
+    if (query) {
+      fetchSearchedPolicies(query, 1);
+    } else {
+      fetchPolicies(undefined, 1);
+    }
+  };
+
+  const handleSearch = (value: string) => {
+    setSearchValue(value);
+    loadFirstPage(value);
+  };
+
+  const handleAfterDeleteAction = useCallback(() => {
+    loadFirstPage(searchValue);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [updateParams, pageSize, searchValue]);
 
   const handlePolicyClick = (policy: Policy) => {
     onNavigate({
@@ -261,6 +287,13 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
       return;
     }
 
+    if (searchValue) {
+      setHashPage(newPage, undefined, undefined, pageSize);
+      fetchSearchedPolicies(searchValue, newPage);
+
+      return;
+    }
+
     if (newPage === 1) {
       setHashPage(1, undefined, undefined, pageSize);
       fetchPolicies(undefined, 1);
@@ -276,19 +309,26 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
       return;
     }
 
-    // Sequential forward navigation through uncached pages
+    // Sequential forward navigation through uncached pages; going back uses
+    // the shown page's `before` cursor (ADR:2026-10-16-cursor-paged-lists-jump-by-walking).
     if (newPage > currentPage) {
       await navigateSequentially(newPage);
+    } else if (newPage === currentPage - 1 && paging.before) {
+      setHashPage(newPage, 'before', paging.before, pageSize);
+      fetchPolicies({ before: paging.before }, newPage);
     }
   };
 
   const handlePageSizeChange = (size: number) => {
+    savePageSize(size);
     setHashPage(1, undefined, undefined, size);
     setCursorCache(new Map());
   };
 
   useEffect(() => {
-    if (currentPage <= 1 || !hashCursor) {
+    if (searchValue) {
+      fetchSearchedPolicies(searchValue, currentPage);
+    } else if (currentPage <= 1 || !hashCursor) {
       if (currentPage > 1) {
         setHashPage(1, undefined, undefined, pageSize);
       }
@@ -314,10 +354,12 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
 
     return (
       <Button
-        className="tw:truncate tw:block"
+        className="tw:max-w-full tw:truncate tw:block tw:text-left"
         color="link-color"
         key={key}
         size="sm"
+        tooltip={getEntityName(role)}
+        tooltipPlacement="top"
         onPress={() =>
           onNavigate({
             type: 'roles-detail',
@@ -336,7 +378,7 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
     const hasMore = listLength > LIST_CAP;
 
     if (!roles?.length) {
-      return '--';
+      return NO_DATA_PLACEHOLDER;
     }
 
     return (
@@ -351,8 +393,8 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
               size="xs">
               {t('label.plus-count-more', { count: listLength - LIST_CAP })}
             </Button>
-            <Popover className="tw:max-h-80! tw:overflow-scroll">
-              <Box className="tw:p-3" direction="col" gap={1}>
+            <Popover className="tw:overflow-y-auto" maxHeight={320}>
+              <Box className="tw:max-w-xs tw:p-3" direction="col" gap={1}>
                 {roles.slice(LIST_CAP).map(renderRoleItem)}
               </Box>
             </Popover>
@@ -393,20 +435,26 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
 
       case 'actions':
         return (
-          <ButtonUtility
-            color="tertiary"
-            data-testid={`delete-action-${getEntityName(policy)}`}
-            icon={Trash01}
-            isDisabled={!deletePolicyPermission}
-            size="xs"
-            tooltip={
-              deletePolicyPermission
-                ? t('label.delete-entity', { entity: t('label.policy') })
-                : t(NO_PERMISSION_FOR_ACTION)
-            }
-            tooltipPlacement="left"
-            onPress={() => setSelectedPolicy(policy)}
-          />
+          <DeleteEntityPopover
+            afterDeleteAction={handleAfterDeleteAction}
+            allowSoftDelete={false}
+            data-testid="delete-policy-popover"
+            entityId={policy.id}
+            entityName={getEntityName(policy)}
+            entityType={EntityType.POLICY}>
+            <ButtonUtility
+              data-testid={`delete-action-${getEntityName(policy)}`}
+              icon={Trash01}
+              isDisabled={!deletePolicyPermission}
+              size="lg"
+              tooltip={
+                deletePolicyPermission
+                  ? t('label.delete-entity', { entity: t('label.policy') })
+                  : t(NO_PERMISSION_FOR_ACTION)
+              }
+              tooltipPlacement="left"
+            />
+          </DeleteEntityPopover>
         );
 
       default:
@@ -427,7 +475,7 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
           align="center"
           className="tw:min-h-32 tw:relative"
           justify="center">
-          <EmptyPlaceholder
+          <NoDataPlaceholder
             title={t('label.no-entity-found', {
               entity: t('label.policy-plural'),
             })}
@@ -445,7 +493,24 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
       data-testid="policies-list-container"
       direction="col"
       gap={4}>
-      <TableCard.Root className="tw:flex tw:flex-col" size="compact">
+      <TableCard.Root
+        className="tw:flex tw:flex-col"
+        size="compact"
+        variant="muted">
+        <Box className="tw:p-4">
+          <Searchbar
+            removeMargin
+            showClearSearch
+            containerClassName="tw:w-full tw:max-w-80"
+            placeholder={`${t('label.search-for-type', {
+              type: t('label.policy'),
+            })}...`}
+            searchBarDataTestId="policies-search"
+            searchValue={searchValue}
+            typingInterval={300}
+            onSearch={handleSearch}
+          />
+        </Box>
         <div className="tw:overflow-y-auto">
           <Table
             aria-label={t('label.policy-plural')}
@@ -484,32 +549,16 @@ const AccessControlPoliciesPanel: React.FC<AccessControlPoliciesPanelProps> = ({
         </div>
         {showPagination && (
           <PaginationCardWithControls
+            minimal
             page={currentPage}
             pageSize={pageSize}
-            pageSizeOptions={[
-              PAGE_SIZE_BASE,
-              PAGE_SIZE_MEDIUM,
-              PAGE_SIZE_LARGE,
-            ]}
+            pageSizeOptions={LIST_PAGE_SIZE_OPTIONS}
             total={totalPages}
             onPageChange={handlePageNavigation}
             onPageSizeChange={handlePageSizeChange}
           />
         )}
       </TableCard.Root>
-
-      {selectedPolicy && deletePolicyPermission && (
-        <DeleteModal
-          entityTitle={getEntityName(selectedPolicy)}
-          isDeleting={isDeleting}
-          message={t('message.permanently-delete-common-message', {
-            entity: getEntityName(selectedPolicy)?.toLowerCase?.() ?? '',
-          })}
-          open={!isUndefined(selectedPolicy)}
-          onCancel={() => setSelectedPolicy(undefined)}
-          onDelete={handlePolicyDelete}
-        />
-      )}
     </Box>
   );
 };

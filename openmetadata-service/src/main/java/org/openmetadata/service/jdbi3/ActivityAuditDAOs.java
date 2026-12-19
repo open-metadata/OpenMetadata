@@ -110,17 +110,20 @@ public interface ActivityAuditDAOs {
     @ConnectionAwareSqlQuery(
         value =
             "SELECT json FROM activity_stream WHERE entityType = :entityType AND entityId = :entityId "
-                + "AND timestamp >= :after ORDER BY timestamp DESC, id DESC LIMIT :limit",
+                + "AND timestamp >= :after AND timestamp < :before "
+                + "ORDER BY timestamp DESC, id DESC LIMIT :limit",
         connectionType = MYSQL)
     @ConnectionAwareSqlQuery(
         value =
             "SELECT json FROM activity_stream WHERE entitytype = :entityType AND entityid = :entityId "
-                + "AND timestamp >= :after ORDER BY timestamp DESC, id DESC LIMIT :limit",
+                + "AND timestamp >= :after AND timestamp < :before "
+                + "ORDER BY timestamp DESC, id DESC LIMIT :limit",
         connectionType = POSTGRES)
     List<String> listByEntity(
         @Bind("entityType") String entityType,
         @Bind("entityId") String entityId,
         @Bind("after") long after,
+        @Bind("before") long before,
         @Bind("limit") int limit);
 
     @ConnectionAwareSqlQuery(
@@ -139,21 +142,27 @@ public interface ActivityAuditDAOs {
     @ConnectionAwareSqlQuery(
         value =
             "SELECT json FROM activity_stream WHERE actorId = :actorId "
-                + "AND timestamp >= :after ORDER BY timestamp DESC, id DESC LIMIT :limit",
+                + "AND timestamp >= :after AND timestamp < :before "
+                + "ORDER BY timestamp DESC, id DESC LIMIT :limit",
         connectionType = MYSQL)
     @ConnectionAwareSqlQuery(
         value =
             "SELECT json FROM activity_stream WHERE actorid = :actorId "
-                + "AND timestamp >= :after ORDER BY timestamp DESC, id DESC LIMIT :limit",
+                + "AND timestamp >= :after AND timestamp < :before "
+                + "ORDER BY timestamp DESC, id DESC LIMIT :limit",
         connectionType = POSTGRES)
     List<String> listByActor(
-        @Bind("actorId") String actorId, @Bind("after") long after, @Bind("limit") int limit);
+        @Bind("actorId") String actorId,
+        @Bind("after") long after,
+        @Bind("before") long before,
+        @Bind("limit") int limit);
 
     @ConnectionAwareSqlQuery(
         value =
             "SELECT json FROM activity_stream WHERE actorId = :actorId "
                 + "AND JSON_OVERLAPS(domains, :domainJson) "
-                + "AND timestamp >= :after ORDER BY timestamp DESC, id DESC LIMIT :limit",
+                + "AND timestamp >= :after AND timestamp < :before "
+                + "ORDER BY timestamp DESC, id DESC LIMIT :limit",
         connectionType = MYSQL)
     @ConnectionAwareSqlQuery(
         value =
@@ -161,13 +170,15 @@ public interface ActivityAuditDAOs {
                 + "AND EXISTS ("
                 + "SELECT 1 FROM jsonb_array_elements_text(domains) AS domain_id "
                 + "WHERE domain_id IN (<domainIds>)) "
-                + "AND timestamp >= :after ORDER BY timestamp DESC, id DESC LIMIT :limit",
+                + "AND timestamp >= :after AND timestamp < :before "
+                + "ORDER BY timestamp DESC, id DESC LIMIT :limit",
         connectionType = POSTGRES)
     List<String> listByActorAndDomains(
         @Bind("actorId") String actorId,
         @Bind("domainJson") String domainJson,
         @BindList("domainIds") List<String> domainIds,
         @Bind("after") long after,
+        @Bind("before") long before,
         @Bind("limit") int limit);
 
     @ConnectionAwareSqlQuery(
@@ -192,7 +203,8 @@ public interface ActivityAuditDAOs {
         value =
             "SELECT json FROM activity_stream WHERE entityType = :entityType AND entityId = :entityId "
                 + "AND JSON_OVERLAPS(domains, :domainJson) "
-                + "AND timestamp >= :after ORDER BY timestamp DESC, id DESC LIMIT :limit",
+                + "AND timestamp >= :after AND timestamp < :before "
+                + "ORDER BY timestamp DESC, id DESC LIMIT :limit",
         connectionType = MYSQL)
     @ConnectionAwareSqlQuery(
         value =
@@ -200,7 +212,8 @@ public interface ActivityAuditDAOs {
                 + "AND EXISTS ("
                 + "SELECT 1 FROM jsonb_array_elements_text(domains) AS domain_id "
                 + "WHERE domain_id IN (<domainIds>)) "
-                + "AND timestamp >= :after ORDER BY timestamp DESC, id DESC LIMIT :limit",
+                + "AND timestamp >= :after AND timestamp < :before "
+                + "ORDER BY timestamp DESC, id DESC LIMIT :limit",
         connectionType = POSTGRES)
     List<String> listByEntityAndDomains(
         @Bind("entityType") String entityType,
@@ -208,6 +221,7 @@ public interface ActivityAuditDAOs {
         @Bind("domainJson") String domainJson,
         @BindList("domainIds") List<String> domainIds,
         @Bind("after") long after,
+        @Bind("before") long before,
         @Bind("limit") int limit);
 
     @ConnectionAwareSqlQuery(
@@ -259,23 +273,24 @@ public interface ActivityAuditDAOs {
     @ConnectionAwareSqlQuery(
         value =
             "SELECT count(*) FROM activity_stream WHERE entityType = :entityType AND entityId = :entityId "
-                + "AND timestamp >= :after",
+                + "AND timestamp >= :after AND timestamp < :before",
         connectionType = MYSQL)
     @ConnectionAwareSqlQuery(
         value =
             "SELECT count(*) FROM activity_stream WHERE entitytype = :entityType AND entityid = :entityId "
-                + "AND timestamp >= :after",
+                + "AND timestamp >= :after AND timestamp < :before",
         connectionType = POSTGRES)
     int countByEntity(
         @Bind("entityType") String entityType,
         @Bind("entityId") String entityId,
-        @Bind("after") long after);
+        @Bind("after") long after,
+        @Bind("before") long before);
 
     @ConnectionAwareSqlQuery(
         value =
             "SELECT count(*) FROM activity_stream WHERE entityType = :entityType AND entityId = :entityId "
                 + "AND JSON_OVERLAPS(domains, :domainJson) "
-                + "AND timestamp >= :after",
+                + "AND timestamp >= :after AND timestamp < :before",
         connectionType = MYSQL)
     @ConnectionAwareSqlQuery(
         value =
@@ -283,17 +298,32 @@ public interface ActivityAuditDAOs {
                 + "AND EXISTS ("
                 + "SELECT 1 FROM jsonb_array_elements_text(domains) AS domain_id "
                 + "WHERE domain_id IN (<domainIds>)) "
-                + "AND timestamp >= :after",
+                + "AND timestamp >= :after AND timestamp < :before",
         connectionType = POSTGRES)
     int countByEntityAndDomains(
         @Bind("entityType") String entityType,
         @Bind("entityId") String entityId,
         @Bind("domainJson") String domainJson,
         @BindList("domainIds") List<String> domainIds,
-        @Bind("after") long after);
+        @Bind("after") long after,
+        @Bind("before") long before);
 
-    @SqlUpdate("DELETE FROM activity_stream WHERE timestamp < :cutoff")
-    int deleteOlderThan(@Bind("cutoff") long cutoffTimestamp);
+    @ConnectionAwareSqlUpdate(
+        value =
+            "DELETE FROM activity_stream WHERE timestamp < :cutoff "
+                + "AND NOT EXISTS (SELECT 1 FROM conversation_entity c "
+                + "WHERE c.activityEventId = activity_stream.id) "
+                + "ORDER BY timestamp LIMIT :limit",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "DELETE FROM activity_stream WHERE (id, timestamp) IN ("
+                + "SELECT a.id, a.timestamp FROM activity_stream a WHERE a.timestamp < :cutoff "
+                + "AND NOT EXISTS (SELECT 1 FROM conversation_entity c "
+                + "WHERE c.activityEventId = a.id) "
+                + "ORDER BY a.timestamp LIMIT :limit)",
+        connectionType = POSTGRES)
+    int deleteOlderThan(@Bind("cutoff") long cutoffTimestamp, @Bind("limit") int limit);
 
     @ConnectionAwareSqlUpdate(
         value =
@@ -496,27 +526,32 @@ public interface ActivityAuditDAOs {
     @ConnectionAwareSqlQuery(
         value =
             "SELECT json FROM activity_stream WHERE aboutFqnHash = :aboutFqnHash "
+                + "AND entityType = :entityType "
                 + "AND timestamp >= :after ORDER BY timestamp DESC, id DESC LIMIT :limit",
         connectionType = MYSQL)
     @ConnectionAwareSqlQuery(
         value =
             "SELECT json FROM activity_stream WHERE aboutfqnhash = :aboutFqnHash "
+                + "AND entitytype = :entityType "
                 + "AND timestamp >= :after ORDER BY timestamp DESC, id DESC LIMIT :limit",
         connectionType = POSTGRES)
     List<String> listByAbout(
         @Bind("aboutFqnHash") String aboutFqnHash,
+        @Bind("entityType") String entityType,
         @Bind("after") long after,
         @Bind("limit") int limit);
 
     @ConnectionAwareSqlQuery(
         value =
             "SELECT json FROM activity_stream WHERE aboutFqnHash = :aboutFqnHash "
+                + "AND entityType = :entityType "
                 + "AND JSON_OVERLAPS(domains, :domainJson) "
                 + "AND timestamp >= :after ORDER BY timestamp DESC, id DESC LIMIT :limit",
         connectionType = MYSQL)
     @ConnectionAwareSqlQuery(
         value =
             "SELECT json FROM activity_stream WHERE aboutfqnhash = :aboutFqnHash "
+                + "AND entitytype = :entityType "
                 + "AND EXISTS ("
                 + "SELECT 1 FROM jsonb_array_elements_text(domains) AS domain_id "
                 + "WHERE domain_id IN (<domainIds>)) "
@@ -524,6 +559,7 @@ public interface ActivityAuditDAOs {
         connectionType = POSTGRES)
     List<String> listByAboutAndDomains(
         @Bind("aboutFqnHash") String aboutFqnHash,
+        @Bind("entityType") String entityType,
         @Bind("domainJson") String domainJson,
         @BindList("domainIds") List<String> domainIds,
         @Bind("after") long after,

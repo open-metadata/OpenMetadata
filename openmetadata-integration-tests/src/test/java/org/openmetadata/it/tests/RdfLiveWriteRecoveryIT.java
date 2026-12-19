@@ -19,9 +19,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.ConnectException;
 import java.net.URI;
+import java.time.Duration;
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -35,23 +39,28 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.openmetadata.it.bootstrap.FusekiTestImage;
 import org.openmetadata.it.util.MutableClock;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.rdf.RdfLiveWriteStore;
 import org.openmetadata.service.rdf.RdfStoreUnavailableException;
 import org.openmetadata.service.rdf.rebuild.RdfMutation;
+import org.openmetadata.service.rdf.rebuild.ReleaseGraphs;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
 import org.openmetadata.service.rdf.storage.RdfStorageInterface;
+import org.openmetadata.service.rdf.storage.RdfStorageUnsupportedException;
 import org.testcontainers.containers.GenericContainer;
-import org.testcontainers.containers.wait.strategy.Wait;
-import org.testcontainers.images.builder.ImageFromDockerfile;
 
 /** Durable delivery through real MySQL/PostgreSQL transactions and HTTP/TDB2 writes. */
 @Tag("rdf")
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
 @Execution(ExecutionMode.SAME_THREAD)
 public class RdfLiveWriteRecoveryIT {
+  private static final ReleaseGraphs NO_RELEASES =
+      release -> {
+        throw new IllegalStateException("No ontology release is journaled here");
+      };
   private static final String BASE = "https://open-metadata.org/";
   private static final String GRAPH = BASE + "graph/knowledge";
   private static final String NAME = BASE + "ontology/name";
@@ -60,20 +69,50 @@ public class RdfLiveWriteRecoveryIT {
   private static GenericContainer<?> fuseki;
   private static String endpoint;
 
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
+  void callerTransactionCommitsOrRollsBackItsOutboxAndWatermark(
+      final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      final long previous = fixture.primary.enqueuedWatermark();
+      assertThrows(
+          IllegalStateException.class,
+          () ->
+              fixture
+                  .database
+                  .jdbi()
+                  .useTransaction(
+                      handle -> {
+                        fixture.primary.enqueue(handle, insert(0));
+                        assertEquals(
+                            0, CompletableFuture.supplyAsync(fixture.other::pendingWrites).join());
+                        throw new IllegalStateException("metadata mutation failed");
+                      }));
+      assertEquals(0, fixture.other.pendingWrites());
+      assertEquals(previous, fixture.other.enqueuedWatermark());
+      fixture
+          .database
+          .jdbi()
+          .useHandle(
+              handle ->
+                  assertThrows(
+                      IllegalStateException.class,
+                      () -> fixture.primary.enqueue(handle, insert(0))));
+      fixture.database.jdbi().useTransaction(handle -> fixture.primary.enqueue(handle, insert(0)));
+      assertEquals(1, fixture.other.pendingWrites());
+      assertTrue(fixture.other.processNext(fixture::apply));
+      assertEquals(0, fixture.primary.pendingWrites());
+      assertEquals(1, fixture.storage.getTripleCount(GRAPH));
+    }
+  }
+
   @BeforeAll
   static void startServices() {
     endpoint = System.getProperty("rdfRebuildFusekiEndpoint");
     if (endpoint == null) {
-      fuseki =
-          new GenericContainer<>(
-                  new ImageFromDockerfile()
-                      .withFileFromPath(
-                          ".", RdfTestDatabase.repositoryRoot().resolve("docker/rdf-store")))
-              .withExposedPorts(3030)
-              .withEnv("JVM_ARGS", "-Xms512m -Xmx1g")
-              .waitingFor(Wait.forHttp("/$/ping"));
+      fuseki = FusekiTestImage.forOpenMetadata("-Xms512m -Xmx1g");
       fuseki.start();
-      endpoint = "http://" + fuseki.getHost() + ":" + fuseki.getMappedPort(3030);
+      endpoint = FusekiTestImage.serverUrl(fuseki);
     }
     for (RdfTestDatabase.Backend backend : RdfTestDatabase.backends().toList()) {
       DATABASES.put(backend, new RdfTestDatabase(backend));
@@ -252,6 +291,26 @@ public class RdfLiveWriteRecoveryIT {
 
   @ParameterizedTest
   @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
+  void anRdfOffMarkWrittenAfterARebuildStartedKeepsTheProjectionDegradedUntilALaterRebuild(
+      final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      assertFalse(fixture.primary.isDegraded());
+
+      fixture.primary.recordRdfDisabled();
+      assertTrue(fixture.other.isDegraded());
+
+      final long rebuildStarted = fixture.primary.failureVersion();
+      fixture.other.recordRdfDisabled();
+      fixture.primary.markRebuilt(rebuildStarted);
+      assertTrue(fixture.primary.isDegraded());
+
+      fixture.primary.markRebuilt(fixture.primary.failureVersion());
+      assertFalse(fixture.other.isDegraded());
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
   void migrationReapplicationPreservesFailuresAndPendingWrites(
       final RdfTestDatabase.Backend backend) {
     try (Fixture fixture = new Fixture(backend)) {
@@ -274,6 +333,36 @@ public class RdfLiveWriteRecoveryIT {
       assertEquals(2, fixture.other.pendingWrites());
       assertTrue(fixture.lastError().contains("JsonParsingException"));
       assertTrue(fixture.other.isDegraded());
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
+  void aStoreThatCannotServeTheWriteDeadLettersItAtOnceAndDeliversTheNext(
+      final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      fixture.primary.enqueue("refused");
+      fixture.primary.enqueue(insert(1));
+      assertTrue(
+          fixture.primary.processNext(
+              payload -> {
+                if ("refused".equals(payload)) {
+                  throw new RdfStorageUnsupportedException("no Graph Store extension");
+                }
+                fixture.apply(payload);
+              }),
+          "A write the store can never accept must not hold the queue");
+      assertEquals(1, fixture.deadLetters());
+      assertTrue(fixture.other.isDegraded());
+      assertTrue(fixture.primary.processNext(fixture::apply));
+      assertEquals(0, fixture.primary.pendingWrites());
+      assertTrue(
+          fixture
+              .storage
+              .executeSparqlQuery(
+                  "ASK { GRAPH <" + GRAPH + "> { <urn:queued:1> <" + NAME + "> \"value\" } }",
+                  "json")
+              .contains("true"));
     }
   }
 
@@ -311,6 +400,68 @@ public class RdfLiveWriteRecoveryIT {
       fixture.primary.markRebuilt(fixture.primary.failureVersion());
       assertFalse(fixture.newStore().isDegraded());
       assertEquals(0, fixture.deadLetters());
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
+  void aRefreshQueuedAgainLaterIsRetiredWithoutBeingApplied(final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      final String refresh = insert(1);
+      fixture.primary.enqueue(refresh);
+      fixture.primary.enqueue(insert(2));
+      fixture.primary.enqueue(refresh);
+      final long last = fixture.primary.enqueuedWatermark();
+      final List<String> applied = new ArrayList<>();
+
+      while (fixture.other.processNext(applied::add, refresh::equals)) {
+        // drain
+      }
+
+      assertEquals(List.of(insert(2), refresh), applied);
+      assertEquals(0, fixture.primary.pendingWrites());
+      assertEquals(last, fixture.newStore().acknowledgedWatermark());
+      fixture.primary.enqueue(refresh);
+      assertTrue(fixture.other.processNext(applied::add, refresh::equals));
+      assertEquals(List.of(insert(2), refresh, refresh), applied, "a lone refresh is applied");
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
+  void anOldRefreshIsAppliedEvenWhenAnotherCopyIsPending(final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      final String refresh = insert(1);
+      fixture.primary.enqueue(refresh);
+      fixture.clock.advance(61_000);
+      fixture.primary.enqueue(refresh);
+      final List<String> applied = new ArrayList<>();
+
+      assertTrue(fixture.other.processNext(applied::add, refresh::equals));
+
+      assertEquals(List.of(refresh), applied);
+      assertEquals(1, fixture.primary.pendingWrites());
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
+  void aCopyOutsideTheNextHundredRowsDoesNotRetireTheHead(final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      final String refresh = insert(1);
+      final List<String> queued = new ArrayList<>();
+      queued.add(refresh);
+      for (int index = 2; index <= 101; index++) {
+        queued.add(insert(index));
+      }
+      queued.add(refresh);
+      fixture.primary.enqueueAll(queued);
+      final List<String> applied = new ArrayList<>();
+
+      assertTrue(fixture.other.processNext(applied::add, refresh::equals));
+
+      assertEquals(List.of(refresh), applied);
+      assertEquals(101, fixture.primary.pendingWrites());
     }
   }
 
@@ -513,6 +664,45 @@ public class RdfLiveWriteRecoveryIT {
 
   @ParameterizedTest
   @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
+  void aReplayMakesReasoningReadBeforeItStale(final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      fixture.deadLetter(insert(1));
+      final long reasonedAt = fixture.primary.enqueuedWatermark();
+
+      assertEquals(1, fixture.other.replayDeadLetters(10, fixture::apply));
+
+      assertTrue(fixture.newStore().enqueuedWatermark() > reasonedAt);
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
+  void aReplayWhoseWatermarkCannotBeRecordedStaysPending(final RdfTestDatabase.Backend backend) {
+    try (Fixture fixture = new Fixture(backend)) {
+      fixture.deadLetter(insert(1));
+      try {
+        assertThrows(
+            RuntimeException.class,
+            () ->
+                fixture.other.replayDeadLetters(
+                    10,
+                    payload -> {
+                      fixture.apply(payload);
+                      fixture.renameTable("rdf_live_write_queue", "rdf_live_write_queue_away");
+                    }));
+      } finally {
+        fixture.renameTable("rdf_live_write_queue_away", "rdf_live_write_queue");
+      }
+
+      assertTrue(
+          fixture.newStore().hasDeadLettersToReplay(),
+          "a replay that leaves older reasoning passing for current must not count as done");
+      assertTrue(fixture.newStore().isDegraded());
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
   void aFailureThatLeftNoDeadLetterStillNeedsARebuild(final RdfTestDatabase.Backend backend) {
     try (Fixture fixture = new Fixture(backend)) {
       fixture.deadLetter(insert(1));
@@ -524,6 +714,26 @@ public class RdfLiveWriteRecoveryIT {
       fixture.primary.markRebuilt(fixture.primary.failureVersion());
       assertFalse(fixture.newStore().isDegraded());
       assertEquals(0, fixture.deadLetters());
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
+  void onlyChangesNoReplayRestoresAskForARebuild(final RdfTestDatabase.Backend backend) {
+    final Duration window = Duration.ofDays(1);
+    try (Fixture fixture = new Fixture(backend)) {
+      assertFalse(fixture.primary.needsRebuild(window));
+
+      fixture.deadLetter(insert(1));
+      assertFalse(fixture.primary.needsRebuild(window), "a replay may still restore the write");
+      fixture.clock.advance(window.toMillis());
+      assertTrue(fixture.primary.needsRebuild(window), "replays had a day and did not restore it");
+
+      fixture.primary.markRebuilt(fixture.primary.failureVersion());
+      assertFalse(fixture.primary.needsRebuild(window));
+
+      fixture.primary.recordRdfDisabled();
+      assertTrue(fixture.primary.needsRebuild(window), "nothing records what RDF off missed");
     }
   }
 
@@ -602,9 +812,15 @@ public class RdfLiveWriteRecoveryIT {
                   .withBaseUri(URI.create(BASE))
                   .withRemoteEndpoint(URI.create(endpoint + "/openmetadata"))
                   .withUsername("admin")
-                  .withPassword("admin")
+                  .withPassword(FusekiTestImage.ADMIN_PASSWORD)
                   .withWriteMaxRetries(0));
       storage.clearGraph(GRAPH);
+    }
+
+    void renameTable(final String from, final String to) {
+      database
+          .jdbi()
+          .useHandle(handle -> handle.execute("ALTER TABLE " + from + " RENAME TO " + to));
     }
 
     RdfLiveWriteStore newStore() {
@@ -629,7 +845,7 @@ public class RdfLiveWriteRecoveryIT {
     }
 
     void apply(final String payload) {
-      JsonUtils.readValue(payload, RdfMutation.class).apply(storage);
+      JsonUtils.readValue(payload, RdfMutation.class).apply(storage, NO_RELEASES);
     }
 
     String lastError() {

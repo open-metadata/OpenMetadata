@@ -16,6 +16,7 @@ package org.openmetadata.service.util;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.ReadBundleContext;
 import org.openmetadata.service.resources.filters.ETagRequestFilter;
+import org.openmetadata.service.security.ActiveDomainContext;
 import org.openmetadata.service.security.ActivePersonaContext;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.policyevaluator.ServiceAttributeCache;
@@ -39,10 +40,22 @@ public final class PerRequestContextCleaner {
   public static void clear() {
     ImpersonationContext.clear();
     ActivePersonaContext.clear();
+    ActiveDomainContext.clear();
     ETagRequestFilter.clearIfMatchHeader();
     RequestEntityCache.clear();
+    EntityUtil.clearRequestDomainSubtrees();
     ServiceAttributeCache.clear();
     ReadBundleContext.clear();
     Entity.clearRepositoryThreadLocals();
+  }
+
+  /** Runs one unit of work on a pooled thread, starting it clean and leaving the thread clean. */
+  public static void runInCleanContext(Runnable work) {
+    clear();
+    try {
+      work.run();
+    } finally {
+      clear();
+    }
   }
 }

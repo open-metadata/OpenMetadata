@@ -23,7 +23,7 @@ import {
 import { AxiosError } from 'axios';
 import { isEqual, pick, sortBy } from 'lodash';
 import { DateRangeObject } from 'Models';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ES_MAX_PAGE_SIZE } from '../../../constants/constants';
 import {
@@ -46,10 +46,10 @@ import {
   getCurrentMillis,
   getEpochMillisForPastDays,
 } from '../../../utils/date-time/DateTimeUtils';
+import { CUSTOM_DATE_RANGE_KEY } from '../../../utils/DatePickerMenuUtils';
 import { translateWithNestedKeys } from '../../../utils/i18next/LocalUtil';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import DatePickerMenu from '../../common/DatePickerMenu/DatePickerMenu.component';
-import './contract-execution-chart.less';
 import { DataContractProcessedResultCharts } from './ContractExecutionChart.interface';
 import ContractExecutionChartTooltip from './ContractExecutionChartTooltip.component';
 
@@ -90,19 +90,30 @@ const ContractExecutionChart = ({ contract }: { contract: DataContract }) => {
     defaultRange.initialRange
   );
 
+  // A new run and a range change can each start a fetch; only the latest may land.
+  const latestRequest = useRef(0);
+
   const fetchAllContractResults = async (dateRangeObj: DateRangeObject) => {
+    const request = ++latestRequest.current;
+    const isLatest = () => request === latestRequest.current;
     try {
       setIsLoading(true);
       const results = await getAllContractResults(contract.id, {
         ...pick(dateRangeObj, ['startTs', 'endTs']),
         limit: ES_MAX_PAGE_SIZE,
       });
-      setContractExecutionResultList(sortBy(results.data, 'timestamp'));
+      if (isLatest()) {
+        setContractExecutionResultList(sortBy(results.data, 'timestamp'));
+      }
     } catch (err) {
-      setContractExecutionResultList([]);
-      showErrorToast(err as AxiosError);
+      if (isLatest()) {
+        setContractExecutionResultList([]);
+        showErrorToast(err as AxiosError);
+      }
     } finally {
-      setIsLoading(false);
+      if (isLatest()) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -177,13 +188,21 @@ const ContractExecutionChart = ({ contract }: { contract: DataContract }) => {
     }
   };
 
+  const latestRun = `${contract.latestResult?.resultId}-${contract.latestResult?.status}`;
+
+  // A run that starts or finishes lands after the end of a preset range, which
+  // was fixed when the range was picked; a custom range is the user's to keep.
   useEffect(() => {
-    fetchAllContractResults(dateRangeObject);
-  }, [dateRangeObject]);
+    fetchAllContractResults(
+      dateRangeObject.key === CUSTOM_DATE_RANGE_KEY
+        ? dateRangeObject
+        : { ...dateRangeObject, endTs: getCurrentMillis() }
+    );
+  }, [dateRangeObject, latestRun]);
 
   return (
-    <div className="contract-execution-chart-container">
-      <div className="contract-execution-data-picker">
+    <div className="contract-execution-chart-container tw:flex tw:flex-col">
+      <div className="contract-execution-data-picker tw:flex tw:justify-end">
         <DatePickerMenu
           showSelectedCustomRange
           defaultDateRange={pick(defaultRange, ['key', 'title'])}

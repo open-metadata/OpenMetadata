@@ -25,7 +25,7 @@ import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.capability.EntityIndexCapability;
 import org.openmetadata.service.search.capability.EntityIndexCapabilityRegistry;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
-import org.openmetadata.service.search.vector.utils.AvailableEntityTypes;
+import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 
 /** The live search indexes as the reindex planner sees them when a run starts. */
 @Slf4j
@@ -93,7 +93,7 @@ final class LiveSearchIndexState implements ReindexModePlanner.LiveIndexState {
   private boolean storesEmbeddings(final String entityType) {
     return searchRepository.isVectorEmbeddingEnabled()
         && searchRepository.getEmbeddingClient() != null
-        && AvailableEntityTypes.isVectorIndexable(entityType);
+        && EmbeddedEntityTypes.isEmbedded(entityType);
   }
 
   private boolean isBuiltForCurrentEmbeddings(final String entityType) {

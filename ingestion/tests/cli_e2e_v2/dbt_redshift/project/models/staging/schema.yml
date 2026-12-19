@@ -1,0 +1,10 @@
+version: 2
+
+models:
+  - name: stg_customers
+    description: Customers renamed to the shop's vocabulary.
+    columns:
+      - name: customer_id
+        description: Customer key.
+  - name: stg_orders
+    description: Orders renamed to the shop's vocabulary.

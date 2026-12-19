@@ -20,8 +20,12 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import { FC } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useAuth } from '../../../../../../hooks/authHooks';
 
+import { getLandingIconColor } from '../../../../../../constants/LandingIcon.constants';
 import type { AccessControlView, LandingCard } from './AccessControl.types';
+import { isAccessControlViewAllowed } from './AccessControl.utils';
+import PolicyEnforcementSection from './PolicyEnforcementSection';
 
 const LANDING_CARDS: LandingCard[] = [
   {
@@ -62,60 +66,69 @@ const AccessControlLanding: FC<AccessControlLandingProps> = ({
   onNavigate,
 }) => {
   const { t } = useTranslation();
+  const { isAdminUser } = useAuth();
+  const cards = LANDING_CARDS.filter((card) =>
+    isAccessControlViewAllowed(card.view.type, Boolean(isAdminUser))
+  );
 
   return (
-    <Box
-      className="tw:grid tw:grid-cols-1 tw:sm:grid-cols-2 tw:lg:grid-cols-3 tw:gap-5 tw:pt-2 tw:px-8 tw:pb-8"
-      data-testid="access-control-landing">
-      {LANDING_CARDS.map((card) => {
-        const Icon = card.icon;
+    <Box direction="col" gap={2}>
+      <Box
+        className="tw:grid tw:grid-cols-1 tw:sm:grid-cols-2 tw:lg:grid-cols-3 tw:gap-5 tw:pt-2 tw:px-8 tw:pb-8"
+        data-testid="access-control-landing">
+        {cards.map((card, index) => {
+          const Icon = card.icon;
 
-        return (
-          <Card
-            isClickable
-            key={card.id}
-            role="button"
-            size="md"
-            tabIndex={0}
-            variant="muted"
-            onClick={() => onNavigate(card.view)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') {
-                e.preventDefault();
-                onNavigate(card.view);
-              }
-            }}>
-            <Card.Content>
-              <Box
-                align="start"
-                data-testid={`access-control-card-${card.id}`}
-                direction="row"
-                gap={4}>
+          return (
+            <Card
+              isClickable
+              key={card.id}
+              role="button"
+              size="md"
+              tabIndex={0}
+              variant="muted"
+              onClick={() => onNavigate(card.view)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onNavigate(card.view);
+                }
+              }}>
+              <Card.Content className="tw:px-3">
                 <Box
-                  align="center"
-                  className="tw:shrink-0 tw:rounded-lg tw:bg-tertiary tw:h-10 tw:w-10"
-                  justify="center">
-                  <Icon className="tw:size-6 tw:text-secondary" />
+                  align="start"
+                  data-testid={`access-control-card-${card.id}`}
+                  direction="row"
+                  gap={4}>
+                  <Box
+                    align="center"
+                    className={`tw:mt-1 tw:shrink-0 tw:rounded-lg tw:h-10 tw:w-10 ${getLandingIconColor(
+                      index
+                    )}`}
+                    justify="center">
+                    <Icon className="tw:size-6" />
+                  </Box>
+                  <Box className="tw:min-w-0" direction="col" gap={1}>
+                    <Typography
+                      className="tw:text-primary"
+                      size="text-sm"
+                      weight="semibold">
+                      {t(card.titleKey)}
+                    </Typography>
+                    <Typography
+                      className="tw:text-tertiary tw:line-clamp-2"
+                      size="text-sm"
+                      weight="regular">
+                      {t(card.descriptionKey)}
+                    </Typography>
+                  </Box>
                 </Box>
-                <Box className="tw:min-w-0" direction="col" gap={1}>
-                  <Typography
-                    className="tw:text-primary"
-                    size="text-sm"
-                    weight="semibold">
-                    {t(card.titleKey)}
-                  </Typography>
-                  <Typography
-                    className="tw:text-tertiary tw:line-clamp-2"
-                    size="text-sm"
-                    weight="regular">
-                    {t(card.descriptionKey)}
-                  </Typography>
-                </Box>
-              </Box>
-            </Card.Content>
-          </Card>
-        );
-      })}
+              </Card.Content>
+            </Card>
+          );
+        })}
+      </Box>
+      {isAdminUser && <PolicyEnforcementSection />}
     </Box>
   );
 };

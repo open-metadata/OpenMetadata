@@ -22,7 +22,12 @@ import {
   Tree,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Plus } from '@openmetadata/ui-core-components/icons';
+import {
+  Documents,
+  Plus,
+  Trash01,
+  UploadCloud01,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import {
@@ -35,9 +40,6 @@ import {
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as TrashIcon } from '../../../assets/svg/action-icons/trash.svg';
-import { ReactComponent as UploadIcon } from '../../../assets/svg/action-icons/upload.svg';
-import { ReactComponent as FolderIcon } from '../../../assets/svg/common/folder.svg';
 import DeleteModal from '../../../components/common/DeleteModal/DeleteModal';
 import {
   FOLDER_FILES_PAGE_SIZE,
@@ -45,8 +47,9 @@ import {
 } from '../../../constants/ContextCenter.constants';
 import type { ContextFile } from '../../../generated/entity/data/contextFile';
 import { Folder } from '../../../generated/entity/data/folder';
+import { useFolderTreeFilter } from '../../../hooks/discovery/context-center/useFolderTreeFilter';
 import { queryClient } from '../../../queryClient';
-import { deleteFolder, listContextFiles } from '../../../rest/assetAPI';
+import { deleteFolder, listFolderFiles } from '../../../rest/assetAPI';
 import { CONTEXT_CENTER_DOCUMENTS_COUNT_QUERY_KEY } from '../../../utils/ContextCenterQueryKeys';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
@@ -108,13 +111,7 @@ const FolderRowContent = ({
           ellipsis
           className="tw:flex-1 tw:min-w-0 tw:text-left tw:p-0 tw:text-primary tw:justify-start tw:font-normal!"
           color="tertiary"
-          iconLeading={
-            <FolderIcon
-              className="tw:text-quaternary tw:shrink-0"
-              height={14}
-              width={14}
-            />
-          }
+          iconLeading={Documents}
           size="sm"
           onClick={(e: MouseEvent) => {
             e.stopPropagation();
@@ -138,11 +135,10 @@ const FolderRowContent = ({
 
           {canDelete && (
             <ButtonUtility
-              className="tw:opacity-0 tw:absolute tw:right-0 tw:group-hover/folder-row:opacity-100 tw:p-0.5"
-              color="tertiary"
+              className="tw:opacity-0 tw:absolute tw:right-0 tw:group-hover/folder-row:opacity-100"
               data-testid={`delete-folder-btn-${folder.id}`}
-              icon={<TrashIcon height={18} width={18} />}
-              size="xs"
+              icon={Trash01}
+              size="lg"
               tooltip={t('label.delete')}
               onClick={(e: MouseEvent) => {
                 e.stopPropagation();
@@ -203,11 +199,7 @@ const FolderEmptyRow = ({
         <div className="tw:flex tw:flex-1 tw:items-center tw:gap-3 tw:py-2">
           <div
             className={classNames(PANEL_ICON_BOX_CLASS, 'tw:p-2 tw:shrink-0')}>
-            <UploadIcon
-              className="tw:text-fg-quaternary"
-              height={14}
-              width={14}
-            />
+            <UploadCloud01 className="tw:text-fg-quaternary" size={14} />
           </div>
           <div className="tw:min-w-0 tw:flex-1">
             <Typography ellipsis size="text-sm" weight="medium">
@@ -249,7 +241,7 @@ const FolderFileRow = ({ file }: { file: ContextFile }) => (
       />
       <Typography
         ellipsis
-        className="tw:truncate tw:text-secondary tw:max-w-[70%]"
+        className="tw:text-secondary"
         size="text-sm"
         weight="medium">
         {getEntityName(file)}
@@ -322,8 +314,8 @@ const FolderTreeItem = ({
   } = deriveFolderFilesState({ folderState, isExpanded, isFolderLoading });
   const toggleLabel =
     isFolderFilesExpanded && !hasMore
-      ? t('label.show-less')
-      : t('label.view-more');
+      ? t('label.show-less-lowercase')
+      : t('label.show-more-lowercase');
 
   return (
     <Tree.Item
@@ -374,6 +366,7 @@ const DocumentFolderView = (
     onFoldersChanged,
     onUploadToFolder,
     onLoadMoreFolders,
+    fileFilter,
   }: DocumentFolderViewProps,
   ref: ForwardedRef<DocumentFolderViewHandle>
 ) => {
@@ -388,6 +381,26 @@ const DocumentFolderView = (
   const [fetchingFolderIds, setFetchingFolderIds] = useState<Set<string>>(
     new Set()
   );
+  const {
+    fileFilterRef,
+    filterGenerationRef,
+    visibleFolders,
+    folderCount,
+    fileCount,
+    isCountsLoading,
+    refreshMatchCounts,
+  } = useFolderTreeFilter({
+    fileFilter,
+    folders,
+    selectedFolderId,
+    expandedKeys,
+    hasMoreFolders,
+    isLoadingMoreFolders,
+    onLoadMoreFolders,
+    totalFolderCount,
+    totalFileCount,
+    setFolderFilesState,
+  });
 
   const handleFoldersScroll = (e: UIEvent<HTMLDivElement>) => {
     const { scrollHeight, scrollTop, clientHeight } = e.currentTarget;
@@ -406,15 +419,20 @@ const DocumentFolderView = (
         return;
       }
       setFetchingFolderIds((prev) => new Set(prev).add(folderId));
+      const generation = filterGenerationRef.current;
       try {
-        const response = await listContextFiles({
+        const response = await listFolderFiles(
           folderId,
-          limit: FOLDER_FILES_PAGE_SIZE,
-        });
+          FOLDER_FILES_PAGE_SIZE,
+          fileFilterRef.current
+        );
+        if (generation !== filterGenerationRef.current) {
+          return;
+        }
         setFolderFilesState((prev) =>
           new Map(prev).set(folderId, {
             files: response.data,
-            after: response.paging.after,
+            after: response.after,
             isExpanded: false,
             isLoadingMore: false,
           })
@@ -430,7 +448,7 @@ const DocumentFolderView = (
         });
       }
     },
-    [folderFilesState]
+    [folderFilesState, fileFilterRef, filterGenerationRef]
   );
 
   const handleViewMore = useCallback(
@@ -443,18 +461,23 @@ const DocumentFolderView = (
       setFolderFilesState((prev) =>
         new Map(prev).set(folderId, { ...current, isLoadingMore: true })
       );
+      const generation = filterGenerationRef.current;
       try {
-        const response = await listContextFiles({
+        const response = await listFolderFiles(
           folderId,
-          limit: FOLDER_FILES_PAGE_SIZE,
-          after: current.after,
-        });
+          FOLDER_FILES_PAGE_SIZE,
+          fileFilterRef.current,
+          current.after
+        );
+        if (generation !== filterGenerationRef.current) {
+          return;
+        }
         setFolderFilesState((prev) => {
           const existing = prev.get(folderId) ?? current;
 
           return new Map(prev).set(folderId, {
             files: [...existing.files, ...response.data],
-            after: response.paging.after,
+            after: response.after,
             isExpanded: true,
             isLoadingMore: false,
           });
@@ -474,7 +497,7 @@ const DocumentFolderView = (
         });
       }
     },
-    [folderFilesState]
+    [folderFilesState, fileFilterRef, filterGenerationRef]
   );
 
   const handleShowLess = useCallback((folderId: string) => {
@@ -518,18 +541,25 @@ const DocumentFolderView = (
         });
       }
 
+      // A move, upload or delete changes how many files match in each folder.
+      refreshMatchCounts();
+
       const targets = folderIds.filter((id) => expandedKeys.has(id));
       if (targets.length === 0) {
         return;
       }
 
+      // A refetch read under an earlier filter must not land in the tree of the current one.
+      const generation = filterGenerationRef.current;
       const refreshedEntries = await Promise.all(
         targets.map(async (folderId) => {
           try {
-            const response = await listContextFiles({
+            // eslint-disable-next-line openmetadata-imports/no-api-calls-in-iteration -- one read per expanded folder
+            const response = await listFolderFiles(
               folderId,
-              limit: FOLDER_FILES_PAGE_SIZE,
-            });
+              FOLDER_FILES_PAGE_SIZE,
+              fileFilterRef.current
+            );
 
             return [folderId, response] as const;
           } catch (err) {
@@ -539,6 +569,10 @@ const DocumentFolderView = (
           }
         })
       );
+
+      if (generation !== filterGenerationRef.current) {
+        return;
+      }
 
       setFolderFilesState((prev) => {
         const next = new Map(prev);
@@ -550,7 +584,7 @@ const DocumentFolderView = (
           const existing = next.get(folderId);
           next.set(folderId, {
             files: response.data,
-            after: response.paging.after,
+            after: response.after,
             isExpanded: existing?.isExpanded ?? false,
             isLoadingMore: false,
           });
@@ -559,8 +593,10 @@ const DocumentFolderView = (
         return next;
       });
     },
-    [expandedKeys]
+    [expandedKeys, refreshMatchCounts, fileFilterRef, filterGenerationRef]
   );
+
+  const isTreeLoading = isLoading || isCountsLoading;
 
   useImperativeHandle(ref, () => ({ refetchFolderFiles }), [
     refetchFolderFiles,
@@ -617,11 +653,7 @@ const DocumentFolderView = (
         <div className="tw:flex tw:items-center tw:justify-between tw:mb-5 tw:shrink-0">
           <div className="tw:flex tw:items-center tw:gap-3">
             <div className={classNames(PANEL_ICON_BOX_CLASS, 'tw:p-3')}>
-              <FolderIcon
-                className="tw:text-fg-quaternary"
-                height={20}
-                width={20}
-              />
+              <Documents className="tw:text-fg-quaternary" size={20} />
             </div>
             <div>
               <Typography size="text-md" weight="semibold">
@@ -631,12 +663,11 @@ const DocumentFolderView = (
                 className="tw:text-quaternary tw:flex tw:items-center tw:gap-2"
                 size="text-xs">
                 <span>
-                  {totalFolderCount ?? folders.length}{' '}
-                  {t('label.folder-plural')}
+                  {folderCount} {t('label.folder-plural')}
                 </span>
                 <Dot className="tw:text-quaternary" size="micro" />
                 <span data-testid="folder-view-file-count">
-                  {totalFileCount} {t('label.file-plural')}
+                  {fileCount} {t('label.file-plural')}
                 </span>
               </Typography>
             </div>
@@ -656,7 +687,7 @@ const DocumentFolderView = (
         <div
           className="tw:flex-1 tw:overflow-y-auto"
           onScroll={handleFoldersScroll}>
-          {isLoading ? (
+          {isTreeLoading ? (
             <div className="tw:flex tw:flex-col tw:gap-2">
               {/* Static-length skeleton placeholder, never reordered */}
               {Array.from({ length: 4 }, (_, i) => `folder-skeleton-${i}`).map(
@@ -676,7 +707,7 @@ const DocumentFolderView = (
               className="tw:w-full"
               expandedKeys={expandedKeys}
               onExpandedChange={handleExpandedChange}>
-              {folders.map((folder) => (
+              {visibleFolders.map((folder) => (
                 <FolderTreeItem
                   canDelete={canDelete}
                   folder={folder}

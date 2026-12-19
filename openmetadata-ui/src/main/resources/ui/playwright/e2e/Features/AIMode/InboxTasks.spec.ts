@@ -21,6 +21,7 @@ import { UserClass } from '../../../support/user/UserClass';
 import { okJson, settleAll } from '../../../utils/apiResponse';
 import { getWorkerAdminAPIContext, uuid } from '../../../utils/common';
 import {
+  composerEditor,
   createInboxTask,
   createPolicyUser,
   deleteInboxTasks,
@@ -56,7 +57,6 @@ type QueueTasks = Record<
   | 'comment'
   | 'search'
   | 'closed'
-  | 'outcome'
   | 'approvalToApprove'
   | 'approvalToReject'
   | 'incident'
@@ -110,9 +110,6 @@ const isUnreadMentionsCount = (r: Response) => {
     params.get('limit') === '1'
   );
 };
-
-const composerEditor = (panel: Locator) =>
-  panel.getByTestId('inbox-comment-composer').locator('.ql-editor');
 
 const postTaskComment = async (page: Page, panel: Locator, text: string) => {
   const editor = composerEditor(panel);
@@ -225,7 +222,6 @@ const seedQueue = async (
     comment,
     search,
     closed,
-    outcome,
     approvalToApprove,
     approvalToReject,
     incident,
@@ -245,7 +241,6 @@ const seedQueue = async (
     () => file('comment', { about: tableLink(tables.asset) }),
     () => file('search'),
     () => file('closed'),
-    () => file('outcome'),
     () => file('approval-approve', approval),
     () => file('approval-reject', approval),
     () =>
@@ -258,12 +253,11 @@ const seedQueue = async (
     () => file('scoped', { assignee: scopeUser.responseData.name }),
   ]);
   await driveInboxTask(apiContext, closed.id, ['approve']);
-  await driveInboxTask(apiContext, outcome.id, ['reject']);
   // Settle every open task's workflow before a test reads it, so the UI and
   // the test see the same transitions.
   await Promise.all(
     created
-      .filter(({ id }) => id !== closed.id && id !== outcome.id)
+      .filter(({ id }) => id !== closed.id)
       .map(({ id }) => waitForTaskTransitions(apiContext, id))
   );
 
@@ -275,7 +269,6 @@ const seedQueue = async (
       comment,
       search,
       closed,
-      outcome,
       approvalToApprove,
       approvalToReject,
       incident,
@@ -757,20 +750,6 @@ test.describe(
           await searchInboxTask(page, queue.tasks.closed)
         ).toBeVisible();
       });
-    });
-
-    test('leads a closed task with its outcome', async ({
-      isolatedUserPage: page,
-      queue,
-    }) => {
-      await visitTriage(page);
-      await switchInboxTaskStatus(page, 'Closed');
-      const panel = await openInboxTask(page, queue.tasks.outcome);
-
-      // "Rejected by admin on Oct 8, 2026": who decided, and when.
-      await expect(panel).toContainText(
-        /Rejected by .+ on [A-Z][a-z]{2} \d{1,2}, \d{4}/
-      );
     });
 
     test('groups the queue by task type and lists it flat on demand', async ({

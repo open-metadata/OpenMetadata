@@ -8,7 +8,7 @@
 | **Category** | Navigation / progress |
 | **Status** | Legacy |
 | **Styles** | [`src/styles/components/step.less`](../../src/styles/components/step.less) |
-| **Component** | Ant Design `Steps` (legacy) — no core-components equivalent yet |
+| **Component** | `ProgressSteps` from `@openmetadata/ui-core-components` (the Ant Design `Steps` it replaced is removed). `step.less` keeps the legacy `.ingestion-*` deploy indicator classes. |
 
 ## Overview
 
@@ -40,7 +40,6 @@ checkmark (`::after` content `\2713`).
 | Checkmark offset | `--om-space-4` |
 | Checkmark size | `--om-font-size-xs` |
 | Checkmark weight | `--om-font-weight-black` |
-| Tail padding (vertical / horizontal) | `--om-space-3_5`, `--om-space-24` |
 | Title size (small) | `--om-font-size-xs` |
 | Incident-tail color | `--om-legacy-color-757575` |
 | Active / completed accent (semantic) | `--om-color-fg-brand` |
@@ -49,9 +48,10 @@ checkmark (`::after` content `\2713`).
 
 ## Props / API
 
-Ant Design `Steps` (`current`, `direction`, `size`, `status`, `Steps.Step`
-with `title` / `icon`). No `@openmetadata/ui-core-components` component exists —
-treat as legacy; do not build new steppers against a new API.
+Use `ProgressSteps` from `@openmetadata/ui-core-components` (for example
+`IngestionStepper`); see the component's own props for its API. The Ant Design `Steps`
+API is gone with the package. The token and state tables below describe the legacy
+`.less` styles that remain.
 
 ## States
 
@@ -79,9 +79,6 @@ treat as legacy; do not build new steppers against a new API.
     font-weight: var(--om-font-weight-black);
     margin-top: calc(-1 * var(--om-space-4));
     color: var(--om-color-fg-brand);
-  }
-  .ant-steps-item-tail {
-    padding: var(--om-space-3_5) var(--om-space-24);
   }
 }
 ```

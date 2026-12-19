@@ -12,23 +12,11 @@
  */
 
 import { Badge, Skeleton } from '@openmetadata/ui-core-components';
-import {
-  BarChartSquare02,
-  Brackets,
-  Cube01,
-  Database01,
-  Dataflow03,
-  HardDrive,
-  LayersThree01,
-  MessageSquare01,
-  Search,
-  Server01,
-  Shield01,
-} from '@openmetadata/ui-core-components/icons';
+import { Search } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { ServiceCategory } from '../../../enums/service.enum';
+import { SERVICE_EMPTY_STATE } from '../../../constants/ServiceEmptyState.constant';
 import { getServiceCategoryLabel } from '../../../utils/ServicePureUtils';
 import {
   CATEGORY_CONFIGS,
@@ -37,20 +25,6 @@ import {
 import { ConnectionsCategory } from './useConnectionsData';
 
 type NavigationIcon = React.ComponentType<React.ComponentProps<'svg'>>;
-
-const CATEGORY_ICONS: Record<ConnectionsServiceCategory, NavigationIcon> = {
-  [ServiceCategory.API_SERVICES]: Brackets,
-  [ServiceCategory.DASHBOARD_SERVICES]: BarChartSquare02,
-  [ServiceCategory.DATABASE_SERVICES]: Database01,
-  [ServiceCategory.MESSAGING_SERVICES]: MessageSquare01,
-  [ServiceCategory.METADATA_SERVICES]: LayersThree01,
-  [ServiceCategory.ML_MODEL_SERVICES]: Cube01,
-  [ServiceCategory.PIPELINE_SERVICES]: Dataflow03,
-  [ServiceCategory.STORAGE_SERVICES]: Server01,
-  [ServiceCategory.SEARCH_SERVICES]: Search,
-  [ServiceCategory.DRIVE_SERVICES]: HardDrive,
-  [ServiceCategory.SECURITY_SERVICES]: Shield01,
-};
 
 interface ConnectionsSecondaryNavProps {
   category: ConnectionsCategory;
@@ -128,7 +102,7 @@ const ConnectionsSecondaryNav = ({
 
   return (
     <aside
-      className="tw:w-66 tw:shrink-0 tw:self-stretch tw:overflow-y-auto tw:border-r tw:border-secondary tw:bg-surface tw:px-3.5 tw:pb-48 tw:pt-5 tw:dark:rounded-xl tw:dark:border"
+      className="tw:w-66 tw:shrink-0 tw:self-stretch tw:overflow-y-auto tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:px-3.5 tw:pb-48 tw:pt-5"
       data-testid="connections-secondary-nav">
       <nav aria-label={t('label.connection-plural')}>
         <NavigationItem
@@ -148,7 +122,7 @@ const ConnectionsSecondaryNav = ({
         {CATEGORY_CONFIGS.map((config) => (
           <NavigationItem
             count={categoryCounts[config.key] ?? 0}
-            icon={CATEGORY_ICONS[config.key]}
+            icon={SERVICE_EMPTY_STATE[config.key].icon}
             isActive={category === config.key}
             isLoading={category === config.key && isCountLoading}
             key={config.key}

@@ -13,6 +13,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.time.Duration;
@@ -38,9 +39,11 @@ import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppExtension;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.entity.data.Topic;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.AppRepository;
+import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.RdfInfraDAOs.RdfReindexLockDAO;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.repair.RdfProjectedEntities;
@@ -48,7 +51,7 @@ import org.openmetadata.service.rdf.repair.RdfRepairJob;
 
 /**
  * The scheduled RDF repair puts back what live RDF writes missed, from the database: a projection
- * the store lost, one left behind by a later change, an entity whose row is gone, and a whole
+ * the store lost, one left behind by a later change, an entity whose row is gone or soft-deleted, and a whole
  * projection that was never built. One server runs each pass.
  */
 @Execution(ExecutionMode.SAME_THREAD)
@@ -121,9 +124,13 @@ class RdfRepairIT {
   @Test
   void anEntityWhoseRowIsGoneIsSweptAway() {
     final List<UUID> orphans = new ArrayList<>();
-    final long rows = Entity.getEntityRepository(Entity.TOPIC).getDao().listTotalCount();
+    final long rows =
+        Entity.getEntityRepository(Entity.TOPIC)
+            .getDao()
+            .listCount(new ListFilter(Include.NON_DELETED));
     final long projections = projected().counts().getOrDefault(Entity.TOPIC, 0L);
-    // The sweep lists a type only when the store holds more projections of it than it has rows.
+    // The sweep lists a type only when the store holds more projections of it than it has
+    // live rows.
     for (long missing = Math.max(1, rows - projections + 1); missing > 0; missing--) {
       final UUID orphan = UUID.randomUUID();
       orphans.add(orphan);
@@ -135,6 +142,22 @@ class RdfRepairIT {
     RdfRepairPasses.run(true);
 
     orphans.forEach(orphan -> awaitProjected(orphan, false));
+  }
+
+  @Test
+  void aSoftDeletedEntityLeftInTheGraphIsRemovedByTheNextPass(final TestNamespace ns) {
+    final Topic topic = TopicTestFactory.createSimple(ns);
+    awaitProjected(topic.getId(), true);
+    SdkClients.adminClient().topics().delete(topic.getId().toString());
+    awaitProjected(topic.getId(), false);
+    update(
+        "INSERT DATA { GRAPH <%s> { <%s> %s \"1000\" } }"
+            .formatted(KNOWLEDGE_GRAPH, iri(topic.getId()), MODIFIED));
+    assertTrue(isProjected(topic.getId()));
+
+    RdfRepairPasses.run(false);
+
+    awaitProjected(topic.getId(), false);
   }
 
   @Test

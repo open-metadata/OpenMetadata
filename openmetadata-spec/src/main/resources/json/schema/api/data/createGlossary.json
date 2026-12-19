@@ -45,16 +45,21 @@
       "type" : "boolean",
       "default" : "false"
     },
-    "ontologyConfiguration": {
-      "description": "Ontology modeling, layering, import, and IRI settings for this glossary.",
-      "$ref": "../../type/ontologyConfiguration.json"
-    },
     "domains" : {
       "description": "Fully qualified names of the domains the Glossary belongs to.",
       "type": "array",
       "items": {
         "type": "string"
       }
+    },
+    "propertyDefinitions": {
+      "description": "Typed properties this glossary declares. They apply to every term in the glossary, at any depth.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/glossaryTermProperty.json"
+      },
+      "maxItems": 50,
+      "default": null
     },
     "extension": {
       "description": "Entity extension data with custom attributes added to the entity.",

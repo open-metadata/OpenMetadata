@@ -33,6 +33,7 @@ export const formatUsersResponse = (
       id: d._source.id,
       teams: d._source.teams,
       roles: d._source.roles,
+      isAdmin: d._source.isAdmin,
       href: d._source.href,
       isBot: d._source.isBot,
     };
@@ -139,18 +140,19 @@ export const parseExportErrorMessage = async (
 
 export const omitDeep = <T>(
   obj: T,
-  predicate: (value: string, key: string | number | symbol) => boolean
+  predicate: (value: unknown, key: string | number | symbol) => boolean
 ): T => {
   return transform(obj as object, function (result, value, key) {
-    if (isObject(value)) {
-      value = omitDeep(value, predicate) as unknown as string;
-    }
-    const doOmit = predicate(value, key);
+    const transformedValue = isObject(value)
+      ? omitDeep(value, predicate)
+      : value;
+    const doOmit = predicate(transformedValue, key);
     if (!doOmit) {
       if (isArray(obj) && isArray(result)) {
-        result.push(value);
+        result.push(transformedValue);
       } else {
-        (result as Record<string | number | symbol, unknown>)[key] = value;
+        (result as Record<string | number | symbol, unknown>)[key] =
+          transformedValue;
       }
     }
   });
@@ -172,4 +174,11 @@ export const getIsErrorMatch = (error: AxiosError, key: string): boolean => {
   }
 
   return errorMessage.includes(key);
+};
+
+/** A 4xx (no permission, not found, bad input): sending it again fails the same way. */
+export const isClientError = (error: unknown): boolean => {
+  const status = (error as AxiosError | undefined)?.response?.status;
+
+  return status !== undefined && status >= 400 && status < 500;
 };

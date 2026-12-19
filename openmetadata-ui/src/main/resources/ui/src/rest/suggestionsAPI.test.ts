@@ -141,6 +141,65 @@ describe('suggestionsAPI', () => {
     });
   });
 
+  describe('tagLabels', () => {
+    const TAGS = [{ tagFQN: 'PII.Sensitive', source: 'Classification' }];
+
+    const makeTagTask = (suggestedValue: string, suggestionType = 'Tag') => ({
+      ...makeTask('task-1', 'columns.col_name.tags', suggestionType),
+      payload: {
+        fieldPath: 'columns.col_name.tags',
+        suggestionType,
+        suggestedValue,
+      },
+    });
+
+    it('reads tag suggestions from the JSON in suggestedValue', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue({
+        data: { data: [makeTagTask(JSON.stringify(TAGS))], paging: {} },
+      });
+
+      const result = await getSuggestionsList();
+
+      expect(result.data[0].tagLabels).toEqual(TAGS);
+    });
+
+    it('leaves tagLabels unset for description suggestions and unparsable values', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue({
+        data: {
+          data: [
+            makeTagTask(JSON.stringify(TAGS), 'Description'),
+            makeTagTask('not json'),
+          ],
+          paging: {},
+        },
+      });
+
+      const result = await getSuggestionsList();
+
+      expect(result.data[0].tagLabels).toBeUndefined();
+      expect(result.data[1].tagLabels).toBeUndefined();
+    });
+
+    it('accepts all tag suggestions with the suggested tags as newValue', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue({
+        data: { data: [makeTagTask(JSON.stringify(TAGS))], paging: {} },
+      });
+      (resolveTask as jest.Mock).mockResolvedValue({});
+
+      await approveRejectAllSuggestions(
+        'user-1',
+        'db.schema.my_table',
+        SuggestionType.SuggestTagLabel,
+        SuggestionAction.Accept
+      );
+
+      expect(resolveTask).toHaveBeenCalledWith('task-1', {
+        resolutionType: TaskResolutionType.Approved,
+        newValue: JSON.stringify(TAGS),
+      });
+    });
+  });
+
   describe('getSuggestionsByUserId', () => {
     it('sends createdById (UUID) not createdBy (FQN) as query param', async () => {
       (APIClient.get as jest.Mock).mockResolvedValue({
@@ -238,6 +297,159 @@ describe('suggestionsAPI', () => {
 
       expect(resolveTask).toHaveBeenCalledTimes(1);
       expect(resolveTask).toHaveBeenCalledWith('task-desc', expect.any(Object));
+    });
+  });
+
+  describe('a suggestion type the lists cannot show', () => {
+    const TAGS = [{ tagFQN: 'PII.Sensitive', source: 'Classification' }];
+    const constraintTask = {
+      id: 'task-constraint',
+      about: { type: 'table', fullyQualifiedName: 'db.schema.my_table' },
+      payload: {
+        fieldPath: 'tableConstraints',
+        suggestionType: 'TableConstraint',
+        suggestedValue: '{"constraintType":"UNIQUE","columns":["name"]}',
+      },
+      status: TaskEntityStatus.Open,
+      createdBy: { id: 'user-1', name: 'User 1', type: 'user' },
+    };
+    const tagTask = {
+      ...makeTask('task-tag', 'columns.col_1.tags', 'Tag'),
+      payload: {
+        fieldPath: 'columns.col_1.tags',
+        suggestionType: 'Tag',
+        suggestedValue: JSON.stringify(TAGS),
+      },
+    };
+    const mixed = () => ({
+      data: {
+        data: [
+          constraintTask,
+          makeTask('task-desc', 'columns.col_1.description', 'Description'),
+          tagTask,
+        ],
+        paging: { total: 3 },
+      },
+    });
+
+    it('leaves a proposed test case out of the list and keeps the total the server sent', async () => {
+      const testCaseTask = {
+        ...constraintTask,
+        id: 'task-test-case',
+        payload: {
+          fieldPath: 'testCases',
+          suggestionType: 'TestCase',
+          suggestedValue: '{"testCase":{"name":"shapeCheck_1"}}',
+        },
+      };
+      (APIClient.get as jest.Mock).mockResolvedValue({
+        data: {
+          data: [
+            testCaseTask,
+            makeTask('task-desc', 'columns.col_1.description', 'Description'),
+          ],
+          paging: { total: 2 },
+        },
+      });
+
+      const result = await getSuggestionsList();
+
+      expect(result.data.map((s) => [s.id, s.type])).toEqual([
+        ['task-desc', SuggestionType.SuggestDescription],
+      ]);
+      expect(result.paging).toEqual({ total: 2 });
+    });
+
+    it('asks the task list for the description and tag types only', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue(mixed());
+
+      await getSuggestionsList();
+      await getSuggestionsByUserId('user-1');
+
+      const sent = (APIClient.get as jest.Mock).mock.calls.map(
+        ([, config]) => config.params.suggestionType
+      );
+
+      expect(sent).toEqual(['Description,Tag', 'Description,Tag']);
+    });
+
+    it('lists only the description and the tag suggestion', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue({
+        data: { ...mixed().data, paging: { total: 2 } },
+      });
+
+      const result = await getSuggestionsList();
+
+      expect(result.data.map((s) => [s.id, s.type])).toEqual([
+        ['task-desc', SuggestionType.SuggestDescription],
+        ['task-tag', SuggestionType.SuggestTagLabel],
+      ]);
+      expect(result.paging).toEqual({ total: 2 });
+    });
+
+    it('lists the same two for one user', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue({
+        data: { ...mixed().data, paging: { total: 2 } },
+      });
+
+      const result = await getSuggestionsByUserId('user-1');
+
+      expect(result.data.map((s) => s.id)).toEqual(['task-desc', 'task-tag']);
+      expect(result.paging).toEqual({ total: 2 });
+    });
+
+    it('accept-all of descriptions and of tags never resolves the constraint suggestion', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue(mixed());
+      (resolveTask as jest.Mock).mockResolvedValue({});
+
+      for (const type of [
+        SuggestionType.SuggestDescription,
+        SuggestionType.SuggestTagLabel,
+      ]) {
+        await approveRejectAllSuggestions(
+          'user-1',
+          'db.schema.my_table',
+          type,
+          SuggestionAction.Accept
+        );
+      }
+
+      expect(resolveTask).toHaveBeenCalledTimes(2);
+      expect(resolveTask).toHaveBeenNthCalledWith(1, 'task-desc', {
+        resolutionType: TaskResolutionType.Approved,
+        newValue: 'description for task-desc',
+      });
+      expect(resolveTask).toHaveBeenNthCalledWith(2, 'task-tag', {
+        resolutionType: TaskResolutionType.Approved,
+        newValue: JSON.stringify(TAGS),
+      });
+    });
+
+    it('reject-all of descriptions and of tags never resolves the constraint suggestion', async () => {
+      (APIClient.get as jest.Mock).mockResolvedValue(mixed());
+      (resolveTask as jest.Mock).mockResolvedValue({});
+
+      for (const type of [
+        SuggestionType.SuggestDescription,
+        SuggestionType.SuggestTagLabel,
+      ]) {
+        await approveRejectAllSuggestions(
+          'user-1',
+          'db.schema.my_table',
+          type,
+          SuggestionAction.Reject
+        );
+      }
+
+      expect(resolveTask).toHaveBeenCalledTimes(2);
+      expect(resolveTask).toHaveBeenNthCalledWith(1, 'task-desc', {
+        resolutionType: TaskResolutionType.Rejected,
+        newValue: 'description for task-desc',
+      });
+      expect(resolveTask).toHaveBeenNthCalledWith(2, 'task-tag', {
+        resolutionType: TaskResolutionType.Rejected,
+        newValue: JSON.stringify(TAGS),
+      });
     });
   });
 });

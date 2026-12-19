@@ -12,6 +12,34 @@
  */
 import { APIRequestContext, APIResponse } from '@playwright/test';
 
+export type EntityIdentity = { id: string; fullyQualifiedName: string };
+
+export const requireEntityIdentity = <T extends object>(
+  entity: T,
+  label: string
+): T & EntityIdentity => {
+  if (
+    !entity ||
+    typeof entity !== 'object' ||
+    !('id' in entity) ||
+    typeof entity.id !== 'string' ||
+    !entity.id ||
+    !('fullyQualifiedName' in entity) ||
+    typeof entity.fullyQualifiedName !== 'string' ||
+    !entity.fullyQualifiedName
+  ) {
+    throw new Error(
+      `${label}: entity response is missing id or fullyQualifiedName`
+    );
+  }
+
+  return {
+    ...entity,
+    id: entity.id,
+    fullyQualifiedName: entity.fullyQualifiedName,
+  };
+};
+
 // Preserved for the many support classes that still call withNotFoundRetry
 // against just-created entity ids where the server occasionally answers 404
 // briefly (row is committed, reference lookup lags ~15ms). See withNotFoundRetry
@@ -51,13 +79,81 @@ export const settleAll = async (operations: Iterable<unknown>) => {
 // the caller lacks permission, which is a real test-setup bug.
 const CLEANUP_TOLERATED_STATUSES = new Set([400, 401, 404]);
 
+const RETAINED_RELEASES_REFUSAL = 'has retained releases';
+
+/**
+ * An ontology that captured a release cannot be permanently deleted
+ * (ADR:2026-10-14-ontology-releases-seal-canonical-sql-members); archiving it
+ * is the delete the rule allows, so the fixture does not stay active.
+ */
+const archiveInsteadOfPurge = async (
+  apiContext: APIRequestContext,
+  url: string,
+  refusal: APIResponse,
+  options?: Parameters<APIRequestContext['delete']>[1]
+): Promise<APIResponse> => {
+  const isOntologyPurge =
+    url.includes('/api/v1/ontologies/') && url.includes('hardDelete=true');
+  if (
+    !isOntologyPurge ||
+    refusal.status() !== 400 ||
+    !(await refusal.text()).includes(RETAINED_RELEASES_REFUSAL)
+  ) {
+    return refusal;
+  }
+
+  const [path, query = ''] = url.split('?');
+  const params = new URLSearchParams(query);
+  params.delete('hardDelete');
+
+  return apiContext.delete(`${path}?${params}`, options);
+};
+
+// Node reports a keep-alive socket the server closed mid-request as a thrown
+// transport error rather than a response, and Playwright does not retry a POST.
+const TRANSPORT_FAILURE =
+  /socket hang up|ECONNRESET|EPIPE|socket disconnected|connection closed/i;
+
+const isTransportFailure = (error: unknown): boolean =>
+  error instanceof Error && TRANSPORT_FAILURE.test(error.message);
+
+/**
+ * Teardowns fire many deletes at once and the server can reset one socket;
+ * DELETE is idempotent (a 404 on the retry is tolerated), so retry it once.
+ */
+const deleteRetryingTransportFailure = async (
+  apiContext: APIRequestContext,
+  url: string,
+  options?: Parameters<APIRequestContext['delete']>[1]
+): Promise<APIResponse> => {
+  try {
+    return await apiContext.delete(url, options);
+  } catch (error) {
+    if (!isTransportFailure(error)) {
+      throw error;
+    }
+
+    return apiContext.delete(url, options);
+  }
+};
+
 /** Cleanup is idempotent, but a real HTTP error must not silently leak a fixture. */
 export const deleteFixtureEntity = async (
   apiContext: APIRequestContext,
   url: string,
   options?: Parameters<APIRequestContext['delete']>[1]
 ): Promise<APIResponse> => {
-  const response = await apiContext.delete(url, options);
+  const attempt = await deleteRetryingTransportFailure(
+    apiContext,
+    url,
+    options
+  );
+  const response = await archiveInsteadOfPurge(
+    apiContext,
+    url,
+    attempt,
+    options
+  );
   const status = response.status();
   if (!response.ok() && !CLEANUP_TOLERATED_STATUSES.has(status)) {
     throw new Error(
@@ -164,14 +260,6 @@ export const buildFqn = (...segments: string[]): string =>
  * `fqnSegments` are the entity's raw name parts, outermost first. They are quoted
  * and joined here so no call site has to know the FQN escaping rules.
  */
-// Node reports a keep-alive socket the server closed mid-request as a thrown
-// transport error rather than a response, and Playwright does not retry a POST.
-const TRANSPORT_FAILURE =
-  /socket hang up|ECONNRESET|EPIPE|socket disconnected|connection closed/i;
-
-const isTransportFailure = (error: unknown): boolean =>
-  error instanceof Error && TRANSPORT_FAILURE.test(error.message);
-
 export const createOrFetch = async <T = ResponseBody>(
   apiContext: APIRequestContext,
   options: {

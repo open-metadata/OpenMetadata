@@ -21,6 +21,7 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.app.AppRunRecord;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 
 /**
  * Starts a full RDF rebuild when the projection needs one as a whole, which the weekly RdfIndexApp
@@ -30,31 +31,39 @@ import org.openmetadata.schema.entity.app.AppRunRecord;
  *   <li>it was never built: no RdfIndexApp run is on record, as on a fresh install or after an
  *       upgrade cleared the records;
  *   <li>the store came back without its data: its ontology graph is gone;
- *   <li>its last full build failed, at least {@link #FAILED_BUILD_RETRY} ago, so a build that
- *       always fails is retried daily rather than every pass.
+ *   <li>its last full build failed;
+ *   <li>it misses changes no replay can restore, such as those made while a server ran with RDF
+ *       off, or it predates the policy filter: the graph then refuses reads until a full rebuild.
  * </ul>
  *
- * A stopped build stays stopped: someone stopped it. A reason must still hold after {@link
+ * <p>The last two wait until the last build is {@link #REBUILD_INTERVAL} old, so a graph that always
+ * ends up needing a rebuild gets one a day rather than one every pass.
+ *
+ * <p>A stopped build stays stopped: someone stopped it. A reason must still hold after {@link
  * #CONFIRMATION_DELAY}, and nothing starts while an RDF rebuild or a search reindex runs.
  */
 @Slf4j
 public class RdfProjectionCheck {
   static final Duration CONFIRMATION_DELAY = Duration.ofMinutes(1);
-  static final Duration FAILED_BUILD_RETRY = Duration.ofDays(1);
+  static final Duration REBUILD_INTERVAL = Duration.ofDays(1);
   private static final Set<AppRunRecord.Status> FAILED =
       Set.of(AppRunRecord.Status.FAILED, AppRunRecord.Status.ACTIVE_ERROR);
+  private static final Set<AppRunRecord.Status> BUILT =
+      Set.of(AppRunRecord.Status.SUCCESS, AppRunRecord.Status.COMPLETED);
 
   /**
    * What the check reads.
    *
-   * @param latestRun the latest RdfIndexApp run on record
+   * @param latestRun the latest RdfIndexApp run that touched the projection
    * @param ontologyLoaded whether the store holds the ontology graph; throws if it cannot tell
+   * @param missesChanges whether the graph misses changes that only a full rebuild restores
    * @param rebuildRunning whether an RDF rebuild runs on any server
    * @param searchReindexRunning whether a search reindex runs on any server
    */
   public record Probes(
       Supplier<Optional<AppRunRecord>> latestRun,
       BooleanSupplier ontologyLoaded,
+      BooleanSupplier missesChanges,
       BooleanSupplier rebuildRunning,
       BooleanSupplier searchReindexRunning) {}
 
@@ -104,17 +113,30 @@ public class RdfProjectionCheck {
     } else if (!probes.ontologyLoaded().getAsBoolean()) {
       reason = Optional.of("the RDF store has lost its data: its ontology graph is gone");
     } else {
-      reason = failedLongAgo(latest.get());
+      reason = reasonToRebuildDaily(latest.get());
     }
     return reason;
   }
 
-  private Optional<String> failedLongAgo(final AppRunRecord run) {
+  private Optional<String> reasonToRebuildDaily(final AppRunRecord run) {
     final Long endedAt = run.getEndTime() != null ? run.getEndTime() : run.getTimestamp();
-    final boolean retryDue =
-        FAILED.contains(run.getStatus())
-            && (endedAt == null || clock.getAsLong() - endedAt >= FAILED_BUILD_RETRY.toMillis());
-    return retryDue ? Optional.of("its last full build failed") : Optional.empty();
+    final boolean due =
+        endedAt == null || clock.getAsLong() - endedAt >= REBUILD_INTERVAL.toMillis();
+    final Optional<String> reason;
+    if (!due) {
+      reason = Optional.empty();
+    } else if (FAILED.contains(run.getStatus())) {
+      reason = Optional.of("its last full build failed");
+    } else if (!BUILT.contains(run.getStatus())) {
+      reason = Optional.empty();
+    } else if (probes.missesChanges().getAsBoolean()) {
+      reason = Optional.of("it misses changes that only a full rebuild restores");
+    } else if (!RdfProjectionStateResolver.hasCurrentAuthProjectionVersion(run)) {
+      reason = Optional.of("it was built before the policy filter read it");
+    } else {
+      reason = Optional.empty();
+    }
+    return reason;
   }
 
   private void startUnlessBusy(final String reason) {

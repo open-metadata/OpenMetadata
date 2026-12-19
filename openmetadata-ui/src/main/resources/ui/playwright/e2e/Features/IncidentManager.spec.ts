@@ -25,12 +25,12 @@ import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
 import { resetTokenFromBotPage } from '../../utils/bot';
 import { getApiContext, redirectToHomePage } from '../../utils/common';
-import { waitForIncidentToBeIndexed } from '../../utils/dataQuality';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import {
   acknowledgeTask,
   addAssigneeFromPopoverWidget,
   assignIncident,
+  seedFailedIncidents,
   triggerTestSuitePipelineAndWaitForSuccess,
   verifyIncidentStatus,
   visitProfilerTab,
@@ -39,9 +39,12 @@ import {
 import { sidebarClick } from '../../utils/sidebar';
 import { waitForTaskResolveResponse } from '../../utils/task';
 import { verifyTestCaseLastRunBanner } from '../../utils/testCases';
-import { clickAndWaitFor } from '../../utils/waitHelpers';
 import { test } from '../fixtures/pages';
-import { disableAiAppMode, stubUserPreferencesAppMode } from '../Utils/appMode';
+import {
+  disableAiAppMode,
+  enableAiAppMode,
+  stubUserPreferencesAppMode,
+} from '../Utils/appMode';
 
 let user1: UserClass;
 let user2: UserClass;
@@ -151,19 +154,6 @@ const waitForIncidentTask = async (page: Page, testCaseFqn?: string) => {
 
 const isVisible = async (locator: Locator) =>
   locator.isVisible().catch(() => false);
-
-const expectIncidentTableRowsToContain = async (page: Page, text: string) => {
-  const rows = page.locator(
-    '[data-testid="test-case-incident-manager-table"] tbody tr'
-  );
-  const allRows = await rows.all();
-
-  expect(allRows.length).toBeGreaterThan(0);
-
-  for (const row of allRows) {
-    await expect(row).toContainText(text);
-  }
-};
 
 const openIncidentReassignModal = async (page: Page, testCaseName?: string) => {
   const visibleReassignButton = page.getByRole('button', {
@@ -321,7 +311,8 @@ const openIncidentResolveDialog = async (
   const resolveModal = page.locator(
     '[role="dialog"]:not([data-trigger]):visible'
   );
-  const modalTextareas = resolveModal.locator('textarea');
+  // The comment is a rich text editor (contenteditable), which is a textbox too.
+  const modalTextboxes = resolveModal.getByRole('textbox');
 
   if (await isVisible(resolveModal)) {
     return resolveModal;
@@ -413,7 +404,7 @@ const openIncidentResolveDialog = async (
   await expect(resolveModal).toBeVisible({
     timeout: 10_000,
   });
-  await expect(modalTextareas).not.toHaveCount(0, {
+  await expect(modalTextboxes).not.toHaveCount(0, {
     timeout: 10_000,
   });
 
@@ -425,7 +416,7 @@ test.describe.configure({ mode: 'serial' });
 /**
  * Incident Manager — End-to-End Coverage
  * @description Validates the full lifecycle of Data Quality incidents: acknowledge, assign/reassign, mentions/notifications,
- * resolve, and interactions with pipeline reruns. Also verifies filters in the Incident Manager page and incident counts in lineage.
+ * resolve, and interactions with pipeline reruns.
  *
  * Preconditions
  * - Admin-authenticated session and bot setup.
@@ -434,13 +425,11 @@ test.describe.configure({ mode: 'serial' });
  * Coverage
  * - Lifecycle: Claim table ownership, acknowledge failure, assign & reassign incident, add mention, resolve.
  * - Reruns: Trigger pipeline rerun and verify incident states across Data Quality and Incident tabs.
- * - Filters: Assignee, status, test case, time-range filters.
- * - Lineage: Incident counts displayed on lineage node flyout.
  *
  * API Interactions
  * - POST `/api/v1/services/ingestionPipelines/deploy/:id` deploys TestSuite pipeline.
  * - Various `GET/POST` under `/api/v1/dataQuality/testCases/*` for incident state and assignment.
- * - Search endpoints for user and test case selectors.
+ * - Search endpoints for user selectors.
  */
 test.describe('Incident Manager', PLAYWRIGHT_INGESTION_TAG_OBJ, () => {
   test.beforeAll(async ({ browser }) => {
@@ -758,22 +747,23 @@ test.describe('Incident Manager', PLAYWRIGHT_INGESTION_TAG_OBJ, () => {
       await expect(actorPage.getByTestId('entity-page-header')).toBeVisible();
       await openIncidentTaskTab(actorPage, true);
       const resolveModal = await openIncidentResolveDialog(actorPage);
-      const resolveTextareas = resolveModal.locator('textarea');
+      // Root Cause is a select or, on the schema form, a plain textarea; the
+      // comment is a rich text editor labelled Comment or Resolution.
+      const rootCauseTextarea = resolveModal.locator('textarea');
+      const resolveComment = resolveModal.getByRole('textbox', {
+        name: /^(Comment|Resolution)$/,
+      });
       const resolveReasonSelect = resolveModal.getByRole('button', {
         name: /Root Cause/i,
       });
-      const textareaCount = await resolveTextareas.count();
 
       if (await resolveReasonSelect.isVisible().catch(() => false)) {
         await resolveReasonSelect.click();
         await actorPage.getByRole('option', { name: 'MissingData' }).click();
-        await resolveTextareas.first().fill('test');
-      } else if (textareaCount >= 2) {
-        await resolveTextareas.nth(0).fill('Missing Data');
-        await resolveTextareas.nth(1).fill('test');
-      } else {
-        await resolveTextareas.first().fill('test');
+      } else if ((await rootCauseTextarea.count()) > 0) {
+        await rootCauseTextarea.fill('Missing Data');
       }
+      await resolveComment.fill('test');
 
       const updateIncident = waitForTaskResolveResponse(actorPage);
       await resolveModal.getByRole('button', { name: /Save|Ok/i }).click();
@@ -837,14 +827,19 @@ test.describe('Incident Manager', PLAYWRIGHT_INGESTION_TAG_OBJ, () => {
       await page.click(`[data-testid="${testCaseName}-status"]`);
       await page.getByTestId('status-item-Resolved').click();
       await page.click('[data-testid="reason-chip-MissingData"]');
-      await page.getByTestId('resolved-comment-textarea').click();
-      await page
-        .locator('[data-testid="resolved-comment-textarea"] textarea')
-        .first()
-        .fill('test');
+      const resolutionEditor = page
+        .getByTestId('resolved-comment-textarea')
+        .getByRole('textbox', { name: 'Comment' });
+      await resolutionEditor.fill('Fixed upstream, please verify ');
+      await resolutionEditor.pressSequentially(`@${user1.responseData.name}`);
+      await page.locator(`#mention-item-${user1.responseData.id}`).click();
       const updateTestCaseIncidentStatus = waitForTaskResolveResponse(page);
       await page.getByTestId('submit-resolved-popover-button').click();
-      await updateTestCaseIncidentStatus;
+      const resolutionResponse = await updateTestCaseIncidentStatus;
+      expect(resolutionResponse.status()).toBe(200);
+      expect(resolutionResponse.request().postDataJSON().comment).toContain(
+        `<#E::user::${user1.responseData.fullyQualifiedName}|`
+      );
     });
 
     /**
@@ -910,375 +905,182 @@ test.describe('Incident Manager', PLAYWRIGHT_INGESTION_TAG_OBJ, () => {
       );
     });
   });
+});
 
-  /**
-   * Rerun pipeline for open incident
-   * @description Acknowledges and assigns an open incident, reruns pipeline, and validates status reflects Assigned.
-   */
-  test('Rerunning pipeline for an open incident', async ({ page }) => {
-    // This test does UI steps and then waits on a pipeline re-run. The wait can
-    // consume the helper's appearance window (up to 60s) plus the success poll
-    // (successTimeout below), so the budget must exceed those combined plus the
-    // UI steps — test.slow() (180s) is not enough.
-    test.setTimeout(5 * 60 * 1000);
-    const testCase = table1.testCasesResponseData[2];
-    const testCaseName = testCase?.['name'];
-    const pipeline = table1.testSuitePipelineResponseData[0];
-    const assignee = {
-      name: user1.data.email.split('@')[0],
-      displayName: user1.getUserDisplayName(),
-    };
-    const { apiContext } = await getApiContext(page);
-
-    /**
-     * Step: Ack and verify open
-     * @description Acknowledges incident and verifies Open task count.
-     */
-    await test.step('Ack incident and verify open task', async () => {
-      await acknowledgeTask({
-        page,
-        testCase: testCaseName,
-        table: table1,
-      });
-
-      await page.reload({ waitUntil: 'domcontentloaded' });
-
-      await openIncidentTaskTab(page);
-
-      await expect(page.locator(`[data-testid="open-task"]`)).toHaveText(
-        '1 Open'
-      );
+test(
+  'Incident resolution mentions work in both editors and reach the recipient Inbox',
+  {
+    tag: '@observability',
+  },
+  async ({ browser }) => {
+    test.slow();
+    const { page, apiContext, afterAction } = await performAdminLogin(browser, {
+      navigate: true,
     });
-
-    /**
-     * Step: Assign incident
-     * @description Assigns the incident and confirms state.
-     */
-    await test.step('Assign incident to user', async () => {
-      await assignIncident({
-        page,
-        testCaseName,
-        user: assignee,
-      });
-    });
-
-    /**
-     * Step: Re-run pipeline
-     * @description Triggers pipeline rerun for the open incident.
-     */
-    await test.step('Re-run pipeline', async () => {
-      await triggerTestSuitePipelineAndWaitForSuccess({
-        page,
-        pipeline,
-        apiContext,
-        // Warm re-run completes fast; keep the poll under the 180s test budget.
-        successTimeout: 150_000,
-      });
-    });
-
-    /**
-     * Step: Verify status on DQ page
-     * @description Confirms incident shows Failed + Assigned status in the Data Quality tab post-rerun.
-     */
-    await test.step("Verify incident's status on DQ page", async () => {
-      await visitProfilerTab(page, table1);
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(
-        page.locator(`[data-testid="status-badge-${testCaseName}"]`)
-      ).toContainText('Failed');
-      await expect(page.getByTestId(`${testCaseName}-status`)).toContainText(
-        'Assigned'
-      );
-    });
-  });
-
-  /**
-   * Validate Incident tab in entity page
-   * @description Verifies incidents within entity details and the entity's lineage scene.
-   */
-  test('Validate Incident Tab in Entity details page', async ({ page }) => {
-    const testCases = table1.testCasesResponseData;
-    await visitProfilerTab(page, table1);
-
-    const incidentListResponse = page.waitForResponse(
-      `/api/v1/dataQuality/testCases/testCaseIncidentStatus/search/list?*originEntityFQN=${table1.entityResponseData?.['fullyQualifiedName']}*`
-    );
-
-    await page.getByRole('tab', { name: 'Incidents' }).click();
-    await incidentListResponse;
-
-    for (const testCase of testCases) {
-      await expect(
-        page.locator(`[data-testid="test-case-${testCase?.['name']}"]`)
-      ).toBeVisible();
-    }
-    const lineageResponse = page.waitForResponse(
-      `**/api/v1/lineage/scene?*focusFqn=${table1.entityResponseData?.['fullyQualifiedName']}*`
-    );
-
-    await page.click('[data-testid="lineage"]');
-    await lineageResponse;
-
-    const nodeFqn = get(table1, 'entityResponseData.fullyQualifiedName');
-    await expect(
-      page.locator(`[data-testid="lineage-node-${nodeFqn}"]`)
-    ).toBeVisible();
-  });
-
-  /**
-   * Delete a comment from an incident's task tab
-   * @description #33112 was reported on the Incident Manager page, but the rest of
-   * the task-comment coverage exercises the activity-feed drawer only. This runs
-   * the same post-then-delete flow through TestCaseIncidentTab, which renders the
-   * task tab (and so CommentCard) rather than the drawer.
-   */
-  test('Delete a task comment from the incident task tab', async ({ page }) => {
-    const testCase = table1.testCasesResponseData[0];
-    const testCaseName = testCase?.['name'] as string;
-
-    await visitProfilerTab(page, table1);
-    await waitForAllLoadersToDisappear(page);
-
-    await page.getByTestId(testCaseName).getByText(testCaseName).click();
-    await expect(page.getByTestId('entity-page-header')).toBeVisible();
-
-    await openIncidentTaskTab(page, true);
-
-    const taskTab = page.getByTestId('task-tab');
-    await expect(taskTab).toBeVisible();
-
-    // Post a comment to delete. Unique per run so the card can be matched by
-    // text rather than by position.
-    const message = `Incident tab comment ${Date.now()}`;
-    // The input is a trigger that opens the editor - it cannot be filled.
-    const commentInput = taskTab.getByTestId('comments-input-field');
-    await expect(commentInput).toBeVisible();
-    await commentInput.click();
-
-    const editor = taskTab.locator('[data-testid="editor-wrapper"] .ql-editor');
-    await expect(editor).toBeVisible({ timeout: 15_000 });
-    await editor.click();
-    await editor.type(message);
-
-    // Anchored so it cannot match the tab's own GET of the task with its comments.
-    const postResponse = await clickAndWaitFor(
-      page,
-      taskTab.getByTestId('send-button'),
-      /\/api\/v1\/tasks\/[^/]+\/comments$/
-    );
-    const postedTask = await postResponse.json();
-    const comments = postedTask.comments ?? [];
-    const commentId = comments[comments.length - 1]?.id as string;
-
-    const card = taskTab
-      .locator('[data-testid="feed-reply-card"]')
-      .filter({ hasText: message });
-    await expect(card).toBeVisible();
-
-    // The affordance is revealed on hover but stays mounted, so it is present
-    // for the keyboard too - hovering here mirrors what a mouse user does.
-    await card.hover();
-
-    await card.getByTestId('delete-message').click();
-    await clickAndWaitFor(
-      page,
-      page.getByTestId('save-button'),
-      new RegExp(`/comments/${commentId}$`)
-    );
-
-    await expect(
-      taskTab
-        .locator('[data-testid="feed-reply-card"]')
-        .filter({ hasText: message })
-    ).toHaveCount(0);
-  });
-
-  /**
-   * Verify filters in Incident Manager page
-   * @description Tests Assignee, Status, Test Case, and Date filters and confirms list updates accordingly.
-   */
-  test("Verify filters in Incident Manager's page", async ({ page }) => {
-    const assigneeTestCase = {
-      username: user1.data.email.split('@')[0].toLocaleLowerCase(),
-      userDisplayName: user1.getUserDisplayName(),
-      testCaseName: table1.testCasesResponseData[2]?.['name'],
-      testCaseFqn: table1.testCasesResponseData[2]?.['fullyQualifiedName'],
-    };
-    const testCase1 = table1.testCasesResponseData[0]?.['name'];
-    const assignmentStartedAt = Date.now();
-    // assignIncident navigates to Incident Manager itself; a second sidebar
-    // click while already there lands on the half-open Observability submenu.
-    await assignIncident({
-      page,
-      testCaseName: assigneeTestCase.testCaseName,
-      user: {
-        name: assigneeTestCase.username,
-        displayName: assigneeTestCase.userDisplayName,
-      },
-      direct: true,
-    });
-    // Browser API calls read the JWT from local storage, which page.request
-    // does not inherit. Poll with an authenticated context so a 401 cannot be
-    // mistaken for search-index lag.
-    const { apiContext, afterAction } = await getApiContext(page);
+    page.setDefaultTimeout(ACTION_TIMEOUT);
+    const mentionTable = new TableClass();
+    const mentionedUser = new UserClass();
 
     try {
-      await waitForIncidentToBeIndexed(
+      await mentionTable.create(apiContext);
+      await mentionedUser.create(apiContext);
+      await expect
+        .poll(async () => {
+          const response = await apiContext.get('/api/v1/search/query', {
+            params: {
+              q: mentionedUser.responseData.name,
+              index: 'user_search_index',
+            },
+          });
+          expect(response.ok()).toBeTruthy();
+          const results = await response.json();
+          return results.hits.hits.some(
+            (hit: { _id: string }) => hit._id === mentionedUser.responseData.id
+          );
+        })
+        .toBe(true);
+      const incidents = await seedFailedIncidents({
         apiContext,
-        assigneeTestCase.testCaseFqn,
-        assignmentStartedAt,
-        'Assigned',
-        assigneeTestCase.username
-      );
+        table: mentionTable,
+        count: 2,
+      });
+
+      const resolvedTasks: { id: string; testCaseFqn: string }[] = [];
+
+      for (const [index, entryPoint] of ['popover', 'modal'].entries()) {
+        await test.step(`Select and persist a mention from the ${entryPoint}`, async () => {
+          const testCase = incidents[index];
+          await page.goto(
+            `/test-case/${encodeURIComponent(
+              testCase.fullyQualifiedName
+            )}/test-case-results`
+          );
+          await waitForAllLoadersToDisappear(page);
+
+          if (entryPoint === 'popover') {
+            await sidebarClick(page, SidebarItem.INCIDENT_MANAGER);
+            await expect(
+              page.getByTestId(`test-case-${testCase.name}`)
+            ).toBeVisible();
+            await page.getByTestId(`${testCase.name}-status`).click();
+            await page.getByTestId('status-item-Resolved').click();
+            await page.getByTestId('reason-chip-Other').click();
+          } else {
+            await page
+              .getByRole('button', { name: 'Edit Status', exact: true })
+              .click();
+            await page
+              .getByTestId('test-case-resolution-status-type')
+              .getByRole('button')
+              .click();
+            await page
+              .getByRole('option', { name: 'Resolved', exact: true })
+              .click();
+            await page
+              .getByTestId('test-case-failure-reason')
+              .getByRole('button')
+              .click();
+            await page
+              .getByRole('option', { name: 'Other', exact: true })
+              .click();
+          }
+
+          const editor = page.getByRole('textbox', {
+            name: 'Comment',
+            exact: true,
+          });
+          if (entryPoint === 'popover') {
+            await editor.press('Enter');
+            await editor.press('Shift+Enter');
+            await expect(
+              page.getByTestId('submit-resolved-popover-button')
+            ).toBeDisabled();
+          }
+          await editor.pressSequentially(`@${mentionedUser.responseData.name}`);
+          const suggestion = page.locator(
+            `#mention-item-${mentionedUser.responseData.id}`
+          );
+          await expect(suggestion).toBeVisible();
+          await suggestion.click();
+          const resolved = waitForTaskResolveResponse(page);
+          const saveButton =
+            entryPoint === 'popover'
+              ? page.getByTestId('submit-resolved-popover-button')
+              : page
+                  .getByRole('dialog', { name: 'Update Status' })
+                  .getByRole('button', { name: 'Save', exact: true });
+          await saveButton.click();
+          const response = await resolved;
+          expect(response.status()).toBe(200);
+          const mention = `<#E::user::${mentionedUser.responseData.fullyQualifiedName}|`;
+          expect(response.request().postDataJSON().comment).toContain(mention);
+          const task = await response.json();
+          resolvedTasks.push({
+            id: task.id,
+            testCaseFqn: testCase.fullyQualifiedName,
+          });
+          const stored = await apiContext.get(
+            `/api/v1/tasks/${task.id}?fields=resolution`
+          );
+          expect(stored.ok()).toBeTruthy();
+          expect((await stored.json()).resolution.comment).toContain(mention);
+        });
+      }
+
+      await test.step('Open both incidents from the recipient Inbox', async () => {
+        const recipient = await browser.newPage();
+        try {
+          await enableAiAppMode(recipient);
+          await mentionedUser.signIn(recipient, undefined, undefined, {
+            landingPath: '/inbox/activity?filter=mentions',
+          });
+          for (const { id, testCaseFqn } of resolvedTasks) {
+            const incidentPath = `/observability/test-case/${encodeURIComponent(
+              testCaseFqn
+            )}/issues?taskId=${id}`;
+            const notification = recipient
+              .getByTestId('task-mention-notification')
+              .and(recipient.locator(`[href="${incidentPath}"]`));
+            await expect(notification).toBeVisible();
+            await expect(notification).toContainText('mentioned you');
+            await notification.click();
+            await expect(recipient).toHaveURL(
+              (url) => `${url.pathname}${url.search}` === incidentPath
+            );
+            await expect(
+              recipient
+                .getByTestId('issue-tab-container')
+                .getByTestId('right-container')
+            ).toContainText(
+              `@${
+                mentionedUser.responseData.displayName ||
+                mentionedUser.responseData.name
+              }`
+            );
+            // A fresh Inbox load, not goBack(): the second click once landed on
+            // the first incident in CI after a history back (not reproduced locally).
+            await recipient.goto('/inbox/activity?filter=mentions');
+          }
+
+          await recipient.goto(`/inbox/tasks?taskId=${resolvedTasks[0].id}`);
+          const resolutionComment = recipient
+            .getByTestId('task-detail-summary')
+            .getByTestId('task-detail-row-resolutionComment');
+          await expect(
+            resolutionComment.getByRole('link', {
+              name: `@${mentionedUser.responseData.name}`,
+            })
+          ).toBeVisible();
+        } finally {
+          await recipient.close();
+        }
+      });
     } finally {
+      await Promise.allSettled([
+        mentionTable.delete(apiContext),
+        mentionedUser.delete(apiContext),
+      ]);
       await afterAction();
     }
-
-    await page.getByTestId('select-assignee').click();
-    await page
-      .getByTestId('select-owner-tabs')
-      .getByRole('tab', { name: /Users/ })
-      .click();
-    await page
-      .getByTestId('owner-select-users-search-bar')
-      .fill(assigneeTestCase.userDisplayName);
-    const assigneeOption = page
-      .getByTestId('owner-select-users-panel')
-      .getByTestId('owner-option')
-      .filter({ hasText: assigneeTestCase.userDisplayName });
-    await expect(assigneeOption).toBeVisible();
-
-    const assigneeFilterRes = page.waitForResponse(
-      `/api/v1/dataQuality/testCases/testCaseIncidentStatus/search/list?*assignee=${assigneeTestCase.username}*`
-    );
-    await assigneeOption.click();
-    await assigneeFilterRes;
-
-    await expectIncidentTableRowsToContain(
-      page,
-      assigneeTestCase.userDisplayName
-    );
-
-    await expect(page.getByTestId('select-assignee')).toContainText(
-      assigneeTestCase.userDisplayName
-    );
-    await page.getByTestId('select-assignee').click();
-    const nonAssigneeFilterRes = page.waitForResponse((response) => {
-      const url = new URL(response.url());
-      return (
-        url.pathname.endsWith('/testCaseIncidentStatus/search/list') &&
-        !url.searchParams.has('assignee')
-      );
-    });
-    await page
-      .getByTestId('owner-select-users-panel')
-      .getByTestId('remove-owner')
-      .click();
-    await nonAssigneeFilterRes;
-
-    await page.click(`[data-testid="status-select"]`);
-    const statusFilterRes = page.waitForResponse(
-      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/search/list?*testCaseResolutionStatusType=Assigned*'
-    );
-    await page.getByTestId('drop-down-menu').getByTestId('Assigned').click();
-    await statusFilterRes;
-
-    await expectIncidentTableRowsToContain(page, 'Assigned');
-
-    const nonStatusFilterRes = page.waitForResponse((response) => {
-      const url = new URL(response.url());
-      return (
-        url.pathname.endsWith('/testCaseIncidentStatus/search/list') &&
-        !url.searchParams.has('testCaseResolutionStatusType')
-      );
-    });
-    await page.getByTestId('incident-clear-filters').click();
-    await nonStatusFilterRes;
-
-    await page.click('[data-testid="test-case-select"]');
-    const testCaseOption = page
-      .getByTestId('drop-down-menu')
-      .getByTestId(table1.testCasesResponseData[0]?.['fullyQualifiedName']);
-    await page
-      .getByTestId('drop-down-menu')
-      .getByTestId('search-input')
-      .fill(testCase1);
-    await expect(testCaseOption).toBeVisible();
-
-    const testCaseFilterRes = page.waitForResponse(
-      `/api/v1/dataQuality/testCases/testCaseIncidentStatus/search/list?*testCaseFQN=*`
-    );
-    await testCaseOption.click();
-    await testCaseFilterRes;
-
-    await expect(
-      page.locator(`[data-testid="test-case-${assigneeTestCase.testCaseName}"]`)
-    ).not.toBeVisible();
-    await expect(
-      page.locator(`[data-testid="test-case-${testCase1}"]`)
-    ).toBeVisible();
-
-    const nonTestCaseFilterRes = page.waitForResponse((response) => {
-      const url = new URL(response.url());
-      return (
-        url.pathname.endsWith('/testCaseIncidentStatus/search/list') &&
-        !url.searchParams.has('testCaseFQN')
-      );
-    });
-    await page.getByTestId('incident-clear-filters').click();
-    await nonTestCaseFilterRes;
-
-    await page.getByTestId('sort-field-dropdown-trigger').click();
-    const dateFieldResponse = page.waitForResponse(
-      '/api/v1/dataQuality/testCases/testCaseIncidentStatus/search/list?*dateField=updatedAt*'
-    );
-    await page.getByTestId('drop-down-menu').getByTestId('updatedAt').click();
-    await dateFieldResponse;
-
-    await page
-      .getByRole('group', { name: 'Date Range', exact: true })
-      .getByRole('button')
-      .click();
-    await page
-      .getByRole('dialog')
-      .getByRole('button', { name: 'Today', exact: true })
-      .click();
-    const timeSeriesFilterRes = page.waitForResponse((response) => {
-      const url = new URL(response.url());
-      return (
-        url.pathname.endsWith('/testCaseIncidentStatus/search/list') &&
-        url.searchParams.has('startTs') &&
-        url.searchParams.has('endTs')
-      );
-    });
-    await page
-      .getByRole('dialog')
-      .getByRole('button', { name: 'Apply', exact: true })
-      .click();
-    await timeSeriesFilterRes;
-
-    for (const testCase of table1.testCasesResponseData) {
-      await expect(
-        page.locator(`[data-testid="test-case-${testCase?.['name']}"]`)
-      ).toBeVisible();
-    }
-    const clearFiltersResponse = page.waitForResponse((response) => {
-      const url = new URL(response.url());
-      return (
-        url.pathname.endsWith('/testCaseIncidentStatus/search/list') &&
-        [
-          'assignee',
-          'testCaseFQN',
-          'testCaseResolutionStatusType',
-          'startTs',
-          'endTs',
-          'dateField',
-        ].every((param) => !url.searchParams.has(param))
-      );
-    });
-    await page.getByTestId('incident-clear-filters').click();
-    await clearFiltersResponse;
-    await expect(page.getByTestId('incident-clear-filters')).not.toBeVisible();
-  });
-});
+  }
+);

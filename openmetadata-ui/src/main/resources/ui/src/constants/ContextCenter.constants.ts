@@ -13,6 +13,8 @@
 // ─── File type badge ──────────────────────────────────────────────────────────
 
 import { EntityFields } from '../enums/AdvancedSearch.enum';
+import { EntityType } from '../enums/entity.enum';
+import { Reason } from '../generated/api/context/extractionAvailability';
 import {
   ContextMemoryStatus,
   MemoryType,
@@ -20,7 +22,83 @@ import {
 } from '../generated/entity/context/contextMemory';
 import { ExploreQuickFilterField } from '../interface/quickFilter.interface';
 
+/**
+ * The data assets a document can be linked to; the server's ContextFileRepository.LINKABLE_ASSET_TYPES
+ * refuses anything else (ADR:2026-12-07-documents-link-data-assets-through-related-entities).
+ */
+export const DOCUMENT_LINKABLE_ASSET_TYPES: ReadonlySet<string> = new Set([
+  EntityType.API_COLLECTION,
+  EntityType.API_ENDPOINT,
+  EntityType.CHART,
+  EntityType.CONTAINER,
+  EntityType.DASHBOARD,
+  EntityType.DASHBOARD_DATA_MODEL,
+  EntityType.DATABASE,
+  EntityType.DATABASE_SCHEMA,
+  EntityType.DIRECTORY,
+  EntityType.FILE,
+  EntityType.METRIC,
+  EntityType.MLMODEL,
+  EntityType.PIPELINE,
+  EntityType.SEARCH_INDEX,
+  EntityType.SPREADSHEET,
+  EntityType.STORED_PROCEDURE,
+  EntityType.TABLE,
+  EntityType.TOPIC,
+  EntityType.WORKSHEET,
+]);
+
+/** Keeps the document panel's asset picker to what the server will link. */
+export const DOCUMENT_LINKABLE_ASSET_QUERY_FILTER = {
+  query: {
+    bool: {
+      must: [{ terms: { entityType: [...DOCUMENT_LINKABLE_ASSET_TYPES] } }],
+      must_not: [{ match: { isBot: true } }],
+    },
+  },
+};
+
 export const DOCUMENT_MAX_FILE_SIZE = 5 * 1024 * 1024;
+export const CONTEXT_FILE_ENTITY_TYPE = 'contextFile';
+/**
+ * The fields every file read asks for. They match the server's EXTRACTION_RESPONSE_FIELDS, so an
+ * Extract response replaces a Documents row as it is; owners gate Extract and Retry
+ * (ADR:2026-11-09-a-documents-owner-or-an-admin-starts-or-retries-its-extraction).
+ */
+export const CONTEXT_FILE_FIELDS =
+  'owners,tags,domains,dataProducts,relatedEntities,folder,memoryCount,neverExtracted';
+
+/** What a document's owners and admins can do about its memories, by the document's state. */
+export enum MemoryExtractionAction {
+  Extract = 'extract',
+  Retry = 'retry',
+}
+
+export const MEMORY_EXTRACTION_MENU_ITEM_KEY = 'memory-extraction';
+
+export const MEMORY_EXTRACTION_ACTION_LABEL_KEYS: Record<
+  MemoryExtractionAction,
+  string
+> = {
+  [MemoryExtractionAction.Extract]: 'label.extract',
+  [MemoryExtractionAction.Retry]: 'label.retry',
+};
+
+export const EXTRACTION_UNAVAILABLE_MESSAGE_KEYS: Record<Reason, string> = {
+  [Reason.ExtractionDisabled]: 'message.memory-extraction-off',
+  [Reason.ProviderDisabled]: 'message.memory-extraction-ai-platform-off',
+  [Reason.ProviderUnavailable]: 'message.memory-extraction-service-unavailable',
+};
+
+/**
+ * The status reason the server stores when a Query a memory cites is deleted (MemoryEvidenceHolds),
+ * with the Query's id between the two parts. Only matched to recognise that hold, so it stays in
+ * English; the UI shows `message.memory-supporting-query-deleted` instead.
+ */
+export const RETIRED_QUERY_REASON = {
+  prefix: 'Supporting query ',
+  suffix: ' was deleted; review whether this memory still holds without it',
+};
 
 // Quick-filter fields shown above the Context Center Articles list. Options are
 // fetched from the `page` search-index aggregations by ExploreQuickFilters.
@@ -29,6 +107,12 @@ export const ARTICLE_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
   { label: 'label.owner-plural', key: EntityFields.OWNERS },
   { label: 'label.tag', key: EntityFields.TAG },
   { label: 'label.tier', key: EntityFields.TIER },
+];
+
+// Options come from the `contextFile` search-index aggregations.
+export const DOCUMENT_QUICK_FILTER_FIELDS: ExploreQuickFilterField[] = [
+  ...ARTICLE_QUICK_FILTER_FIELDS,
+  { label: 'label.data-product-plural', key: EntityFields.DATA_PRODUCT },
 ];
 
 export interface ArticleSortOption {
@@ -73,7 +157,6 @@ export const ARTICLE_SORT_OPTIONS: ArticleSortOption[] = [
 
 export const DEFAULT_ARTICLE_SORT_OPTION = ARTICLE_SORT_OPTIONS[0];
 
-export const ARCHIVE_PAGE_SIZE = 15;
 export const RECENT_DASHBOARD_ARTICLES_LIMIT = 3;
 export const RECENT_DASHBOARD_DOCUMENTS_LIMIT = 3;
 export const RECENT_DASHBOARD_MEMORIES_LIMIT = 3;
@@ -122,7 +205,7 @@ export const VISIBILITY_OPTIONS = [
     labelKey: 'label.entity',
     descriptionKey: 'message.visible-to-linked-entities',
     badgeColor: 'orange' as const,
-    iconName: 'Database01' as const,
+    iconName: 'Database' as const,
   },
   {
     id: ShareVisibility.Private,
@@ -133,13 +216,24 @@ export const VISIBILITY_OPTIONS = [
   },
 ];
 
-export const MEMORIES_PER_PAGE = 10;
 export const MEMORY_FIELDS =
   'owners,tags,domains,primaryEntity,relatedEntities,derivedEntities,sourceEntity';
 
 export const DEFAULT_MEMORY_STATUSES = [
   ContextMemoryStatus.Approved,
   ContextMemoryStatus.Unprocessed,
+];
+
+// Draft holds a memory for a person: one whose supporting query was deleted has no review task.
+export const DEFAULT_MEMORY_LIST_STATUSES = [
+  ...DEFAULT_MEMORY_STATUSES,
+  ContextMemoryStatus.Draft,
+];
+
+/** The stages a person approves or rejects a memory from. */
+export const MEMORY_STATUSES_AWAITING_DECISION = [
+  ContextMemoryStatus.Unprocessed,
+  ContextMemoryStatus.Draft,
 ];
 
 export const MEMORY_STATUS_LABEL_KEYS: Record<string, string> = {
@@ -152,11 +246,6 @@ export const MEMORY_STATUS_LABEL_KEYS: Record<string, string> = {
   [ContextMemoryStatus.Superseded]: 'label.superseded',
   [ContextMemoryStatus.Invalidated]: 'label.invalidated',
 };
-
-export const FILTER_TABS = [
-  { id: 'all', label: 'label.all' },
-  { id: 'created-by-me', label: 'label.created-by-me' },
-] as const;
 
 // utility-gray-blue-50 resolves to gray-blue-950 in dark, which reads as a
 // black hole on a gray-800 card, so dark swaps to the translucent active fill.

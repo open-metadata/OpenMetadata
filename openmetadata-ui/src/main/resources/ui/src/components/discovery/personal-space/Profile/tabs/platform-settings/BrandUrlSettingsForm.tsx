@@ -12,18 +12,20 @@
  */
 
 import type { FieldProp } from '@openmetadata/ui-core-components';
-import { FieldTypes, getField } from '@openmetadata/ui-core-components';
+import { Box, FieldTypes, getField } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
 import { useEffect, useMemo, useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { SettingType } from '../../../../../../generated/settings/settings';
+import { useFormFieldDocs } from '../../../../../../hooks/useFormFieldDocs';
 import { updateSettingsConfig } from '../../../../../../rest/settingConfigAPI';
 import { getHyperlinkUrlValidationErrorKey } from '../../../../../../utils/CustomProperty.utils';
 import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import SettingsSourceBanner from '../../../../../platform/settings/SettingsSourceBanner/SettingsSourceBanner';
 import { fetchBrandUrlConfig } from './BrandUrlSettings';
 import { BRAND_URL_FIELDS } from './PlatformSettings.constants';
@@ -33,7 +35,6 @@ import SettingsFormLayout, {
   SettingsSkeleton,
 } from './SettingsFormLayout';
 import { useDeploymentManagedFields } from './useDeploymentManagedFields';
-import { useFormFieldDocs } from './useFormFieldDocs';
 import { useSettingsFetch } from './useSettingsFetch';
 
 interface BrandUrlFormValues {
@@ -49,6 +50,7 @@ const BrandUrlSettingsForm = ({
   const {
     data: config,
     isLoading,
+    isFetchFailed,
     reload,
   } = useSettingsFetch(fetchBrandUrlConfig);
   const {
@@ -119,6 +121,14 @@ const BrandUrlSettingsForm = ({
       setIsSaving(false);
     }
   };
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return (

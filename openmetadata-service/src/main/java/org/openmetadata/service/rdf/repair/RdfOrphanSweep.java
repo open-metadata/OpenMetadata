@@ -18,16 +18,20 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.BiConsumer;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityDAO;
+import org.openmetadata.service.jdbi3.ListFilter;
+import org.openmetadata.service.rdf.RdfEntityLiveness;
 
 /**
- * Removes from the RDF store the entities whose rows are gone: a hard delete whose live write was
- * lost leaves its entity in the graph, and nothing else would remove it. Listing a type's
+ * Removes from the RDF store the entities that are no longer live: a hard or soft delete whose live
+ * write was lost leaves its entity in the graph, and nothing else would remove it. Listing a type's
  * projections means scanning them, so a type is listed only when the store holds more projections
- * of it than the table has rows; deleted rows stay in the table, so in step the counts match. A
- * type is listed by the first hex digit of its ids, one query each, and every id whose row is gone
- * is queued for a refresh, which removes it.
+ * of it than the table has live rows; the graph holds the live catalog only
+ * (ADR:2026-10-26-the-rdf-graph-projects-the-live-catalog-only), so in step the counts match. A type
+ * is listed by the first hex digit of its ids, one query each, and every id without a live row is
+ * queued for a refresh, which removes it.
  */
 @Slf4j
 public class RdfOrphanSweep {
@@ -36,20 +40,25 @@ public class RdfOrphanSweep {
   static final int IDS_PER_LOOKUP = 1000;
 
   private final RdfProjectedEntities projected;
+  private final RdfEntityLiveness liveness;
   private final BiConsumer<String, UUID> refresh;
 
   /**
+   * @param liveness which entities the graph may hold
    * @param refresh queues a refresh of one entity's projection
    */
   public RdfOrphanSweep(
-      final RdfProjectedEntities projected, final BiConsumer<String, UUID> refresh) {
+      final RdfProjectedEntities projected,
+      final RdfEntityLiveness liveness,
+      final BiConsumer<String, UUID> refresh) {
     this.projected = projected;
+    this.liveness = liveness;
     this.refresh = refresh;
   }
 
   /**
-   * Queues the removal of the projected entities of {@code entityTypes} whose rows are gone. A type
-   * that fails is logged and left to the next sweep.
+   * Queues the removal of the projected entities of {@code entityTypes} without a live row. A
+   * type that fails is logged and left to the next sweep.
    *
    * @param heartbeat run after each id prefix, to keep the pass's lock
    * @return how many were queued
@@ -68,9 +77,9 @@ public class RdfOrphanSweep {
     long queued = 0;
     try {
       final EntityDAO<?> rows = Entity.getEntityRepository(entityType).getDao();
-      if (projectedCount > rows.listTotalCount()) {
+      if (projectedCount > liveRows(rows)) {
         for (final String idPrefix : ID_PREFIXES) {
-          queued += removeGone(entityType, rows, projected.ids(entityType, idPrefix));
+          queued += removeGone(entityType, projected.ids(entityType, idPrefix));
           heartbeat.run();
         }
       }
@@ -79,23 +88,30 @@ public class RdfOrphanSweep {
     }
     if (queued > 0) {
       LOG.info(
-          "RDF repair queued the removal of {} {} entities whose rows are gone",
-          queued,
-          entityType);
+          "RDF repair queued the removal of {} {} entities without a live row", queued, entityType);
     }
     return queued;
   }
 
-  private long removeGone(
-      final String entityType, final EntityDAO<?> rows, final List<String> projectedIds) {
+  /** A table without a deleted column holds live rows only, and filtering on it would fail. */
+  private static long liveRows(final EntityDAO<?> rows) {
+    final Include include = rows.supportsSoftDelete() ? Include.NON_DELETED : Include.ALL;
+    return rows.listCount(new ListFilter(include));
+  }
+
+  private long removeGone(final String entityType, final List<String> projectedIds) {
     long queued = 0;
     for (int start = 0; start < projectedIds.size(); start += IDS_PER_LOOKUP) {
-      final List<String> ids =
-          projectedIds.subList(start, Math.min(start + IDS_PER_LOOKUP, projectedIds.size()));
-      final Set<String> existing = Set.copyOf(rows.findExistingIds(rows.getTableName(), ids));
-      for (final String id : ids) {
-        if (!existing.contains(id)) {
-          refresh.accept(entityType, UUID.fromString(id));
+      final List<UUID> ids =
+          projectedIds
+              .subList(start, Math.min(start + IDS_PER_LOOKUP, projectedIds.size()))
+              .stream()
+              .map(UUID::fromString)
+              .toList();
+      final Set<UUID> live = liveness.liveIds(entityType, ids);
+      for (final UUID id : ids) {
+        if (!live.contains(id)) {
+          refresh.accept(entityType, id);
           queued++;
         }
       }

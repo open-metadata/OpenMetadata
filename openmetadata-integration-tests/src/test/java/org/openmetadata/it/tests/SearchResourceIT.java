@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -18,9 +19,15 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Predicate;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -30,7 +37,12 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseTestFactory;
+import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.tests.search.SearchAssetFixtures;
 import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -38,20 +50,28 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.CreateTopic;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.data.Topic;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.MessagingService;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.FieldDataType;
 import org.openmetadata.schema.type.MessageSchema;
 import org.openmetadata.schema.type.SchemaType;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
+import org.openmetadata.service.Entity;
 
 /**
  * Integration tests for Search functionality using fluent API.
@@ -65,6 +85,7 @@ import org.openmetadata.sdk.exceptions.InvalidRequestException;
 public class SearchResourceIT {
 
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+  private static final String TABLE_INDEX = "table_search_index";
 
   // Shared entities for efficient table creation across multiple calls
   private DatabaseService sharedDbService;
@@ -80,7 +101,7 @@ public class SearchResourceIT {
     OpenMetadataClient client = SdkClients.adminClient();
 
     // Use wildcard query which is safer than field expansion
-    String response = client.search().query("*").index("table_search_index").size(5).execute();
+    String response = client.search().query("*").index(TABLE_INDEX).size(5).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -96,8 +117,7 @@ public class SearchResourceIT {
     }
 
     // Fluent API with pagination
-    String response =
-        client.search().query("*").index("table_search_index").from(0).size(2).execute();
+    String response = client.search().query("*").index(TABLE_INDEX).from(0).size(2).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -109,7 +129,7 @@ public class SearchResourceIT {
     OpenMetadataClient client = SdkClients.adminClient();
 
     // Using page() helper method
-    String response = client.search().query("*").index("table_search_index").page(0, 10).execute();
+    String response = client.search().query("*").index(TABLE_INDEX).page(0, 10).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -127,7 +147,7 @@ public class SearchResourceIT {
         client
             .search()
             .query("*")
-            .index("table_search_index")
+            .index(TABLE_INDEX)
             .size(10)
             .sortBy("name.keyword", "asc")
             .execute();
@@ -143,25 +163,13 @@ public class SearchResourceIT {
 
     // Test sortAsc helper
     String ascResponse =
-        client
-            .search()
-            .query("*")
-            .index("table_search_index")
-            .size(10)
-            .sortAsc("name.keyword")
-            .execute();
+        client.search().query("*").index(TABLE_INDEX).size(10).sortAsc("name.keyword").execute();
 
     assertNotNull(ascResponse);
 
     // Test sortDesc helper
     String descResponse =
-        client
-            .search()
-            .query("*")
-            .index("table_search_index")
-            .size(10)
-            .sortDesc("name.keyword")
-            .execute();
+        client.search().query("*").index(TABLE_INDEX).size(10).sortDesc("name.keyword").execute();
 
     assertNotNull(descResponse);
   }
@@ -192,8 +200,7 @@ public class SearchResourceIT {
 
     createTestTable(ns, "index_counts");
 
-    String response =
-        client.search().entityTypeCounts().query("*").index("table_search_index").execute();
+    String response = client.search().entityTypeCounts().query("*").index(TABLE_INDEX).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -211,7 +218,7 @@ public class SearchResourceIT {
             .search()
             .entityTypeCounts()
             .query("*")
-            .index("dataAsset")
+            .index(SearchAssetFixtures.DATA_ASSET_INDEX)
             .queryFilter(queryFilter)
             .execute();
 
@@ -230,13 +237,7 @@ public class SearchResourceIT {
 
     // Fluent API with includeAggregations()
     String response =
-        client
-            .search()
-            .query("*")
-            .index("table_search_index")
-            .size(10)
-            .includeAggregations()
-            .execute();
+        client.search().query("*").index(TABLE_INDEX).size(10).includeAggregations().execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -248,13 +249,7 @@ public class SearchResourceIT {
     OpenMetadataClient client = SdkClients.adminClient();
 
     String response =
-        client
-            .search()
-            .query("*")
-            .index("table_search_index")
-            .size(10)
-            .includeAggregations(false)
-            .execute();
+        client.search().query("*").index(TABLE_INDEX).size(10).includeAggregations(false).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -272,7 +267,7 @@ public class SearchResourceIT {
     createTestTable(ns, "aggregate_test");
 
     String response =
-        client.search().aggregate("*").index("table_search_index").field("owner.name").execute();
+        client.search().aggregate("*").index(TABLE_INDEX).field("owner.name").execute();
 
     assertNotNull(response);
   }
@@ -287,7 +282,7 @@ public class SearchResourceIT {
         client
             .search()
             .aggregate("*")
-            .index("table_search_index")
+            .index(TABLE_INDEX)
             .field("database.name")
             .queryText("aggregate_querytext_test")
             .execute();
@@ -304,13 +299,13 @@ public class SearchResourceIT {
     createTestTable(ns, "aggregate_empty_qt");
 
     String responseWithout =
-        client.search().aggregate("*").index("table_search_index").field("database.name").execute();
+        client.search().aggregate("*").index(TABLE_INDEX).field("database.name").execute();
 
     String responseWith =
         client
             .search()
             .aggregate("*")
-            .index("table_search_index")
+            .index(TABLE_INDEX)
             .field("database.name")
             .queryText("")
             .execute();
@@ -328,8 +323,7 @@ public class SearchResourceIT {
     OpenMetadataClient client = SdkClients.adminClient();
 
     // Queries with special characters should not throw exceptions
-    String response =
-        client.search().query("test-query_with.special").index("table_search_index").execute();
+    String response = client.search().query("test-query_with.special").index(TABLE_INDEX).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -340,7 +334,7 @@ public class SearchResourceIT {
   void testSearchWithEmptyQuery(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
-    String response = client.search().query("").index("table_search_index").execute();
+    String response = client.search().query("").index(TABLE_INDEX).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -355,7 +349,8 @@ public class SearchResourceIT {
     createTestTopic(ns, "multi_index");
 
     // Search using dataAsset index (covers multiple entity types)
-    String response = client.search().query("multi_index").index("dataAsset").execute();
+    String response =
+        client.search().query("multi_index").index(SearchAssetFixtures.DATA_ASSET_INDEX).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -381,8 +376,7 @@ public class SearchResourceIT {
 
     assertDoesNotThrow(
         () -> {
-          String response =
-              client.search().query(problematicQuery).index("table_search_index").execute();
+          String response = client.search().query(problematicQuery).index(TABLE_INDEX).execute();
           assertNotNull(response);
           JsonNode root = OBJECT_MAPPER.readTree(response);
           assertFalse(
@@ -477,7 +471,7 @@ public class SearchResourceIT {
                   client
                       .search()
                       .query(indexedName)
-                      .index("dataAsset")
+                      .index(SearchAssetFixtures.DATA_ASSET_INDEX)
                       .queryFilter(schemaFilter)
                       .deleted(false)
                       .size(25)
@@ -570,7 +564,7 @@ public class SearchResourceIT {
           client
               .search()
               .query(s.query())
-              .index("dataAsset")
+              .index(SearchAssetFixtures.DATA_ASSET_INDEX)
               .queryFilter(schemaFilter)
               .deleted(false)
               .size(50)
@@ -657,7 +651,7 @@ public class SearchResourceIT {
                   client
                       .search()
                       .query(typoQuery)
-                      .index("dataAsset")
+                      .index(SearchAssetFixtures.DATA_ASSET_INDEX)
                       .queryFilter(schemaFilter)
                       .deleted(false)
                       .size(25)
@@ -726,7 +720,7 @@ public class SearchResourceIT {
                   client
                       .search()
                       .query(targetName.split("_+")[0])
-                      .index("table_search_index")
+                      .index(TABLE_INDEX)
                       .size(50)
                       .execute();
               JsonNode root = OBJECT_MAPPER.readTree(r);
@@ -741,7 +735,13 @@ public class SearchResourceIT {
             });
 
     String response =
-        client.search().query(targetName).index("dataAsset").deleted(false).size(10).execute();
+        client
+            .search()
+            .query(targetName)
+            .index(SearchAssetFixtures.DATA_ASSET_INDEX)
+            .deleted(false)
+            .size(10)
+            .execute();
     JsonNode root = OBJECT_MAPPER.readTree(response);
 
     assertEquals(
@@ -771,9 +771,10 @@ public class SearchResourceIT {
     OpenMetadataClient client = SdkClients.adminClient();
 
     // Use wildcard query to avoid clause explosion with long entity names
-    String tableResponse = client.search().query("*").index("table_search_index").size(5).execute();
+    String tableResponse = client.search().query("*").index(TABLE_INDEX).size(5).execute();
 
-    String dataAssetResponse = client.search().query("*").index("dataAsset").size(5).execute();
+    String dataAssetResponse =
+        client.search().query("*").index(SearchAssetFixtures.DATA_ASSET_INDEX).size(5).execute();
 
     assertNotNull(tableResponse);
     assertNotNull(dataAssetResponse);
@@ -794,12 +795,10 @@ public class SearchResourceIT {
     }
 
     // Get first page
-    String page1 =
-        client.search().query("page_test").index("table_search_index").page(0, 5).execute();
+    String page1 = client.search().query("page_test").index(TABLE_INDEX).page(0, 5).execute();
 
     // Get second page
-    String page2 =
-        client.search().query("page_test").index("table_search_index").page(1, 5).execute();
+    String page2 = client.search().query("page_test").index(TABLE_INDEX).page(1, 5).execute();
 
     assertNotNull(page1);
     assertNotNull(page2);
@@ -824,12 +823,7 @@ public class SearchResourceIT {
 
     // Fluent API with includeDeleted()
     String response =
-        client
-            .search()
-            .query("deleted_search")
-            .index("table_search_index")
-            .includeDeleted()
-            .execute();
+        client.search().query("deleted_search").index(TABLE_INDEX).includeDeleted().execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -837,15 +831,183 @@ public class SearchResourceIT {
   }
 
   @Test
-  void testSearchExcludeDeletedEntities(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
+  void testSearchExcludeDeletedEntities(TestNamespace ns) {
+    Table table = createTestTable(ns, "exclude_deleted");
+    SdkClients.adminClient().tables().delete(table.getId());
+    String id = table.getId().toString();
+    String filter = idsFilter(id);
 
-    String response =
-        client.search().query("*").index("table_search_index").deleted(false).execute();
+    awaitHitIds(filter, Map.of(DELETED_PARAM, "true"), ids -> ids.contains(id));
+    assertFalse(
+        hitIds(filter, Map.of(DELETED_PARAM, "false")).contains(id),
+        "deleted=false must leave the soft-deleted table out");
+  }
 
-    assertNotNull(response);
-    JsonNode root = OBJECT_MAPPER.readTree(response);
-    assertTrue(root.has("hits"), "Response should have hits");
+  /**
+   * Explore drops the {@code deleted} param when the advanced-search filter has its own deleted
+   * rule, so the clause alone decides. When a caller sends both, the server ANDs them: the param
+   * filters on top of the query filter rather than being overridden by it.
+   */
+  @Test
+  void deletedClauseInQueryFilterIsAndedWithDeletedParam(TestNamespace ns) {
+    Table table = createTestTable(ns, "deleted_clause");
+    SdkClients.adminClient().tables().delete(table.getId());
+    String id = table.getId().toString();
+    String deletedClause = deletedClauseFilter(id, true);
+    String liveClause = deletedClauseFilter(id, false);
+
+    awaitHitIds(deletedClause, Map.of(), ids -> ids.contains(id));
+    assertFalse(hitIds(liveClause, Map.of()).contains(id), "deleted:false clause, no param");
+    assertTrue(hitIds(deletedClause, Map.of(DELETED_PARAM, "true")).contains(id));
+    assertFalse(
+        hitIds(deletedClause, Map.of(DELETED_PARAM, "false")).contains(id),
+        "deleted:true clause AND deleted=false param matches nothing");
+    assertFalse(
+        hitIds(liveClause, Map.of(DELETED_PARAM, "true")).contains(id),
+        "deleted:false clause AND deleted=true param matches nothing");
+  }
+
+  /** Explore's Owners and Domains dropdowns list a deleted asset's values only with deleted=true. */
+  @Test
+  void aggregateHonorsDeletedFlag(TestNamespace ns) {
+    User owner = UserTestFactory.createUser(ns, "agg_owner");
+    Domain domain = createDomain(ns);
+    Table table = createOwnedTable(ns, owner, domain);
+    SdkClients.adminClient().tables().delete(table.getId());
+    QueuedSearchWrites.await();
+    String ownerKey = owner.getName().toLowerCase(Locale.ROOT);
+    String domainKey = domain.getDisplayName().toLowerCase(Locale.ROOT);
+
+    awaitBucket(OWNER_FIELD, ownerKey);
+    awaitBucket(DOMAIN_FIELD, domainKey);
+    assertFalse(bucketKeys(OWNER_FIELD, ownerKey, false).contains(ownerKey));
+    assertFalse(bucketKeys(DOMAIN_FIELD, domainKey, false).contains(domainKey));
+  }
+
+  /** A whole paragraph pasted into the search box is searched as text, not rejected. */
+  @Test
+  void longDescriptionQueryFindsTheTable(TestNamespace ns) {
+    initializeSharedDbEntities(ns);
+    String description = LONG_DESCRIPTION.formatted(ns.uniqueShortId()).repeat(2);
+    String id = createDescribedTable(ns, description).getId().toString();
+    String schemaFilter = sharedSchemaFilter();
+
+    SearchAssetFixtures.awaitResult(
+        "search hits for a long query",
+        () -> SearchAssetFixtures.searchIds(TABLE_INDEX, description, schemaFilter, Map.of()),
+        ids -> ids.contains(id));
+  }
+
+  private Table createDescribedTable(TestNamespace ns, String description) {
+    return SdkClients.adminClient()
+        .tables()
+        .create(
+            new CreateTable()
+                .withName(ns.prefix("long_description"))
+                .withDescription(description)
+                .withDatabaseSchema(sharedSchema.getFullyQualifiedName())
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT))));
+  }
+
+  private static final String DELETED_PARAM = "deleted";
+  private static final String SCHEMA_AGGREGATION_FIELD = "databaseSchema.displayName.keyword";
+  private static final String TREE_SCHEMA_AGGREGATION = "databaseSchema.displayName";
+  private static final String OWNER_FIELD = "ownerDisplayName";
+  private static final String DOMAIN_FIELD = "domains.displayName.keyword";
+  private static final String LONG_DESCRIPTION =
+      "The dimension table %s contains data about your customers. The customers table contains"
+          + " one row per customer. It includes historical metrics (such as the total amount"
+          + " that each customer has spent in your store) as well as forward-looking metrics"
+          + " (such as the predicted number of days between future orders and the expected"
+          + " order value in the next 30 days). This table also includes columns that segment"
+          + " customers into various categories (such as new, returning, promising, at risk,"
+          + " dormant, and loyal), which you can use to target marketing activities. ";
+
+  private static String idsFilter(String id) {
+    return "{\"query\":{\"ids\":{\"values\":[\"%s\"]}}}".formatted(id);
+  }
+
+  private static String deletedClauseFilter(String id, boolean deleted) {
+    return """
+        {"query":{"bool":{"must":[
+          {"bool":{"must":[{"term":{"deleted":%s}}]}},
+          {"ids":{"values":["%s"]}}]}}}
+        """
+        .formatted(deleted, id);
+  }
+
+  private static Set<String> hitIds(String queryFilter, Map<String, String> params) {
+    return SearchAssetFixtures.searchIds(TABLE_INDEX, "*", queryFilter, params);
+  }
+
+  private static void awaitHitIds(
+      String queryFilter, Map<String, String> params, Predicate<Set<String>> expected) {
+    SearchAssetFixtures.awaitResult(
+        "search hits for " + queryFilter, () -> hitIds(queryFilter, params), expected);
+  }
+
+  private static Domain createDomain(TestNamespace ns) {
+    return ns.trackRoot(
+        Entity.DOMAIN,
+        SdkClients.adminClient()
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix("agg_domain"))
+                    .withDisplayName("aggdomain" + ns.uniqueShortId())
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                    .withDescription("Deleted-asset aggregation")));
+  }
+
+  private Table createOwnedTable(TestNamespace ns, User owner, Domain domain) {
+    initializeSharedDbEntities(ns);
+    return SdkClients.adminClient()
+        .tables()
+        .create(
+            new CreateTable()
+                .withName(ns.prefix("owned_deleted"))
+                .withDatabaseSchema(sharedSchema.getFullyQualifiedName())
+                .withOwners(
+                    List.of(new EntityReference().withId(owner.getId()).withType(Entity.USER)))
+                .withDomains(List.of(domain.getFullyQualifiedName()))
+                .withColumns(
+                    List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT))));
+  }
+
+  private static void awaitBucket(String field, String key) {
+    SearchAssetFixtures.awaitResult(
+        field + " bucket " + key + " with deleted=true",
+        () -> bucketKeys(field, key, true),
+        keys -> keys.contains(key));
+  }
+
+  private static Set<String> bucketKeys(String field, String value, boolean deleted) {
+    JsonNode aggregations =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.GET,
+                "/v1/search/aggregate",
+                null,
+                JsonNode.class,
+                aggregateOptions(field, value, deleted))
+            .path("aggregations");
+    Set<String> keys = new HashSet<>();
+    aggregations.forEach(
+        aggregation ->
+            aggregation.path("buckets").forEach(bucket -> keys.add(bucket.path("key").asText())));
+    return keys;
+  }
+
+  private static RequestOptions aggregateOptions(String field, String value, boolean deleted) {
+    return RequestOptions.builder()
+        .queryParam("index", SearchAssetFixtures.DATA_ASSET_INDEX)
+        .queryParam("field", field)
+        .queryParam("value", ".*" + value + ".*")
+        .queryParam("q", "")
+        .queryParam(DELETED_PARAM, String.valueOf(deleted))
+        .build();
   }
 
   // ===================================================================
@@ -861,17 +1023,70 @@ public class SearchResourceIT {
     String queryFilter = "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"deleted\":false}}]}}}";
 
     String response =
-        client
-            .search()
-            .query("*")
-            .index("table_search_index")
-            .queryFilter(queryFilter)
-            .size(10)
-            .execute();
+        client.search().query("*").index(TABLE_INDEX).queryFilter(queryFilter).size(10).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
     assertTrue(root.has("hits"), "Response should have hits");
+  }
+
+  /**
+   * The landing page's Curated Assets card saves its rule as a query filter: the query builder's
+   * conditions, ANDed with an {@code entityType} clause for the asset types picked, searched on the
+   * {@code dataAsset} alias. "Display Name contains" is a wildcard on {@code displayName.keyword},
+   * sent with the text as typed. This runs the filter the card sends for a table and asserts the
+   * index finds it, and that the same filter for another asset type does not.
+   */
+  @Test
+  void testCuratedAssetsFilterFindsAssetByTypeAndDisplayName(TestNamespace ns) throws Exception {
+    initializeSharedDbEntities(ns);
+    String displayName = "PW Curated " + ns.shortPrefix();
+    Table table =
+        SdkClients.adminClient()
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.prefix("curated"))
+                    .withDisplayName(displayName)
+                    .withDatabaseSchema(sharedSchema.getFullyQualifiedName())
+                    .withColumns(
+                        List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT))));
+
+    Awaitility.await()
+        .atMost(90, TimeUnit.SECONDS)
+        .pollInterval(500, TimeUnit.MILLISECONDS)
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertTrue(
+                    curatedHitIds(displayName, "table").contains(table.getId().toString()),
+                    "the card's filter for tables finds " + displayName));
+
+    assertFalse(
+        curatedHitIds(displayName, "topic").contains(table.getId().toString()),
+        "the card's filter for topics leaves the table out");
+  }
+
+  /** Ids the Curated Assets card's filter finds for "display name contains" on one asset type. */
+  private List<String> curatedHitIds(String displayName, String entityType) throws Exception {
+    String filter =
+        """
+        {"query":{"bool":{"must":[
+          {"bool":{"must":[{"bool":{"must":[
+            {"wildcard":{"displayName.keyword":{"value":"*%s*"}}}]}}]}},
+          {"bool":{"should":[{"term":{"entityType":"%s"}}]}}]}}}
+        """
+            .formatted(displayName, entityType);
+    HttpResponse<String> response =
+        httpGetSearch(
+            "/v1/search/query?q=&index=dataAsset&from=0&size=10&deleted=false&query_filter="
+                + URLEncoder.encode(filter, StandardCharsets.UTF_8));
+    assertEquals(200, response.statusCode(), response.body());
+    List<String> ids = new ArrayList<>();
+    for (JsonNode hit : OBJECT_MAPPER.readTree(response.body()).path("hits").path("hits")) {
+      ids.add(hit.path("_source").path("id").asText());
+    }
+    return ids;
   }
 
   // ===================================================================
@@ -1039,7 +1254,7 @@ public class SearchResourceIT {
     OpenMetadataClient client = SdkClients.adminClient();
 
     String query = "*";
-    String index = "table_search_index";
+    String index = TABLE_INDEX;
 
     String resultWithAggs =
         client.search().query(query).index(index).size(10).includeAggregations(true).execute();
@@ -1120,13 +1335,19 @@ public class SearchResourceIT {
 
     String searchTerm = "*";
 
-    String searchResponse = client.search().query(searchTerm).index("dataAsset").execute();
+    String searchResponse =
+        client.search().query(searchTerm).index(SearchAssetFixtures.DATA_ASSET_INDEX).execute();
     assertNotNull(searchResponse);
     JsonNode searchJson = OBJECT_MAPPER.readTree(searchResponse);
     long totalHits = extractTotalHits(searchJson);
 
     String countsResponse =
-        client.search().entityTypeCounts().query(searchTerm).index("dataAsset").execute();
+        client
+            .search()
+            .entityTypeCounts()
+            .query(searchTerm)
+            .index(SearchAssetFixtures.DATA_ASSET_INDEX)
+            .execute();
     assertNotNull(countsResponse);
     JsonNode countsJson = OBJECT_MAPPER.readTree(countsResponse);
     long totalFromAggregations = 0;
@@ -1159,7 +1380,12 @@ public class SearchResourceIT {
     String[] multiWordQueries = {"log fail", "test data", "customer order"};
     for (String query : multiWordQueries) {
       String dataAssetResponse =
-          client.search().entityTypeCounts().query(query).index("dataAsset").execute();
+          client
+              .search()
+              .entityTypeCounts()
+              .query(query)
+              .index(SearchAssetFixtures.DATA_ASSET_INDEX)
+              .execute();
       assertNotNull(dataAssetResponse);
 
       String tableResponse =
@@ -1218,7 +1444,12 @@ public class SearchResourceIT {
 
     String nonExistentQuery = ns.prefix("nonexistent_entity_xyz");
     String response =
-        client.search().entityTypeCounts().query(nonExistentQuery).index("dataAsset").execute();
+        client
+            .search()
+            .entityTypeCounts()
+            .query(nonExistentQuery)
+            .index(SearchAssetFixtures.DATA_ASSET_INDEX)
+            .execute();
     assertNotNull(response);
 
     JsonNode jsonResponse = OBJECT_MAPPER.readTree(response);
@@ -1265,8 +1496,7 @@ public class SearchResourceIT {
 
     createTestTable(ns, "suggestion_test_table");
 
-    String response =
-        client.search().suggest("suggest").index("table_search_index").size(10).execute();
+    String response = client.search().suggest("suggest").index(TABLE_INDEX).size(10).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1282,8 +1512,7 @@ public class SearchResourceIT {
 
     createTestTable(ns, "multi_field_suggest");
 
-    String response =
-        client.search().suggest("multi").index("table_search_index").size(5).execute();
+    String response = client.search().suggest("multi").index(TABLE_INDEX).size(5).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1296,7 +1525,7 @@ public class SearchResourceIT {
     OpenMetadataClient client = SdkClients.adminClient();
 
     String response =
-        client.search().suggest(ns.prefix("nonexistent_xyz")).index("table_search_index").execute();
+        client.search().suggest(ns.prefix("nonexistent_xyz")).index(TABLE_INDEX).execute();
 
     assertNotNull(response);
   }
@@ -1311,8 +1540,7 @@ public class SearchResourceIT {
 
     Table table = createTestTable(ns, "highlight_test");
 
-    String response =
-        client.search().query("highlight").index("table_search_index").size(10).execute();
+    String response = client.search().query("highlight").index(TABLE_INDEX).size(10).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1368,7 +1596,7 @@ public class SearchResourceIT {
     Table table = SdkClients.adminClient().tables().create(tableRequest);
 
     String response =
-        client.search().query("business metrics").index("table_search_index").size(10).execute();
+        client.search().query("business metrics").index(TABLE_INDEX).size(10).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1401,13 +1629,7 @@ public class SearchResourceIT {
             + "}";
 
     String response =
-        client
-            .search()
-            .query("*")
-            .index("table_search_index")
-            .queryFilter(complexFilter)
-            .size(10)
-            .execute();
+        client.search().query("*").index(TABLE_INDEX).queryFilter(complexFilter).size(10).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1423,13 +1645,7 @@ public class SearchResourceIT {
     String postFilter = "{\"term\": {\"deleted\": false}}";
 
     String response =
-        client
-            .search()
-            .query("*")
-            .index("table_search_index")
-            .postFilter(postFilter)
-            .size(10)
-            .execute();
+        client.search().query("*").index(TABLE_INDEX).postFilter(postFilter).size(10).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1449,7 +1665,7 @@ public class SearchResourceIT {
         client
             .search()
             .query("*")
-            .index("table_search_index")
+            .index(TABLE_INDEX)
             .queryFilter(queryFilter)
             .postFilter(postFilter)
             .size(10)
@@ -1471,7 +1687,7 @@ public class SearchResourceIT {
         client
             .search()
             .query("*")
-            .index("dataAsset")
+            .index(SearchAssetFixtures.DATA_ASSET_INDEX)
             .queryFilter(serviceTypeFilter)
             .size(10)
             .execute();
@@ -1501,7 +1717,7 @@ public class SearchResourceIT {
         client
             .search()
             .query("*")
-            .index("table_search_index")
+            .index(TABLE_INDEX)
             .queryFilter(multiFieldFilter)
             .size(10)
             .execute();
@@ -1522,7 +1738,13 @@ public class SearchResourceIT {
     createTestTable(ns, "agg_entity_type");
 
     String response =
-        client.search().query("*").index("dataAsset").size(0).includeAggregations(true).execute();
+        client
+            .search()
+            .query("*")
+            .index(SearchAssetFixtures.DATA_ASSET_INDEX)
+            .size(0)
+            .includeAggregations(true)
+            .execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1548,27 +1770,10 @@ public class SearchResourceIT {
     createTestTable(ns, "agg_service_type");
 
     String response =
-        client.search().query("*").index("dataAsset").size(0).includeAggregations(true).execute();
-
-    assertNotNull(response);
-    JsonNode root = OBJECT_MAPPER.readTree(response);
-    assertTrue(root.has("aggregations"), "Response should have aggregations");
-  }
-
-  @Test
-  void testSearchAggregationsWithQueryFilter(TestNamespace ns) throws Exception {
-    OpenMetadataClient client = SdkClients.adminClient();
-
-    createTestTable(ns, "agg_with_filter");
-
-    String queryFilter = "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"deleted\":false}}]}}}";
-
-    String response =
         client
             .search()
             .query("*")
-            .index("table_search_index")
-            .queryFilter(queryFilter)
+            .index(SearchAssetFixtures.DATA_ASSET_INDEX)
             .size(0)
             .includeAggregations(true)
             .execute();
@@ -1576,6 +1781,79 @@ public class SearchResourceIT {
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
     assertTrue(root.has("aggregations"), "Response should have aggregations");
+  }
+
+  /**
+   * The Explore tree reads a non-leaf count from the aggregations of the filtered search, so the
+   * schema buckets must count only what the query filter keeps, not the whole index.
+   */
+  @Test
+  void testSearchAggregationsWithQueryFilter(TestNamespace ns) {
+    String databaseFqn =
+        DatabaseTestFactory.create(
+                ns, DatabaseServiceTestFactory.createPostgres(ns).getFullyQualifiedName())
+            .getFullyQualifiedName();
+    String keptName = ns.prefix("agg_kept");
+    String otherName = ns.prefix("agg_other");
+    String keptSchema = createAggregationSchema(databaseFqn, keptName);
+    String otherSchema = createAggregationSchema(databaseFqn, otherName);
+    List<String> ids =
+        List.of(
+            createTableIn(ns, keptSchema, "kept_one"),
+            createTableIn(ns, keptSchema, "kept_two"),
+            createTableIn(ns, otherSchema, "other_one"));
+    // The filter field is lowercase-normalised; the tree's bucket keys are the labels it shows.
+    String keptKey = keptName.toLowerCase(Locale.ROOT);
+
+    awaitSchemaBuckets(schemaFilter(ids, List.of()), Map.of(keptName, 2, otherName, 1));
+    awaitSchemaBuckets(schemaFilter(ids, List.of(keptKey)), Map.of(keptName, 2));
+  }
+
+  private static String createAggregationSchema(String databaseFqn, String name) {
+    return DatabaseSchemaTestFactory.create(databaseFqn, name).getFullyQualifiedName();
+  }
+
+  private static String createTableIn(TestNamespace ns, String schemaFqn, String baseName) {
+    return TableTestFactory.createWithName(ns, schemaFqn, baseName).getId().toString();
+  }
+
+  /** The Explore {@code query_filter}: a schema should-clause when given, pinned to {@code ids}. */
+  private static String schemaFilter(List<String> ids, List<String> schemaKeys) {
+    Map<String, Object> filter =
+        nullOrEmpty(schemaKeys)
+            ? SearchAssetFixtures.query(SearchAssetFixtures.idsQuery(ids))
+            : SearchAssetFixtures.pinned(
+                SearchAssetFixtures.should(
+                    schemaKeys.stream()
+                        .map(key -> SearchAssetFixtures.term(SCHEMA_AGGREGATION_FIELD, key))
+                        .toList()),
+                ids);
+    return JsonUtils.pojoToJson(filter);
+  }
+
+  private static void awaitSchemaBuckets(String queryFilter, Map<String, Integer> expected) {
+    SearchAssetFixtures.awaitResult(
+        "schema buckets for " + queryFilter,
+        () -> schemaBucketCounts(queryFilter),
+        expected::equals);
+  }
+
+  /**
+   * The schema level of Explore's tree: its count request searches {@code dataAsset} and reads the
+   * global {@code databaseSchema.displayName} aggregation, not the table index's own.
+   */
+  private static Map<String, Integer> schemaBucketCounts(String queryFilter) {
+    Map<String, Integer> counts = new HashMap<>();
+    JsonNode response =
+        SearchAssetFixtures.search(
+            SearchAssetFixtures.DATA_ASSET_INDEX, "", queryFilter, Map.of(DELETED_PARAM, "false"));
+    SearchAssetFixtures.termsBuckets(response, TREE_SCHEMA_AGGREGATION)
+        .forEach(
+            bucket ->
+                counts.put(
+                    bucket.path(SearchAssetFixtures.KEY).asText(),
+                    bucket.path("doc_count").asInt()));
+    return counts;
   }
 
   @Test
@@ -1585,13 +1863,7 @@ public class SearchResourceIT {
     createTestTable(ns, "agg_size_test");
 
     String response =
-        client
-            .search()
-            .query("*")
-            .index("table_search_index")
-            .size(0)
-            .includeAggregations(true)
-            .execute();
+        client.search().query("*").index(TABLE_INDEX).size(0).includeAggregations(true).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1616,14 +1888,11 @@ public class SearchResourceIT {
       createTestTable(ns, "large_dataset_" + i);
     }
 
-    String page1 =
-        client.search().query("large_dataset").index("table_search_index").page(0, 10).execute();
+    String page1 = client.search().query("large_dataset").index(TABLE_INDEX).page(0, 10).execute();
 
-    String page2 =
-        client.search().query("large_dataset").index("table_search_index").page(1, 10).execute();
+    String page2 = client.search().query("large_dataset").index(TABLE_INDEX).page(1, 10).execute();
 
-    String page3 =
-        client.search().query("large_dataset").index("table_search_index").page(2, 10).execute();
+    String page3 = client.search().query("large_dataset").index(TABLE_INDEX).page(2, 10).execute();
 
     assertNotNull(page1);
     assertNotNull(page2);
@@ -1646,21 +1915,14 @@ public class SearchResourceIT {
       createTestTable(ns, "boundary_test_" + i);
     }
 
-    String page0 =
-        client.search().query("boundary_test").index("table_search_index").page(0, 10).execute();
+    String page0 = client.search().query("boundary_test").index(TABLE_INDEX).page(0, 10).execute();
 
     assertNotNull(page0);
     JsonNode page0Root = OBJECT_MAPPER.readTree(page0);
     assertTrue(page0Root.has("hits"));
 
     String largeOffsetPage =
-        client
-            .search()
-            .query("boundary_test")
-            .index("table_search_index")
-            .from(1000)
-            .size(10)
-            .execute();
+        client.search().query("boundary_test").index(TABLE_INDEX).from(1000).size(10).execute();
 
     assertNotNull(largeOffsetPage);
   }
@@ -1677,7 +1939,7 @@ public class SearchResourceIT {
         client
             .search()
             .query("sorted_page")
-            .index("table_search_index")
+            .index(TABLE_INDEX)
             .page(0, 5)
             .sortAsc("name.keyword")
             .execute();
@@ -1686,7 +1948,7 @@ public class SearchResourceIT {
         client
             .search()
             .query("sorted_page")
-            .index("table_search_index")
+            .index(TABLE_INDEX)
             .page(1, 5)
             .sortAsc("name.keyword")
             .execute();
@@ -1712,7 +1974,7 @@ public class SearchResourceIT {
     Table table = createTestTable(ns, "exact_match_table");
 
     String response =
-        client.search().query("exact_match_table").index("table_search_index").size(10).execute();
+        client.search().query("exact_match_table").index(TABLE_INDEX).size(10).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1725,8 +1987,7 @@ public class SearchResourceIT {
 
     createTestTable(ns, "partial_match_table");
 
-    String response =
-        client.search().query("partial_match").index("table_search_index").size(10).execute();
+    String response = client.search().query("partial_match").index(TABLE_INDEX).size(10).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1739,8 +2000,7 @@ public class SearchResourceIT {
 
     createTestTable(ns, "wildcard_search_table");
 
-    String response =
-        client.search().query("*wildcard*").index("table_search_index").size(10).execute();
+    String response = client.search().query("*wildcard*").index(TABLE_INDEX).size(10).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1754,7 +2014,7 @@ public class SearchResourceIT {
     createTestTable(ns, "search_multi_term_table");
 
     String response =
-        client.search().query("search multi term").index("table_search_index").size(10).execute();
+        client.search().query("search multi term").index(TABLE_INDEX).size(10).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1768,7 +2028,7 @@ public class SearchResourceIT {
     createTestTable(ns, "boolean_search_table");
 
     String response =
-        client.search().query("boolean AND search").index("table_search_index").size(10).execute();
+        client.search().query("boolean AND search").index(TABLE_INDEX).size(10).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1797,7 +2057,7 @@ public class SearchResourceIT {
                 client
                     .search()
                     .query("*")
-                    .index("table_search_index")
+                    .index(TABLE_INDEX)
                     .queryFilter(malformedFilter)
                     .execute());
 
@@ -1810,8 +2070,7 @@ public class SearchResourceIT {
 
     assertDoesNotThrow(
         () -> {
-          String response =
-              client.search().query("*").index("table_search_index").size(10000).execute();
+          String response = client.search().query("*").index(TABLE_INDEX).size(10000).execute();
           assertNotNull(response);
         });
   }
@@ -1824,14 +2083,7 @@ public class SearchResourceIT {
     InvalidRequestException thrown =
         assertThrows(
             InvalidRequestException.class,
-            () ->
-                client
-                    .search()
-                    .query("*")
-                    .index("table_search_index")
-                    .from(-25)
-                    .size(25)
-                    .execute());
+            () -> client.search().query("*").index(TABLE_INDEX).from(-25).size(25).execute());
 
     assertTrue(
         thrown.getMessage().contains("query param from must be greater than or equal to 0"),
@@ -1845,7 +2097,7 @@ public class SearchResourceIT {
     createTestTable(ns, "track_total_test");
 
     String response =
-        client.search().query("track_total").index("table_search_index").trackTotalHits().execute();
+        client.search().query("track_total").index(TABLE_INDEX).trackTotalHits().execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -1861,7 +2113,7 @@ public class SearchResourceIT {
   void testSearchWithoutTrackTotalHits(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
-    String response = client.search().query("*").index("table_search_index").execute();
+    String response = client.search().query("*").index(TABLE_INDEX).execute();
 
     assertNotNull(response);
     JsonNode root = OBJECT_MAPPER.readTree(response);
@@ -2160,6 +2412,72 @@ public class SearchResourceIT {
         httpGetSearch("/v1/search/query?q=*&index=table_search_index&query_filter=" + validFilter);
 
     assertEquals(200, response.statusCode(), response.body());
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "/v1/search/query?q=*&index=nope_search_index",
+        "/v1/search/query?q=*&index=table_search_index,nope_search_index",
+        "/v1/search/get/nope_search_index/doc/00000000-0000-0000-0000-000000000000"
+      })
+  void testUnknownIndexIsRejectedAsBadRequest(String path) throws Exception {
+    HttpResponse<String> response = httpGetSearch(path);
+
+    assertEquals(400, response.statusCode(), path + " returned " + response.body());
+    assertTrue(
+        response.body().contains("Unknown search index [nope_search_index]"),
+        path + " returned " + response.body());
+  }
+
+  /**
+   * The navbar's search scope picker sends each option's index alias as {@code index}
+   * (searchClassBase.getGlobalSearchOptions() in the UI, "All" as {@code dataAsset}); an alias the
+   * server does not know is a 400, so every option must answer 200.
+   */
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        SearchAssetFixtures.DATA_ASSET_INDEX,
+        "database",
+        "databaseSchema",
+        "table",
+        "tableColumn",
+        "topic",
+        "dashboard",
+        "chart",
+        "pipeline",
+        "mlmodel",
+        "container",
+        "storedProcedure",
+        "dashboardDataModel",
+        "glossaryTerm",
+        "tag",
+        "searchIndex",
+        "dataProduct",
+        "apiEndpoint",
+        "apiCollection",
+        "metric",
+        "directory",
+        "file",
+        "spreadsheet",
+        "worksheet",
+        "page"
+      })
+  void testGlobalSearchScopesAreKnownIndexes(String index) throws Exception {
+    HttpResponse<String> response =
+        httpGetSearch("/v1/search/query?q=dim&from=0&size=5&index=" + index);
+
+    assertEquals(200, response.statusCode(), index + " returned " + response.body());
+    assertTrue(OBJECT_MAPPER.readTree(response.body()).has("hits"), response.body());
+  }
+
+  @Test
+  void testMissingDocumentInAKnownIndexIsNotFound() throws Exception {
+    HttpResponse<String> response =
+        httpGetSearch("/v1/search/get/table_search_index/doc/" + UUID.randomUUID());
+
+    assertEquals(404, response.statusCode(), response.body());
   }
 
   @ParameterizedTest

@@ -1,0 +1,74 @@
+{
+  "$id": "https://open-metadata.org/schema/type/ontologyShapeConstraint.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyShapeConstraint",
+  "description": "One constraint of an ontology shape: the values a property may take on instances of the shape's target class.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.type.OntologyShapeConstraint",
+  "definitions": {
+    "value": {
+      "description": "A node a constraint accepts: an IRI or a literal, never both.",
+      "javaType": "org.openmetadata.schema.type.OntologyShapeValue",
+      "type": "object",
+      "properties": {
+        "iri": {
+          "$ref": "ontologyIri.json"
+        },
+        "literal": {
+          "$ref": "ontologyExpression.json#/definitions/literal"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "properties": {
+    "id": {
+      "description": "Identity of the constraint inside its shape. It stays the same when the constraint is edited.",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+    },
+    "path": {
+      "description": "Full IRI of the ontology property the constraint applies to.",
+      "$ref": "ontologyIri.json"
+    },
+    "minCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "maxCount": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "classIri": {
+      "description": "Every value must be an instance of this class.",
+      "$ref": "ontologyIri.json"
+    },
+    "datatypeIri": {
+      "description": "Every value must be a literal of this datatype.",
+      "$ref": "ontologyIri.json"
+    },
+    "minInclusive": {
+      "$ref": "ontologyExpression.json#/definitions/literal"
+    },
+    "maxInclusive": {
+      "$ref": "ontologyExpression.json#/definitions/literal"
+    },
+    "in": {
+      "description": "Every value must be one of these nodes.",
+      "type": "array",
+      "items": {
+        "$ref": "#/definitions/value"
+      },
+      "default": null
+    },
+    "pattern": {
+      "description": "Every value's lexical form must match this regular expression.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "path"
+  ],
+  "additionalProperties": false
+}

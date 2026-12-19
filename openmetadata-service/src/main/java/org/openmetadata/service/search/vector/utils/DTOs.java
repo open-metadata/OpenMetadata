@@ -30,10 +30,12 @@ public final class DTOs {
   @NoArgsConstructor
   @JsonIgnoreProperties(ignoreUnknown = true)
   public static class VectorSearchResponse {
+    /** Vector service time, including query embedding and hit grouping. REST authorization runs afterward. */
     public long tookMillis;
+
     public List<Map<String, Object>> hits;
 
-    // Total raw hits returned by OpenSearch before parent-level grouping.
+    // Chunk count before parent grouping, or null when the total is unknown.
     public Long totalHits;
 
     // Indicates whether additional parent groups may be available after this page.

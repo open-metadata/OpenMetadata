@@ -148,12 +148,13 @@ public abstract class ScheduledRepairJob implements Managed {
    */
   private boolean acquire(final String passId) {
     final long now = clock.getAsLong();
+    boolean acquired = false;
     try {
-      return lock.tryAcquire(passId, serverId, now, now + LOCK_TTL.toMillis());
+      acquired = lock.tryAcquire(passId, serverId, now, now + LOCK_TTL.toMillis());
     } catch (RuntimeException e) {
       LOG.error("{} could not take its lock; the next pass tries again", name, e);
-      return false;
     }
+    return acquired;
   }
 
   private void release(final String passId) {
@@ -167,9 +168,13 @@ public abstract class ScheduledRepairJob implements Managed {
   /** One pass; the window it checked is recorded only once every step has finished. */
   void runPass(final String passId, final boolean sweepNow, final Duration settle)
       throws Exception {
-    if (!isReady()) {
-      return;
+    if (isReady()) {
+      runReadyPass(passId, sweepNow, settle);
     }
+  }
+
+  private void runReadyPass(final String passId, final boolean sweepNow, final Duration settle)
+      throws Exception {
     final long now = clock.getAsLong();
     final RepairState state = currentState(now);
     checkProjectionOrRetryNextPass();

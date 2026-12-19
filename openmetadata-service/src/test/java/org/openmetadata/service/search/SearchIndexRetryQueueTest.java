@@ -91,4 +91,16 @@ class SearchIndexRetryQueueTest {
                     .withNewValue("New Service")))
         .withFieldsDeleted(List.of());
   }
+
+  @Test
+  void aNameMySqlCannotStoreIsLeftOutWhenTheRowHasAnId() {
+    final String id = "7c1bd4f6-3f52-4a0c-9f2b-0a6f1f0f6d10";
+    assertEquals("svc.db.orders", SearchIndexRetryQueue.storableFqn(id, "svc.db.orders"));
+    assertEquals("", SearchIndexRetryQueue.storableFqn(id, "svc.db.\u6ce8\u6587"));
+    assertEquals("", SearchIndexRetryQueue.storableFqn(id, "a".repeat(701)));
+    assertEquals(
+        "svc.db.\u6ce8\u6587",
+        SearchIndexRetryQueue.storableFqn("", "svc.db.\u6ce8\u6587"),
+        "a row known only by name keeps it");
+  }
 }

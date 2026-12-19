@@ -23,6 +23,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityDAO.ChangedRow;
 import org.openmetadata.service.jobs.RepairByEntityType;
+import org.openmetadata.service.rdf.RdfEntityLiveness;
 
 /**
  * The scheduled RDF repair's look at recent changes. For every projected entity type it pages
@@ -30,7 +31,8 @@ import org.openmetadata.service.jobs.RepairByEntityType;
  * asks the RDF store when each one's projection says it last changed. A row whose projection is
  * missing, or carries another {@code updatedAt}, is queued for a refresh on the live write queue,
  * which projects the row as the database holds it: a write lost to a crash, or one the queue gave
- * up on.
+ * up on. The graph holds live rows only, so a soft-deleted row is out of step only while it is
+ * still projected, and the refresh then removes it.
  */
 @Slf4j
 public class ChangedEntitiesRdfRepair {
@@ -38,19 +40,23 @@ public class ChangedEntitiesRdfRepair {
 
   private final RdfProjectedEntities projected;
   private final Supplier<List<String>> entityTypes;
+  private final RdfEntityLiveness liveness;
   private final BiConsumer<String, UUID> refresh;
   private final RepairByEntityType byType = new RepairByEntityType("RDF repair");
 
   /**
    * @param entityTypes the entity types RDF projects
+   * @param liveness which entities the graph may hold
    * @param refresh queues a refresh of one entity's projection
    */
   public ChangedEntitiesRdfRepair(
       final RdfProjectedEntities projected,
       final Supplier<List<String>> entityTypes,
+      final RdfEntityLiveness liveness,
       final BiConsumer<String, UUID> refresh) {
     this.projected = projected;
     this.entityTypes = entityTypes;
+    this.liveness = liveness;
     this.refresh = refresh;
   }
 
@@ -84,8 +90,17 @@ public class ChangedEntitiesRdfRepair {
   private int refreshStale(final String entityType, final List<ChangedRow> page) {
     final Map<String, Set<Long>> modified =
         projected.modifiedTimes(entityType, page.stream().map(ChangedRow::id).toList());
-    final List<ChangedRow> stale = page.stream().filter(row -> isStale(row, modified)).toList();
-    stale.forEach(row -> refresh.accept(entityType, UUID.fromString(row.id())));
+    final List<UUID> outOfStep =
+        page.stream()
+            .filter(row -> !modifiedAt(row, modified))
+            .map(row -> UUID.fromString(row.id()))
+            .toList();
+    final Set<UUID> live = liveness.liveIds(entityType, outOfStep);
+    final List<UUID> stale =
+        outOfStep.stream()
+            .filter(id -> live.contains(id) || modified.containsKey(id.toString()))
+            .toList();
+    stale.forEach(id -> refresh.accept(entityType, id));
     if (!stale.isEmpty()) {
       LOG.info(
           "RDF repair queued {} {} entities whose projection is missing or stale",
@@ -95,8 +110,7 @@ public class ChangedEntitiesRdfRepair {
     return stale.size();
   }
 
-  /** A row with no projection, or one projected from another version of the row. */
-  static boolean isStale(final ChangedRow row, final Map<String, Set<Long>> modified) {
-    return !modified.getOrDefault(row.id(), Set.of()).contains(row.updatedAt());
+  private static boolean modifiedAt(final ChangedRow row, final Map<String, Set<Long>> modified) {
+    return modified.getOrDefault(row.id(), Set.of()).contains(row.updatedAt());
   }
 }

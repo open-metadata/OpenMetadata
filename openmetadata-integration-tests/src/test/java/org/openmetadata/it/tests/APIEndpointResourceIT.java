@@ -13,11 +13,15 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.APIServiceTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateAPICollection;
@@ -49,10 +53,33 @@ import org.openmetadata.sdk.models.ListResponse;
 public class APIEndpointResourceIT extends BaseEntityIT<APIEndpoint, CreateAPIEndpoint> {
 
   {
+    supportsLineage = true;
     supportsLifeCycle = true;
+    supportsAsyncDelete = true;
+    supportsCustomExtension = true;
     supportsListHistoryByTimestamp = true;
     supportsBulkAPI = true;
     supportsDataContract = true;
+  }
+
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("APIEndpointResourceIT");
+  private static APICollection sharedCollection;
+
+  @BeforeAll
+  static void createSharedCollection() {
+    final ApiService service = APIServiceTestFactory.createRest(CLASS_NAMESPACE);
+    final CreateAPICollection collectionRequest =
+        new CreateAPICollection()
+            .withName("apicol_" + CLASS_NAMESPACE.shortPrefix())
+            .withDescription("Test API collection for endpoints")
+            .withService(service.getFullyQualifiedName())
+            .withEndpointURL(URI.create("https://localhost:8585/api/v1"));
+    sharedCollection = SdkClients.adminClient().apiCollections().create(collectionRequest);
+  }
+
+  @AfterAll
+  static void deleteSharedCollection() {
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
   }
 
   // ===================================================================
@@ -61,26 +88,22 @@ public class APIEndpointResourceIT extends BaseEntityIT<APIEndpoint, CreateAPIEn
 
   @Override
   protected CreateAPIEndpoint createMinimalRequest(TestNamespace ns) {
-    APICollection collection = getOrCreateAPICollection(ns);
-
     return new CreateAPIEndpoint()
         .withName(ns.prefix("apiendpoint"))
         .withDescription("Test API endpoint created by integration test")
-        .withApiCollection(collection.getFullyQualifiedName())
+        .withApiCollection(sharedCollection.getFullyQualifiedName())
         .withEndpointURL(URI.create("https://localhost:8585/api/v1/users"))
         .withRequestMethod(APIRequestMethod.GET);
   }
 
   @Override
   protected CreateAPIEndpoint createRequest(String name, TestNamespace ns) {
-    APICollection collection = getOrCreateAPICollection(ns);
-
     // Use a safe URL - don't embed the name in the URL as it may contain invalid characters
     String safeId = java.util.UUID.randomUUID().toString().substring(0, 8);
     return new CreateAPIEndpoint()
         .withName(name)
         .withDescription("Test API endpoint")
-        .withApiCollection(collection.getFullyQualifiedName())
+        .withApiCollection(sharedCollection.getFullyQualifiedName())
         .withEndpointURL(URI.create("https://localhost:8585/api/v1/endpoint-" + safeId))
         .withRequestMethod(APIRequestMethod.GET);
   }
@@ -823,5 +846,29 @@ public class APIEndpointResourceIT extends BaseEntityIT<APIEndpoint, CreateAPIEn
     CreateAPIEndpoint request = new CreateAPIEndpoint();
     request.setName(ns.prefix("invalid_api_endpoint"));
     return request;
+  }
+
+  @Test
+  void patch_rejectedRenameKeepsSchemaFieldFqns(TestNamespace ns) {
+    APISchema schema =
+        new APISchema()
+            .withSchemaFields(
+                List.of(new Field().withName("id").withDataType(FieldDataType.STRING)));
+    APIEndpoint created =
+        createEntity(createMinimalRequest(ns).withRequestSchema(schema).withResponseSchema(schema));
+    APIEndpoint patch = getEntity(created.getId().toString());
+    patch.setName(created.getName() + "_renamed");
+
+    APIEndpoint updated = patchEntity(created.getId().toString(), patch);
+
+    String fqn = created.getFullyQualifiedName();
+    List<String> fieldFqns =
+        Stream.of(updated.getRequestSchema(), updated.getResponseSchema())
+            .flatMap(s -> s.getSchemaFields().stream())
+            .map(Field::getFullyQualifiedName)
+            .toList();
+    assertEquals(fqn, updated.getFullyQualifiedName());
+    assertEquals(2, fieldFqns.size());
+    assertTrue(fieldFqns.stream().allMatch(f -> f.startsWith(fqn + ".")), fieldFqns::toString);
   }
 }

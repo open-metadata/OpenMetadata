@@ -11,18 +11,18 @@
  *  limitations under the License.
  */
 
-import { Divider, Typography } from '@openmetadata/ui-core-components';
+import { Box, Divider, Typography } from '@openmetadata/ui-core-components';
+import { Persona as PersonaIcon } from '@openmetadata/ui-core-components/icons';
 import { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as PersonaIcon } from '../../../../assets/svg/ic-persona.svg';
 import { EntityType } from '../../../../enums/entity.enum';
 import { EntityReference, User } from '../../../../generated/entity/teams/user';
 import { useAuth } from '../../../../hooks/authHooks';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import { useFqn } from '../../../../hooks/useFqn';
+import { getEntityName } from '../../../../utils/EntityNameUtils';
 import Chip from '../../../common/Chip/Chip.component';
 import { PersonaSelectableList } from '../../../MyData/Persona/PersonaSelectableList/PersonaSelectableList.component';
-import '../users.less';
 
 interface UserProfileProps {
   userData: User;
@@ -57,9 +57,12 @@ const UserProfilePersonas = ({
 
   const handleDefaultPersonaUpdate = useCallback(
     async (defaultPersona?: EntityReference) => {
-      await updateUserDetails({ defaultPersona }, 'defaultPersona');
+      // Clearing a team default stores nothing, so the team persona would come straight back.
+      if (defaultPersona || !activeDefaultPersona?.inherited) {
+        await updateUserDetails({ defaultPersona }, 'defaultPersona');
+      }
     },
-    [updateUserDetails]
+    [activeDefaultPersona, updateUserDetails]
   );
 
   const combinedPersonas = useMemo(() => {
@@ -81,11 +84,9 @@ const UserProfilePersonas = ({
   const defaultPersonaRender = useMemo(
     () => (
       <>
-        <div className="user-profile-card-header d-flex items-center justify-start gap-2 w-full">
-          <div
-            className="d-flex flex-center"
-            style={{ width: '16px', margin: '2px', cursor: 'pointer' }}>
-            <PersonaIcon height={16} />
+        <div className="tw:mb-2 tw:flex tw:w-full tw:items-center tw:justify-start tw:gap-2">
+          <div className="tw:m-0.5 tw:flex tw:size-4 tw:shrink-0 tw:items-center tw:justify-center">
+            <PersonaIcon aria-hidden size={16} />
           </div>
           <div className="d-flex justify-between w-full">
             <Typography
@@ -101,13 +102,17 @@ const UserProfilePersonas = ({
               selectedPersonas={
                 userData.defaultPersona ? [userData.defaultPersona] : []
               }
+              titleProps={{ size: 'text-sm', weight: 'semibold' }}
               onUpdate={handleDefaultPersonaUpdate}
             />
           </div>
         </div>
         <div
-          className="user-profile-card-body default-persona-text ml-8 d-flex items-center gap-2"
+          className="tw:mb-2.5 tw:flex tw:justify-start tw:gap-2"
           data-testid="default-persona-chip">
+          <div className="tw:m-0.5 tw:flex tw:items-center tw:justify-center">
+            <Divider className="tw:mx-2 tw:h-full" orientation="vertical" />
+          </div>
           <Chip
             showNoDataPlaceholder
             data={activeDefaultPersona ? [activeDefaultPersona] : []}
@@ -115,10 +120,25 @@ const UserProfilePersonas = ({
             noDataPlaceholder={t('message.no-default-persona')}
           />
         </div>
+        {/* The server marks a default that comes from the user's team, not their own choice. */}
+        {activeDefaultPersona?.inherited && (
+          <Typography
+            className="tw:mb-2.5 tw:ml-8"
+            color="secondary"
+            data-testid="default-persona-inherited"
+            size="text-xs">
+            {isLoggedInUser
+              ? t('message.default-persona-inherited-description')
+              : t('message.default-persona-inherited-description-of-user', {
+                  name: getEntityName(userData),
+                })}
+          </Typography>
+        )}
       </>
     ),
     [
       activeDefaultPersona,
+      isLoggedInUser,
       userData,
       hasEditPermission,
       combinedPersonas,
@@ -129,11 +149,11 @@ const UserProfilePersonas = ({
 
   return (
     <div
-      className="d-flex flex-col mb-4 w-full  p-[20px] user-profile-card"
+      className="tw:flex tw:w-full tw:flex-col tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:px-5 tw:pt-5 tw:pb-2.5 tw:mb-5"
       data-testid="persona-details-card">
-      <div className="user-profile-card-header d-flex items-center justify-start gap-2 w-full">
-        <div className="d-flex flex-center user-page-icon cursor-pointer">
-          <PersonaIcon height={16} style={{ paddingLeft: '2px' }} />
+      <div className="tw:mb-2 tw:flex tw:w-full tw:items-center tw:justify-start tw:gap-2">
+        <div className="tw:m-0.5 tw:flex tw:size-4 tw:shrink-0 tw:items-center tw:justify-center">
+          <PersonaIcon aria-hidden size={16} />
         </div>
         <div className="d-flex justify-between w-full">
           <Typography
@@ -146,12 +166,13 @@ const UserProfilePersonas = ({
             hasPermission={Boolean(isAdminUser) && !userData.deleted}
             isDefaultPersona={false}
             selectedPersonas={userData.personas ?? []}
+            titleProps={{ size: 'text-sm', weight: 'semibold' }}
             onUpdate={handlePersonaUpdate}
           />
         </div>
       </div>
-      <div className="user-profile-card-body d-flex justify-start gap-2">
-        <div className="d-flex flex-center user-page-icon">
+      <div className="tw:mb-2.5 tw:flex tw:justify-start tw:gap-2">
+        <div className="tw:m-0.5 tw:flex tw:items-center tw:justify-center">
           <Divider className="tw:mx-2 tw:h-full" orientation="vertical" />
         </div>
 
@@ -162,6 +183,31 @@ const UserProfilePersonas = ({
           noDataPlaceholder={t('message.no-persona-assigned')}
         />
       </div>
+
+      <Box align="center" className="tw:mb-2 tw:w-full" gap={2}>
+        <Box
+          align="center"
+          className="tw:m-0.5 tw:size-4 tw:shrink-0"
+          justify="center">
+          <PersonaIcon aria-hidden size={16} />
+        </Box>
+        <Typography size="text-sm" weight="medium">
+          {t('label.inherited-entity', { entity: t('label.persona-plural') })}
+        </Typography>
+      </Box>
+      <Box className="tw:mb-2.5" data-testid="inherited-persona-chip" gap={2}>
+        <Box align="center" className="tw:m-0.5" justify="center">
+          <Divider className="tw:mx-2 tw:h-full" orientation="vertical" />
+        </Box>
+        <Chip
+          showNoDataPlaceholder
+          data={userData.inheritedPersonas ?? []}
+          entityType={EntityType.PERSONA}
+          noDataPlaceholder={t('label.no-entity', {
+            entity: t('label.persona-plural'),
+          })}
+        />
+      </Box>
 
       {/** Default persona**/}
       {defaultPersonaRender}

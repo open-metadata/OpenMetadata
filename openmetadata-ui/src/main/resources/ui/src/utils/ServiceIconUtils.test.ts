@@ -12,12 +12,13 @@
  */
 
 jest.mock(
-  '../assets/img/service-icon-clickzetta.svg',
+  '../assets/img/service-icon-clickzetta.webp',
   () => 'clickzetta-icon',
   { virtual: true }
 );
 
-import rill from '../assets/svg/service-icon-rill.svg';
+import purview from '../assets/img/service-icon-purview.webp';
+import rill from '../assets/img/service-icon-rill.webp';
 import { getServiceIcon, getServiceLogoThemeClass } from './ServiceIconUtils';
 
 describe('ServiceIconUtils', () => {
@@ -25,28 +26,33 @@ describe('ServiceIconUtils', () => {
     expect(getServiceIcon('Clickzetta')).toBe('clickzetta-icon');
   });
 
+  it('should return the Hex service icon', () => {
+    expect(getServiceIcon('Hex')).toBeDefined();
+  });
+
   it('should return the Rill service icon', () => {
     expect(getServiceIcon('Rill')).toBe(rill);
+  });
+
+  it('gives Purview its own icon', () => {
+    expect(getServiceIcon('Purview')).toBe(purview);
   });
 });
 
 describe('service logo dark theme', () => {
-  it.each(['PowerBI', 'power-bi', 'POWER_BI', 'Kafka', 'KafkaConnect'])(
-    'makes monochrome %s artwork legible only in dark mode',
-    (serviceType) => {
-      expect(
-        getServiceLogoThemeClass(serviceType)
-          .split(' ')
-          .every((value) => value.startsWith('tw:dark:'))
-      ).toBe(true);
-      expect(getServiceLogoThemeClass(serviceType)).toContain('tw:dark:invert');
-    }
-  );
-
-  it.each(['BigQuery', 'Snowflake', 'Superset', '', undefined])(
-    'preserves the original artwork for %s',
-    (serviceType) => {
-      expect(getServiceLogoThemeClass(serviceType)).toBe('');
-    }
-  );
+  // Kafka and Power BI were redrawn to read on dark, so inverting them would turn them white —
+  // invisible on the white logo tiles some surfaces still draw in dark mode.
+  it.each([
+    'PowerBI',
+    'power-bi',
+    'Kafka',
+    'KafkaConnect',
+    'BigQuery',
+    'Snowflake',
+    'Superset',
+    '',
+    undefined,
+  ])('preserves the original artwork for %s', (serviceType) => {
+    expect(getServiceLogoThemeClass(serviceType)).toBe('');
+  });
 });

@@ -21,8 +21,6 @@ import java.util.function.LongSupplier;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.app.App;
-import org.openmetadata.schema.entity.app.AppExtension;
-import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.ApplicationHandler;
@@ -33,7 +31,9 @@ import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.RdfInfraDAOs.RdfReindexLockDAO;
 import org.openmetadata.service.jobs.ScheduledRepairJob;
 import org.openmetadata.service.rdf.OntologyLoader;
+import org.openmetadata.service.rdf.RdfEntityLiveness;
 import org.openmetadata.service.rdf.RdfExcludedEntities;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.search.SearchRepairJob;
@@ -43,11 +43,12 @@ import org.openmetadata.service.search.SearchRepairJob;
  * weekly RdfIndexApp rebuild. Each pass:
  *
  * <ol>
- *   <li>starts a full rebuild if the projection was never built, lost its data, or its last full
- *       build failed a day or more ago ({@link RdfProjectionCheck});
+ *   <li>starts a full rebuild if the projection was never built or lost its data, or if its last
+ *       full build is a day old and failed, or the graph misses changes only a rebuild restores
+ *       ({@link RdfProjectionCheck});
  *   <li>re-projects the entities changed since the last pass whose projection is missing or stale
  *       ({@link ChangedEntitiesRdfRepair});
- *   <li>once a day, removes the entities whose rows are gone ({@link RdfOrphanSweep}).
+ *   <li>once a day, removes the entities whose rows are gone or soft-deleted ({@link RdfOrphanSweep}).
  * </ol>
  *
  * Fixes go through the live write queue, so the cluster's one RDF writer applies them in turn
@@ -92,15 +93,21 @@ public class RdfRepairJob extends ScheduledRepairJob {
               () -> rdf.get().getBaseUri());
       final RdfProjectionCheck.Probes probes =
           new RdfProjectionCheck.Probes(
-              () -> latestRebuild(collectionDAO),
+              () ->
+                  new RdfProjectionStateResolver(collectionDAO.appExtensionTimeSeriesDao())
+                      .latestProjectingRun(),
               () -> holdsOntology(rdf.get()),
+              () -> RdfUpdater.needsRebuild(RdfProjectionCheck.REBUILD_INTERVAL),
               rebuildRunning,
               () -> SearchRepairJob.isReindexRunning(collectionDAO));
       return new Steps(
           new RdfProjectionCheck(probes, RdfRepairJob::startFullRebuild),
           new ChangedEntitiesRdfRepair(
-              projected, RdfRepairJob::projectedTypes, RdfUpdater::refreshEntity),
-          new RdfOrphanSweep(projected, RdfUpdater::refreshEntity),
+              projected,
+              RdfRepairJob::projectedTypes,
+              RdfEntityLiveness.database(),
+              RdfUpdater::refreshEntity),
+          new RdfOrphanSweep(projected, RdfEntityLiveness.database(), RdfUpdater::refreshEntity),
           rebuildRunning,
           RdfUpdater::oldestQueuedWriteAt);
     }
@@ -206,7 +213,7 @@ public class RdfRepairJob extends ScheduledRepairJob {
     return steps.changedEntities().repair(since, until, heartbeat);
   }
 
-  /** RDF orphans are judged by whether their row exists, so the time does not matter. */
+  /** RDF orphans are judged by whether their row is live, so the time does not matter. */
   @Override
   protected void sweep(final long untouchedSince, final Runnable heartbeat) {
     try {
@@ -224,17 +231,6 @@ public class RdfRepairJob extends ScheduledRepairJob {
         .filter(Entity::hasEntityRepository)
         .sorted()
         .toList();
-  }
-
-  private static Optional<AppRunRecord> latestRebuild(final CollectionDAO collectionDAO) {
-    final List<String> latest =
-        collectionDAO
-            .appExtensionTimeSeriesDao()
-            .listAppExtensionByName(
-                RDF_INDEX_APP, 1, 0, AppExtension.ExtensionType.STATUS.toString());
-    return latest.isEmpty()
-        ? Optional.empty()
-        : Optional.ofNullable(JsonUtils.readValue(latest.getFirst(), AppRunRecord.class));
   }
 
   /** Whether the store holds the ontology graph; a store that came back empty does not. */

@@ -11,7 +11,17 @@
  *  limitations under the License.
  */
 
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { PaginationCardWithControls } from '@openmetadata/ui-core-components';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { usePermissionProvider } from '../../../../../../context/PermissionProvider/PermissionProvider';
+import { getAllAlerts } from '../../../../../../rest/alertsAPI';
+import { deleteEntity } from '../../../../../../rest/miscAPI';
 import NotificationAlertsPanel from './NotificationAlertsPanel';
 
 jest.mock('react-i18next', () => ({
@@ -30,11 +40,6 @@ jest.mock('@openmetadata/ui-core-components', () => ({
   Button: jest.fn().mockImplementation(({ children, onPress, ...props }) => (
     <button {...props} onClick={onPress}>
       {children}
-    </button>
-  )),
-  ButtonUtility: jest.fn().mockImplementation(({ onPress, ...props }) => (
-    <button {...props} onClick={onPress}>
-      {props['data-testid']}
     </button>
   )),
   Typography: jest
@@ -103,8 +108,8 @@ jest.mock('@openmetadata/ui-core-components', () => ({
 }));
 
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
-  Delete: jest.fn(() => <span>delete-icon</span>),
-  Edit: jest.fn(() => <span>edit-icon</span>),
+  Edit01: jest.fn(() => <span>edit-icon</span>),
+  Trash01: jest.fn(() => <span>delete-icon</span>),
 }));
 
 jest.mock('../../../../../../rest/alertsAPI', () => ({
@@ -151,12 +156,17 @@ jest.mock('../../../../../../utils/PermissionDerivation', () => ({
   }),
 }));
 
-jest.mock('../../../../../../utils/DeleteWidget/DeleteWidgetUtils', () => ({
-  hardDeleteEntity: jest.fn().mockResolvedValue(true),
+jest.mock('../../../../../../rest/miscAPI', () => ({
+  deleteEntity: jest.fn().mockResolvedValue({ status: 200, data: {} }),
+}));
+
+jest.mock('../../../../../Auth/AuthProviders/AuthProvider', () => ({
+  useAuthProvider: () => ({ onLogoutHandler: jest.fn() }),
 }));
 
 jest.mock('../../../../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
+  showSuccessToast: jest.fn(),
 }));
 
 jest.mock('../../../../../../utils/EntityNameUtils', () => ({
@@ -168,23 +178,13 @@ jest.mock('../../../../../../hooks/useSettingsHash', () => ({
   useHashPagingParams: () => ({
     page: 1,
     pageSize: 10,
+    resolvedPageSize: 15,
+    savePageSize: jest.fn(),
     cursorType: undefined,
     cursor: undefined,
     setPage: jest.fn(),
   }),
 }));
-
-jest.mock('../../../../../common/DeleteModal/DeleteModal', () =>
-  jest.fn(({ open, onDelete }) =>
-    open ? (
-      <div data-testid="delete-modal">
-        <button data-testid="confirm-delete" onClick={onDelete}>
-          confirm
-        </button>
-      </div>
-    ) : null
-  )
-);
 
 jest.mock(
   '../../../../../common/RichTextEditor/RichTextEditorPreviewerV1',
@@ -192,6 +192,7 @@ jest.mock(
 );
 
 jest.mock('../../../../../../constants/constants', () => ({
+  ...jest.requireActual('../../../../../../constants/constants'),
   PAGE_SIZE_BASE: 10,
   PAGE_SIZE_MEDIUM: 25,
   PAGE_SIZE_LARGE: 50,
@@ -226,6 +227,37 @@ describe('NotificationAlertsPanel', () => {
     });
   });
 
+  it('shows a Disabled status for an alert that is switched off', async () => {
+    const defaultResponse = (getAllAlerts as jest.Mock).getMockImplementation();
+    (getAllAlerts as jest.Mock).mockResolvedValue({
+      data: [
+        {
+          id: 'alert-2',
+          name: 'disabled-alert',
+          fullyQualifiedName: 'disabled-alert',
+          provider: 'user',
+          enabled: false,
+          filteringRules: { resources: ['table'] },
+        },
+      ],
+      paging: { total: 1 },
+    });
+
+    try {
+      await act(async () => {
+        render(<NotificationAlertsPanel onNavigate={mockOnNavigate} />);
+      });
+
+      const badges = await screen.findAllByTestId('alert-status-badge');
+
+      expect(
+        badges.filter((badge) => badge.textContent === 'label.disabled')
+      ).toHaveLength(1);
+    } finally {
+      (getAllAlerts as jest.Mock).mockImplementation(defaultResponse);
+    }
+  });
+
   it('should show edit and delete buttons for user alerts', async () => {
     render(<NotificationAlertsPanel onNavigate={mockOnNavigate} />);
 
@@ -246,18 +278,222 @@ describe('NotificationAlertsPanel', () => {
     expect(dashes.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('should open delete modal when delete button is clicked', async () => {
+  it('deletes the alert once the delete popover is confirmed', async () => {
+    (deleteEntity as jest.Mock).mockClear();
     render(<NotificationAlertsPanel onNavigate={mockOnNavigate} />);
 
-    const deleteBtn = await screen.findByTestId(
-      'alert-delete-user-alert',
-      undefined,
-      {
-        timeout: 5000,
+    fireEvent.click(await screen.findByTestId('alert-delete-user-alert'));
+
+    expect(
+      await screen.findByTestId('delete-alert-popover-title')
+    ).toHaveTextContent('label.delete-entity');
+
+    fireEvent.click(screen.getByTestId('delete-alert-popover-confirm'));
+
+    await waitFor(() =>
+      expect(deleteEntity).toHaveBeenCalledWith(
+        'events/subscriptions',
+        'alert-1',
+        false,
+        true
+      )
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('delete-alert-popover')
+      ).not.toBeInTheDocument()
+    );
+  });
+
+  it('does not delete the alert when the popover is cancelled', async () => {
+    (deleteEntity as jest.Mock).mockClear();
+    render(<NotificationAlertsPanel onNavigate={mockOnNavigate} />);
+
+    fireEvent.click(await screen.findByTestId('alert-delete-user-alert'));
+    fireEvent.click(await screen.findByTestId('delete-alert-popover-cancel'));
+
+    await waitFor(() =>
+      expect(
+        screen.queryByTestId('delete-alert-popover')
+      ).not.toBeInTheDocument()
+    );
+
+    expect(deleteEntity).not.toHaveBeenCalled();
+  });
+
+  it('keeps the current page actions when a superseded permission fetch resolves late', async () => {
+    const page1Alert = {
+      id: 'alert-1',
+      name: 'user-alert',
+      fullyQualifiedName: 'user-alert',
+      provider: 'user',
+    };
+    const page2Alert = {
+      id: 'alert-2',
+      name: 'page2-alert',
+      fullyQualifiedName: 'page2-alert',
+      provider: 'user',
+    };
+    const { getEntityPermissionByFqn } = (usePermissionProvider as jest.Mock)();
+    const defaultAlerts = (getAllAlerts as jest.Mock).getMockImplementation();
+    const defaultPermission = (
+      getEntityPermissionByFqn as jest.Mock
+    ).getMockImplementation();
+    let resolvePage1Permission: (value: unknown) => void = jest.fn();
+
+    (getAllAlerts as jest.Mock).mockImplementation(({ after }) =>
+      Promise.resolve(
+        after === 'page-2-cursor'
+          ? { data: [page2Alert], paging: { total: 2 } }
+          : { data: [page1Alert], paging: { after: 'page-2-cursor', total: 2 } }
+      )
+    );
+    (getEntityPermissionByFqn as jest.Mock).mockImplementation(
+      (_resource: string, fqn: string) =>
+        fqn === page1Alert.fullyQualifiedName
+          ? new Promise((resolve) => {
+              resolvePage1Permission = resolve;
+            })
+          : Promise.resolve({})
+    );
+    (PaginationCardWithControls as jest.Mock).mockImplementation(
+      ({ onPageChange }) => (
+        <button data-testid="go-to-page-2" onClick={() => onPageChange(2)} />
+      )
+    );
+
+    try {
+      render(<NotificationAlertsPanel onNavigate={mockOnNavigate} />);
+
+      fireEvent.click(await screen.findByTestId('go-to-page-2'));
+
+      expect(
+        await screen.findByTestId('alert-edit-page2-alert')
+      ).toBeInTheDocument();
+
+      await act(async () => {
+        resolvePage1Permission({});
+      });
+
+      expect(screen.getByTestId('alert-edit-page2-alert')).toBeInTheDocument();
+    } finally {
+      (getAllAlerts as jest.Mock).mockImplementation(defaultAlerts);
+      (getEntityPermissionByFqn as jest.Mock).mockImplementation(
+        defaultPermission
+      );
+      (PaginationCardWithControls as jest.Mock).mockImplementation(() => null);
+    }
+  });
+
+  it('keeps the current page actions when a superseded permission fetch fails late', async () => {
+    const page2Alert = {
+      id: 'alert-2',
+      name: 'page2-alert',
+      fullyQualifiedName: 'page2-alert',
+      provider: 'user',
+    };
+    const { getEntityPermissionByFqn } = (usePermissionProvider as jest.Mock)();
+    const defaultAlerts = (getAllAlerts as jest.Mock).getMockImplementation();
+    const defaultPermission = (
+      getEntityPermissionByFqn as jest.Mock
+    ).getMockImplementation();
+    let rejectFirstPage2Permission: (reason: unknown) => void = jest.fn();
+    let page2PermissionCalls = 0;
+
+    (getAllAlerts as jest.Mock).mockImplementation(({ after }) =>
+      Promise.resolve(
+        after === 'page-2-cursor'
+          ? { data: [page2Alert], paging: { total: 2 } }
+          : {
+              data: [{ ...page2Alert, id: 'alert-1', name: 'user-alert' }],
+              paging: { after: 'page-2-cursor', total: 2 },
+            }
+      )
+    );
+    (getEntityPermissionByFqn as jest.Mock).mockImplementation(
+      (_resource: string, fqn: string) => {
+        if (fqn !== page2Alert.fullyQualifiedName) {
+          return Promise.resolve({});
+        }
+        page2PermissionCalls += 1;
+
+        return page2PermissionCalls === 1
+          ? new Promise((_resolve, reject) => {
+              rejectFirstPage2Permission = reject;
+            })
+          : Promise.resolve({});
       }
     );
-    act(() => deleteBtn.click());
+    (PaginationCardWithControls as jest.Mock).mockImplementation(
+      ({ onPageChange }) => (
+        <button data-testid="go-to-page-2" onClick={() => onPageChange(2)} />
+      )
+    );
 
-    expect(screen.getByTestId('delete-modal')).toBeInTheDocument();
+    try {
+      render(<NotificationAlertsPanel onNavigate={mockOnNavigate} />);
+
+      fireEvent.click(await screen.findByTestId('go-to-page-2'));
+      fireEvent.click(await screen.findByTestId('go-to-page-2'));
+
+      expect(
+        await screen.findByTestId('alert-edit-page2-alert')
+      ).toBeInTheDocument();
+
+      await act(async () => {
+        rejectFirstPage2Permission(new Error('permission lookup failed'));
+      });
+
+      expect(screen.getByTestId('alert-edit-page2-alert')).toBeInTheDocument();
+    } finally {
+      (getAllAlerts as jest.Mock).mockImplementation(defaultAlerts);
+      (getEntityPermissionByFqn as jest.Mock).mockImplementation(
+        defaultPermission
+      );
+      (PaginationCardWithControls as jest.Mock).mockImplementation(() => null);
+    }
+  });
+
+  it('shows the actions of a page reached by walking the cursors page by page', async () => {
+    const defaultAlerts = (getAllAlerts as jest.Mock).getMockImplementation();
+    const alertOnPage = (page: number) => ({
+      id: `alert-page-${page}`,
+      name: `page${page}-alert`,
+      fullyQualifiedName: `page${page}-alert`,
+      provider: 'user',
+    });
+
+    (getAllAlerts as jest.Mock).mockImplementation(({ after }) => {
+      const page = after ? Number(after.replace('cursor-', '')) : 1;
+
+      return Promise.resolve({
+        data: [alertOnPage(page)],
+        paging: { after: `cursor-${page + 1}`, total: 3 },
+      });
+    });
+    (PaginationCardWithControls as jest.Mock).mockImplementation(
+      ({ onPageChange }) => (
+        <button data-testid="go-to-page-3" onClick={() => onPageChange(3)} />
+      )
+    );
+
+    try {
+      render(<NotificationAlertsPanel onNavigate={mockOnNavigate} />);
+
+      fireEvent.click(await screen.findByTestId('go-to-page-3'));
+
+      expect(
+        await screen.findByTestId('alert-edit-page3-alert')
+      ).toBeInTheDocument();
+      expect(getAllAlerts).toHaveBeenCalledWith(
+        expect.objectContaining({ after: 'cursor-2' })
+      );
+      expect(getAllAlerts).toHaveBeenCalledWith(
+        expect.objectContaining({ after: 'cursor-3' })
+      );
+    } finally {
+      (getAllAlerts as jest.Mock).mockImplementation(defaultAlerts);
+      (PaginationCardWithControls as jest.Mock).mockImplementation(() => null);
+    }
   });
 });

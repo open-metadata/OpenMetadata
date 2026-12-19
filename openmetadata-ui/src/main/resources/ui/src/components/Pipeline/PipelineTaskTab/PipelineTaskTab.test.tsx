@@ -10,10 +10,18 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { render, screen } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { Pipeline, Task } from '../../../generated/entity/data/pipeline';
+import { LabelType, State, TagSource } from '../../../generated/type/tagLabel';
+import { usePaging } from '../../../hooks/paging/usePaging';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
 import { PipelineTaskTab } from './PipelineTaskTab';
 
@@ -83,6 +91,18 @@ jest.mock('../../Database/TableTags/TableTags.component', () =>
     </div>
   ))
 );
+jest.mock(
+  '../../Modals/ModalWithMarkdownEditor/ModalWithMarkdownEditor',
+  () => ({
+    ModalWithMarkdownEditor: jest.fn(({ onSave }) => (
+      <button
+        data-testid="save-description"
+        onClick={() => onSave('Edited description')}>
+        Save
+      </button>
+    )),
+  })
+);
 jest.mock('../../common/Table/TableV2', () =>
   jest.fn(({ columns, dataSource }) => (
     <div data-testid="task-table">
@@ -120,6 +140,27 @@ const mockTasks: Task[] = [
   },
 ];
 
+const pipelineTasks: Task[] = [
+  {
+    name: 'task_1_extract',
+    fullyQualifiedName: 'svc.pipeline.task_1_extract',
+    description: 'Extracts orders',
+    tags: [],
+  },
+  {
+    name: 'task_2_transform',
+    fullyQualifiedName: 'svc.pipeline.task_2_transform',
+    description: 'Cleans and joins orders',
+    tags: [],
+  },
+  {
+    name: 'task_3_load',
+    fullyQualifiedName: 'svc.pipeline.task_3_load',
+    description: 'Loads orders into the warehouse',
+    tags: [],
+  },
+];
+
 const mockPipelineDetails: Pipeline = {
   id: 'pipeline-id-1',
   name: 'test-pipeline',
@@ -146,7 +187,11 @@ const renderPipelineTaskTab = (
     ...permissions,
   };
 
-  return render(<PipelineTaskTab />);
+  return render(
+    <MemoryRouter>
+      <PipelineTaskTab />
+    </MemoryRouter>
+  );
 };
 
 describe('PipelineTaskTab', () => {
@@ -226,7 +271,11 @@ describe('PipelineTaskTab', () => {
       EditAll: true,
     } as OperationPermission;
 
-    render(<PipelineTaskTab />);
+    render(
+      <MemoryRouter>
+        <PipelineTaskTab />
+      </MemoryRouter>
+    );
 
     expect(
       getRenderedProps('description', mockTasks[0]).hasEditPermission
@@ -245,5 +294,120 @@ describe('PipelineTaskTab', () => {
     expect(getRenderedProps('glossary', mockTasks[0]).hasTagEditAccess).toBe(
       false
     );
+  });
+
+  it('saves a description to the edited task when sorting moves it to another row', async () => {
+    renderPipelineTaskTab({ tasks: pipelineTasks });
+
+    // A descending Name sort shows task_3_load in the first row (index 0).
+    act(() => {
+      getRenderedProps('description', pipelineTasks[2]).onClick();
+    });
+    fireEvent.click(await screen.findByTestId('save-description'));
+
+    await waitFor(() =>
+      expect(mockUseGenericContextResult.onUpdate).toHaveBeenCalledWith({
+        ...mockPipelineDetails,
+        tasks: [
+          pipelineTasks[0],
+          pipelineTasks[1],
+          { ...pipelineTasks[2], description: 'Edited description' },
+        ],
+      })
+    );
+  });
+
+  // A tag filter rebuilds each matched row as `{ ...task, children: [] }`, and
+  // the API rejects `children` on a task, so saves must not carry it over.
+  it('saves a description without the row-only children field when a tag filter is on', async () => {
+    const filteredRow = { ...pipelineTasks[2], children: [] };
+    renderPipelineTaskTab({ tasks: pipelineTasks });
+
+    act(() => {
+      getRenderedProps('description', filteredRow).onClick();
+    });
+    fireEvent.click(await screen.findByTestId('save-description'));
+
+    await waitFor(() =>
+      expect(mockUseGenericContextResult.onUpdate).toHaveBeenCalledWith({
+        ...mockPipelineDetails,
+        tasks: [
+          pipelineTasks[0],
+          pipelineTasks[1],
+          { ...pipelineTasks[2], description: 'Edited description' },
+        ],
+      })
+    );
+  });
+
+  it('saves tags without the row-only children field when a tag filter is on', async () => {
+    const filteredRow = { ...pipelineTasks[2], children: [] };
+    const selectedTag = {
+      tagFQN: 'PII.Sensitive',
+      source: TagSource.Classification,
+      labelType: LabelType.Manual,
+      state: State.Confirmed,
+    };
+    renderPipelineTaskTab({ tasks: pipelineTasks });
+
+    await act(async () => {
+      await getRenderedProps('tags', filteredRow).handleTagSelection(
+        [selectedTag],
+        filteredRow
+      );
+    });
+
+    expect(mockUseGenericContextResult.onUpdate).toHaveBeenCalledWith({
+      ...mockPipelineDetails,
+      tasks: [
+        pipelineTasks[0],
+        pipelineTasks[1],
+        { ...pipelineTasks[2], tags: [selectedTag] },
+      ],
+    });
+  });
+});
+
+describe('PipelineTaskTab task search', () => {
+  const MockedTable = jest.requireMock('../../common/Table/TableV2');
+  const lastTableProps = () => MockedTable.mock.calls.at(-1)[0];
+  const rowNames = () =>
+    lastTableProps().dataSource.map((task: Task) => task.name);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+  });
+
+  it('filters the tasks, keeps the panel navigation in step and goes back to the first page', () => {
+    renderPipelineTaskTab();
+
+    expect(rowNames()).toEqual(['extract', 'load']);
+
+    const [lastPaging] = (usePaging as jest.Mock).mock.results.slice(-1);
+    const { handlePageChange } = lastPaging.value;
+
+    act(() => lastTableProps().searchProps.onSearch('load task'));
+
+    expect(rowNames()).toEqual(['load']);
+    expect(lastTableProps().searchProps.searchValue).toBe('load task');
+    expect(
+      mockUseGenericContextResult.setDisplayedColumns
+    ).toHaveBeenLastCalledWith([expect.objectContaining({ name: 'load' })]);
+    expect(handlePageChange).toHaveBeenCalledWith(1, {
+      cursorType: null,
+      cursorValue: undefined,
+    });
+  });
+
+  it('shows the no-results placeholder when nothing matches', () => {
+    renderPipelineTaskTab();
+
+    act(() => lastTableProps().searchProps.onSearch('no-such-task'));
+
+    expect(rowNames()).toEqual([]);
+
+    render(lastTableProps().locale.emptyText);
+
+    expect(screen.getByTestId('search-error-placeholder')).toBeInTheDocument();
   });
 });

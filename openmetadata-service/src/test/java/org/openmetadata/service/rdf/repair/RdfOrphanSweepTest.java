@@ -14,18 +14,20 @@ package org.openmetadata.service.rdf.repair;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.anyList;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -40,11 +42,11 @@ class RdfOrphanSweepTest {
   private final List<String> refreshed = new ArrayList<>();
 
   @Test
-  void aTypeWithNoMoreProjectionsThanRowsIsNotListed() {
-    final RdfOrphanSweep sweep = new RdfOrphanSweep(store(2), this::refresh);
+  void aTypeWithNoMoreProjectionsThanLiveRowsIsNotListed() {
+    final RdfOrphanSweep sweep = new RdfOrphanSweep(store(2), this::live, this::refresh);
 
     final long queued;
-    try (MockedStatic<Entity> entity = tableRows(2, List.of(KEPT))) {
+    try (MockedStatic<Entity> entity = tableRows(2)) {
       queued = sweep.sweep(List.of(Entity.TABLE), () -> {});
     }
 
@@ -54,17 +56,21 @@ class RdfOrphanSweepTest {
   }
 
   @Test
-  void projectionsWhoseRowsAreGoneAreQueuedForRemoval() {
-    final RdfOrphanSweep sweep = new RdfOrphanSweep(store(2), this::refresh);
+  void projectionsWithoutALiveRowAreQueuedForRemoval() {
+    final RdfOrphanSweep sweep = new RdfOrphanSweep(store(2), this::live, this::refresh);
 
     final long queued;
-    try (MockedStatic<Entity> entity = tableRows(1, List.of(KEPT))) {
+    try (MockedStatic<Entity> entity = tableRows(1)) {
       queued = sweep.sweep(List.of(Entity.TABLE), () -> {});
     }
 
     assertEquals(1, queued);
     assertEquals(List.of("table/" + GONE), refreshed);
     assertEquals(1 + RdfOrphanSweep.ID_PREFIXES.size(), queries.size());
+  }
+
+  private Set<UUID> live(final String entityType, final Collection<UUID> ids) {
+    return Set.of(UUID.fromString(KEPT));
   }
 
   private void refresh(final String entityType, final UUID id) {
@@ -102,13 +108,15 @@ class RdfOrphanSweepTest {
   }
 
   @SuppressWarnings("unchecked")
-  private static MockedStatic<Entity> tableRows(final int count, final List<String> existing) {
+  private static MockedStatic<Entity> tableRows(final int live) {
     final EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
     final EntityDAO<EntityInterface<?>> rows = mock(EntityDAO.class);
     when(repository.getDao()).thenReturn(rows);
-    when(rows.getTableName()).thenReturn("table_entity");
-    when(rows.listTotalCount()).thenReturn(count);
-    when(rows.findExistingIds(eq("table_entity"), anyList())).thenReturn(existing);
+    when(rows.supportsSoftDelete()).thenReturn(true);
+    // Two rows, of which the soft-deleted ones must not hide what is left of them in the graph.
+    when(rows.listTotalCount()).thenReturn(2);
+    when(rows.listCount(argThat(filter -> filter.getInclude() == Include.NON_DELETED)))
+        .thenReturn(live);
     final MockedStatic<Entity> entity = mockStatic(Entity.class);
     entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
     return entity;

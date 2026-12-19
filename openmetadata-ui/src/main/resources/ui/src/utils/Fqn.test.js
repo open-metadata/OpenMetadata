@@ -51,6 +51,19 @@ describe('Test FQN', () => {
     }
   });
 
+  it('should split an empty FQN into no parts without a parse error', () => {
+    const consoleError = jest
+      .spyOn(console, 'error')
+      .mockImplementation(() => undefined);
+
+    try {
+      expect(Fqn.split('')).toStrictEqual([]);
+      expect(consoleError).not.toHaveBeenCalled();
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
+
   it('should quote names', () => {
     expect('a').toStrictEqual(Fqn.quoteName('a')); // Unquoted name remains unquoted
     expect('"a.b"').toStrictEqual(Fqn.quoteName('a.b')); // Add quotes when "." exists in the name

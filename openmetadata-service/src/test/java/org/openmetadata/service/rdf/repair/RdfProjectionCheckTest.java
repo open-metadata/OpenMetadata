@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.app.AppRunRecord;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 
 class RdfProjectionCheckTest {
   private static final long NOW = 1_800_000_000_000L;
@@ -29,6 +30,7 @@ class RdfProjectionCheckTest {
   private final AtomicInteger rebuildsStarted = new AtomicInteger();
   private final Deque<Optional<AppRunRecord>> latestRuns = new ArrayDeque<>();
   private boolean ontologyLoaded = true;
+  private boolean missesChanges;
   private boolean rebuildRunning;
   private boolean searchReindexRunning;
 
@@ -60,9 +62,7 @@ class RdfProjectionCheckTest {
     latestRuns.clear();
     latestRuns.add(
         Optional.of(
-            run(
-                AppRunRecord.Status.FAILED,
-                NOW - RdfProjectionCheck.FAILED_BUILD_RETRY.toMillis())));
+            run(AppRunRecord.Status.FAILED, NOW - RdfProjectionCheck.REBUILD_INTERVAL.toMillis())));
     check().rebuildIfNeeded();
     assertEquals(1, rebuildsStarted.get());
   }
@@ -76,6 +76,42 @@ class RdfProjectionCheckTest {
     check().rebuildIfNeeded();
 
     assertEquals(0, rebuildsStarted.get());
+  }
+
+  @Test
+  void aGraphThatMissesChangesIsRebuiltOnceItsLastBuildIsADayOld() throws Exception {
+    missesChanges = true;
+    latestRuns.add(Optional.of(run(AppRunRecord.Status.SUCCESS, NOW - HOUR)));
+    check().rebuildIfNeeded();
+    assertEquals(0, rebuildsStarted.get());
+
+    latestRuns.clear();
+    latestRuns.add(Optional.of(run(AppRunRecord.Status.SUCCESS, NOW - 25 * HOUR)));
+    check().rebuildIfNeeded();
+    assertEquals(1, rebuildsStarted.get());
+  }
+
+  @Test
+  void aStoppedBuildStaysStoppedEvenWhenTheGraphMissesChanges() throws Exception {
+    missesChanges = true;
+    latestRuns.add(Optional.of(run(AppRunRecord.Status.STOPPED, NOW - 25 * HOUR)));
+
+    check().rebuildIfNeeded();
+
+    assertEquals(0, rebuildsStarted.get());
+  }
+
+  @Test
+  void aGraphBuiltBeforeThePolicyFilterIsRebuilt() throws Exception {
+    latestRuns.add(
+        Optional.of(
+            run(AppRunRecord.Status.SUCCESS, NOW - 25 * HOUR)
+                .withSuccessContext(
+                    RdfProjectionStateResolver.successContextForProjection(null, false))));
+
+    check().rebuildIfNeeded();
+
+    assertEquals(1, rebuildsStarted.get());
   }
 
   @Test
@@ -108,6 +144,7 @@ class RdfProjectionCheckTest {
         new RdfProjectionCheck.Probes(
             () -> latestRuns.size() > 1 ? latestRuns.poll() : latestRuns.peek(),
             () -> ontologyLoaded,
+            () -> missesChanges,
             () -> rebuildRunning,
             () -> searchReindexRunning);
     return new RdfProjectionCheck(
@@ -115,6 +152,10 @@ class RdfProjectionCheckTest {
   }
 
   private static AppRunRecord run(final AppRunRecord.Status status, final long endedAt) {
-    return new AppRunRecord().withStatus(status).withEndTime(endedAt).withTimestamp(endedAt);
+    return new AppRunRecord()
+        .withStatus(status)
+        .withEndTime(endedAt)
+        .withTimestamp(endedAt)
+        .withSuccessContext(RdfProjectionStateResolver.successContextForProjection(null, true));
   }
 }

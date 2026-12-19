@@ -2,14 +2,14 @@ package org.openmetadata.it.util;
 
 import java.sql.SQLException;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
-import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.core.statement.StatementContext;
-import org.openmetadata.service.monitoring.RequestLatencyContext;
 
 /**
  * Fails a real SQL operation after execution, once, without affecting background jobs.
@@ -19,8 +19,8 @@ import org.openmetadata.service.monitoring.RequestLatencyContext;
  * something to undo.
  */
 public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
-  private final Jdbi jdbi;
-  private final SqlLogger delegate;
+  private final JdbiSqlLoggerRegistry.Registration registration;
+  private final TestRequestScope.Scope requestScope;
   private final String fragment;
   private final Supplier<RuntimeException> failure;
   private final Predicate<StatementContext> inScope;
@@ -33,31 +33,51 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
    */
   private final AtomicBoolean injected = new AtomicBoolean();
 
+  private static final Pattern BLOCK_COMMENT = Pattern.compile("/\\*.*?\\*/", Pattern.DOTALL);
+  private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+
   /** Fails the first matching statement issued on the calling thread. */
   public SqlFailureProbe(
       final Jdbi jdbi, final String fragment, final Supplier<RuntimeException> failure) {
-    this(jdbi, fragment, failure, callingThread());
+    this(jdbi, fragment, failure, callingThread(), null);
   }
 
   /**
-   * Fails the first matching statement issued while serving an HTTP request, for tests that drive
-   * the server over REST and so cannot use the calling thread as the scope.
-   *
-   * <p>The caller supplies {@code statement} to identify the request under test. {@link
-   * RequestLatencyContext} carries no test identity, so scoping on "some request is in flight"
-   * alone would let a concurrent request consume the injection and leave the target request
-   * succeeding — pass a predicate that inspects the statement's SQL, bindings or attributes.
+   * Fails the first matching statement issued on the calling thread so concurrent tests and worker
+   * threads cannot trigger or consume the injection.
+   */
+  public static SqlFailureProbe forCallingThread(
+      final Jdbi jdbi, final String fragment, final Supplier<RuntimeException> failure) {
+    return new SqlFailureProbe(jdbi, fragment, failure);
+  }
+
+  /**
+   * Fails the first matching statement issued while serving an HTTP request sent by the calling
+   * test thread. Opens a re-entrant {@link TestRequestScope} so concurrent sibling requests cannot
+   * consume this test's failure injection.
    */
   public static SqlFailureProbe forRequests(
       final Jdbi jdbi,
       final String fragment,
       final Supplier<RuntimeException> failure,
       final Predicate<StatementContext> statement) {
-    return new SqlFailureProbe(
-        jdbi,
-        fragment,
-        failure,
-        context -> RequestLatencyContext.getContext() != null && statement.test(context));
+    Objects.requireNonNull(jdbi, "jdbi");
+    Objects.requireNonNull(fragment, "fragment");
+    Objects.requireNonNull(failure, "failure");
+    Objects.requireNonNull(statement, "statement");
+    final TestRequestScope.Scope scope = TestRequestScope.open();
+    final String scopeId = scope.id();
+    try {
+      return new SqlFailureProbe(
+          jdbi,
+          fragment,
+          failure,
+          context -> TestRequestScope.matchesCurrentRequest(scopeId) && statement.test(context),
+          scope);
+    } catch (final Throwable constructionFailure) {
+      scope.close();
+      throw constructionFailure;
+    }
   }
 
   /**
@@ -78,8 +98,8 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
    * SqlFailureProbe.forRequests(jdbi, "update chart_entity", deadlock(), mine::matches)
    * }</pre>
    *
-   * <p>To both count statements and inject, nest a {@link SqlQueryCounter} around the probe — each
-   * decorator delegates to the logger it replaced, so the two compose.
+   * <p>To both count statements and inject, nest a {@link SqlQueryCounter} around the probe — both
+   * register through {@link JdbiSqlLoggerRegistry}, so they compose safely even concurrently.
    */
   public static Supplier<RuntimeException> deadlock() {
     return () ->
@@ -92,12 +112,20 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
       final String fragment,
       final Supplier<RuntimeException> failure,
       final Predicate<StatementContext> inScope) {
-    this.jdbi = jdbi;
-    this.delegate = jdbi.getConfig(SqlStatements.class).getSqlLogger();
-    this.fragment = fragment.toLowerCase(Locale.ROOT);
+    this(jdbi, fragment, failure, inScope, null);
+  }
+
+  private SqlFailureProbe(
+      final Jdbi jdbi,
+      final String fragment,
+      final Supplier<RuntimeException> failure,
+      final Predicate<StatementContext> inScope,
+      final TestRequestScope.Scope requestScope) {
+    this.fragment = matchable(fragment);
     this.failure = failure;
     this.inScope = inScope;
-    jdbi.setSqlLogger(this);
+    this.requestScope = requestScope;
+    this.registration = JdbiSqlLoggerRegistry.register(jdbi, this);
   }
 
   /** Whether the failure has already been injected. */
@@ -112,7 +140,7 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
    */
   boolean claimInjection(final StatementContext context, final String renderedSql) {
     return inScope.test(context)
-        && renderedSql.toLowerCase(Locale.ROOT).contains(fragment)
+        && matchable(renderedSql).contains(fragment)
         && injected.compareAndSet(false, true);
   }
 
@@ -124,19 +152,23 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
     return claimInjection(context, renderedSql) ? failure.get() : null;
   }
 
+  /**
+   * Lower-cased SQL with block comments removed and whitespace collapsed, so a fragment such as
+   * {@code "delete from chart_entity"} still matches a statement whose optimizer hint sits between
+   * {@code DELETE} and {@code FROM}, as {@code EntityDAO.deleteByIds} emits.
+   */
+  static String matchable(final String sql) {
+    final String withoutComments = BLOCK_COMMENT.matcher(sql).replaceAll(" ");
+    return WHITESPACE.matcher(withoutComments).replaceAll(" ").trim().toLowerCase(Locale.ROOT);
+  }
+
   private static Predicate<StatementContext> callingThread() {
     final Thread owner = Thread.currentThread();
     return ignored -> Thread.currentThread() == owner;
   }
 
   @Override
-  public void logBeforeExecution(final StatementContext context) {
-    delegate.logBeforeExecution(context);
-  }
-
-  @Override
   public void logAfterExecution(final StatementContext context) {
-    delegate.logAfterExecution(context);
     final RuntimeException injectedFailure = failureFor(context, context.getRenderedSql());
     if (injectedFailure != null) {
       throw injectedFailure;
@@ -144,12 +176,13 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
   }
 
   @Override
-  public void logException(final StatementContext context, final SQLException exception) {
-    delegate.logException(context, exception);
-  }
-
-  @Override
   public void close() {
-    jdbi.setSqlLogger(delegate);
+    try {
+      registration.close();
+    } finally {
+      if (requestScope != null) {
+        requestScope.close();
+      }
+    }
   }
 }

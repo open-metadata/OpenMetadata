@@ -13,6 +13,7 @@
 package org.openmetadata.service.projection;
 
 import java.lang.reflect.Method;
+import org.jdbi.v3.core.extension.AttachedExtensionHandler;
 import org.jdbi.v3.core.extension.ExtensionHandler;
 import org.jdbi.v3.sqlobject.Handler;
 import org.jdbi.v3.sqlobject.HandlerDecorator;
@@ -27,11 +28,20 @@ interface CaptureDecorator extends HandlerDecorator {
   @Override
   default ExtensionHandler customize(
       final ExtensionHandler delegate, final Class<?> sqlObjectType, final Method method) {
-    final Handler base =
-        delegate instanceof Handler handler
-            ? handler
-            : (target, arguments, handles) -> delegate.invoke(handles, target, arguments);
-    final Handler decorated = decorateHandler(base, sqlObjectType, method);
-    return decorated == base ? delegate : decorated;
+    final Handler unattached =
+        (target, arguments, handles) -> {
+          throw new IllegalStateException("Not attached: " + method);
+        };
+    return decorateHandler(unattached, sqlObjectType, method) == unattached
+        ? delegate
+        : (config, target) -> {
+          // A handler belongs to the SQL object it is attached to, so each attachment is wrapped.
+          final AttachedExtensionHandler attached = delegate.attachTo(config, target);
+          return decorateHandler(
+                  (self, arguments, handles) -> attached.invoke(handles, arguments),
+                  sqlObjectType,
+                  method)
+              .attachTo(config, target);
+        };
   }
 }

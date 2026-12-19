@@ -13,66 +13,94 @@
 package org.openmetadata.service.migration.utils.v220;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.mockito.ArgumentMatchers.any;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-import java.util.List;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.Test;
-import org.mockito.ArgumentCaptor;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppSchedule;
 import org.openmetadata.schema.entity.app.ScheduleTimeline;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.jdbi3.CollectionDAO;
-import org.openmetadata.service.jdbi3.EntityDataDAOs.ApplicationDAO;
-import org.openmetadata.service.jdbi3.ListFilter;
+import org.openmetadata.service.jdbi3.MigrationDAO;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
 class ReindexScheduleMigrationTest {
-  private static final String SEARCH_INDEXING = "SearchIndexingApplication";
-  private static final String RDF_INDEXING = "RdfIndexApp";
+  private static final String SHIPPED_CRON = "30 0 * * 0";
 
   @Test
-  void onlyTheShippedWeeklySchedulesMoveToOnDemandRuns() {
-    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
-    final ApplicationDAO applicationDAO = mock(ApplicationDAO.class);
-    when(collectionDAO.applicationDAO()).thenReturn(applicationDAO);
-    when(applicationDAO.listAfter(any(ListFilter.class), eq(Integer.MAX_VALUE), eq(""), eq("")))
-        .thenReturn(
-            List.of(
-                appJson(SEARCH_INDEXING, ScheduleTimeline.CUSTOM, "30 0 * * 0"),
-                appJson(SEARCH_INDEXING, ScheduleTimeline.CUSTOM, "0 3 * * *"),
-                appJson(SEARCH_INDEXING, ScheduleTimeline.WEEKLY, null),
-                appJson(RDF_INDEXING, ScheduleTimeline.CUSTOM, "0 0 * * 6"),
-                appJson(RDF_INDEXING, ScheduleTimeline.CUSTOM, "0 0 * * *"),
-                appJson(RDF_INDEXING, ScheduleTimeline.CUSTOM, "30 0 * * 0"),
-                appJson("DataInsightsApplication", ScheduleTimeline.CUSTOM, "0 0 * * 6")));
+  void aShippedWeeklyScheduleMovesToOnDemandRuns() {
+    final ObjectNode application = application(ScheduleTimeline.CUSTOM, SHIPPED_CRON);
 
-    ReindexScheduleMigration.retireShippedWeeklyReindexes(collectionDAO);
+    assertTrue(ReindexScheduleMigration.retireShippedSchedule(application, SHIPPED_CRON));
 
-    final ArgumentCaptor<App> migrated = ArgumentCaptor.forClass(App.class);
-    verify(applicationDAO, times(2)).update(migrated.capture());
-    assertEquals(
-        List.of(SEARCH_INDEXING, RDF_INDEXING),
-        migrated.getAllValues().stream().map(App::getName).toList());
-    for (final App app : migrated.getAllValues()) {
-      assertEquals(ScheduleTimeline.NONE, app.getAppSchedule().getScheduleTimeline());
-      assertNull(app.getAppSchedule().getCronExpression());
-    }
+    final App migrated = JsonUtils.readValue(application.toString(), App.class);
+    assertEquals(ScheduleTimeline.NONE, migrated.getAppSchedule().getScheduleTimeline());
+    assertNull(migrated.getAppSchedule().getCronExpression());
+    assertEquals("SearchIndexingApplication", migrated.getName());
+    assertFalse(ReindexScheduleMigration.retireShippedSchedule(application, SHIPPED_CRON));
   }
 
-  private static String appJson(
-      final String name, final ScheduleTimeline scheduleTimeline, final String cronExpression) {
-    return JsonUtils.pojoToJson(
-        new App()
-            .withName(name)
-            .withAppSchedule(
-                new AppSchedule()
-                    .withScheduleTimeline(scheduleTimeline)
-                    .withCronExpression(cronExpression)));
+  @ParameterizedTest
+  @CsvSource({"CUSTOM,0 3 * * *", "CUSTOM,0 0 * * 6", "WEEKLY,", "WEEKLY,30 0 * * 0", "NONE,"})
+  void aScheduleAnOperatorChoseIsKept(final ScheduleTimeline timeline, final String cron) {
+    final ObjectNode application = application(timeline, cron);
+    final ObjectNode before = application.deepCopy();
+
+    assertFalse(ReindexScheduleMigration.retireShippedSchedule(application, SHIPPED_CRON));
+    assertEquals(before, application);
+  }
+
+  @Test
+  void anApplicationWithoutAScheduleIsKept() {
+    final ObjectNode application = (ObjectNode) JsonUtils.readTree("{\"name\":\"RdfIndexApp\"}");
+
+    assertFalse(ReindexScheduleMigration.retireShippedSchedule(application, SHIPPED_CRON));
+    assertFalse(application.has("appSchedule"));
+  }
+
+  @Test
+  void aWeeklyScheduleChosenAgainAfterTheUpgradeIsKept() {
+    final Handle handle = mock(Handle.class);
+    final MigrationDAO migrationDAO = mock(MigrationDAO.class);
+    when(migrationDAO.getSqlQuery(eq("2.2.0"), anyString())).thenReturn("already applied");
+
+    ReindexScheduleMigration.retireOnce(migrationDAO, "2.2.0", handle, ConnectionType.MYSQL);
+
+    verifyNoInteractions(handle);
+  }
+
+  @Test
+  void aFailureContinuesTheUpgradeAndIsTriedAgain() {
+    final Handle handle = mock(Handle.class);
+    final MigrationDAO migrationDAO = mock(MigrationDAO.class);
+    when(handle.createQuery(anyString())).thenThrow(new IllegalStateException("database down"));
+
+    ReindexScheduleMigration.retireOnce(migrationDAO, "2.2.0", handle, ConnectionType.MYSQL);
+
+    verify(migrationDAO, never()).upsertServerMigrationSQL(anyString(), anyString(), anyString());
+  }
+
+  private static ObjectNode application(final ScheduleTimeline timeline, final String cron) {
+    return (ObjectNode)
+        JsonUtils.readTree(
+            JsonUtils.pojoToJson(
+                new App()
+                    .withName("SearchIndexingApplication")
+                    .withAppSchedule(
+                        new AppSchedule()
+                            .withScheduleTimeline(timeline)
+                            .withCronExpression(cron))));
   }
 }

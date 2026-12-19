@@ -10,20 +10,14 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { DataNode } from 'antd/lib/tree';
 import { cloneDeep, isEmpty, unionBy } from 'lodash';
 import { FQN_SEPARATOR_CHAR } from '../constants/char.constants';
 import {
   PLACEHOLDER_ROUTE_FQN,
   PLACEHOLDER_ROUTE_SUB_TAB,
   PLACEHOLDER_ROUTE_TAB,
-  PLACEHOLDER_ROUTE_VERSION,
   ROUTES,
 } from '../constants/constants';
-import {
-  GLOSSARY_TERMS_WIDGET,
-  TAGS_WIDGET,
-} from '../constants/CustomizeWidgets.constants';
 import { EntityTabs } from '../enums/entity.enum';
 import type {
   KnowledgePage,
@@ -61,60 +55,6 @@ export const getKnowledgePagePath = (
   path = path.replace(PLACEHOLDER_ROUTE_FQN, pageName);
 
   return path;
-};
-
-export const getContextCenterArticlePath = getKnowledgePagePath;
-
-export const getContextCenterArticleVersionsPath = (
-  knowledgePageName: string,
-  version: string
-) => {
-  let path = ROUTES.CONTEXT_CENTER_ARTICLE_VERSION;
-  path = path
-    .replace(PLACEHOLDER_ROUTE_FQN, knowledgePageName)
-    .replace(PLACEHOLDER_ROUTE_VERSION, version);
-
-  return path;
-};
-
-export const getKnowledgeVersionsPath = (
-  knowledgePageName: string,
-  version: string
-) => {
-  let path = ROUTES.KNOWLEDGE_PAGE_VERSION;
-  path = path
-    .replace(PLACEHOLDER_ROUTE_FQN, knowledgePageName)
-    .replace(PLACEHOLDER_ROUTE_VERSION, version);
-
-  return path;
-};
-
-export const convertToTreeData = (
-  activePage?: KnowledgePage,
-  pages: PageHierarchy[] = []
-) => {
-  const treeData: DataNode[] = pages.map((page) => {
-    const isActive = activePage?.fullyQualifiedName === page.fullyQualifiedName;
-    const resolvedPage = isActive ? activePage : page;
-    const title = getKnowledgePageName(resolvedPage as KnowledgePage);
-
-    const hasChildren = !isEmpty(page?.children);
-    if (!hasChildren) {
-      return {
-        key: page.fullyQualifiedName,
-        title,
-        isLeaf: page.childrenCount === 0,
-      } as DataNode;
-    } else {
-      return {
-        key: page.fullyQualifiedName,
-        title,
-        children: convertToTreeData(activePage, page.children),
-      } as DataNode;
-    }
-  });
-
-  return treeData;
 };
 
 export const findPageInTreeData = (
@@ -365,10 +305,6 @@ export const hierarchyPaginationReducer = (
     default:
       return state;
   }
-};
-
-export const getKnowledgePageWidgetList = () => {
-  return [TAGS_WIDGET, GLOSSARY_TERMS_WIDGET];
 };
 
 export const extractKnowledgePageParentFQN = (fqn: string): string[] => {

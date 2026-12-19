@@ -1,10 +1,13 @@
 package org.openmetadata.it.tests;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.util.UriTestUtils.encodeURIComponent;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -26,14 +29,18 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateDataContract;
 import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.feed.CreatePost;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.activity.ActivityEvent;
+import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
@@ -45,6 +52,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ActivityEventType;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Paging;
 import org.openmetadata.schema.type.ReactionType;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -664,10 +672,12 @@ public class ActivityResourceIT {
 
     for (Map.Entry<String, OpenMetadataClient> feed : feeds.entrySet()) {
       assertTrue(
-          feedIdsSince(feed.getValue(), feed.getKey(), before).contains(activity.getId()),
+          feedIds(feed.getValue(), feed.getKey(), Map.of("startTs", String.valueOf(before)))
+              .contains(activity.getId()),
           feed.getKey() + " must return the item when startTs is before it");
       assertFalse(
-          feedIdsSince(feed.getValue(), feed.getKey(), after).contains(activity.getId()),
+          feedIds(feed.getValue(), feed.getKey(), Map.of("startTs", String.valueOf(after)))
+              .contains(activity.getId()),
           feed.getKey() + " must drop the item when startTs is after it");
     }
   }
@@ -702,6 +712,91 @@ public class ActivityResourceIT {
     assertTrue(events.getData().size() <= 5, "Should respect limit parameter");
   }
 
+  @Test
+  void test_getEntityActivity_includesItsDataContractActivity(TestNamespace ns) throws Exception {
+    Table table = createTestTable(ns);
+    DataContract contract =
+        SdkClients.adminClient()
+            .dataContracts()
+            .create(
+                new CreateDataContract()
+                    .withName(ns.prefix("contract"))
+                    .withEntity(table.getEntityReference()));
+    ActivityEvent contractEvent =
+        insertActivityEvent(
+            SdkClients.adminClient(),
+            new ActivityEvent()
+                .withId(UUID.randomUUID())
+                .withEventType(ActivityEventType.ENTITY_UPDATED)
+                .withEntity(contract.getEntityReference())
+                .withActor(getAdminUser().getEntityReference())
+                .withTimestamp(System.currentTimeMillis())
+                .withSummary("Updated data contract"));
+
+    ActivityEventList events =
+        getEntityActivity(SdkClients.adminClient(), "table", table.getId(), 50, 30);
+
+    assertTrue(
+        events.getData().stream().anyMatch(e -> contractEvent.getId().equals(e.getId())),
+        "A table's activity must include its data contract's activity");
+  }
+
+  // endTs is exclusive: the next older page, asked for with the oldest shown timestamp + 1,
+  // repeats only that event and reaches the ones behind it.
+  @Test
+  void test_getEntityActivityByFqn_endTsPagesToOlderEvents(TestNamespace ns) throws Exception {
+    Table table = createTestTable(ns, "end-ts");
+    User admin = getAdminUser();
+    long hour = 60 * 60 * 1000L;
+    long now = System.currentTimeMillis();
+    ActivityEvent oldest = insertTableActivityAt(table, admin, now - 3 * hour);
+    ActivityEvent middle = insertTableActivityAt(table, admin, now - 2 * hour);
+    ActivityEvent newest = insertTableActivityAt(table, admin, now - hour);
+    String path = "/entity/table/name/" + encodeURIComponent(table.getFullyQualifiedName());
+    OpenMetadataClient client = SdkClients.adminClient();
+
+    assertEquals(
+        List.of(newest.getId(), middle.getId()),
+        feedIds(client, path, Map.of("limit", "2", "endTs", endTsAfter(newest))),
+        "endTs must drop the newer events, including the table's own creation");
+    assertEquals(
+        List.of(middle.getId(), oldest.getId()),
+        feedIds(client, path, Map.of("limit", "2", "endTs", endTsAfter(middle))),
+        "the next page must reach the events older than the first page");
+    assertEquals(
+        List.of(),
+        feedIds(client, path, Map.of("endTs", String.valueOf(oldest.getTimestamp()))),
+        "an event at endTs itself must be excluded");
+    assertEquals(
+        2,
+        activityPage(client, path, Map.of("limit", "0", "endTs", endTsAfter(middle)))
+            .getPaging()
+            .getTotal(),
+        "the count-only response must honour endTs");
+    assertEquals(
+        List.of(middle.getId(), oldest.getId()),
+        feedIds(
+            client,
+            path,
+            Map.of("startTs", String.valueOf(oldest.getTimestamp()), "endTs", endTsAfter(middle))),
+        "startTs must keep an event at startTs itself");
+    assertEquals(
+        1,
+        activityPage(
+                client,
+                path,
+                Map.of(
+                    "limit",
+                    "0",
+                    "startTs",
+                    String.valueOf(middle.getTimestamp()),
+                    "endTs",
+                    endTsAfter(middle)))
+            .getPaging()
+            .getTotal(),
+        "the count-only response must start at startTs, not at a whole number of days back");
+  }
+
   // ==================== User Activity Tests ====================
 
   @Test
@@ -728,6 +823,54 @@ public class ActivityResourceIT {
     ActivityEventList events = getUserActivity(SdkClients.adminClient(), adminUser.getId(), 5, 30);
     assertNotNull(events);
     assertTrue(events.getData().size() <= 5, "Should respect limit parameter");
+  }
+
+  @Test
+  void test_getUserActivity_endTsReturnsOnlyOlderEvents(TestNamespace ns) throws Exception {
+    Table table = createTestTable(ns, "user-end-ts");
+    User actor = UserTestFactory.createUser(ns, "end-ts-actor");
+    long hour = 60 * 60 * 1000L;
+    long now = System.currentTimeMillis();
+    ActivityEvent older = insertTableActivityAt(table, actor, now - 2 * hour);
+    ActivityEvent newer = insertTableActivityAt(table, actor, now - hour);
+
+    assertEquals(
+        List.of(newer.getId(), older.getId()),
+        feedIds(SdkClients.adminClient(), "/user/" + actor.getId(), Map.of()));
+    assertEquals(
+        List.of(older.getId()),
+        feedIds(
+            SdkClients.adminClient(),
+            "/user/" + actor.getId(),
+            Map.of("endTs", String.valueOf(newer.getTimestamp()))));
+  }
+
+  @Test
+  void test_getUserActivity_pagesPastEventsTheCallerCannotView(TestNamespace ns) throws Exception {
+    Table table = createTestTable(ns, "user-hidden-page");
+    User actor = UserTestFactory.createUser(ns, "hidden-page-actor");
+    long hour = 60 * 60 * 1000L;
+    long now = System.currentTimeMillis();
+    ActivityEvent visible = insertActivityAt(table.getDatabaseSchema(), actor, now - 3 * hour);
+    ActivityEvent hiddenOlder = insertTableActivityAt(table, actor, now - 2 * hour);
+    insertTableActivityAt(table, actor, now - hour);
+    OpenMetadataClient tableDenied =
+        DenyPolicyPrincipals.clientDenied(
+            ns.shortPrefix("hiddenpage"), Entity.TABLE, MetadataOperation.VIEW_BASIC);
+    String path = "/user/" + actor.getId();
+
+    ActivityEventList first = activityPage(tableDenied, path, Map.of("limit", "2"));
+    assertEquals(List.of(), first.getData(), "both newest events are on the hidden table");
+    assertEquals(
+        endTsAfter(hiddenOlder),
+        first.getPaging().getAfter(),
+        "a page the caller sees none of must still name the next page");
+
+    ActivityEventList last =
+        activityPage(tableDenied, path, Map.of("limit", "2", "endTs", endTsAfter(visible)));
+    assertEquals(
+        List.of(visible.getId()), last.getData().stream().map(ActivityEvent::getId).toList());
+    assertNull(last.getPaging().getAfter(), "a short page must be the last");
   }
 
   // ==================== Permission Tests ====================
@@ -1228,6 +1371,114 @@ public class ActivityResourceIT {
     assertNotNull(events.getData());
   }
 
+  private static final List<String> PERSONAL_FEEDS = List.of("/my-feed", "/following", "/mentions");
+
+  @Test
+  void test_personalFeedsCanBeScopedToAnotherUser(TestNamespace ns) throws Exception {
+    User member = UserTestFactory.createUser(ns, "scopedfeed");
+    ActivityEvent activity = seedPersonalFeedActivity(ns, member);
+
+    for (String feed : PERSONAL_FEEDS) {
+      assertTrue(
+          feedIds(SdkClients.adminClient(), feed, userIdParam(member.getId()))
+              .contains(activity.getId()),
+          feed + " scoped to the member must return the member's activity");
+      assertFalse(
+          feedIds(SdkClients.adminClient(), feed, Map.of()).contains(activity.getId()),
+          feed + " without userId must stay scoped to the caller");
+    }
+  }
+
+  @Test
+  void test_personalFeedsOfAnotherUserAreFilteredToWhatTheCallerMayView(TestNamespace ns)
+      throws Exception {
+    User member = UserTestFactory.createUser(ns, "viewfeed");
+    ActivityEvent activity = seedPersonalFeedActivity(ns, member);
+    OpenMetadataClient tableDenied =
+        DenyPolicyPrincipals.clientDenied(
+            ns.shortPrefix("tableview"), Entity.TABLE, MetadataOperation.VIEW_BASIC);
+
+    for (String feed : PERSONAL_FEEDS) {
+      assertTrue(
+          feedIds(SdkClients.user2Client(), feed, userIdParam(member.getId()))
+              .contains(activity.getId()),
+          feed + " must show a non-admin caller the member's activity they may view");
+      assertFalse(
+          feedIds(tableDenied, feed, userIdParam(member.getId())).contains(activity.getId()),
+          feed + " must hide the member's activity on a table the caller may not view");
+    }
+  }
+
+  @Test
+  void test_personalFeedsForAnotherUserRequireViewOnThatUser(TestNamespace ns) throws Exception {
+    String prefix = ns.shortPrefix("feedview");
+    OpenMetadataClient denied =
+        DenyPolicyPrincipals.clientDenied(prefix, Entity.USER, MetadataOperation.VIEW_BASIC);
+    UUID ownId = SdkClients.adminClient().users().getByName(prefix + "_user").getId();
+    UUID otherUserId = UserTestFactory.createUser(ns, "feedother").getId();
+
+    for (String feed : PERSONAL_FEEDS) {
+      assertThrows(
+          ForbiddenException.class,
+          () -> feedIds(denied, feed, userIdParam(otherUserId)),
+          feed + " for another user must need ViewBasic on that user");
+      assertDoesNotThrow(
+          () -> feedIds(denied, feed, Map.of()), feed + " for the caller needs no user grant");
+      assertDoesNotThrow(
+          () -> feedIds(denied, feed, userIdParam(ownId)),
+          feed + " for the caller's own id needs no user grant");
+    }
+  }
+
+  @Test
+  void test_personalFeedsOfSoftDeletedUserStayReadable(TestNamespace ns) throws Exception {
+    User member = UserTestFactory.createUser(ns, "deletedfeed");
+    Table table = createTestTable(ns, "deleted-user-feed-table");
+    ActivityEvent activity =
+        createTestActivityEventWithAbout(
+            table, "<#E::table::" + table.getFullyQualifiedName() + ">");
+    addActivityReply(
+        SdkClients.adminClient(),
+        activity.getId(),
+        "<#E::user::" + member.getName() + "> please review");
+    SdkClients.adminClient()
+        .users()
+        .delete(member.getId().toString(), Map.of("hardDelete", "false"));
+
+    // The user detail keeps a soft-deleted user's Activity tab, so their feeds must not 404.
+    assertTrue(
+        feedIds(SdkClients.adminClient(), "/mentions", userIdParam(member.getId()))
+            .contains(activity.getId()),
+        "/mentions for a soft-deleted user must still return their activity");
+    for (String feed : List.of("/my-feed", "/following")) {
+      assertDoesNotThrow(
+          () -> feedIds(SdkClients.adminClient(), feed, userIdParam(member.getId())),
+          feed + " for a soft-deleted user must not 404");
+    }
+  }
+
+  /** An admin-authored event on a table {@code member} owns, follows and is mentioned on. */
+  private ActivityEvent seedPersonalFeedActivity(TestNamespace ns, User member) throws Exception {
+    Table table = createTestTable(ns, "personal-feed-table");
+    Tables.findByName(table.getFullyQualifiedName())
+        .fetch()
+        .withOwners(List.of(member.getEntityReference()))
+        .save();
+    addTableFollower(table.getId(), member.getId());
+    ActivityEvent activity =
+        createTestActivityEventWithAbout(
+            table, "<#E::table::" + table.getFullyQualifiedName() + ">");
+    addActivityReply(
+        SdkClients.adminClient(),
+        activity.getId(),
+        "<#E::user::" + member.getName() + "> please review");
+    return activity;
+  }
+
+  private static Map<String, String> userIdParam(UUID userId) {
+    return Map.of("userId", userId.toString());
+  }
+
   // ==================== EntityLink (About) Tests ====================
 
   @Test
@@ -1579,21 +1830,43 @@ public class ActivityResourceIT {
     return MAPPER.readValue(response, ActivityEventList.class);
   }
 
-  private List<UUID> feedIdsSince(OpenMetadataClient client, String feed, long startTs)
+  private List<UUID> feedIds(OpenMetadataClient client, String feed, Map<String, String> params)
       throws Exception {
-    RequestOptions options =
-        RequestOptions.builder()
-            .queryParam("days", "30")
-            .queryParam("limit", "200")
-            .queryParam("startTs", String.valueOf(startTs))
-            .build();
+    return activityPage(client, feed, params).getData().stream().map(ActivityEvent::getId).toList();
+  }
+
+  private ActivityEventList activityPage(
+      OpenMetadataClient client, String feed, Map<String, String> params) throws Exception {
+    RequestOptions.Builder options =
+        RequestOptions.builder().queryParam("days", "30").queryParam("limit", "200");
+    params.forEach(options::queryParam);
     String response =
         client
             .getHttpClient()
-            .executeForString(HttpMethod.GET, ACTIVITY_PATH + feed, null, options);
-    return MAPPER.readValue(response, ActivityEventList.class).getData().stream()
-        .map(ActivityEvent::getId)
-        .toList();
+            .executeForString(HttpMethod.GET, ACTIVITY_PATH + feed, null, options.build());
+    return MAPPER.readValue(response, ActivityEventList.class);
+  }
+
+  private static String endTsAfter(ActivityEvent event) {
+    return String.valueOf(event.getTimestamp() + 1);
+  }
+
+  private ActivityEvent insertTableActivityAt(Table table, User actor, long timestamp)
+      throws Exception {
+    return insertActivityAt(table.getEntityReference(), actor, timestamp);
+  }
+
+  private ActivityEvent insertActivityAt(EntityReference entity, User actor, long timestamp)
+      throws Exception {
+    return insertActivityEvent(
+        SdkClients.adminClient(),
+        new ActivityEvent()
+            .withId(UUID.randomUUID())
+            .withEventType(ActivityEventType.ENTITY_UPDATED)
+            .withEntity(entity)
+            .withActor(actor.getEntityReference())
+            .withTimestamp(timestamp)
+            .withSummary("Activity at " + timestamp));
   }
 
   private static void addTableFollower(UUID tableId, UUID userId) throws Exception {

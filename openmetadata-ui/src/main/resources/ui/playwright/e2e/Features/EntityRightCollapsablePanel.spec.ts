@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import test, { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { createNewPage, redirectToHomePage } from '../../utils/common';
 
@@ -36,42 +37,48 @@ test.beforeEach(async ({ page }) => {
   await table.visitEntityPage(page);
 });
 
-test('Show and Hide Right Collapsable Panel', async ({ page }) => {
-  // Click on the tab expand button to hide the right collapsable panel
-  await page.click('[data-testid="tab-expand-button"]');
+test(
+  'Show and Hide Right Collapsable Panel',
+  migratedTo.browser(
+    'src/test/browser/entity-matrix/EntityRightPanelCollapse.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    // Click on the tab expand button to hide the right collapsable panel
+    await page.click('[data-testid="tab-expand-button"]');
 
-  await expect(
-    page.locator('[data-testid="KnowledgePanel.DataProducts"]')
-  ).not.toBeVisible();
+    await expect(
+      page.locator('[data-testid="KnowledgePanel.DataProducts"]')
+    ).not.toBeVisible();
 
-  await expect(
-    page.locator('[data-testid="KnowledgePanel.Tags"]')
-  ).not.toBeVisible();
+    await expect(
+      page.locator('[data-testid="KnowledgePanel.Tags"]')
+    ).not.toBeVisible();
 
-  await expect(
-    page.locator('[data-testid="KnowledgePanel.GlossaryTerms"]')
-  ).not.toBeVisible();
+    await expect(
+      page.locator('[data-testid="KnowledgePanel.GlossaryTerms"]')
+    ).not.toBeVisible();
 
-  await expect(
-    page.locator('[data-testid="KnowledgePanel.TableConstraints"]')
-  ).not.toBeVisible();
+    await expect(
+      page.locator('[data-testid="KnowledgePanel.TableConstraints"]')
+    ).not.toBeVisible();
 
-  // Click on the tab expand button to show the right collapsable panel
-  await page.click('[data-testid="tab-expand-button"]');
+    // Click on the tab expand button to show the right collapsable panel
+    await page.click('[data-testid="tab-expand-button"]');
 
-  await expect(
-    page.locator('[data-testid="KnowledgePanel.DataProducts"]')
-  ).toBeVisible();
+    await expect(
+      page.locator('[data-testid="KnowledgePanel.DataProducts"]')
+    ).toBeVisible();
 
-  await expect(
-    page.locator('[data-testid="KnowledgePanel.Tags"]')
-  ).toBeVisible();
+    await expect(
+      page.locator('[data-testid="KnowledgePanel.Tags"]')
+    ).toBeVisible();
 
-  await expect(
-    page.locator('[data-testid="KnowledgePanel.GlossaryTerms"]')
-  ).toBeVisible();
+    await expect(
+      page.locator('[data-testid="KnowledgePanel.GlossaryTerms"]')
+    ).toBeVisible();
 
-  await expect(
-    page.locator('[data-testid="KnowledgePanel.TableConstraints"]')
-  ).toBeVisible();
-});
+    await expect(
+      page.locator('[data-testid="KnowledgePanel.TableConstraints"]')
+    ).toBeVisible();
+  }
+);

@@ -14,14 +14,21 @@ package org.openmetadata.service.rdf;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.OptionalLong;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.openmetadata.service.monitoring.OntologyMetrics;
+import org.openmetadata.service.rdf.rebuild.RdfLiveWritePause;
+import org.openmetadata.service.rdf.storage.RdfStorageMaintenanceException;
+import org.openmetadata.service.rdf.storage.RdfStorageUnsupportedException;
 
 /** Shared, ordered delivery and health state, with exhausted writes retained for reconciliation. */
 @Slf4j
@@ -29,27 +36,94 @@ public final class RdfLiveWriteStore {
   private static final long MAX_HEALTHY_LAG_MILLIS = Duration.ofSeconds(30).toMillis();
   private static final int MAX_ERROR_LENGTH = 8192;
   private static final int MAX_DELIVERY_ATTEMPTS = 10;
+  // Bounds how long one enqueue holds the producer lock while a cascade enqueues its writes
+  // (ADR:2026-10-26-the-rdf-graph-projects-the-live-catalog-only).
+  private static final int MAX_WRITES_PER_ENQUEUE = 500;
+  private static final int LATER_COPY_WINDOW = 100;
+  private static final long MAX_REFRESH_RETIRE_AGE_MILLIS = Duration.ofSeconds(60).toMillis();
+  private static final String WRITER_LOCK =
+      "SELECT id FROM rdf_live_write_guard WHERE id = 'drain-v2' FOR UPDATE";
   private static final String RECORD_ENQUEUED =
       "UPDATE rdf_projection_health SET enqueuedWatermark = GREATEST(enqueuedWatermark, ?) "
           + "WHERE id = 'active'";
   private static final long STORE_UNAVAILABLE_RETRY_MILLIS = Duration.ofSeconds(10).toMillis();
-  private static final String OWN_WRITER =
-      "SELECT id FROM rdf_live_write_guard WHERE id = 'drain' FOR UPDATE SKIP LOCKED";
+  private static final String RECORD_COMPACTION =
+      "UPDATE rdf_projection_health SET lastCompactedAt = GREATEST(lastCompactedAt, ?) "
+          + "WHERE id = 'active'";
+  private static final String START_COMPACTION_CLOCK =
+      "UPDATE rdf_projection_health SET lastCompactedAt = ? WHERE id = 'active' "
+          + "AND lastCompactedAt = 0";
+  private static final String RDF_DISABLED_REASON =
+      "A server ran with RDF disabled; the changes made through it are not in the graph";
+  private static final String LAST_COMPACTION =
+      "SELECT lastCompactedAt FROM rdf_projection_health WHERE id = 'active'";
+
   private final Jdbi jdbi;
   private final Clock clock;
+  // Null when storage maintenance is off: nothing promises a compaction then.
+  private final Duration compactionDeadline;
 
   public RdfLiveWriteStore(final Jdbi jdbi, final Clock clock) {
+    this(jdbi, clock, null);
+  }
+
+  /**
+   * @param compactionDeadline how long the serving dataset may go without a maintenance compaction
+   *     before the projection reads as degraded, or null when maintenance is off
+   */
+  public RdfLiveWriteStore(final Jdbi jdbi, final Clock clock, final Duration compactionDeadline) {
     this.jdbi = jdbi;
     this.clock = clock;
+    this.compactionDeadline = compactionDeadline;
+  }
+
+  /** New payloads must never reach the queue while legacy consumers can still drain it. */
+  public void requireCurrentWriter() {
+    final boolean ready =
+        jdbi.withHandle(
+            handle ->
+                handle
+                    .createQuery("SELECT id FROM rdf_live_write_guard WHERE id = 'drain-v2'")
+                    .mapTo(String.class)
+                    .findOne()
+                    .isPresent());
+    if (!ready) {
+      throw new IllegalStateException(
+          "RDF live-write protocol migration is missing; run database migrations before enabling RDF");
+    }
   }
 
   public void enqueue(final String payload) {
     jdbi.useTransaction(
-        TransactionIsolationLevel.READ_COMMITTED,
-        handle -> {
-          lockEnqueue(handle);
-          handle.execute(RECORD_ENQUEUED, insert(handle, payload));
-        });
+        TransactionIsolationLevel.READ_COMMITTED, handle -> enqueue(handle, payload));
+  }
+
+  /** Enqueues {@code payloads} in order, a bounded number per transaction. */
+  public void enqueueAll(final List<String> payloads) {
+    for (int start = 0; start < payloads.size(); start += MAX_WRITES_PER_ENQUEUE) {
+      final List<String> chunk =
+          payloads.subList(start, Math.min(start + MAX_WRITES_PER_ENQUEUE, payloads.size()));
+      jdbi.useTransaction(
+          TransactionIsolationLevel.READ_COMMITTED, handle -> enqueueChunk(handle, chunk));
+    }
+  }
+
+  private void enqueueChunk(final Handle handle, final List<String> payloads) {
+    lockEnqueue(handle);
+    long lastId = 0;
+    for (final String payload : payloads) {
+      lastId = insert(handle, payload);
+    }
+    handle.execute(RECORD_ENQUEUED, lastId);
+  }
+
+  /** Enqueue last in the caller's transaction so delivery and the metadata change commit together. */
+  public void enqueue(final Handle handle, final String payload) {
+    if (!handle.isInTransaction()) {
+      throw new IllegalStateException("RDF outbox writes require an open metadata transaction");
+    }
+    lockEnqueue(handle);
+    handle.execute(RECORD_ENQUEUED, insert(handle, payload));
   }
 
   /**
@@ -58,14 +132,14 @@ public final class RdfLiveWriteStore {
    * servers that predate this method still drain the queue normally.
    */
   public long recordUntrackedWrite() {
-    return jdbi.inTransaction(
-        TransactionIsolationLevel.READ_COMMITTED,
-        handle -> {
-          lockEnqueue(handle);
-          final long id = insert(handle, "");
-          retire(handle, id);
-          return id;
-        });
+    return jdbi.inTransaction(TransactionIsolationLevel.READ_COMMITTED, this::recordUntrackedWrite);
+  }
+
+  private long recordUntrackedWrite(final Handle handle) {
+    lockEnqueue(handle);
+    final long id = insert(handle, "");
+    retire(handle, id);
+    return id;
   }
 
   private static void lockEnqueue(final Handle handle) {
@@ -118,21 +192,72 @@ public final class RdfLiveWriteStore {
                 .one());
   }
 
-  public boolean processNext(final Consumer<String> write) {
+  /**
+   * As {@link #processNext(Consumer)}, except that a head write {@code supersededByALaterCopy}
+   * accepts is retired without being applied when the same payload is queued again shortly after
+   * it and the head is younger than the retirement age cap.
+   */
+  public boolean processNext(
+      final Consumer<String> write, final Predicate<String> supersededByALaterCopy) {
     return jdbi.inTransaction(
         TransactionIsolationLevel.READ_COMMITTED,
-        handle -> {
-          return ownsWriter(handle) && processHead(handle, write);
+        handle -> ownsWriter(handle) && processHead(handle, write, supersededByALaterCopy));
+  }
+
+  public boolean processNext(final Consumer<String> write) {
+    return processNext(write, payload -> false);
+  }
+
+  private static boolean ownsWriter(final Handle handle) {
+    return handle
+        .createQuery(WRITER_LOCK + " SKIP LOCKED")
+        .mapTo(String.class)
+        .findOne()
+        .isPresent();
+  }
+
+  /** Whether {@code entry}'s payload is queued again within the next {@value #LATER_COPY_WINDOW} rows. */
+  private static boolean hasLaterCopy(final Handle handle, final Entry entry) {
+    return handle
+            .createQuery(
+                "SELECT COUNT(*) FROM (SELECT payload FROM rdf_live_write_queue WHERE id > :id "
+                    + "ORDER BY id LIMIT "
+                    + LATER_COPY_WINDOW
+                    + ") upcoming WHERE upcoming.payload = :payload")
+            .bind("id", entry.id())
+            .bind("payload", entry.payload())
+            .mapTo(Long.class)
+            .one()
+        > 0;
+  }
+
+  /** Excludes queued writes from the projection read through its replacement during a rebuild. */
+  public static void withWriterLock(final Handle handle, final Runnable write) {
+    handle.useTransaction(
+        TransactionIsolationLevel.READ_COMMITTED,
+        transaction -> {
+          transaction.createQuery(WRITER_LOCK).mapTo(String.class).one();
+          write.run();
         });
   }
 
-  private boolean processHead(final Handle handle, final Consumer<String> write) {
+  private boolean processHead(
+      final Handle handle,
+      final Consumer<String> write,
+      final Predicate<String> supersededByALaterCopy) {
     final Entry entry = head(handle);
-    if (entry == null || entry.nextAttemptAt() > clock.millis()) {
+    final long now = clock.millis();
+    if (entry == null || entry.nextAttemptAt() > now) {
       return false;
     }
-    OntologyMetrics.recordRdfQueueLag(
-        Duration.ofMillis(Math.max(0, clock.millis() - entry.createdAt())));
+    final long ageMillis = Math.max(0, now - entry.createdAt());
+    if (ageMillis < MAX_REFRESH_RETIRE_AGE_MILLIS
+        && supersededByALaterCopy.test(entry.payload())
+        && hasLaterCopy(handle, entry)) {
+      retire(handle, entry.id());
+      return true;
+    }
+    OntologyMetrics.recordRdfQueueLag(Duration.ofMillis(ageMillis));
     try {
       write.accept(entry.payload());
     } catch (RuntimeException exception) {
@@ -153,29 +278,49 @@ public final class RdfLiveWriteStore {
     handle.execute(RECORD_ENQUEUED, id);
   }
 
-  private static boolean ownsWriter(final Handle handle) {
-    return handle.createQuery(OWN_WRITER).mapTo(String.class).findOne().isPresent();
-  }
-
   private boolean recordFailure(
       final Handle handle, final Entry entry, final RuntimeException failure) {
-    if (failure instanceof RdfStoreUnavailableException) {
-      return waitForStore(handle, entry, failure);
-    }
+    final Optional<RdfStorageMaintenanceException> maintenance =
+        RdfStorageMaintenanceException.find(failure);
+    final boolean storeUnavailable =
+        maintenance.isEmpty() && failure instanceof RdfStoreUnavailableException;
     final int attempts = Math.min(entry.attempts(), Integer.MAX_VALUE - 1) + 1;
-    if (attempts >= MAX_DELIVERY_ATTEMPTS) {
+    final boolean retired =
+        maintenance.isEmpty()
+            && !storeUnavailable
+            && (attempts >= MAX_DELIVERY_ATTEMPTS
+                || ExceptionUtils.throwableOfType(failure, RdfStorageUnsupportedException.class)
+                    != null);
+    if (maintenance.isPresent()) {
+      deferForMaintenance(handle, entry, maintenance.get());
+    } else if (storeUnavailable) {
+      waitForStore(handle, entry, failure);
+    } else if (retired) {
       deadLetter(handle, entry, attempts, failure);
-      return true;
+    } else {
+      handle.execute(
+          "UPDATE rdf_live_write_queue SET attempts = ?, nextAttemptAt = ?, lastError = ? WHERE id = ?",
+          attempts,
+          clock.millis() + retryDelayMillis(attempts),
+          failureReason(failure),
+          entry.id());
+      LOG.warn(
+          "Live RDF write {} failed (attempt {}); retained for retry",
+          entry.id(),
+          attempts,
+          failure);
     }
+    return retired;
+  }
+
+  /** Nothing reached the store, so the write waits for maintenance without using an attempt. */
+  private void deferForMaintenance(
+      final Handle handle, final Entry entry, final RdfStorageMaintenanceException maintenance) {
     handle.execute(
-        "UPDATE rdf_live_write_queue SET attempts = ?, nextAttemptAt = ?, lastError = ? WHERE id = ?",
-        attempts,
-        clock.millis() + retryDelayMillis(attempts),
-        failureReason(failure),
+        "UPDATE rdf_live_write_queue SET nextAttemptAt = ? WHERE id = ?",
+        clock.millis() + maintenance.getRetryAfter().toMillis(),
         entry.id());
-    LOG.warn(
-        "Live RDF write {} failed (attempt {}); retained for retry", entry.id(), attempts, failure);
-    return false;
+    LOG.debug("Live RDF write {} waits for storage maintenance", entry.id());
   }
 
   private void deadLetter(
@@ -193,14 +338,14 @@ public final class RdfLiveWriteStore {
         reason);
     retire(handle, entry.id());
     LOG.error(
-        "Live RDF write {} exhausted {} attempts; dead-lettered for reconciliation",
+        "Live RDF write {} failed after {} attempts; dead-lettered for reconciliation",
         entry.id(),
         attempts,
         failure);
   }
 
   /** An unreachable store says nothing about this write, so it waits without spending an attempt. */
-  private boolean waitForStore(
+  private void waitForStore(
       final Handle handle, final Entry entry, final RuntimeException failure) {
     handle.execute(
         "UPDATE rdf_live_write_queue SET nextAttemptAt = ?, lastError = ? WHERE id = ?",
@@ -208,7 +353,6 @@ public final class RdfLiveWriteStore {
         failureReason(failure),
         entry.id());
     LOG.warn("RDF store unreachable; live write {} waits for it", entry.id());
-    return false;
   }
 
   /**
@@ -220,15 +364,9 @@ public final class RdfLiveWriteStore {
    * @return how many letters replayed successfully
    */
   public int replayDeadLetters(final int limit, final Consumer<String> replay) {
-    final int replayed =
-        jdbi.inTransaction(
-            TransactionIsolationLevel.READ_COMMITTED,
-            handle -> ownsWriter(handle) ? replayDeadLetters(handle, limit, replay) : 0);
-    if (replayed > 0) {
-      // Replays write the serving graph outside the queue, so reasoning read before them is stale.
-      recordUntrackedWrite();
-    }
-    return replayed;
+    return jdbi.inTransaction(
+        TransactionIsolationLevel.READ_COMMITTED,
+        handle -> ownsWriter(handle) ? replayDeadLetters(handle, limit, replay) : 0);
   }
 
   public boolean hasDeadLettersToReplay() {
@@ -247,6 +385,12 @@ public final class RdfLiveWriteStore {
     int replayed = 0;
     for (final DeadLetter letter : deadLettersToReplay(handle, limit)) {
       replayed += replayDeadLetter(handle, letter, replay) ? 1 : 0;
+    }
+    if (replayed > 0) {
+      // Replays write the serving graph outside the queue, so reasoning read before them is stale.
+      // Recorded with the replay itself: a server stopping in between would leave it passing for
+      // current for good. Taken before the health row, in the order producers lock the two.
+      recordUntrackedWrite(handle);
     }
     clearHealthIfEveryFailureWasReplayed(handle);
     return replayed;
@@ -276,15 +420,7 @@ public final class RdfLiveWriteStore {
 
   /** Each failure bumps the version by one, so replayed letters must cover the whole gap. */
   private void clearHealthIfEveryFailureWasReplayed(final Handle handle) {
-    final HealthVersions health =
-        handle
-            .createQuery(
-                "SELECT failureVersion, repairedVersion FROM rdf_projection_health WHERE id = 'active' FOR UPDATE")
-            .map(
-                (result, context) ->
-                    new HealthVersions(
-                        result.getLong("failureVersion"), result.getLong("repairedVersion")))
-            .one();
+    final HealthVersions health = healthVersions(handle, " FOR UPDATE");
     if (health.unrepaired() > 0
         && replayedFailureVersions(handle, health) == health.unrepaired()
         && unreplayedDeadLetters(handle, health) == 0) {
@@ -296,6 +432,40 @@ public final class RdfLiveWriteStore {
           health.failureVersion());
       LOG.info("Every RDF projection failure was replayed; projection is healthy again");
     }
+  }
+
+  /**
+   * Whether the graph misses something that replaying dead letters cannot restore, so only a full
+   * rebuild repairs it: a failure that left no dead letter, as when a server ran with RDF off, or a
+   * dead letter that still fails {@code replayWindow} after it was queued.
+   */
+  public boolean needsRebuild(final Duration replayWindow) {
+    return jdbi.withHandle(
+        handle -> {
+          final HealthVersions health = healthVersions(handle, "");
+          final long queuedBefore = clock.millis() - replayWindow.toMillis();
+          return health.unrepaired() > 0
+              && (countDeadLetters(handle, "COUNT(DISTINCT failureVersion)", "1 = 1", health)
+                      < health.unrepaired()
+                  || countDeadLetters(
+                          handle,
+                          "COUNT(*)",
+                          "replayedAt IS NULL AND createdAt <= " + queuedBefore,
+                          health)
+                      > 0);
+        });
+  }
+
+  private static HealthVersions healthVersions(final Handle handle, final String lock) {
+    return handle
+        .createQuery(
+            "SELECT failureVersion, repairedVersion FROM rdf_projection_health WHERE id = 'active'"
+                + lock)
+        .map(
+            (result, context) ->
+                new HealthVersions(
+                    result.getLong("failureVersion"), result.getLong("repairedVersion")))
+        .one();
   }
 
   private static long replayedFailureVersions(final Handle handle, final HealthVersions health) {
@@ -378,7 +548,8 @@ public final class RdfLiveWriteStore {
   }
 
   public boolean isDegraded() {
-    return jdbi.withHandle(handle -> isUnrepaired(handle) || isStalled(queueHead(handle)));
+    return jdbi.withHandle(
+        handle -> isUnrepaired(handle) || isStalled(handle) || compactionOverdue(handle));
   }
 
   private static boolean isUnrepaired(final Handle handle) {
@@ -401,11 +572,49 @@ public final class RdfLiveWriteStore {
 
   /**
    * The oldest write has failed, including one that waits out an outage without spending an
-   * attempt, or has waited too long.
+   * attempt, or has waited too long. Writes held back by maintenance are late by design, not
+   * failing.
    */
-  private boolean isStalled(final QueueHead head) {
+  private boolean isStalled(final Handle handle) {
+    final QueueHead head = queueHead(handle);
     return head != null
-        && (head.failed() || clock.millis() - head.createdAt() >= MAX_HEALTHY_LAG_MILLIS);
+        && (head.failed() || clock.millis() - head.createdAt() >= MAX_HEALTHY_LAG_MILLIS)
+        && !RdfLiveWritePause.isPaused(handle, clock.millis());
+  }
+
+  /**
+   * Records that a server ran with RDF off; written when it starts, when its stop begins and again
+   * at the end of its stop. Changes made through it never reach the graph, so the projection is
+   * degraded like any other lost write: only a rebuild of the entire projection that starts
+   * afterwards repairs it.
+   */
+  public void recordRdfDisabled() {
+    markDegraded(RDF_DISABLED_REASON);
+  }
+
+  /** Records that storage maintenance compacted the serving dataset, whichever server ran it. */
+  public void recordCompaction() {
+    jdbi.useHandle(handle -> handle.execute(RECORD_COMPACTION, clock.millis()));
+  }
+
+  /**
+   * When storage maintenance last compacted the serving dataset. The first call starts the clock,
+   * so a new installation is not overdue before maintenance has had a chance to run.
+   */
+  public Instant lastCompaction() {
+    return jdbi.withHandle(
+        handle -> {
+          handle.execute(START_COMPACTION_CLOCK, clock.millis());
+          return Instant.ofEpochMilli(handle.createQuery(LAST_COMPACTION).mapTo(Long.class).one());
+        });
+  }
+
+  private boolean compactionOverdue(final Handle handle) {
+    final long last =
+        compactionDeadline == null
+            ? 0
+            : handle.createQuery(LAST_COMPACTION).mapTo(Long.class).one();
+    return last > 0 && clock.millis() - last > compactionDeadline.toMillis();
   }
 
   /** When the oldest write still queued was queued; empty when the queue is drained. */

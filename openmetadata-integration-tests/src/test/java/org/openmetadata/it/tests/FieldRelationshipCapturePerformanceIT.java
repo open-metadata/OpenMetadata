@@ -35,6 +35,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.util.MutableClock;
 import org.openmetadata.schema.type.Relationship;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.FieldRelationshipDAO;
 import org.openmetadata.service.projection.FieldRelationshipSnapshot;
 import org.openmetadata.service.projection.ProjectionJournal;
@@ -61,11 +62,11 @@ class FieldRelationshipCapturePerformanceIT extends FieldRelationshipCaptureTest
               }
             });
     try {
-      fixture.dao().deleteAllByPrefix("service.table");
+      fixture.dao().deleteAllByPrefix("service.table", Entity.TABLE);
     } finally {
       fixture.jdbi().setSqlLogger(SqlLogger.NOP_SQL_LOGGER);
     }
-    assertEquals(List.of(backend == RdfTestDatabase.Backend.POSTGRES ? 3 : 1), statementSizes);
+    assertEquals(List.of(backend == RdfTestDatabase.Backend.POSTGRES ? 5 : 1), statementSizes);
     assertEquals(0, fixture.count("field_relationship"));
     final var search = fixture.claims(ProjectionTarget.SEARCH).getFirst();
     final var rdf = fixture.claims(ProjectionTarget.RDF).getFirst();

@@ -177,7 +177,7 @@ class RdfLiveWriterTest {
     final List<RdfLiveWrite> replayed = new ArrayList<>();
     final RdfLiveWrite deadLetter = new RdfLiveWrite.EntityUpdate(Entity.TABLE, UUID.randomUUID());
     final RdfLiveWriteStore idleStore = mock(RdfLiveWriteStore.class);
-    when(idleStore.processNext(any())).thenReturn(false);
+    when(idleStore.processNext(any(), any())).thenReturn(false);
     when(idleStore.hasDeadLettersToReplay()).thenReturn(true);
     when(idleStore.replayDeadLetters(anyInt(), any()))
         .thenAnswer(
@@ -207,7 +207,7 @@ class RdfLiveWriterTest {
       final RuntimeException thrown, final BooleanSupplier reachable) {
     final AtomicReference<RuntimeException> failure = new AtomicReference<>();
     final RdfLiveWriteStore failingStore = mock(RdfLiveWriteStore.class);
-    when(failingStore.processNext(any()))
+    when(failingStore.processNext(any(), any()))
         .thenAnswer(
             call -> {
               final Consumer<String> apply = call.getArgument(0);
@@ -235,6 +235,19 @@ class RdfLiveWriterTest {
     return failure.get();
   }
 
+  @Test
+  void onlyAnEntityRefreshCanBeSupersededByALaterCopyOfItself() {
+    final UUID tableId = UUID.randomUUID();
+
+    assertTrue(
+        RdfLiveWriter.isEntityRefresh(
+            JsonUtils.pojoToJson(new RdfLiveWrite.EntityUpdate(Entity.TABLE, tableId))));
+    assertFalse(
+        RdfLiveWriter.isEntityRefresh(
+            JsonUtils.pojoToJson(new RdfLiveWrite.EntityDelete(Entity.TABLE, tableId))));
+    assertFalse(RdfLiveWriter.isEntityRefresh("malformed"));
+  }
+
   private static Table cachedTable(final UUID tableId) {
     return RequestEntityCache.getById(Entity.TABLE, tableId, null, null, false, Table.class);
   }
@@ -247,7 +260,7 @@ class RdfLiveWriterTest {
     final RdfLiveWriteStore store = mock(RdfLiveWriteStore.class);
     doAnswer(call -> persisted.add(call.getArgument(0))).when(store).enqueue(anyString());
     when(store.pendingWrites()).thenAnswer(call -> (long) persisted.size());
-    when(store.processNext(any()))
+    when(store.processNext(any(), any()))
         .thenAnswer(
             call -> {
               if (persisted.isEmpty()) {

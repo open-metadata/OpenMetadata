@@ -23,8 +23,12 @@ import static org.mockito.Mockito.when;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.jdbi.v3.core.ConnectionException;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
@@ -41,6 +45,7 @@ class ChangedEntitiesRdfRepairTest {
   private static final int PAGE = ChangedEntitiesRdfRepair.PAGE_SIZE;
 
   private final List<String> refreshed = new ArrayList<>();
+  private final Set<UUID> softDeleted = new HashSet<>();
 
   @Test
   void entitiesWithAMissingOrOlderProjectionAreQueuedForRefresh() throws Exception {
@@ -63,6 +68,26 @@ class ChangedEntitiesRdfRepairTest {
 
     assertEquals(2, queued);
     assertEquals(List.of("table/" + behind.id(), "table/" + missing.id()), refreshed);
+  }
+
+  @Test
+  void aSoftDeletedEntityIsQueuedOnlyWhileItIsStillProjected() throws Exception {
+    final ChangedRow removed = changedRow(3_000L);
+    final ChangedRow left = changedRow(4_000L);
+    softDeleted.add(UUID.fromString(removed.id()));
+    softDeleted.add(UUID.fromString(left.id()));
+    final EntityDAO<EntityInterface<?>> tables =
+        rowsChanged("table_entity", List.of(removed, left));
+    final List<String[]> stillProjected = new ArrayList<>();
+    stillProjected.add(new String[] {left.id(), "3500"});
+    final ChangedEntitiesRdfRepair repair =
+        repair(List.of(Entity.TABLE), projections(Entity.TABLE, stillProjected));
+
+    try (MockedStatic<Entity> entity = registered(Entity.TABLE, tables)) {
+      assertEquals(1, repair.repair(SINCE, UNTIL, () -> {}));
+    }
+
+    assertEquals(List.of("table/" + left.id()), refreshed);
   }
 
   @Test
@@ -106,10 +131,14 @@ class ChangedEntitiesRdfRepairTest {
         .listChangedAfter("event_subscription_entity", UNTIL, SINCE, "", PAGE);
   }
 
+  private Set<UUID> live(final String entityType, final Collection<UUID> ids) {
+    return ids.stream().filter(id -> !softDeleted.contains(id)).collect(Collectors.toSet());
+  }
+
   private ChangedEntitiesRdfRepair repair(
       final List<String> types, final RdfProjectedEntities projected) {
     return new ChangedEntitiesRdfRepair(
-        projected, () -> types, (type, id) -> refreshed.add(type + "/" + id));
+        projected, () -> types, this::live, (type, id) -> refreshed.add(type + "/" + id));
   }
 
   /** A store holding a {@code dct:modified} for each {id, millis} pair. */

@@ -79,6 +79,9 @@ const PermissionProvider: FC<PermissionProviderProps> = ({ children }) => {
   const { currentUser } = useApplicationStore();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
+  // Unlike `loading`, which only gates the first render, this tracks every
+  // fetch, including the one a user change triggers after children mounted.
+  const [isPermissionsLoading, setIsPermissionsLoading] = useState(true);
 
   const redirectToStoredPath = useCallback(() => {
     const urlPathname = new CookieStorage().getItem(REDIRECT_PATHNAME);
@@ -98,13 +101,12 @@ const PermissionProvider: FC<PermissionProviderProps> = ({ children }) => {
    * Fetch permission for logged in user
    */
   const fetchLoggedInUserPermissions = useCallback(async () => {
+    setIsPermissionsLoading(true);
     try {
       const response = await getLoggedInUserPermissions();
       // Behavior parity with base (9cf866cd23): strict translation by
       // default (RESOURCE_ALLOW_CONDITIONAL is false while the policy stays
-      // 'strict'). Flipping PERMISSION_POLICY.resourceLevelConditionalAllow
-      // to 'attempt' is the fix for OpenMetadata#31783 and ships as its own
-      // PR — see permissionPolicy.ts.
+      // 'strict') — see permissionPolicy.ts.
       setPermissions(
         getUIPermission(response.data || [], RESOURCE_ALLOW_CONDITIONAL)
       );
@@ -114,6 +116,7 @@ const PermissionProvider: FC<PermissionProviderProps> = ({ children }) => {
       console.error(error);
     } finally {
       setLoading(false);
+      setIsPermissionsLoading(false);
     }
   }, [redirectToStoredPath]);
 
@@ -158,9 +161,7 @@ const PermissionProvider: FC<PermissionProviderProps> = ({ children }) => {
         queryKey: permissionQueryKeys.resource(resource),
         queryFn: async () =>
           // Behavior parity with base (9cf866cd23): strict translation by
-          // default. Flipping PERMISSION_POLICY.resourceLevelConditionalAllow
-          // to 'attempt' is the fix for OpenMetadata#31783 and ships as its
-          // own PR — see permissionPolicy.ts.
+          // default — see permissionPolicy.ts.
           getOperationPermissions(
             await getResourcePermission(resource),
             RESOURCE_ALLOW_CONDITIONAL
@@ -188,6 +189,7 @@ const PermissionProvider: FC<PermissionProviderProps> = ({ children }) => {
       fetchLoggedInUserPermissions();
     } else {
       setLoading(false);
+      setIsPermissionsLoading(false);
     }
     if (isEmpty(currentUser)) {
       resetPermissions();
@@ -197,12 +199,14 @@ const PermissionProvider: FC<PermissionProviderProps> = ({ children }) => {
   const contextValues = useMemo(
     () => ({
       permissions,
+      isPermissionsLoading,
       getEntityPermission: fetchEntityPermission,
       getResourcePermission: fetchResourcePermission,
       getEntityPermissionByFqn: fetchEntityPermissionByFqn,
     }),
     [
       permissions,
+      isPermissionsLoading,
       fetchEntityPermission,
       fetchResourcePermission,
       fetchEntityPermissionByFqn,

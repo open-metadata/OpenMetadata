@@ -13,8 +13,9 @@
 
 import {
   Box,
-  Button,
+  ButtonUtility,
   Card,
+  SlideoutMenu,
   Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
@@ -22,24 +23,29 @@ import {
   ChevronDown,
   ChevronRight,
   ChevronUp,
+  Column as ColumnIcon,
+  ConstraintKey,
+  Edit01,
   XClose,
 } from '@openmetadata/ui-core-components/icons';
-import { Drawer } from 'antd';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isString } from 'lodash';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as ColumnIcon } from '../../../assets/svg/entity/column.svg';
-import { ReactComponent as KeyIcon } from '../../../assets/svg/icon-key.svg';
-import { ENTITY_PATH } from '../../../constants/constants';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { EntityType } from '../../../enums/entity.enum';
 import { Column, TableConstraint } from '../../../generated/entity/data/table';
-import { Type } from '../../../generated/entity/type';
 import { TagLabel, TagSource } from '../../../generated/type/tagLabel';
+import { useEntityTypeCustomProperties } from '../../../hooks/useEntityTypeCustomProperties';
 import { LineageData } from '../../../interface/lineage.interface';
-import { getTypeByFQN } from '../../../rest/metadataTypeAPI';
 import { getColumnByFQN, updateTableColumn } from '../../../rest/tableAPI';
 import { listTestCases } from '../../../rest/testAPI';
 import { calculateTestCaseStatusCounts } from '../../../utils/DataQuality/DataQualityPureUtils';
@@ -62,7 +68,6 @@ import DataQualitySection from '../../common/DataQualitySection/DataQualitySecti
 import { DataQualityTest } from '../../common/DataQualitySection/DataQualitySection.interface';
 import DescriptionSection from '../../common/DescriptionSection/DescriptionSection';
 import GlossaryTermsSection from '../../common/GlossaryTermsSection/GlossaryTermsSection';
-import { EditIconButton } from '../../common/IconButtons/EditIconButton';
 import Loader from '../../common/Loader/Loader';
 import TagsSection from '../../common/TagsSection/TagsSection';
 import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
@@ -73,18 +78,21 @@ import DataQualityTab from '../../Explore/EntitySummaryPanel/DataQualityTab/Data
 import LineageTabContent from '../../Explore/EntitySummaryPanel/LineageTab/LineageTabContent';
 import EntityNameModal from '../../Modals/EntityNameModal/EntityNameModal.component';
 import { EntityName } from '../../Modals/EntityNameModal/EntityNameModal.interface';
+import { CHILD_FIELD_CONFIG } from './ColumnDetailPanel.constants';
 import {
   ColumnDetailPanelProps,
   ColumnFieldUpdate,
   ColumnOrTask,
   TestCaseStatusCounts,
 } from './ColumnDetailPanel.interface';
-import './ColumnDetailPanel.less';
 import { KeyProfileMetrics } from './KeyProfileMetrics/KeyProfileMetrics.component';
 import { NestedColumnsSection } from './NestedColumnsSection';
 const isColumn = (item: ColumnOrTask | null): item is Column => {
   return item !== null && 'dataType' in item;
 };
+
+const DATA_TYPE_CHIP_CLASS =
+  'data-type-chip tw:flex tw:h-5 tw:w-fit tw:items-center tw:rounded-2xl tw:border tw:border-utility-blue-200 tw:bg-utility-blue-50 tw:px-2 tw:py-1 tw:text-[10px] tw:text-secondary';
 
 interface ColumnEditPermissionFlags {
   tags: boolean;
@@ -127,6 +135,8 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
   tableConstraints = [],
   entityType,
 }: ColumnDetailPanelProps<T>) => {
+  const drawerTitleId = useId();
+
   const { t } = useTranslation();
   const { permissions, changeSummary } = useGenericContext();
 
@@ -148,7 +158,6 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
   });
   const [lineageData] = useState<LineageData | null>(null);
   const [isLineageLoading] = useState<boolean>(false);
-  const [entityTypeDetail, setEntityTypeDetail] = useState<Type>();
   const [activeColumn, setActiveColumn] = useState<Column>(column);
   const [lineageFilter, setLineageFilter] = useState<'upstream' | 'downstream'>(
     'downstream'
@@ -164,6 +173,14 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
   const { canViewCustomFields, canViewTests } = useMemo(
     () => getDerivedPermissionFlags(permissions, deleted),
     [permissions, deleted]
+  );
+
+  const { customProperties } = useEntityTypeCustomProperties(
+    canViewCustomFields ? CHILD_FIELD_CONFIG[entityType]?.typePath : undefined
+  );
+  const entityTypeDetail = useMemo(
+    () => ({ customProperties }),
+    [customProperties]
   );
 
   const flattenedColumns = useMemo(
@@ -272,15 +289,13 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
       return;
     }
 
-    if (
-      entityType === EntityType.TABLE &&
-      fetchedColumnFqnRef.current !== targetFqn
-    ) {
+    const childFieldConfig = CHILD_FIELD_CONFIG[entityType];
+    if (childFieldConfig && fetchedColumnFqnRef.current !== targetFqn) {
       try {
         setIsColumnDataLoading(true);
         const latestColumn = await getColumnByFQN(targetFqn, {
           entityType,
-          fields: 'tags,customMetrics,extension,profile',
+          fields: childFieldConfig.fields,
         });
 
         setActiveColumn((prev) => {
@@ -584,21 +599,6 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
   );
 
   useEffect(() => {
-    const fetchEntityTypeDetail = async () => {
-      try {
-        const res = await getTypeByFQN(ENTITY_PATH.column);
-        setEntityTypeDetail(res);
-      } catch (error) {
-        showErrorToast(error as AxiosError);
-      }
-    };
-
-    if (canViewCustomFields) {
-      fetchEntityTypeDetail();
-    }
-  }, [canViewCustomFields]);
-
-  useEffect(() => {
     setActiveColumn(column);
   }, [column]);
 
@@ -624,7 +624,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
       previousFqnRef.current = undefined;
       fetchedColumnFqnRef.current = undefined;
     }
-  }, [isOpen, activeColumn?.fullyQualifiedName]);
+  }, [isOpen, activeColumn]);
 
   const handleTabChange = (tab: EntityRightPanelTab) => {
     setActiveTab(tab);
@@ -743,7 +743,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
 
     if (!lineageData) {
       return (
-        <div className="tw:text-center tw:text-gray-400 tw:p-6">
+        <div className="tw:text-center tw:text-utility-gray-400 tw:p-6">
           {t('label.no-data-found')}
         </div>
       );
@@ -767,9 +767,13 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     return (
       <div className="tw:h-auto">
         <CustomPropertiesSection
-          emptyStateMessage={t('label.table-entity-text', {
-            entityText: t('label.column-plural'),
-          })}
+          emptyStateMessage={
+            entityType === EntityType.TOPIC
+              ? t('label.schema-field-plural')
+              : t('label.table-entity-text', {
+                  entityText: t('label.column-plural'),
+                })
+          }
           entityData={toEntityData(activeColumn)}
           entityTypeDetail={entityTypeDetail}
           hasEditPermissions={hasEditPermission.customProperties}
@@ -802,7 +806,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
               className={classNames('tw:text-xs tw:truncate', {
                 'tw:max-w-48 tw:cursor-default tw:font-medium tw:text-secondary':
                   isLastItem,
-                'tw:max-w-32 tw:cursor-pointer tw:font-normal tw:text-gray-400 hover:tw:underline':
+                'tw:max-w-32 tw:cursor-pointer tw:font-normal tw:text-utility-gray-400 hover:tw:underline':
                   !isLastItem,
               })}
               title={getEntityName(breadcrumb)}
@@ -813,9 +817,8 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
             </Typography>
             {index < breadcrumbPath.length - 1 && (
               <ChevronRight
-                className="tw:text-gray-400 tw:shrink-0"
-                height={16}
-                width={16}
+                className="tw:text-utility-gray-400 tw:shrink-0"
+                size={16}
               />
             )}
           </div>
@@ -836,13 +839,11 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     }
 
     return (
-      <EditIconButton
-        newLook
+      <ButtonUtility
         className="tw:ml-2"
         data-testid="edit-displayName-button"
-        disabled={false}
-        size="small"
-        title={t('label.edit-entity', {
+        icon={Edit01}
+        tooltip={t('label.edit-entity', {
           entity: t('label.display-name'),
         })}
         onClick={() => setIsDisplayNameEditing(true)}
@@ -863,7 +864,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
 
     return (
       <Typography
-        className="tw:text-gray-400 tw:text-xs"
+        className="tw:text-utility-gray-400 tw:text-xs"
         data-testid="entity-name"
         ellipsis={{ tooltip: true }}>
         {renderHighlightedText(activeColumn.name || '')}
@@ -884,9 +885,10 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
         title={getDataTypeDisplay(activeColumn)}
         triggerClassName="tw:inline-flex">
         <div
-          className="tw:max-w-60 tw:flex tw:items-center tw:justify-center tw:overflow-hidden
-                  tw:text-ellipsis data-type-chip
-                  ">
+          className={classNames(
+            DATA_TYPE_CHIP_CLASS,
+            'tw:max-w-60 tw:justify-center tw:overflow-hidden tw:text-ellipsis'
+          )}>
           {getDataTypeDisplay(activeColumn) || ''}
         </div>
       </Tooltip>
@@ -899,8 +901,8 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     }
 
     return (
-      <div className="data-type-chip tw:flex tw:items-center tw:gap-1">
-        <KeyIcon height={12} width={12} />
+      <div className={classNames(DATA_TYPE_CHIP_CLASS, 'tw:gap-1')}>
+        <ConstraintKey size={12} />
         {t('label.primary-key')}
       </div>
     );
@@ -912,17 +914,17 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     }
 
     return (
-      <div className="title-section">
+      <div className="title-section tw:w-full tw:min-w-0 tw:overflow-hidden tw:pb-0">
         <div className="tw:ml-4 tw:flex tw:flex-wrap tw:items-center tw:overflow-hidden">
           {renderBreadcrumbs()}
         </div>
-        <div className="title-container tw:items-start tw:gap-4">
+        <div className="tw:flex tw:flex-col tw:items-start tw:gap-4 tw:overflow-hidden">
           <div className="tw:flex tw:items-center tw:justify-between tw:w-full tw:min-w-0 tw:overflow-hidden">
             <div
               className="tw:flex tw:items-center tw:min-w-0 tw:overflow-hidden tw:pr-4"
               style={{ flex: 1 }}>
               <div className="tw:mr-2 tw:flex tw:shrink-0 tw:h-10 tw:w-10 tw:items-center tw:justify-center tw:rounded tw:shadow-sm">
-                <ColumnIcon className="tw:h-5 tw:w-5 tw:text-secondary" />
+                <ColumnIcon className="tw:text-secondary" size={20} />
               </div>
               <div className="tw:flex tw:flex-col tw:min-w-0 tw:overflow-hidden">
                 <div className="tw:flex tw:items-center tw:gap-2 tw:min-w-0 tw:overflow-hidden">
@@ -935,8 +937,10 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                     triggerClassName="tw:block tw:min-w-0">
                     <Typography
                       ellipsis
-                      className="entity-title-link"
-                      data-testid="entity-link">
+                      className="tw:block tw:min-w-0 tw:flex-1 tw:text-primary tw:no-underline"
+                      data-testid="entity-link"
+                      size="text-md"
+                      weight="semibold">
                       {renderHighlightedText(
                         (activeColumn as { displayName?: string })
                           .displayName ||
@@ -951,13 +955,12 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
                 {renderDisplayNameSubtitle()}
               </div>
             </div>
-            <div className="tw:shrink-0">
-              <Button
-                aria-label={t('label.close')}
-                color="secondary"
+            <div className="tw:flex tw:shrink-0">
+              <ButtonUtility
                 data-testid="close-button"
-                iconLeading={XClose}
-                size="sm"
+                icon={XClose}
+                size="lg"
+                tooltip={t('label.close')}
                 onClick={onClose}
               />
             </div>
@@ -1009,7 +1012,7 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     }
 
     return (
-      <Typography className="pagination-header-text tw:font-medium">
+      <Typography className="pagination-header-text tw:font-medium tw:text-secondary">
         {actualColumnIndex + 1} {t('label.of-lowercase')}{' '}
         {flattenedColumns.length} {t('label.column-plural').toLowerCase()}
       </Typography>
@@ -1041,21 +1044,19 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
 
   const navFooter = (
     <div className="tw:flex tw:justify-between tw:items-center tw:w-full navigation-container">
-      <div className="tw:flex tw:items-center tw:gap-1 tw:mt-2">
-        <Button
-          aria-label={t('label.previous')}
-          color="secondary"
-          iconLeading={ChevronUp}
+      <div className="tw:flex tw:items-center tw:gap-1">
+        <ButtonUtility
+          icon={ChevronUp}
           isDisabled={isPreviousDisabled}
           size="sm"
+          tooltip={t('label.previous')}
           onClick={handlePreviousColumn}
         />
-        <Button
-          aria-label={t('label.next')}
-          color="secondary"
-          iconLeading={ChevronDown}
+        <ButtonUtility
+          icon={ChevronDown}
           isDisabled={isNextDisabled}
           size="sm"
+          tooltip={t('label.next')}
           onClick={handleNextColumn}
         />
         {renderColumnCountLabel()}
@@ -1063,37 +1064,53 @@ export const ColumnDetailPanel = <T extends ColumnOrTask = Column>({
     </div>
   );
 
+  // Popup portals belong to the drawer even though they render outside its DOM tree.
   return (
-    <Drawer
-      className="column-detail-panel"
-      closable={false}
-      footer={navFooter}
-      open={isOpen}
-      placement="right"
-      title={columnTitle}
+    <SlideoutMenu
+      isDismissable
+      aria-labelledby={drawerTitleId}
+      dialogClassName="column-detail-panel"
+      isOpen={isOpen}
+      shouldCloseOnInteractOutside={(element) =>
+        !element.closest('[data-react-aria-top-layer]')
+      }
       width="40%"
-      onClose={onClose}>
-      <div className="column-detail-panel-container">
-        <div className="tw:flex tw:gap-2 tw:h-full">
-          <Card className="summary-panel-container" variant="ghost">
-            <Card
-              className="tw:h-full tw:overflow-y-auto tw:max-h-full"
-              style={{ width: '100%' }}>
-              {renderTabContent()}
-            </Card>
-          </Card>
-          <div className="tw:mr-2">
-            <EntityRightPanelVerticalNav
-              isColumnDetailPanel
-              activeTab={activeTab}
-              entityType={entityType}
-              verticalNavConatinerclassName="tw:w-[70px]"
-              onTabChange={handleTabChange}
-            />
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) {
+          onClose();
+        }
+      }}>
+      <SlideoutMenu.Header id={drawerTitleId} showCloseButton={false}>
+        {columnTitle}
+      </SlideoutMenu.Header>
+      <SlideoutMenu.Content role="region">
+        <>
+          <div className="column-detail-panel-container tw:flex tw:min-h-0 tw:flex-1 tw:flex-col">
+            <div className="tw:flex tw:gap-2 tw:h-full">
+              <Card
+                className="summary-panel-container tw:h-full tw:flex-1 tw:overflow-hidden"
+                variant="ghost">
+                <Card
+                  className="tw:h-full tw:overflow-y-auto tw:max-h-full"
+                  style={{ width: '100%' }}>
+                  {renderTabContent()}
+                </Card>
+              </Card>
+              <div className="tw:mr-2">
+                <EntityRightPanelVerticalNav
+                  isColumnDetailPanel
+                  activeTab={activeTab}
+                  entityType={entityType}
+                  verticalNavConatinerclassName="tw:w-[70px]"
+                  onTabChange={handleTabChange}
+                />
+              </div>
+            </div>
           </div>
-        </div>
-      </div>
-      {renderDisplayNameModal()}
-    </Drawer>
+          {renderDisplayNameModal()}
+        </>
+      </SlideoutMenu.Content>
+      <SlideoutMenu.Footer>{navFooter}</SlideoutMenu.Footer>
+    </SlideoutMenu>
   );
 };
