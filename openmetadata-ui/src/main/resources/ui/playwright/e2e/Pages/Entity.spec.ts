@@ -12,9 +12,24 @@
  */
 import { Page } from '@playwright/test';
 import { COMMON_TIER_TAG } from '../../constant/common';
+import { ApiEndpointClass } from '../../support/entity/ApiEndpointClass';
+import { ChartClass } from '../../support/entity/ChartClass';
+import { ContainerClass } from '../../support/entity/ContainerClass';
+import { DashboardClass } from '../../support/entity/DashboardClass';
+import { DashboardDataModelClass } from '../../support/entity/DashboardDataModelClass';
+import { DirectoryClass } from '../../support/entity/DirectoryClass';
 import { EntityDataClass } from '../../support/entity/EntityDataClass';
+import { FileClass } from '../../support/entity/FileClass';
+import { MetricClass } from '../../support/entity/MetricClass';
+import { MlModelClass } from '../../support/entity/MlModelClass';
+import { PipelineClass } from '../../support/entity/PipelineClass';
+import { SearchIndexClass } from '../../support/entity/SearchIndexClass';
 import { DatabaseServiceClass } from '../../support/entity/service/DatabaseServiceClass';
+import { SpreadsheetClass } from '../../support/entity/SpreadsheetClass';
+import { StoredProcedureClass } from '../../support/entity/StoredProcedureClass';
 import { TableClass } from '../../support/entity/TableClass';
+import { TopicClass } from '../../support/entity/TopicClass';
+import { WorksheetClass } from '../../support/entity/WorksheetClass';
 import { test as base } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';
 import { createAdminApiContext } from '../../utils/admin';
@@ -23,14 +38,26 @@ import {
   getToken,
   redirectToHomePage,
 } from '../../utils/common';
+import { pickEntityMatrix } from '../../utils/entityMatrix';
 
-/**
- * Real-server write flows on one asset type. The other types call the same
- * EntityClass methods; their page half is the per-type
- * `src/test/browser/entity-matrix/EntityDataSteward.*` / `EntityAdmin.*`
- * browser tests and their server half EntityPageSearchIT
- * (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
- */
+const entities = {
+  'Api Endpoint': ApiEndpointClass,
+  Table: TableClass,
+  'Stored Procedure': StoredProcedureClass,
+  Dashboard: DashboardClass,
+  Pipeline: PipelineClass,
+  Topic: TopicClass,
+  'Ml Model': MlModelClass,
+  Container: ContainerClass,
+  'Search Index': SearchIndexClass,
+  'Dashboard Data Model': DashboardDataModelClass,
+  Metric: MetricClass,
+  Chart: ChartClass,
+  Directory: DirectoryClass,
+  File: FileClass,
+  Spreadsheet: SpreadsheetClass,
+  Worksheet: WorksheetClass,
+} as const;
 
 const adminUser = new UserClass();
 const dataConsumerUser = new UserClass();
@@ -74,134 +101,145 @@ test.afterAll('Cleanup shared entities', async () => {
   await afterAction();
 });
 
-const entity = new TableClass();
-// softDeleteEntity counts and clicks the deleted table in its schema's
-// listing, so that table must be alone in its own schema.
-const deleteEntity = new TableClass({ service: new DatabaseServiceClass() });
+const entityEntries = Object.entries(entities);
 
-test.describe('Table', () => {
-  test.describe.configure({ mode: 'default' });
+pickEntityMatrix(
+  __filename,
+  entityEntries,
+  entityEntries.filter(([, EntityClass]) => EntityClass === TableClass)
+).forEach(([key, EntityClass]) => {
+  const entity = new EntityClass();
+  // For tables, softDeleteEntity counts and clicks the deleted table in its
+  // schema's listing, so that table must be alone in its own schema.
+  const deleteEntity =
+    EntityClass === TableClass
+      ? new TableClass({ service: new DatabaseServiceClass() })
+      : new EntityClass();
 
-  test.beforeAll('Setup pre-requests', async () => {
-    const { apiContext, afterAction } = await createAdminApiContext();
+  test.describe(key, () => {
+    test.describe.configure({ mode: 'default' });
 
-    await entity.create(apiContext);
-    await afterAction();
-  });
+    test.beforeAll('Setup pre-requests', async () => {
+      const { apiContext, afterAction } = await createAdminApiContext();
 
-  test.afterAll('Cleanup entity', async () => {
-    const { apiContext, afterAction } = await createAdminApiContext();
-    await entity.delete(apiContext);
-    await afterAction();
-  });
+      await entity.create(apiContext);
+      await afterAction();
+    });
 
-  test.beforeEach('Visit entity details page', async ({ page }) => {
-    await entity.visitEntityPage(page);
+    test.afterAll('Cleanup entity', async () => {
+      const { apiContext, afterAction } = await createAdminApiContext();
+      await entity.delete(apiContext);
+      await afterAction();
+    });
+
+    test.beforeEach('Visit entity details page', async ({ page }) => {
+      await entity.visitEntityPage(page);
+    });
+
+    /**
+     * Tests tier management on entities
+     * @description Tests assigning a tier to an entity, updating it to a different tier, and removing the tier
+     */
+    test('Tier Add, Update and Remove', async ({ page }) => {
+      await entity.tier(
+        page,
+        'Tier1',
+        COMMON_TIER_TAG[4].name,
+        COMMON_TIER_TAG[4].fullyQualifiedName,
+        entity
+      );
+    });
+
+    /**
+     * Tests certification management on entities
+     * @description Tests adding a certification badge to an entity, updating it to a different certification, and removing it
+     */
+    test('Certification Add Remove', async ({ page }) => {
+      await entity.certification(
+        page,
+        EntityDataClass.certificationTag1,
+        EntityDataClass.certificationTag2,
+        entity
+      );
+    });
+
+    /**
+     * Tests tag management on entities
+     * @description Tests adding tags to an entity, updating the tag selection, and removing tags
+     */
+    test('Tag Add, Update and Remove', async ({ page }) => {
+      test.slow(true);
+
+      await entity.tag(
+        page,
+        'PersonalData.Personal',
+        EntityDataClass.tag1.responseData.displayName,
+        entity,
+        EntityDataClass.tag1.responseData.fullyQualifiedName
+      );
+    });
+
+    /**
+     * Tests glossary term management on entities
+     * @description Tests assigning glossary terms to an entity, updating term selection, and removing glossary terms
+     */
+    test('Glossary Term Add, Update and Remove', async ({ page }) => {
+      test.slow(true);
+
+      await entity.glossaryTerm(
+        page,
+        EntityDataClass.glossaryTerm1.responseData,
+        EntityDataClass.glossaryTerm2.responseData,
+        entity
+      );
+    });
+
+    /**
+     * Tests entity following functionality
+     * @description Tests following an entity and unfollowing it, verifying follow state changes
+     */
+    test(`Follow & Un-follow entity`, async ({ page }) => {
+      test.slow(true);
+
+      const entityName =
+        entity.entityResponseData?.['displayName'] ?? entity.entity.name;
+      await entity.followUnfollowEntity(page, entityName);
+    });
   });
 
   /**
-   * Tests tier management on entities
-   * @description Tests assigning a tier to an entity, updating it to a different tier, and removing the tier
-   */
-  test('Tier Add, Update and Remove', async ({ page }) => {
-    await entity.tier(
-      page,
-      'Tier1',
-      COMMON_TIER_TAG[4].name,
-      COMMON_TIER_TAG[4].fullyQualifiedName,
-      entity
-    );
-  });
+   * Tests entity deletion (soft and hard delete)
+   * @description Tests soft deleting an entity and then hard deleting it to completely remove it from the system
 
-  /**
-   * Tests certification management on entities
-   * @description Tests adding a certification badge to an entity, updating it to a different certification, and removing it
    */
-  test('Certification Add Remove', async ({ page }) => {
-    await entity.certification(
-      page,
-      EntityDataClass.certificationTag1,
-      EntityDataClass.certificationTag2,
-      entity
-    );
-  });
-
-  /**
-   * Tests tag management on entities
-   * @description Tests adding tags to an entity, updating the tag selection, and removing tags
-   */
-  test('Tag Add, Update and Remove', async ({ page }) => {
+  test(`Delete ${key}`, async ({ page }) => {
+    // increase timeout as it using single test for multiple steps
     test.slow(true);
 
-    await entity.tag(
-      page,
-      'PersonalData.Personal',
-      EntityDataClass.tag1.responseData.displayName,
-      entity,
-      EntityDataClass.tag1.responseData.fullyQualifiedName
-    );
-  });
+    await redirectToHomePage(page);
+    // get the token
+    const token = await getToken(page);
 
-  /**
-   * Tests glossary term management on entities
-   * @description Tests assigning glossary terms to an entity, updating term selection, and removing glossary terms
-   */
-  test('Glossary Term Add, Update and Remove', async ({ page }) => {
-    test.slow(true);
+    // create a new context with the token
+    const apiContext = await getAuthContext(token);
+    await deleteEntity.create(apiContext);
+    await redirectToHomePage(page);
+    await deleteEntity.visitEntityPage(page);
 
-    await entity.glossaryTerm(
-      page,
-      EntityDataClass.glossaryTerm1.responseData,
-      EntityDataClass.glossaryTerm2.responseData,
-      entity
-    );
-  });
+    await test.step('Soft delete', async () => {
+      await deleteEntity.softDeleteEntity(
+        page,
+        deleteEntity.entity.name,
+        deleteEntity.entityResponseData?.['displayName']
+      );
+    });
 
-  /**
-   * Tests entity following functionality
-   * @description Tests following an entity and unfollowing it, verifying follow state changes
-   */
-  test(`Follow & Un-follow entity`, async ({ page }) => {
-    test.slow(true);
-
-    const entityName =
-      entity.entityResponseData?.['displayName'] ?? entity.entity.name;
-    await entity.followUnfollowEntity(page, entityName);
-  });
-});
-
-/**
- * Tests entity deletion (soft and hard delete)
- * @description Tests soft deleting an entity and then hard deleting it to completely remove it from the system
-
- */
-test(`Delete Table`, async ({ page }) => {
-  // increase timeout as it using single test for multiple steps
-  test.slow(true);
-
-  await redirectToHomePage(page);
-  // get the token
-  const token = await getToken(page);
-
-  // create a new context with the token
-  const apiContext = await getAuthContext(token);
-  await deleteEntity.create(apiContext);
-  await redirectToHomePage(page);
-  await deleteEntity.visitEntityPage(page);
-
-  await test.step('Soft delete', async () => {
-    await deleteEntity.softDeleteEntity(
-      page,
-      deleteEntity.entity.name,
-      deleteEntity.entityResponseData?.['displayName']
-    );
-  });
-
-  await test.step('Hard delete', async () => {
-    await deleteEntity.hardDeleteEntity(
-      page,
-      deleteEntity.entity.name,
-      deleteEntity.entityResponseData?.['displayName']
-    );
+    await test.step('Hard delete', async () => {
+      await deleteEntity.hardDeleteEntity(
+        page,
+        deleteEntity.entity.name,
+        deleteEntity.entityResponseData?.['displayName']
+      );
+    });
   });
 });

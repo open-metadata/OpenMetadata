@@ -11,20 +11,46 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
+import { ApiEndpointClass } from '../../support/entity/ApiEndpointClass';
+import { ContainerClass } from '../../support/entity/ContainerClass';
+import { DashboardClass } from '../../support/entity/DashboardClass';
+import { DashboardDataModelClass } from '../../support/entity/DashboardDataModelClass';
+import { DirectoryClass } from '../../support/entity/DirectoryClass';
+import { FileClass } from '../../support/entity/FileClass';
+import { MetricClass } from '../../support/entity/MetricClass';
+import { MlModelClass } from '../../support/entity/MlModelClass';
+import { PipelineClass } from '../../support/entity/PipelineClass';
+import { SearchIndexClass } from '../../support/entity/SearchIndexClass';
+import { SpreadsheetClass } from '../../support/entity/SpreadsheetClass';
+import { StoredProcedureClass } from '../../support/entity/StoredProcedureClass';
 import { TableClass } from '../../support/entity/TableClass';
+import { TopicClass } from '../../support/entity/TopicClass';
+import { WorksheetClass } from '../../support/entity/WorksheetClass';
 import { test as base } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
 import { redirectToHomePage } from '../../utils/common';
+import { pickEntityMatrix } from '../../utils/entityMatrix';
 
 const user = new UserClass();
 
-/**
- * One real-server follow per shipped role, on Table. The other types' follow is
- * the per-type `src/test/browser/entity-matrix/EntityFollowWidget` browser test
- * and EntityPageSearchIT#followedAssetIsInItsFollowersSearchUntilUnfollowed
- * (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
- */
+const entities = [
+  ApiEndpointClass,
+  TableClass,
+  StoredProcedureClass,
+  DashboardClass,
+  PipelineClass,
+  TopicClass,
+  MlModelClass,
+  ContainerClass,
+  SearchIndexClass,
+  DashboardDataModelClass,
+  MetricClass,
+  DirectoryClass,
+  FileClass,
+  SpreadsheetClass,
+  WorksheetClass,
+] as const;
 
 // Create 2 page and authenticate 1 with admin and another with normal user
 const test = base.extend<{
@@ -38,7 +64,7 @@ const test = base.extend<{
   },
 });
 
-[TableClass].forEach((EntityClass) => {
+pickEntityMatrix(__filename, entities, [TableClass]).forEach((EntityClass) => {
   const entity = new EntityClass();
 
   test.describe(entity.getType(), () => {
