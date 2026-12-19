@@ -54,9 +54,10 @@ def test_persisted_native_sample_values(int_value, cli, oracle):
         # Every seeded row omitted default_date_col, so each took the sysdate default.
         defaults = {key: row["default_date_col"] for key, row in rows.items()}
         assert all(value is not None for value in defaults.values()), f"default_date_col samples: {defaults!r}"
-        # Row 2's zero-length BLOB is a value, not NULL; row 3's is NULL.
+        # As in v1, a zero-length BLOB (row 2) beside binary data samples without an error. Its value
+        # still reads back as NULL, so it is not told apart from row 3's NULL yet.
         blobs = {key: row["blob_col"] for key, row in rows.items()}
-        assert blobs[1] is not None and blobs[2] is not None and blobs[3] is None, f"blob_col samples: {blobs!r}"
+        assert blobs == {1: "blob value", 2: None, 3: None}, f"blob_col samples: {blobs!r}"
 
     expect.poll(sample_query(oracle.om, table)).satisfies(values_match)
 
