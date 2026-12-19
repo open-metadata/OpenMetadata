@@ -30,6 +30,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
@@ -111,6 +112,42 @@ class ChangeEventDomainFilterTest {
         page, ChangeEventDomainFilter.retainAccessible(page, new SubjectContext(plainBot, null)));
   }
 
+  @Test
+  @DisplayName("Events recorded before a domain was renamed still match the domain's new name")
+  void testResolvesRecordedDomainsToCurrentNames() {
+    UUID renamedId = domain(OWN);
+    Table table =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("renamed")
+            .withDomains(List.of(ref("domain-a-old").withId(renamedId)));
+    ChangeEvent beforeRename =
+        eventWithoutBody()
+            .withEntityId(table.getId())
+            .withDomains(List.of(renamedId))
+            .withEntity(JsonUtils.readValue(JsonUtils.pojoToJson(table), Map.class));
+
+    assertEquals(List.of(beforeRename), filter(scopedBot(OWN)).retain(List.of(beforeRename)));
+  }
+
+  @Test
+  @DisplayName("Domain and data contract events are decided by the stored entity, not the body")
+  void testDecidesDomainAndContractEventsByStoredEntity() {
+    UUID ownId = domain(OWN);
+    ChangeEvent foreignDomain =
+        eventWithoutBody().withEntityType(Entity.DOMAIN).withDomains(List.of(ownId));
+    storedDomains.put(foreignDomain.getEntityId(), List.of(ref(FOREIGN)));
+    ChangeEvent foreignContract = eventWithoutBody().withEntityType(Entity.DATA_CONTRACT);
+    storedDomains.put(foreignContract.getEntityId(), List.of(ref(FOREIGN)));
+    ChangeEvent ownContract = eventWithoutBody().withEntityType(Entity.DATA_CONTRACT);
+    storedDomains.put(ownContract.getEntityId(), List.of(ref(OWN)));
+
+    List<ChangeEvent> visible =
+        filter(scopedBot(OWN)).retain(List.of(foreignDomain, foreignContract, ownContract));
+
+    assertEquals(List.of(ownContract), visible);
+  }
+
   private ChangeEventDomainFilter filter(SubjectContext subject) {
     return new ChangeEventDomainFilter(
         subject,
@@ -121,7 +158,7 @@ class ChangeEventDomainFilterTest {
         (type, id) -> {
           List<EntityReference> domains = storedDomains.get(id);
           if (domains == null) {
-            throw new IllegalStateException("entity not found");
+            throw EntityNotFoundException.byId(id.toString());
           }
           return domains;
         });

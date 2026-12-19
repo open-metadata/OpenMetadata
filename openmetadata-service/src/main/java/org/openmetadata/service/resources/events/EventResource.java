@@ -175,15 +175,11 @@ public class EventResource {
             entityDeletedList,
             afterOffset,
             limitParam);
-    List<ChangeEvent> visible =
+    // The cursor and total stay the unfiltered page's, so a narrowed page may hold fewer than
+    // `limit` events, even none, while `paging.after` still walks every event once.
+    page.setData(
         ChangeEventDomainFilter.retainAccessible(
-            page.getData(), getSubjectContext(securityContext));
-    if (visible != page.getData()) {
-      // The cursor stays the unfiltered page's, so a narrowed page may hold fewer than `limit`
-      // events while `paging.after` still walks every event once.
-      page.setData(visible);
-      page.getPaging().setTotal(visible.size());
-    }
+            page.getData(), getSubjectContext(securityContext)));
     // An event records what its write stored; a bot reads it as it would read the entity.
     GlossaryTermPropertyVisibility.eventRedaction(authorizer, securityContext)
         .ifPresent(redaction -> page.setData(page.getData().stream().map(redaction).toList()));
