@@ -124,10 +124,55 @@ describe('AddLineagePopover', () => {
     expect(screen.queryByTestId('add-lineage-popover')).not.toBeInTheDocument();
   });
 
+  it('renders as the floating creation drawer', () => {
+    open();
+
+    expect(screen.getByRole('dialog')).toHaveAttribute(
+      'data-variant',
+      'floating'
+    );
+  });
+
+  it('stays open on a backdrop click', () => {
+    open();
+    // jsdom has no PointerEvent, so react-aria watches mousedown/mouseup for
+    // outside interactions.
+    const backdrop = screen.getByTestId('add-lineage-popover');
+    fireEvent.mouseDown(backdrop, { button: 0 });
+    fireEvent.mouseUp(backdrop, { button: 0 });
+
+    expect(baseProps.onClose).not.toHaveBeenCalled();
+  });
+
+  it('closes from the close button, Cancel and Escape', async () => {
+    open();
+
+    await user.click(screen.getByRole('button', { name: 'label.close' }));
+    await user.click(screen.getByTestId('add-lineage-cancel'));
+    await user.keyboard('{Escape}');
+
+    expect(baseProps.onClose).toHaveBeenCalledTimes(3);
+  });
+
   it('shows the direction title', () => {
     open(LineageDirection.Upstream);
 
     expect(screen.getAllByText('label.add-upstream').length).toBeGreaterThan(0);
+  });
+
+  // The header's subtitle is one truncated line; the description must wrap so
+  // its last sentence, how the connection is saved, stays readable.
+  it('shows the direction description in the body, not the header', () => {
+    open(LineageDirection.Upstream);
+    const description = screen.getByTestId('add-lineage-description');
+
+    expect(description).toHaveTextContent(
+      'message.add-upstream-lineage-description'
+    );
+    expect(screen.getByRole('main')).toContainElement(description);
+    expect(screen.getByRole('banner')).not.toHaveTextContent(
+      'message.add-upstream-lineage-description'
+    );
   });
 
   it('lists asset types with their counts', async () => {
@@ -410,6 +455,7 @@ describe('AddLineagePopover', () => {
     fireEvent.click(screen.getByTestId('add-lineage-submit'));
 
     expect(baseProps.onSubmit).toHaveBeenCalledTimes(1);
+    expect(screen.getByTestId('add-lineage-cancel')).toBeDisabled();
 
     await act(async () => resolveSubmit(false));
 
