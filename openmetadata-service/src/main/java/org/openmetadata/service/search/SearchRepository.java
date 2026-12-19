@@ -2804,30 +2804,29 @@ public class SearchRepository {
    * untouched.
    */
   public void updateEntityAndPropagateInheritedDomainsToChildren(EntityReference entityReference) {
-    if (!deferSearchWrite(
+    if (deferSearchWrite(
         new DeferredSearchWrite(
             () -> updateEntityAndPropagateInheritedDomainsToChildren(entityReference),
             "updateEntityAndPropagateInheritedDomainsToChildren",
             entityReference.getId() != null ? entityReference.getId().toString() : null,
             entityReference.getFullyQualifiedName(),
             entityReference.getType()))) {
-      EntityRepository<?> entityRepository = Entity.getEntityRepository(entityReference.getType());
-      String fields =
-          String.join(",", searchIndexFactory.getReindexFieldsFor(entityReference.getType()));
-      EntityInterface<?> entity =
-          entityRepository.get(
-              null, entityReference.getId(), entityRepository.getOnlySupportedFields(fields));
-      clearChangeDescriptions(entity);
-      updateEntityIndex(entity);
-      propagateInheritedDomainsForType(
-          entityReference.getType(),
-          List.of(entityReference.getId()),
-          listOrEmpty(entity.getDomains()));
-      reindexQueriesForDomainSource(
-          entityReference.getType(), entityReference.getId(), entity.getFullyQualifiedName());
-      reindexDataContractsForDomainSource(
-          entityReference.getType(), entityReference.getId(), entity.getFullyQualifiedName());
+      return;
     }
+    EntityRepository<?> entityRepository = Entity.getEntityRepository(entityReference.getType());
+    String fields =
+        String.join(",", searchIndexFactory.getReindexFieldsFor(entityReference.getType()));
+    EntityInterface<?> entity =
+        entityRepository.get(
+            null, entityReference.getId(), entityRepository.getOnlySupportedFields(fields));
+    clearChangeDescriptions(entity);
+    updateEntityIndex(entity);
+    propagateInheritedDomainsForType(
+        entityReference.getType(),
+        List.of(entityReference.getId()),
+        listOrEmpty(entity.getDomains()));
+    reindexQueriesForDomainSource(
+        entityReference.getType(), entityReference.getId(), entity.getFullyQualifiedName());
   }
 
   /**

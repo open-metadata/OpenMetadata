@@ -1,7 +1,6 @@
 package org.openmetadata.service.search.indexes;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
-import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -16,6 +15,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -92,7 +92,7 @@ public record DataContractIndex(DataContract dataContract) implements SearchInde
     for (EntityInterface<?> entity : listOrEmpty(entities)) {
       if (entity instanceof DataContract contract
           && contract.getId() != null
-          && hasResolvableDomainTarget(contract.getEntity())) {
+          && DataContractRepository.isSupportedTarget(contract.getEntity())) {
         grouped
             .computeIfAbsent(contract.getEntity().getType(), ignored -> new ArrayList<>())
             .add(contract);
@@ -149,33 +149,22 @@ public record DataContractIndex(DataContract dataContract) implements SearchInde
     }
   }
 
+  /**
+   * Takes the domains from the helper entity-read authorization uses, so search and reads agree on a
+   * contract's domains. A missing or unsupported governed entity yields {@code null}, and the
+   * contract is then left out of the index rather than indexed without domains.
+   */
   private static List<EntityReference> resolveGovernedEntityDomains(DataContract dataContract) {
-    final EntityReference target = dataContract.getEntity();
-    List<EntityReference> domains = List.of();
-    if (hasResolvableDomainTarget(target)) {
-      try {
-        final EntityInterface<?> targetEntity =
-            Entity.getEntity(target, Entity.FIELD_DOMAINS, Include.ALL);
-        domains = listOrEmpty(targetEntity.getDomains());
-      } catch (EntityNotFoundException ex) {
-        INDEX_LOG.warn(
-            "Governed entity [{} {}] not found for DataContract [{}], skipping indexing: {}",
-            target.getType(),
-            target.getId(),
-            dataContract.getFullyQualifiedName(),
-            ex.getMessage());
-        throw ex;
-      }
+    final List<EntityReference> domains =
+        DataContractRepository.getGovernedEntityDomains(dataContract);
+    if (domains == null) {
+      final String message =
+          String.format(
+              "Governed entity of DataContract [%s] is missing or not a supported target",
+              dataContract.getFullyQualifiedName());
+      INDEX_LOG.warn("{}, skipping indexing", message);
+      throw EntityNotFoundException.byMessage(message);
     }
     return domains;
-  }
-
-  private static boolean hasResolvableDomainTarget(EntityReference target) {
-    return target != null
-        && target.getId() != null
-        && !nullOrEmpty(target.getType())
-        && !Entity.isTimeSeriesEntity(target.getType())
-        && Entity.hasEntityRepository(target.getType())
-        && Entity.entityHasField(target.getType(), Entity.FIELD_DOMAINS);
   }
 }

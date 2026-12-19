@@ -1,7 +1,7 @@
 # Data contract search documents carry their governed entity's domains
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-28 (initial)
+- **Revisions:** v1 2026-11-28 (initial); v2 2026-12-19 (domains come from the helper entity reads use)
 - **Deciders:** Vamsi Krishna
 - **Guard:** `DataContractIndexTest`, `DataContractSearchDomainAccessIT`, `SearchIndexRetryWorkerTest`
 - **Related:** #39191, #38982, #39118, ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads, ADR:2026-11-19-query-cost-documents-inherit-query-access-fields
@@ -14,7 +14,7 @@ Post-filtering search responses was rejected because it skews `hits.total`, brea
 
 ## Decision
 
-Populate top-level `domains` on `data_contract_search_index` documents from the governed entity's effective (direct or inherited) domains in `DataContractIndex.buildSearchIndexDoc(DocBuildContext)`, using batch prefetching in `ReindexingUtil.populateDocBuildContext` for bulk/full reindex and failing closed with `EntityNotFoundException` if the governed entity no longer exists rather than writing an unprotected domainless document.
+Populate top-level `domains` on `data_contract_search_index` documents from the governed entity's effective (direct or inherited) domains in `DataContractIndex.buildSearchIndexDoc(DocBuildContext)`. The domains come from `DataContractRepository.getGovernedEntityDomains`, the helper `ResourceContext.getDomains` uses for entity-read authorization, and the batch prefetch in `ReindexingUtil.populateDocBuildContext` (bulk/full reindex) selects targets with the same `DataContractRepository.isSupportedTarget`, so search and entity reads take a contract's domains from one place. When the helper returns `null` (the governed entity is gone or is not a supported target), indexing fails closed with `EntityNotFoundException` rather than writing an unprotected domainless document.
 
 Keep `data_contract_search_index` synchronized when domains change:
 

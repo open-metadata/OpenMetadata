@@ -38,6 +38,8 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.SearchRepository;
 
 class DataContractIndexTest {
+  private static final DocBuildContext NO_DOMAINS = DocBuildContext.withDomains(List.of());
+
   private static final List<String> FREE_FORM_FIELDS =
       List.of(
           "schema",
@@ -83,7 +85,7 @@ class DataContractIndexTest {
 
   @Test
   void buildDoc_setsEntityReferenceWithDisplayName() {
-    Map<String, Object> doc = new DataContractIndex(contract()).buildSearchIndexDoc();
+    Map<String, Object> doc = new DataContractIndex(contract()).buildSearchIndexDoc(NO_DOMAINS);
 
     EntityReference entity = (EntityReference) doc.get("entity");
     assertEquals(Entity.TABLE, entity.getType());
@@ -101,7 +103,7 @@ class DataContractIndexTest {
             .withFullyQualifiedName("svc.db.schema.t.dataContract_c")
             .withEntity(ref(Entity.TABLE, "t"));
 
-    Map<String, Object> doc = new DataContractIndex(minimal).buildSearchIndexDoc();
+    Map<String, Object> doc = new DataContractIndex(minimal).buildSearchIndexDoc(NO_DOMAINS);
 
     assertNull(doc.get("testSuite"));
     assertEquals(List.of(), doc.get("owners"));
@@ -121,7 +123,7 @@ class DataContractIndexTest {
             .withSecurity(new ContractSecurity())
             .withTermsOfUse(new TermsOfUse().withContent("terms"));
 
-    Map<String, Object> doc = new DataContractIndex(heavy).buildSearchIndexDoc();
+    Map<String, Object> doc = new DataContractIndex(heavy).buildSearchIndexDoc(NO_DOMAINS);
 
     for (String field : FREE_FORM_FIELDS) {
       assertFalse(doc.containsKey(field), field + " must not reach the search doc");
@@ -138,7 +140,7 @@ class DataContractIndexTest {
     Set<String> mapped = new HashSet<>();
     properties.fieldNames().forEachRemaining(mapped::add);
 
-    Map<String, Object> doc = new DataContractIndex(contract()).buildSearchIndexDoc();
+    Map<String, Object> doc = new DataContractIndex(contract()).buildSearchIndexDoc(NO_DOMAINS);
 
     Set<String> unmapped = new HashSet<>(doc.keySet());
     unmapped.removeAll(mapped);
@@ -161,13 +163,8 @@ class DataContractIndexTest {
 
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
-      entityMock.when(() -> Entity.isTimeSeriesEntity(Entity.TABLE)).thenReturn(false);
-      entityMock.when(() -> Entity.hasEntityRepository(Entity.TABLE)).thenReturn(true);
       entityMock
-          .when(() -> Entity.entityHasField(Entity.TABLE, Entity.FIELD_DOMAINS))
-          .thenReturn(true);
-      entityMock
-          .when(() -> Entity.getEntity(dc.getEntity(), Entity.FIELD_DOMAINS, Include.ALL))
+          .when(() -> Entity.getEntityOrNull(dc.getEntity(), Entity.FIELD_DOMAINS, Include.ALL))
           .thenReturn(governed);
 
       Map<String, Object> doc = new DataContractIndex(dc).buildSearchIndexDoc();
@@ -208,7 +205,9 @@ class DataContractIndexTest {
       assertEquals(domain.getId(), domains.getFirst().getId());
       assertEquals("sales", domains.getFirst().getDisplayName());
       assertEquals(List.of(), docDomainless.get(Entity.FIELD_DOMAINS));
-      entityMock.verify(() -> Entity.getEntity(any(EntityReference.class), any(), any()), never());
+      entityMock.verify(
+          () -> Entity.getEntityOrNull(any(EntityReference.class), any(), any(Include.class)),
+          never());
     }
   }
 
@@ -219,17 +218,28 @@ class DataContractIndexTest {
 
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
       entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
-      entityMock.when(() -> Entity.isTimeSeriesEntity(Entity.TABLE)).thenReturn(false);
-      entityMock.when(() -> Entity.hasEntityRepository(Entity.TABLE)).thenReturn(true);
       entityMock
-          .when(() -> Entity.entityHasField(Entity.TABLE, Entity.FIELD_DOMAINS))
-          .thenReturn(true);
-      entityMock
-          .when(() -> Entity.getEntity(dc.getEntity(), Entity.FIELD_DOMAINS, Include.ALL))
-          .thenThrow(EntityNotFoundException.byId(dc.getEntity().getId().toString()));
+          .when(() -> Entity.getEntityOrNull(dc.getEntity(), Entity.FIELD_DOMAINS, Include.ALL))
+          .thenReturn(null);
 
       assertThrows(
           EntityNotFoundException.class, () -> new DataContractIndex(dc).buildSearchIndexDoc());
+    }
+  }
+
+  @Test
+  void buildDoc_failsClosedWhenGovernedEntityIsNotASupportedTarget() {
+    DataContract dc = contract().withEntity(ref(Entity.USER, "alice"));
+    SearchRepository searchRepository = Entity.getSearchRepository();
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+
+      assertThrows(
+          EntityNotFoundException.class, () -> new DataContractIndex(dc).buildSearchIndexDoc());
+      entityMock.verify(
+          () -> Entity.getEntityOrNull(any(EntityReference.class), any(), any(Include.class)),
+          never());
     }
   }
 
@@ -254,11 +264,6 @@ class DataContractIndexTest {
     Topic domainlessTopic = new Topic().withId(topicContract.getEntity().getId());
 
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
-      entityMock.when(() -> Entity.isTimeSeriesEntity(any())).thenReturn(false);
-      entityMock.when(() -> Entity.hasEntityRepository(any())).thenReturn(true);
-      entityMock
-          .when(() -> Entity.entityHasField(any(), eq(Entity.FIELD_DOMAINS)))
-          .thenReturn(true);
       entityMock
           .when(
               () ->
@@ -308,11 +313,6 @@ class DataContractIndexTest {
         new Topic().withId(topicContract.getEntity().getId()).withDomains(List.of(finance));
 
     try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
-      entityMock.when(() -> Entity.isTimeSeriesEntity(any())).thenReturn(false);
-      entityMock.when(() -> Entity.hasEntityRepository(any())).thenReturn(true);
-      entityMock
-          .when(() -> Entity.entityHasField(any(), eq(Entity.FIELD_DOMAINS)))
-          .thenReturn(true);
       entityMock
           .when(() -> Entity.getEntities(anyList(), eq(Entity.FIELD_DOMAINS), eq(Include.ALL)))
           .thenAnswer(

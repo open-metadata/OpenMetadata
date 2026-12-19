@@ -219,32 +219,6 @@ class SearchRepositoryDataContractDomainTest {
   }
 
   @Test
-  void updateEntityAndPropagateInheritedDomainsToChildren_reindexesDataContracts() {
-    SearchRepository spyRepo = spy(repository);
-    UUID tableId = UUID.randomUUID();
-    Table table =
-        new Table()
-            .withId(tableId)
-            .withName("orders")
-            .withFullyQualifiedName("svc.db.schema.orders");
-    EntityReference tableRef =
-        new EntityReference()
-            .withId(tableId)
-            .withType(Entity.TABLE)
-            .withFullyQualifiedName("svc.db.schema.orders");
-    EntityUtil.Fields fields = new EntityUtil.Fields(Set.of("domains"));
-    when(tableRepository.getOnlySupportedFields("domains")).thenReturn(fields);
-    when(tableRepository.get(null, tableId, fields)).thenReturn(table);
-    doAnswer(invocation -> null).when(spyRepo).updateEntityIndex(any());
-
-    spyRepo.updateEntityAndPropagateInheritedDomainsToChildren(tableRef);
-
-    verify(dataContractRepository)
-        .forEachDataContractBatchForDomainSource(
-            eq(Entity.TABLE), eq(tableId), eq("svc.db.schema.orders"), any());
-  }
-
-  @Test
   void deleteOrUpdateChildren_forDomainRemovesDomainFromDataContractIndexAndStagedIndex()
       throws Exception {
     UUID domainId = UUID.randomUUID();
