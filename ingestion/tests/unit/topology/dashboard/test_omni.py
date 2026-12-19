@@ -1905,6 +1905,37 @@ def test_mark_datamodels_as_deleted_marks_empty_run_authoritative_when_listing_c
     assert kwargs["source_listing"].confirms_nothing_to_ingest is True
 
 
+def test_failed_model_yaml_reads_do_not_confirm_an_empty_listing(omni_source):
+    """Regression: when ``/models`` succeeds (``models_listing_failed`` is False)
+    but every model's YAML request fails -- caught inside ``get_model_topics``,
+    which returns ``[]`` -- the listing must not be confirmed. Marking it complete
+    would send an empty seen-set as authoritative and let the server soft-delete
+    every previously ingested data model. The client surfaces the YAML failure via
+    ``models_listing_failed`` so the listing stays ambiguous, mirroring a
+    per-kind listing failure."""
+    from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
+
+    client = _omni_api_client()
+
+    def get(path, **kw):
+        if path == "/models":
+            return _models_page({"id": "m1", "name": "sales", "modelKind": "SHARED"})
+        raise RuntimeError("yaml boom")
+
+    client.client.get.side_effect = get
+    omni_source.client = client
+    omni_source._yield_datamodel_table_lineage = lambda *_: []
+
+    omni_source.prepare()
+    # The YAML read failed -> the listing is incomplete.
+    assert omni_source.client.models_listing_failed is True
+    list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
+    # The listing must not be confirmed authoritative (an empty seen-set would
+    # otherwise soft-delete every saved data model).
+    assert omni_source.datamodel_listing.is_complete is False
+    assert omni_source.datamodel_listing.confirms_nothing_to_ingest is False
+
+
 def test_base_model_id_cache_is_bounded():
     """The workbook->base-model cache must be bounded (AGENTS.md: all caches must
     be bounded) so a large ingestion cannot grow it without limit."""

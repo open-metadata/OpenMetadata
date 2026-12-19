@@ -171,18 +171,19 @@ class OmniSource(DashboardServiceSource):
                     self._topic_name_index[key].append(topic)
                 for key in self._topic_alias_keys(topic):
                     self._topic_alias_index[key].append(topic)
-        # A per-kind ``modelKind`` request that failed (e.g. ``SHARED_EXTENSION``)
-        # leaves the seen-set partial. Mark the listing failed so
-        # ``mark_datamodels_as_deleted`` skips the soft-delete step -- otherwise the
-        # missing extension models would be deleted even though they still exist
-        # on the server. Only do this when we actually indexed topics: an empty
-        # seen-set (no models fetched at all) is already safe -- the base class's
-        # ``allow_empty_seen`` guard prevents deletion -- and marking it failed
-        # would skip the base-class call entirely. ``is True`` avoids a truthy
-        # ``MagicMock`` client (which attributes every access) falsely marking the
-        # listing failed. The listing is marked complete once every data model has
-        # been yielded (in ``_yield_bulk_datamodel_lineage``), not here -- mirroring
-        # PowerBI, which confirms the listing at the end of the data-model stage.
+        # A per-kind ``modelKind`` request (e.g. ``SHARED_EXTENSION``) or a
+        # model's YAML read that failed leaves the seen-set partial. Mark the
+        # listing failed so ``mark_datamodels_as_deleted`` skips the soft-delete
+        # step -- otherwise the missing models would be deleted even though they
+        # still exist on the server. Only do this when we actually indexed topics:
+        # an empty seen-set (no models fetched at all, or every model's YAML read
+        # failed) is already safe -- the base class's ``allow_empty_seen`` guard
+        # prevents deletion -- and marking it failed would skip the base-class call
+        # entirely. ``is True`` avoids a truthy ``MagicMock`` client (which
+        # attributes every access) falsely marking the listing failed. The listing
+        # is marked complete once every data model has been yielded (in
+        # ``_yield_bulk_datamodel_lineage``), not here -- mirroring PowerBI, which
+        # confirms the listing at the end of the data-model stage.
         if self.topics and getattr(self.client, "models_listing_failed", False) is True:
             self.datamodel_listing.mark_failed()
         logger.info("Fetched %d Omni topics across models", len(self.topics))

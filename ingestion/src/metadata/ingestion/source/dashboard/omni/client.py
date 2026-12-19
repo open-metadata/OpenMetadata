@@ -104,10 +104,11 @@ class OmniApiClient:
         base_url = f"{base_url}/api"
         self.client = TrackedREST(self._client_config(base_url, "v1", verify_ssl), source_name="omni")
         self.scim_client = TrackedREST(self._client_config(base_url, SCIM_API_VERSION, verify_ssl), source_name="omni")
-        # True after ``get_models`` if any per-kind listing request failed. The
-        # source reads this to mark ``datamodel_listing`` failed, which skips
-        # stale data-model deletion: a partial seen-set would otherwise soft-delete
-        # extension models that still exist on the server.
+        # True after ``get_models``/``get_model_topics`` if any fetch behind the
+        # model listing failed (a per-kind ``modelKind`` request, or a model's
+        # YAML read). The source reads this to mark ``datamodel_listing`` failed,
+        # which skips stale data-model deletion: a partial seen-set would
+        # otherwise soft-delete extension models that still exist on the server.
         self.models_listing_failed: bool = False
         # Cache of model_id -> resolved base semantic-model id, so a workbook
         # model id seen on a tile is resolved through ``baseModelId`` at most
@@ -264,6 +265,11 @@ class OmniApiClient:
 
         One ``/models/{id}/yaml`` call returns every view + topic for the model,
         which keeps us well within the API rate limit.
+
+        A failed YAML read is surfaced via ``self.models_listing_failed`` so the
+        source marks ``datamodel_listing`` failed/incomplete -- otherwise the
+        empty seen-set this produces would be sent as authoritative and the
+        server would soft-delete every previously ingested data model.
         """
         try:
             payload = cast(
@@ -275,6 +281,11 @@ class OmniApiClient:
         except Exception as exc:  # pylint: disable=broad-except
             logger.debug(traceback.format_exc())
             logger.warning("Error fetching topics for model %s: %s", model.id, exc)
+            # The model was listed but its topics could not be read, so the
+            # seen-set is partial. Mirrors a per-kind listing failure: the source
+            # reads this to skip stale data-model deletion and to leave the
+            # listing unconfirmed (an empty run must not soft-delete saved models).
+            self.models_listing_failed = True
             return []
 
     @staticmethod
