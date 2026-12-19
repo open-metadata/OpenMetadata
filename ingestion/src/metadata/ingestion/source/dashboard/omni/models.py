@@ -215,11 +215,6 @@ class QueryPresentation(BaseModel):
 
     name: str | None = None
     chartType: str | None = None  # noqa: N815
-    # The semantic model the tile's query runs against. Omni reports it per query
-    # in the document-queries response; carrying it through lets a view name shared
-    # by a SHARED model and its SHARED_EXTENSION resolve to the tile's own model
-    # instead of being flagged ambiguous and dropping lineage.
-    modelId: str | None = None  # noqa: N815
     query: OmniQuery | None = None
 
 

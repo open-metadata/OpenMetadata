@@ -1423,44 +1423,6 @@ def test_get_models_paginates_each_kind_to_completion():
     ]
 
 
-def test_get_models_returns_empty_when_any_kind_fetch_fails(caplog):
-    """If a per-kind request raises (e.g. a timeout on the SHARED_EXTENSION
-    request after the SHARED request succeeded), `get_models` returns an empty
-    list so the stale data-model deletion step's empty-run guard keeps
-    previously ingested models safe (a partial list would otherwise soft-delete
-    the models we failed to fetch). The failure is reported in the error log."""
-    client = _omni_api_client()
-    client.client.get.side_effect = [
-        _models_page({"id": "m-shared", "name": "shared", "modelKind": "SHARED"}),
-        RuntimeError("boom"),
-    ]
-
-    with caplog.at_level(logging.ERROR):
-        models = client.get_models()
-
-    assert models == []
-    errors = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
-    assert any("boom" in msg for msg in errors)
-
-
-def test_get_models_dedupes_models_returned_twice_when_server_ignores_modellkind():
-    """When a server ignores the `modelKind` filter, both per-kind requests
-    return the same model. `get_models` de-dupes by id so `prepare()` does not
-    fetch topics twice and `_exact_name_match()` does not flag the matching
-    pair as ambiguous (which would drop all dashboard lineage)."""
-    client = _omni_api_client()
-    same_record = {"id": "m-shared", "name": "shared", "modelKind": "SHARED"}
-    client.client.get.side_effect = [_models_page(same_record), _models_page(same_record)]
-
-    models = client.get_models()
-
-    assert [m.id for m in models] == ["m-shared"]
-    # Both per-kind requests still happened -- de-dupe happens after the fetches,
-    # so a server that genuinely has both kinds still returns both (covered by the
-    # single-valued-param test above).
-    assert client.client.get.call_count == 2
-
-
 # ---------------------------------------------------------------------------
 # End-to-end: SHARED_EXTENSION models are ingested and their tiles resolve
 # ---------------------------------------------------------------------------
@@ -1527,13 +1489,11 @@ def test_prepare_ingests_extension_model_topics_and_resolves_extension_tiles(omn
     assert edges[0].edge.fromEntity.id == datamodel_entity.id
 
 
-def test_extension_tiles_resolve_to_their_own_model_via_model_id(omni_source):
-    """Regression: when a SHARED_EXTENSION overrides a topic of the same name as
-    the parent SHARED model, a dashboard tile's ``query.modelId`` scopes topic
-    resolution to the tile's own semantic model -- so two tiles that reference the
-    same view, one per model, each link to their own data model instead of being
-    flagged ambiguous and dropping lineage (the regression for dashboards that
-    already used the shared model)."""
+def test_extension_topic_collides_with_parent_shared_model_topic_stays_ambiguous(omni_source, caplog):
+    """When an extension overrides a topic of the same name as the parent SHARED
+    model, both data models are ingested and the resolution treats the name as
+    ambiguous -- the same cross-model behaviour as for two SHARED models sharing
+    a topic name. The extension is not silently preferred over the parent."""
     shared_model = OmniModel(id="m-shared", name="sales", modelKind="SHARED")
     ext_model = OmniModel(id="m-ext", name="sales_ext", modelKind="SHARED_EXTENSION")
     shared_topic = OmniTopic(
@@ -1556,180 +1516,12 @@ def test_extension_tiles_resolve_to_their_own_model_via_model_id(omni_source):
     omni_source.client.get_model_topics = lambda model: [ext_topic] if model.id == "m-ext" else [shared_topic]
     omni_source.prepare()
 
-    # Both data models are ingested, qualified by their model name.
-    assert omni_source._datamodel_name(shared_topic) == "sales.orders"
-    assert omni_source._datamodel_name(ext_topic) == "sales_ext.orders"
-    # Without a model id the bare reference stays ambiguous (safe fallback: we
-    # never misroute lineage to the wrong model).
-    assert omni_source._resolve_topic("orders") is None
-    # With the tile's model id, each resolves to its own model's topic.
-    assert omni_source._resolve_topic("orders", model_id="m-shared") is shared_topic
-    assert omni_source._resolve_topic("orders", model_id="m-ext") is ext_topic
-
-    shared_datamodel = DashboardDataModel(
-        id="550e8400-e29b-41d4-a716-446655440080",
-        name="sales.orders",
-        dataModelType="OmniDataModel",
-        columns=[],
-    )
-    ext_datamodel = DashboardDataModel(
-        id="550e8400-e29b-41d4-a716-446655440081",
-        name="sales_ext.orders",
-        dataModelType="OmniDataModel",
-        columns=[],
-    )
-    omni_source._get_datamodel_entity = lambda topic: {
-        "m-shared": shared_datamodel,
-        "m-ext": ext_datamodel,
-    }.get(topic.model_id)
-    dashboard_entity = Dashboard(
-        id="550e8400-e29b-41d4-a716-446655440082",
-        name="doc-1",
-        service=EntityReference(id="550e8400-e29b-41d4-a716-446655440083", type="dashboardService"),
-    )
-    omni_source.metadata.get_by_name = MagicMock(return_value=dashboard_entity)
-
-    # Two tiles with the same view reference, one per model. Each carries its
-    # ``modelId`` from the document-queries response.
-    details = OmniDashboardDetails(
-        document=MOCK_DOCUMENT,
-        dashboard=OmniDashboardDocument(
-            identifier="doc-1",
-            queryPresentations=[
-                QueryPresentation(name="Shared Tile", modelId="m-shared", query=OmniQuery(table="orders")),
-                QueryPresentation(name="Extension Tile", modelId="m-ext", query=OmniQuery(table="orders")),
-            ],
-        ),
-    )
-
-    edges = [
-        r for r in _rights(omni_source.yield_dashboard_lineage_details(details)) if isinstance(r, AddLineageRequest)
+    with caplog.at_level(logging.WARNING):
+        assert omni_source._resolve_topic("orders") is None
+    warnings = [record.getMessage() for record in caplog.records if record.levelno >= logging.WARNING]
+    assert warnings == [
+        "Ambiguous tile reference 'orders' matches data models sales.orders, sales_ext.orders; skipping lineage"
     ]
-    # Each tile links to its own data model.
-    assert len(edges) == 2
-    assert {str(e.edge.fromEntity.id) for e in edges} == {
-        str(shared_datamodel.id),
-        str(ext_datamodel.id),
-    }
-    assert {(e.edge.fromEntity.type, e.edge.toEntity.type) for e in edges} == {("dashboardDataModel", "dashboard")}
-
-
-def test_get_dashboard_document_carries_query_model_id_through():
-    """``get_dashboard_document()`` must carry each query's ``modelId`` onto the
-    tile so ``_tile_topics`` can scope topic resolution to the tile's semantic
-    model. Without it, a SHARED/SHARED_EXTENSION view collision drops lineage."""
-    from metadata.generated.schema.entity.services.connections.dashboard.omniConnection import (
-        OmniConnection as OmniConnectionConfig,
-    )
-    from metadata.ingestion.source.dashboard.omni.client import OmniApiClient
-
-    client = OmniApiClient(OmniConnectionConfig(hostPort="https://acme.omniapp.co", token="t"))
-    client.client = MagicMock()
-    client.client.get.return_value = {
-        "queries": [
-            {"name": "Shared Tile", "chartType": "bar", "modelId": "m-shared", "query": {"table": "orders"}},
-            {"name": "Extension Tile", "chartType": "line", "query": {"table": "orders", "modelId": "m-ext"}},
-        ]
-    }
-
-    doc = client.get_dashboard_document("doc-x")
-    assert [tile.modelId for tile in doc.queryPresentations] == ["m-shared", "m-ext"]
-    assert [tile.query.table for tile in doc.queryPresentations] == ["orders", "orders"]
-
-
-def test_resolve_base_model_id_resolves_workbook_through_base_model_id():
-    """A workbook model id resolves through ``baseModelId`` to the base
-    semantic model; a semantic model id resolves to itself; a fetch failure
-    returns the original id (best-effort, never None)."""
-    from metadata.generated.schema.entity.services.connections.dashboard.omniConnection import (
-        OmniConnection as OmniConnectionConfig,
-    )
-    from metadata.ingestion.source.dashboard.omni.client import OmniApiClient
-
-    client = OmniApiClient(OmniConnectionConfig(hostPort="https://acme.omniapp.co", token="t"))
-    client.client = MagicMock()
-    client.client.get.side_effect = lambda path, **kw: (
-        {"id": "m-shared", "name": "sales", "modelKind": "SHARED"}
-        if path == "/models/m-shared"
-        else {"id": "wb-1", "name": "Q1", "modelKind": "WORKBOOK", "baseModelId": "m-shared"}
-        if path == "/models/wb-1"
-        else None
-    )
-    # A semantic model resolves to itself.
-    assert client.resolve_base_model_id("m-shared") == "m-shared"
-    # A workbook resolves through baseModelId to the shared model.
-    assert client.resolve_base_model_id("wb-1") == "m-shared"
-    # Cached: no further fetches for wb-1.
-    call_count = client.client.get.call_count
-    client.resolve_base_model_id("wb-1")
-    assert client.client.get.call_count == call_count
-    # A fetch failure returns the original id (never None).
-    client.client.get.side_effect = Exception("boom")
-    assert client.resolve_base_model_id("wb-2") == "wb-2"
-
-
-def test_tile_with_workbook_model_id_resolves_to_base_model(omni_source):
-    """Regression: a tile's ``query.modelId`` can be a WORKBOOK id while the
-    ingested topics carry the SHARED/SHARED_EXTENSION model id. The workbook id
-    must be resolved through ``baseModelId`` before filtering or the lineage
-    edge is silently dropped (``main`` emitted it before the model-id filter)."""
-    shared_topic = OmniTopic(
-        model_id="m-shared",
-        model_name="sales",
-        name="orders",
-        base_view="orders",
-        base_schema="ANALYTICS",
-        base_table="ORDERS",
-    )
-    omni_source.client.get_models = lambda *_: [OmniModel(id="m-shared", name="sales", modelKind="SHARED")]
-    omni_source.client.get_model_topics = lambda *_: [shared_topic]
-    omni_source.prepare()
-
-    # The workbook resolves through baseModelId to the shared model.
-    omni_source.client.resolve_base_model_id = lambda model_id: "m-shared" if model_id == "wb-1" else model_id
-
-    datamodel_entity = DashboardDataModel(
-        id="550e8400-e29b-41d4-a716-446655440090",
-        name="sales.orders",
-        dataModelType="OmniDataModel",
-        columns=[],
-    )
-    omni_source._get_datamodel_entity = lambda topic: datamodel_entity if topic.model_id == "m-shared" else None
-    dashboard_entity = Dashboard(
-        id="550e8400-e29b-41d4-a716-446655440091",
-        name="doc-1",
-        service=EntityReference(id="550e8400-e29b-41d4-a716-446655440092", type="dashboardService"),
-    )
-    omni_source.metadata.get_by_name = MagicMock(return_value=dashboard_entity)
-
-    details = OmniDashboardDetails(
-        document=MOCK_DOCUMENT,
-        dashboard=OmniDashboardDocument(
-            identifier="doc-1",
-            queryPresentations=[
-                QueryPresentation(name="Tile", modelId="wb-1", query=OmniQuery(table="orders")),
-            ],
-        ),
-    )
-
-    edges = [
-        r for r in _rights(omni_source.yield_dashboard_lineage_details(details)) if isinstance(r, AddLineageRequest)
+    assert warnings == [
+        "Ambiguous tile reference 'orders' matches data models sales.orders, sales_ext.orders; skipping lineage"
     ]
-    # The workbook model id resolved to the shared model, so the edge fires.
-    assert len(edges) == 1
-    assert str(edges[0].edge.fromEntity.id) == str(datamodel_entity.id)
-
-
-def test_base_model_id_cache_is_bounded():
-    """The workbook->base-model cache must be bounded (AGENTS.md: all caches must
-    be bounded) so a large ingestion cannot grow it without limit."""
-    from cachetools import LRUCache
-
-    from metadata.generated.schema.entity.services.connections.dashboard.omniConnection import (
-        OmniConnection as OmniConnectionConfig,
-    )
-    from metadata.ingestion.source.dashboard.omni.client import BASE_MODEL_ID_CACHE_SIZE, OmniApiClient
-
-    client = OmniApiClient(OmniConnectionConfig(hostPort="https://acme.omniapp.co", token="t"))
-    assert isinstance(client._base_model_id_cache, LRUCache)
-    assert client._base_model_id_cache.maxsize == BASE_MODEL_ID_CACHE_SIZE

@@ -23,7 +23,6 @@ from collections.abc import Iterable
 from typing import cast
 
 import yaml
-from cachetools import LRUCache
 
 from metadata.generated.schema.entity.services.connections.dashboard.omniConnection import (
     OmniConnection,
@@ -55,11 +54,6 @@ PAGE_SIZE = 100
 # versioned REST API rather than under it.
 SCIM_API_VERSION = "scim/v2"
 SCIM_PAGE_SIZE = 100
-# A workbook model id seen on a tile is resolved through ``baseModelId`` to its
-# base semantic model. The Omni API is rate-limited (60 req/min), so each
-# resolution is cached; the cache is bounded (AGENTS.md: all caches must be
-# bounded) so a large ingestion cannot grow it without limit.
-BASE_MODEL_ID_CACHE_SIZE = 1000
 # Only the shared semantic-layer model(s) carry the real views/topics. SHARED is
 # the global model and SHARED_EXTENSION adds to or overrides it (and can be the
 # base model for workbooks); both can carry their own queryable topics/views. The
@@ -104,11 +98,6 @@ class OmniApiClient:
         base_url = f"{base_url}/api"
         self.client = TrackedREST(self._client_config(base_url, "v1", verify_ssl), source_name="omni")
         self.scim_client = TrackedREST(self._client_config(base_url, SCIM_API_VERSION, verify_ssl), source_name="omni")
-        # Cache of model_id -> resolved base semantic-model id, so a workbook
-        # model id seen on a tile is resolved through ``baseModelId`` at most
-        # once (the Omni API is rate-limited at 60 req/min). Bounded with an
-        # explicit ``maxsize`` (AGENTS.md: never use a bare dict as a cache).
-        self._base_model_id_cache: LRUCache = LRUCache(maxsize=BASE_MODEL_ID_CACHE_SIZE)
 
     def _client_config(self, base_url: str, api_version: str, verify_ssl: bool | str | None) -> ClientConfig:
         return ClientConfig(
@@ -170,13 +159,7 @@ class OmniApiClient:
 
         The Omni API's ``modelKind`` query param is single-valued, so we issue one
         paginated request per semantic model kind rather than joining the set into
-        an invalid CSV value (which the API does not accept for this param). A
-        failure listing any kind returns an empty list so the empty-run guard in
-        the stale data-model deletion step keeps previously ingested models safe
-        (a partial list would otherwise soft-delete the models we failed to
-        fetch). A duplicate model returned when a server ignores the
-        ``modelKind`` filter is de-duped by id so topics are not indexed twice
-        and dashboard lineage is not dropped as ambiguous.
+        an invalid CSV value (which the API does not accept for this param).
         """
         # Keep the server-side param and the client-side guard in sync by deriving
         # both from SEMANTIC_MODEL_KINDS.
@@ -189,63 +172,14 @@ class OmniApiClient:
             logger.debug(traceback.format_exc())
             logger.error("Error fetching Omni models: %s", exc)
             return []
-        # If a server ignores the ``modelKind`` filter, the same model can come
-        # back for more than one request. Indexing the same model twice in
-        # ``prepare()`` would fetch its YAML twice and trip
-        # ``_exact_name_match()`` to flag every tile as ambiguous, dropping all
-        # dashboard lineage -- so de-dupe by id, keeping the first occurrence.
-        seen_ids: set[str] = set()
-        deduped: list[OmniModel] = []
-        for model in models:
-            if model.id in seen_ids:
-                continue
-            seen_ids.add(model.id)
-            deduped.append(model)
-        if len(deduped) != len(models):
-            logger.debug(
-                "Dropped %d duplicate model(s) returned for multiple modelKind requests",
-                len(models) - len(deduped),
-            )
-        semantic_models = [model for model in deduped if model.modelKind in SEMANTIC_MODEL_KINDS]
-        if len(semantic_models) != len(deduped):
+        semantic_models = [model for model in models if model.modelKind in SEMANTIC_MODEL_KINDS]
+        if len(semantic_models) != len(models):
             logger.debug(
                 "Filtered %d non-semantic models client-side (server did not honor modelKind of %s)",
-                len(deduped) - len(semantic_models),
+                len(models) - len(semantic_models),
                 ", ".join(requested_kinds),
             )
         return semantic_models
-
-    def get_model(self, model_id: str) -> OmniModel | None:
-        """Fetch a single model by id (any kind, including WORKBOOK)."""
-        try:
-            payload = cast("dict | None", self.client.get(f"/models/{model_id}"))
-            return OmniModel.model_validate(payload) if payload else None
-        except Exception as exc:  # pylint: disable=broad-except
-            logger.debug(traceback.format_exc())
-            logger.warning("Error fetching model %s: %s", model_id, exc)
-            return None
-
-    def resolve_base_model_id(self, model_id: str) -> str:
-        """Resolve a (possibly workbook) model id to its base semantic-model id.
-
-        A tile's ``query.modelId`` can be a WORKBOOK id, while the ingested
-        topics carry their SHARED/SHARED_EXTENSION model id. A workbook model's
-        ``baseModelId`` names the semantic model it extends, so we resolve
-        through it before the topic filter. Returns the resolved id, or the
-        original id when the model can't be fetched (a direct semantic-model id
-        is unchanged and a failed lookup still tries the exact-match path).
-        """
-        if model_id in self._base_model_id_cache:
-            return self._base_model_id_cache[model_id]
-        resolved = model_id
-        model = self.get_model(model_id)
-        if model:
-            if model.modelKind in SEMANTIC_MODEL_KINDS:
-                resolved = model.id
-            elif model.baseModelId:
-                resolved = model.baseModelId
-        self._base_model_id_cache[model_id] = resolved
-        return resolved
 
     def get_model_topics(self, model: OmniModel) -> list[OmniTopic]:
         """
@@ -548,11 +482,6 @@ class OmniApiClient:
                     QueryPresentation(
                         name=query.get("name"),
                         chartType=query.get("chartType"),
-                        # ``modelId`` is reported per query; fall back to the
-                        # nested query object for servers that nest it. A tile
-                        # with no model id is left unresolved-ambiguous rather
-                        # than misrouted (see ``_resolve_topic``).
-                        modelId=query.get("modelId") or query_obj.get("modelId"),
                         query=OmniQuery(
                             table=query_obj.get("table"),
                             fields=query_obj.get("fields"),
