@@ -23,7 +23,7 @@ on:
         required: true
         type: string
       maven_profile:
-        description: Maven profile passed to -P (e.g. mysql-elasticsearch, postgres-opensearch, cache-tests)
+        description: Maven profile passed to -P (e.g. mysql-elasticsearch, postgres-os-redis)
         required: true
         type: string
       artifact_name:
@@ -48,7 +48,7 @@ jobs:
   integration-test-lanes:
     name: Integration Test Lane (${{ inputs.profile_label }}, ${{ matrix.lane }})
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 50
     strategy:
       fail-fast: false
       matrix:
@@ -135,27 +135,44 @@ jobs:
           STORE_DATABASE_VERSION: ${{ inputs.store_database_version }}
           IT_MAX_POOL_SIZE: '16'
         run: |
+          diagnostics="openmetadata-integration-tests/target/ci-diagnostics"
+          mkdir -p "$diagnostics"
+          shard_json="$diagnostics/shard.json"
+          it_test_file="$diagnostics/it-tests.txt"
+          python3 .github/scripts/select_java_it_shard.py \
+            --lane "$IT_LANE" \
+            --it-test-file "$it_test_file" \
+            --format json > "$shard_json"
+          maven_lane="$(jq -r '.maven_lane' "$shard_json")"
+          class_count="$(jq -r '.class_count' "$shard_json")"
+          estimated_seconds="$(jq -r '.estimated_seconds' "$shard_json")"
+
           {
             echo "### Java integration configuration"
             echo "- Profile: ${IT_PROFILE_LABEL} (-P${IT_MAVEN_PROFILE})"
-            echo "- Lane: ${IT_LANE}"
+            echo "- Lane: ${IT_LANE} (Maven lane: ${maven_lane})"
+            echo "- Shard classes: ${class_count} (estimated sum: ${estimated_seconds}s)"
             echo "- Store database version: ${STORE_DATABASE_VERSION}"
             echo "- Parallel workers: ${IT_PARALLELISM}"
             echo "- Compensation-thread ceiling: ${IT_MAX_POOL_SIZE}"
             echo "- Runner processors: $(nproc)"
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-          diagnostics="openmetadata-integration-tests/target/ci-diagnostics"
-          mkdir -p "$diagnostics"
+          extra_mvn_args=()
+          if [[ -s "$it_test_file" ]]; then
+            extra_mvn_args+=("-Dit.test=$(<"$it_test_file")")
+          fi
+
           maven_log="$diagnostics/maven.log"
           set +e
-          timeout --signal=TERM --kill-after=60s 65m \
+          timeout --signal=TERM --kill-after=60s 40m \
             mvn --offline --no-snapshot-updates \
               verify -pl :openmetadata-integration-tests "-P${IT_MAVEN_PROFILE}" \
-              -DintegrationTests.lane="${IT_LANE}" \
+              -DintegrationTests.lane="${maven_lane}" \
               -DintegrationTests.parallelStrategy=fixed \
               -DintegrationTests.parallelism="${IT_PARALLELISM}" \
               -DintegrationTests.maxPoolSize="${IT_MAX_POOL_SIZE}" \
+              "${extra_mvn_args[@]}" \
             2>&1 | tee "$maven_log"
           pipeline_status=("${PIPESTATUS[@]}")
           exit_code="${pipeline_status[0]}"
