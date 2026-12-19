@@ -13,6 +13,8 @@
 
 package org.openmetadata.service.resources.events;
 
+import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
+
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -154,6 +156,7 @@ public class EventResource {
           @QueryParam("after")
           String after) {
     // Events carry the full before and after body of every changed entity, across all entities.
+    // A caller scoped to its domains only gets the events of entities it could read (#40424).
     authorizer.authorizeAdminOrBot(securityContext);
     List<String> entityCreatedList = EntityList.getEntityList("entityCreated", entityCreated);
     List<String> entityUpdatedList = EntityList.getEntityList("entityUpdated", entityUpdated);
@@ -162,7 +165,7 @@ public class EventResource {
     String decodedCursor = RestUtil.decodeCursor(after);
     long afterOffset = decodedCursor == null ? 0 : Long.parseLong(decodedCursor);
     long upperBound = endTs <= 0 ? Long.MAX_VALUE : endTs;
-    ResultList<ChangeEvent> events =
+    ResultList<ChangeEvent> page =
         repository.list(
             timestamp,
             upperBound,
@@ -172,9 +175,18 @@ public class EventResource {
             entityDeletedList,
             afterOffset,
             limitParam);
+    List<ChangeEvent> visible =
+        ChangeEventDomainFilter.retainAccessible(
+            page.getData(), getSubjectContext(securityContext));
+    if (visible != page.getData()) {
+      // The cursor stays the unfiltered page's, so a narrowed page may hold fewer than `limit`
+      // events while `paging.after` still walks every event once.
+      page.setData(visible);
+      page.getPaging().setTotal(visible.size());
+    }
     // An event records what its write stored; a bot reads it as it would read the entity.
     GlossaryTermPropertyVisibility.eventRedaction(authorizer, securityContext)
-        .ifPresent(redaction -> events.setData(events.getData().stream().map(redaction).toList()));
-    return events;
+        .ifPresent(redaction -> page.setData(page.getData().stream().map(redaction).toList()));
+    return page;
   }
 }
