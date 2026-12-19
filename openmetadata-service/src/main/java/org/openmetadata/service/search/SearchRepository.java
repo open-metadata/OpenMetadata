@@ -2616,7 +2616,8 @@ public class SearchRepository {
     return true;
   }
 
-  void sweepOntologyChunks(String entityType) throws IOException {
+  /** Deletes the embedding chunks of terms that are gone or whose active release moved on. */
+  public void sweepOntologyChunks(String entityType) throws IOException {
     OntologyChunkIndex.sweep(searchClient, clusterAlias, entityType);
   }
 

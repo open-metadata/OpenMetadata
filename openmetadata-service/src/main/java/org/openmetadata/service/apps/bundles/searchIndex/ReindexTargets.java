@@ -24,6 +24,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.ReindexModePlanner.Mode;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.search.DefaultRecreateHandler;
+import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.RecreateIndexHandler;
 import org.openmetadata.service.search.ReindexContext;
 import org.openmetadata.service.search.SearchRepository;
@@ -113,7 +114,7 @@ final class ReindexTargets {
     return finished;
   }
 
-  private static boolean finishInPlace(
+  private boolean finishInPlace(
       final InPlaceIndexSweep sweep,
       final RecreateIndexHandler recreateHandler,
       final String entityType,
@@ -123,6 +124,10 @@ final class ReindexTargets {
     try {
       final long removed = sweep.removeOrphans(entityType, liveIndex, runStart);
       LOG.info("Finished {} in place: removed {} orphaned documents", liveIndex, removed);
+      if (OntologyTermSearch.isTerm(entityType)) {
+        // Chunks outlive the term documents they came from, and no promotion sweeps them here.
+        searchRepository.sweepOntologyChunks(entityType);
+      }
       if (recreateHandler instanceof DefaultRecreateHandler defaultHandler) {
         defaultHandler.applyConfiguredLiveSettings(liveIndex, entityType);
       }
