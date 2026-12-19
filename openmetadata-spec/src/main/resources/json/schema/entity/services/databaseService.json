@@ -57,6 +57,7 @@
         "Cassandra",
         "Couchbase",
         "Greenplum",
+        "Iris",
         "Doris",
         "StarRocks",
         "UnityCatalog",
@@ -202,6 +203,9 @@
         },
         {
           "name": "Greenplum"
+        },
+        {
+          "name": "Iris"
         },
         {
           "name": "Doris"
@@ -397,6 +401,9 @@
             },
             {
               "$ref": "./connections/database/greenplumConnection.json"
+            },
+            {
+              "$ref": "./connections/database/irisConnection.json"
             },
             {
               "$ref": "./connections/database/dorisConnection.json"
