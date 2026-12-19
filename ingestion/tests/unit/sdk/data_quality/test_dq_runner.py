@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 
 from metadata.data_quality.api.models import TestCaseResultResponse
+from metadata.data_quality.source.test_suite import TestSuiteSource
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.entity.services.connections.database.mysqlConnection import (
     MysqlConnection,
@@ -28,6 +29,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
 from metadata.generated.schema.security.client.openMetadataJWTClientConfig import (
     OpenMetadataJWTClientConfig,
 )
+from metadata.generated.schema.tests.testCase import TestCase
 from metadata.generated.schema.tests.testDefinition import TestDefinition
 from metadata.generated.schema.type.basic import (
     EntityName,
@@ -37,6 +39,7 @@ from metadata.generated.schema.type.basic import (
 )
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.ometa.client import APIError
+from metadata.ingestion.ometa.utils import model_str
 from metadata.sdk import OpenMetadata
 from metadata.sdk.data_quality import (
     ColumnValuesToBeNotNull,
@@ -137,6 +140,17 @@ def mock_get_client(mock_metadata) -> Generator[MagicMock, None, None]:
         yield get_client_mock
 
 
+def stored_test_case(name: str) -> TestCase:
+    """Test case that already exists for the table in OpenMetadata"""
+    return TestCase(
+        id=uuid4(),
+        name=name,
+        entityLink="<#E::table::MySQL.default.test_db.test_table>",
+        testDefinition=EntityReference(id=uuid4(), type="testDefinition"),
+        testSuite=EntityReference(id=uuid4(), type="testSuite"),
+    )
+
+
 def test_test_definition_creation():
     """Test that test definitions are created correctly"""
     test_def = TableColumnCountToBeBetween(min_count=10, max_count=20)
@@ -219,6 +233,32 @@ def test_add_test(mock_get_client):
     runner.add_test(TableColumnCountToBeBetween(min_count=10))
 
     assert len(runner.test_definitions) == 1
+
+
+@pytest.mark.parametrize(
+    "run_only_added, expected",
+    [
+        (False, ["hourly_column_count", "daily_not_null"]),
+        (True, ["hourly_column_count"]),
+    ],
+)
+def test_setup_run_only_added(run_only_added, expected, mock_get_client, monkeypatch):
+    """Test which stored test cases the workflow source picks up for the runner's config"""
+    runner = TestRunner.for_table("MySQL.default.test_db.test_table")
+    runner.setup(run_only_added=run_only_added)
+    runner.add_test(TableColumnCountToBeBetween(min_count=10).with_name("hourly_column_count"))
+
+    metadata = MagicMock()
+    metadata.list_all_entities.return_value = [
+        stored_test_case("hourly_column_count"),
+        stored_test_case("daily_not_null"),
+    ]
+    monkeypatch.setattr(TestSuiteSource, "test_connection", Mock())
+    source = TestSuiteSource(runner.config_builder.build(), metadata)
+
+    test_cases = source._get_test_cases_from_test_suite(MagicMock())
+
+    assert [model_str(test_case.name) for test_case in test_cases] == expected
 
 
 @patch("metadata.sdk.data_quality.runner.TestSuiteWorkflow")
@@ -365,6 +405,18 @@ def test_from_yaml_file(mock_get_client, workflow_yaml):
     assert runner.table_fqn == "MySQL.default.test_db.test_table"
     assert len(runner.test_definitions) == 1
     assert runner.test_definitions[0].name == "test_column_count"
+
+
+def test_from_yaml_runs_only_the_tests_in_the_yaml(mock_get_client, workflow_yaml):
+    """Test that run_only_added also covers the tests loaded from YAML"""
+
+    runner = TestRunner.from_yaml(yaml_string=workflow_yaml)
+    runner.setup(run_only_added=True)
+
+    config = runner.config_builder.build()
+
+    names = [model_str(name) for name in config.source.sourceConfig.config.testCases]
+    assert names == ["test_column_count"]
 
 
 def test_from_yaml_must_receive_either_file_path_or_string_value() -> None:

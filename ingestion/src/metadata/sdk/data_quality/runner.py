@@ -89,6 +89,7 @@ class TestRunner:
         raise_on_error: bool = False,
         success_threshold: int = 90,
         enable_streamable_logs: bool = False,
+        run_only_added: bool = False,
     ) -> None:
         """Change the default configuration for the workflow.
 
@@ -98,9 +99,17 @@ class TestRunner:
             raise_on_error: Raise exception if test data already exists.
             success_threshold: threshold below which the test will fail.
             enable_streamable_logs: Enable streamable logs.
+            run_only_added: Run only the tests added to this runner, matched by name, instead of
+                every test case that already exists for the table.
 
         Returns:
             None
+
+        Examples:
+            >>> runner = TestRunner.for_table("MySQL.default.db.table")
+            >>> runner.setup(run_only_added=True)
+            >>> runner.add_test(TableRowCountToBeBetween(min_count=100).with_name("hourly_row_count"))
+            >>> results = runner.run()
         """
         self.config_builder = (
             self.config_builder.with_force_test_update(force_test_update)
@@ -108,6 +117,7 @@ class TestRunner:
             .with_raise_on_error(raise_on_error)
             .with_success_threshold(success_threshold)
             .with_enable_streamable_logs(enable_streamable_logs)
+            .with_run_only_added(run_only_added)
         )
 
     @property
