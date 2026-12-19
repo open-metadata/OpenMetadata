@@ -71,6 +71,7 @@ const IncidentGroupDetail = ({
     handlePageChange,
     handlePageSizeChange,
     refresh,
+    permissionsByFqn,
   } = useIncidentGroupIncidents({
     group,
     filters,
@@ -181,6 +182,7 @@ const IncidentGroupDetail = ({
           <IncidentList
             incidents={incidents}
             isLoading={isLoading}
+            permissionsByFqn={permissionsByFqn}
             onIncidentChange={() => {
               refresh();
               onIncidentChange();

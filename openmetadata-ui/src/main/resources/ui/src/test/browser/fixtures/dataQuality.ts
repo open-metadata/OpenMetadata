@@ -320,9 +320,14 @@ const INCIDENT_FILTERS: Record<
  * GET /dataQuality/testCases/testCaseIncidentStatus/search/list. `latest=true`
  * keeps the newest status of each incident (`stateId`); status, test case,
  * assignee (by name) and `originEntityFQN` (the test case's table) filters
- * apply. Records every request.
+ * apply. With `includePermissions=true` the persona's permissions on each
+ * row's test case come back in `entityPermissions`, keyed by test case id, as
+ * the incident listing answers. Records every request.
  */
-export const serveIncidents = (statuses: TestCaseResolutionStatus[]) => {
+export const serveIncidents = (
+  statuses: TestCaseResolutionStatus[],
+  persona: Persona = ADMIN
+) => {
   const calls: URL[] = [];
   worker.use(
     http.get(
@@ -358,8 +363,21 @@ export const serveIncidents = (statuses: TestCaseResolutionStatus[]) => {
         const rows = candidates.filter(
           (status) => matchesParams(status) && inOrigin(status)
         );
+        const page = offsetPage(rows, url);
 
-        return HttpResponse.json(offsetPage(rows, url));
+        return HttpResponse.json(
+          url.searchParams.get('includePermissions') === 'true'
+            ? {
+                ...page,
+                entityPermissions: Object.fromEntries(
+                  page.data.map(({ testCaseReference }) => [
+                    testCaseReference?.id,
+                    permissionsFor(persona, ResourceEntity.TEST_CASE),
+                  ])
+                ),
+              }
+            : page
+        );
       }
     )
   );

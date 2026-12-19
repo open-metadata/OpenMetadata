@@ -13,8 +13,6 @@
 
 import { AxiosResponse } from 'axios';
 import { ResourceEntity } from '../enums/permissions.enum';
-import { ResourcePermissionsByName } from '../generated/api/policies/resourcePermissionsByName';
-import { ResourcePermissionsByNameRequest } from '../generated/api/policies/resourcePermissionsByNameRequest';
 import { ResourcePermission } from '../generated/entity/policies/accessControl/resourcePermission';
 import { EntityReference } from '../generated/entity/type';
 import { Paging } from '../generated/type/paging';
@@ -52,19 +50,6 @@ export const getEntityPermissionByFqn = async (
   const response = await APIClient.get<ResourcePermission>(
     `/permissions/${resource}/name/${getEncodedFqn(entityFqn)}`
   );
-
-  return response.data;
-};
-
-export const getEntityPermissionsByFqns = async (
-  resource: ResourceEntity,
-  names: string[],
-  signal?: AbortSignal
-) => {
-  const response = await APIClient.post<
-    ResourcePermissionsByNameRequest,
-    AxiosResponse<ResourcePermissionsByName>
-  >(`/permissions/${resource}/names`, { names }, { signal });
 
   return response.data;
 };

@@ -17,7 +17,6 @@ import { ReactNode } from 'react';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { Access } from '../../../generated/entity/policies/accessControl/resourcePermission';
 import { getEntityPermissionByFqn } from '../../../rest/permissionAPI';
-import { mockPermissionsByFqnsFrom } from '../../../test/unit/mocks/permissionAPI.mock';
 import { useAgentPermissions } from './useAgentPermissions';
 
 /**
@@ -32,10 +31,6 @@ import { useAgentPermissions } from './useAgentPermissions';
  */
 jest.mock('../../../rest/permissionAPI', () => ({
   getEntityPermissionByFqn: jest.fn(),
-  getEntityPermissionsByFqns: (...args: [ResourceEntity, string[]]) =>
-    mockPermissionsByFqnsFrom(
-      jest.requireMock('../../../rest/permissionAPI').getEntityPermissionByFqn
-    )(...args),
 }));
 
 const mockGetEntityPermissionByFqn = getEntityPermissionByFqn as jest.Mock;

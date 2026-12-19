@@ -11,9 +11,8 @@
  *  limitations under the License.
  */
 import { useMemo } from 'react';
-import { ResourceEntity } from '../../enums/permissions.enum';
-import { useBulkEntityPermissions } from '../../hooks/useEntityPermissions/useBulkEntityPermissions';
 import { TestCaseIncidentStatusData } from '../../pages/IncidentManager/IncidentManager.interface';
+import { DEFAULT_ENTITY_PERMISSION } from '../../utils/PermissionsUtils';
 import { TestCasePermission } from '../Database/Profiler/ProfilerDashboard/profilerDashboard.interface';
 
 export interface UseIncidentRowPermissionsProps {
@@ -21,36 +20,31 @@ export interface UseIncidentRowPermissionsProps {
 }
 
 /**
- * The TEST_CASE permission of each loaded incident row, tagged with its fqn,
- * from one batched request per page. Results are keyed by the rows' fqns, so
- * a slower answer for rows the table no longer shows never replaces the
- * current rows' permissions.
+ * Each incident row's TEST_CASE permissions, read from the list response the
+ * rows came in (`includePermissions=true`), so a page costs no permission
+ * request at all. Rows and permissions arrive together, so a slow page can
+ * never pair its permissions with another page's rows. A row whose test case
+ * has no entry gets no edit rights.
  */
 export const useIncidentRowPermissions = ({
   testCaseListData,
 }: UseIncidentRowPermissionsProps) => {
-  const testCaseFqns = useMemo(
-    () =>
-      testCaseListData.data.map(
-        (incident) => incident.testCaseReference?.fullyQualifiedName ?? ''
-      ),
-    [testCaseListData.data]
-  );
-  const { permissionsByFqn, isLoading } = useBulkEntityPermissions(
-    ResourceEntity.TEST_CASE,
-    testCaseFqns
-  );
+  const { data, isLoading, permissionsByFqn } = testCaseListData;
 
   const testCasePermissions = useMemo<TestCasePermission[]>(
     () =>
-      testCaseFqns
-        .filter((fqn) => permissionsByFqn[fqn])
-        .map((fqn) => ({ ...permissionsByFqn[fqn], fullyQualifiedName: fqn })),
-    [testCaseFqns, permissionsByFqn]
+      data.map((incident) => {
+        const fullyQualifiedName =
+          incident.testCaseReference?.fullyQualifiedName ?? '';
+
+        return {
+          ...(permissionsByFqn?.[fullyQualifiedName] ??
+            DEFAULT_ENTITY_PERMISSION),
+          fullyQualifiedName,
+        };
+      }),
+    [data, permissionsByFqn]
   );
 
-  return {
-    isPermissionLoading: isLoading,
-    testCasePermissions,
-  };
+  return { isPermissionLoading: isLoading, testCasePermissions };
 };

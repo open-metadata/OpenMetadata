@@ -21,10 +21,12 @@ import {
   useState,
 } from 'react';
 import { DEFAULT_DOMAIN_VALUE } from '../../constants/constants';
+import { ResourceEntity } from '../../enums/permissions.enum';
 import { Table } from '../../generated/entity/data/table';
 import { Include } from '../../generated/type/include';
 import { usePaging } from '../../hooks/paging/usePaging';
 import { useDomainStore } from '../../hooks/useDomainStore';
+import { cacheInlinePermissions } from '../../hooks/useEntityPermissions/cacheInlinePermissions';
 import { TestCaseIncidentStatusData } from '../../pages/IncidentManager/IncidentManager.interface';
 import { Option } from '../../pages/TasksPage/TasksPage.interface';
 import {
@@ -80,16 +82,20 @@ export const useIncidentList = ({
       const requestId = ++latestRequestId.current;
       setTestCaseListData((prev) => ({ ...prev, isLoading: true }));
       try {
-        const { data, paging } = await getListTestCaseIncidentStatusFromSearch({
-          limit: pageSize,
-          offset: params.offset ?? 0,
-          latest: true,
-          include: tableDetails?.deleted ? Include.Deleted : Include.NonDeleted,
-          originEntityFQN: tableDetails?.fullyQualifiedName,
-          domain:
-            activeDomain === DEFAULT_DOMAIN_VALUE ? undefined : activeDomain,
-          ...params,
-        });
+        const { data, paging, entityPermissions } =
+          await getListTestCaseIncidentStatusFromSearch({
+            limit: pageSize,
+            includePermissions: true,
+            offset: params.offset ?? 0,
+            latest: true,
+            include: tableDetails?.deleted
+              ? Include.Deleted
+              : Include.NonDeleted,
+            originEntityFQN: tableDetails?.fullyQualifiedName,
+            domain:
+              activeDomain === DEFAULT_DOMAIN_VALUE ? undefined : activeDomain,
+            ...params,
+          });
         if (requestId !== latestRequestId.current) {
           return;
         }
@@ -113,7 +119,15 @@ export const useIncidentList = ({
           ...pre,
           options: assigneeOptions,
         }));
-        setTestCaseListData((prev) => ({ ...prev, data: data }));
+        setTestCaseListData((prev) => ({
+          ...prev,
+          data,
+          permissionsByFqn: cacheInlinePermissions(
+            ResourceEntity.TEST_CASE,
+            data.map((incident) => incident.testCaseReference),
+            entityPermissions
+          ),
+        }));
         handlePagingChange(paging);
       } catch (error) {
         if (requestId === latestRequestId.current) {

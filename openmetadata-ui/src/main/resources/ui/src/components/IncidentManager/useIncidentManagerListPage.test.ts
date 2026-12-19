@@ -22,13 +22,8 @@ jest.mock('../../context/PermissionProvider/PermissionProvider', () => ({
         ViewBasic: true,
       },
     },
+    getEntityPermissionByFqn: jest.fn().mockResolvedValue({}),
   }),
-}));
-
-jest.mock('./useIncidentRowPermissions', () => ({
-  useIncidentRowPermissions: jest
-    .fn()
-    .mockReturnValue({ isPermissionLoading: false, testCasePermissions: [] }),
 }));
 
 jest.mock('../../hooks/paging/usePaging', () => ({
