@@ -144,9 +144,9 @@ class SqlQueryCounterTest {
         jdbi.getConfig(SqlStatements.class).getSqlLogger(),
         "closing the first counter twice must not disrupt the second active counter");
 
-    StatementContext matchingSecond = Mockito.mock(StatementContext.class);
-    Mockito.when(matchingSecond.getRenderedSql()).thenReturn("select * from second");
-    installed.logBeforeExecution(matchingSecond);
+    final StatementContext matchingBoth = Mockito.mock(StatementContext.class);
+    Mockito.when(matchingBoth.getRenderedSql()).thenReturn("select * from first join second");
+    installed.logBeforeExecution(matchingBoth);
     assertEquals(0, first.count(), "closed counter must stop receiving callbacks");
     assertEquals(1, second.count(), "remaining counter must continue receiving callbacks");
 
