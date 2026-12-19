@@ -7,7 +7,7 @@
 - **Guard:** `SearchRepositoryBehaviorTest#whileAnyServerReindexesAnEntityItsLiveWritesReachTheLiveAndTheStagedIndex`,
   `SearchRepositoryBehaviorTest#aRecordedStagedIndexThatIsNotARebuildOfTheEntitysIndexIsNeverWrittenTo`,
   `SearchRepositoryBehaviorTest#stagedIndexesReadFromTheJobStopRoutingOnceTheyAreThirtySecondsOld`,
-  `StagedIndexRoutingRefresherTest`,
+  `StagedIndexRoutingRefresherTest`, `IndexNameBatchesTest`,
   `SearchRepositoryBehaviorTest#anUpdateByQueryOnTheGlobalAliasAlsoReachesTheIndexesBeingRebuilt`,
   `SearchRepositoryBehaviorTest#aChildCascadeReachesOnlyTheChildTypesOwnStagedIndex`,
   `DistributedSearchIndexExecutorTest#aPromotedEntityLeavesTheJobsStagedIndexMappingSoOtherServersStopWritingToIt`,
@@ -80,7 +80,9 @@ before. An update-by-query sees only what the staged index's last refresh made v
 write refreshes the index it writes, so on a catalog being edited that is nearly every document; one
 bulk-written after the last refresh keeps the value the reindex read until the next reindex.
 Fanning a shared-alias update out to every staged index costs nothing outside a run, and during one
-the query matches only the documents it names.
+the query matches only the documents it names. A run over every type stages about ninety indexes,
+whose names overflow the 4096-byte request line both engines accept, so the clients send such an
+update as several requests (`IndexNameBatches`).
 
 For up to one refresh (5 seconds) after a run ends, promotes or drops a staged index, other servers
 may still write to it: twice to the same index after a promotion, harmlessly. A write to an index that was deleted creates it again if the cluster allows automatic

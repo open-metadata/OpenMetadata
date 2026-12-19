@@ -74,6 +74,7 @@ import org.openmetadata.service.search.ColumnLineageReconciler;
 import org.openmetadata.service.search.EntityManagementClient;
 import org.openmetadata.service.search.EntityManagementClient.ChildUpdateStatus;
 import org.openmetadata.service.search.IncompleteBulkWriteException;
+import org.openmetadata.service.search.IndexNameBatches;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchDocumentBuilder;
 import org.openmetadata.service.search.SearchEngineErrors;
@@ -259,7 +260,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   private void deleteWithRetry(DeleteByQueryRequest request) throws IOException {
     for (int attempt = 1; attempt <= MAX_DELETE_ATTEMPTS; attempt++) {
       if (attempt > 1) {
-        client.indices().refresh(r -> r.index(request.index()).ignoreUnavailable(true));
+        refresh(request.index());
       }
       DeleteByQueryResponse response = client.deleteByQuery(request);
       LOG.info(
@@ -1086,7 +1087,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
     UpdateByQueryOutcome outcome =
         UpdateByQueryReconciler.reconcile(
             () -> updateByQueryOutcome(operation, request.index(), client.updateByQuery(request)),
-            () -> client.indices().refresh(r -> r.index(request.index())),
+            () -> refresh(request.index()),
             replaySafe);
     outcome.report();
     return outcome;
@@ -1117,8 +1118,26 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   // search opens none, so it picks the indices to rewrite.
   private List<String> indicesHoldingMatches(final List<String> indexNames, final Query query)
       throws IOException {
+    return IndexNameBatches.send(indexNames, batch -> indicesOfBatchHoldingMatches(batch, query))
+        .stream()
+        .flatMap(List::stream)
+        .distinct()
+        .toList();
+  }
+
+  private void refresh(final List<String> indexNames) throws IOException {
+    IndexNameBatches.send(
+        indexNames,
+        batch ->
+            client
+                .indices()
+                .refresh(r -> r.index(batch).ignoreUnavailable(true).allowNoIndices(true)));
+  }
+
+  private List<String> indicesOfBatchHoldingMatches(
+      final List<String> indexNames, final Query query) throws IOException {
     // Live writes do not force a refresh, so a document written a moment ago would not be counted.
-    client.indices().refresh(r -> r.index(indexNames).ignoreUnavailable(true).allowNoIndices(true));
+    refresh(indexNames);
     SearchResponse<JsonData> response =
         client.search(
             s ->
