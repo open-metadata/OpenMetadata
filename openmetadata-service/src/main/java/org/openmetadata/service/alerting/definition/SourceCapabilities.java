@@ -85,7 +85,12 @@ public final class SourceCapabilities {
               .withKind(EventsSubscriptionRegistry.kindOf(alertType, source.getName()))
               .withSelected(isSelected);
       if (isSelected) {
-        capability.setWarning(UnreachableSource.reason(source, input));
+        // A saved alert may hold a trigger the catalog retired; the buildable view is what the
+        // save builds from, so judge reachability against it, not the served descriptor.
+        capability.setWarning(
+            UnreachableSource.reason(
+                EventsSubscriptionRegistry.getBuildableDescriptor(alertType, source.getName()),
+                input));
       } else {
         capability.setReason(whyItCannotJoin(alertType, selected, source.getName()));
         capability.setCanJoin(capability.getReason() == null);
