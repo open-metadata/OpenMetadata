@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.jdbi3;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -30,17 +31,46 @@ import org.openmetadata.service.exception.EntityNotFoundException;
  * exclusively before it writes any edge.
  */
 final class EntityRelationshipLocks {
+  private static final ThreadLocal<Boolean> RESTORING_PREVIOUS =
+      ThreadLocal.withInitial(() -> false);
+
   private final Map<String, Set<String>> idsByType = new TreeMap<>();
+  private final Map<String, Set<String>> goneByType = new HashMap<>();
+
+  /**
+   * Runs {@code restore}, which writes back the relationships of an entity's previous version. Who
+   * they point to may have been deleted since, so a missing endpoint is reported by {@link
+   * #bothExist} instead of refused: a later edit in the same session must not fail over it.
+   */
+  static void whileRestoringPrevious(final Runnable restore) {
+    final boolean outer = RESTORING_PREVIOUS.get();
+    RESTORING_PREVIOUS.set(true);
+    try {
+      restore.run();
+    } finally {
+      RESTORING_PREVIOUS.set(outer);
+    }
+  }
 
   void add(String type, String id) {
     idsByType.computeIfAbsent(type, ignored -> new TreeSet<>()).add(id);
   }
 
   void lockForWrite() {
-    idsByType.forEach(EntityRelationshipLocks::lockExisting);
+    idsByType.forEach(this::lockExisting);
   }
 
-  private static void lockExisting(String type, Set<String> ids) {
+  /** Whether the locked rows include both endpoints; only a restore can find one missing. */
+  boolean bothExist(
+      final String fromType, final String fromId, final String toType, final String toId) {
+    return exists(fromType, fromId) && exists(toType, toId);
+  }
+
+  private boolean exists(final String type, final String id) {
+    return !goneByType.getOrDefault(type, Set.of()).contains(id);
+  }
+
+  private void lockExisting(String type, Set<String> ids) {
     // Time-series and synthetic endpoints have no row in an entity table.
     if (CustomPropertyReferences.hasEntityTable(type)) {
       final EntityDAO<?> dao = Entity.getEntityRepository(type).getDao();
@@ -50,10 +80,17 @@ final class EntityRelationshipLocks {
                   List.copyOf(ids), chunk -> dao.lockExistingIds(dao.getTableName(), chunk)));
       for (String id : ids) {
         if (!present.contains(id)) {
-          throw EntityNotFoundException.byMessage(CatalogExceptionMessage.entityNotFound(type, id));
+          refuseOrSkip(type, id);
         }
       }
     }
+  }
+
+  private void refuseOrSkip(final String type, final String id) {
+    if (!RESTORING_PREVIOUS.get()) {
+      throw EntityNotFoundException.byMessage(CatalogExceptionMessage.entityNotFound(type, id));
+    }
+    goneByType.computeIfAbsent(type, ignored -> new HashSet<>()).add(id);
   }
 
   static void lockExclusively(EntityDAO<?> dao, List<UUID> ids) {
