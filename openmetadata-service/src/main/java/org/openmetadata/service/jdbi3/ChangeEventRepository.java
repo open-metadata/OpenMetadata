@@ -21,7 +21,9 @@ import static org.openmetadata.schema.type.EventType.ENTITY_UPDATED;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.function.UnaryOperator;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -31,12 +33,29 @@ import org.openmetadata.service.jdbi3.AccessControlDAOs.ChangeEventDAO.ChangeEve
 
 @Repository
 public class ChangeEventRepository {
+  static final int MAX_FILTER_BATCHES = 10;
+  private static final int MIN_FILTER_BATCH_SIZE = 100;
+  private static final int MAX_FILTER_BATCH_SIZE = 1000;
   private final CollectionDAO.ChangeEventDAO dao;
 
   public ChangeEventRepository() {
     this.dao = Entity.getCollectionDAO().changeEventDAO();
     Entity.setChangeEventRepository(this);
   }
+
+  ChangeEventRepository(CollectionDAO.ChangeEventDAO dao) {
+    this.dao = dao;
+  }
+
+  public record Query(
+      long timestamp,
+      long endTs,
+      List<String> entityCreatedList,
+      List<String> entityUpdatedList,
+      List<String> entityRestoredList,
+      List<String> entityDeletedList,
+      long afterOffset,
+      int limit) {}
 
   public ResultList<ChangeEvent> list(
       long timestamp,
@@ -47,31 +66,158 @@ public class ChangeEventRepository {
       List<String> entityDeletedList,
       long afterOffset,
       int limit) {
+    return list(
+        new Query(
+            timestamp,
+            endTs,
+            entityCreatedList,
+            entityUpdatedList,
+            entityRestoredList,
+            entityDeletedList,
+            afterOffset,
+            limit),
+        null);
+  }
+
+  /**
+   * Lists change events starting after {@code query.afterOffset()}, optionally scanning bounded
+   * batches through {@code filter} so denied events do not starve or break cursor pagination.
+   */
+  public ResultList<ChangeEvent> list(Query query, UnaryOperator<List<ChangeEvent>> filter) {
+    return list(query, filter, filterBatchSize(query.limit()));
+  }
+
+  ResultList<ChangeEvent> list(
+      Query query, UnaryOperator<List<ChangeEvent>> filter, int batchLimit) {
+    ResultList<ChangeEvent> result;
+    if (filter == null) {
+      Page page = fetchMergedPage(query, query.afterOffset(), query.limit());
+      List<ChangeEvent> events = deserializeEvents(page.records());
+      result = new ResultList<>(events, null, page.afterCursor(), events.size());
+    } else {
+      result = listFiltered(query, filter, batchLimit);
+    }
+    return result;
+  }
+
+  private ResultList<ChangeEvent> listFiltered(
+      Query query, UnaryOperator<List<ChangeEvent>> filter, int batchLimit) {
+    List<FilteredEvent> collected = new ArrayList<>();
+    long cursorOffset = query.afterOffset();
+    String rawAfterCursor = null;
+    for (int batch = 0; batch < MAX_FILTER_BATCHES && collected.size() < query.limit(); batch++) {
+      Page page = fetchMergedPage(query, cursorOffset, batchLimit);
+      collected.addAll(filterBatch(page.records(), filter));
+      rawAfterCursor = page.afterCursor();
+      if (rawAfterCursor == null) {
+        break;
+      }
+      cursorOffset = Long.parseLong(rawAfterCursor);
+    }
+    return buildFilteredResult(collected, query.limit(), rawAfterCursor);
+  }
+
+  private ResultList<ChangeEvent> buildFilteredResult(
+      List<FilteredEvent> collected, int limit, String rawAfterCursor) {
+    boolean truncated = collected.size() > limit;
+    List<FilteredEvent> pageEvents =
+        truncated ? new ArrayList<>(collected.subList(0, limit)) : collected;
+    List<ChangeEvent> events = pageEvents.stream().map(FilteredEvent::event).toList();
+    String afterCursor = resolveFilteredCursor(truncated, pageEvents, rawAfterCursor);
+    return new ResultList<>(events, null, afterCursor, events.size());
+  }
+
+  private static String resolveFilteredCursor(
+      boolean truncated, List<FilteredEvent> pageEvents, String rawAfterCursor) {
+    String cursor;
+    if (truncated && !pageEvents.isEmpty()) {
+      cursor = String.valueOf(pageEvents.getLast().offset());
+    } else {
+      cursor = rawAfterCursor;
+    }
+    return cursor;
+  }
+
+  private List<FilteredEvent> filterBatch(
+      List<ChangeEventRecord> records, UnaryOperator<List<ChangeEvent>> filter) {
+    List<FilteredEvent> kept = new ArrayList<>();
+    if (!records.isEmpty()) {
+      IdentityHashMap<ChangeEvent, Long> offsets = new IdentityHashMap<>(records.size());
+      List<ChangeEvent> batch = new ArrayList<>(records.size());
+      for (ChangeEventRecord record : records) {
+        ChangeEvent event = JsonUtils.readValue(record.json(), ChangeEvent.class);
+        offsets.put(event, record.offset());
+        batch.add(event);
+      }
+      for (ChangeEvent visible : filter.apply(batch)) {
+        Long offset = offsets.get(visible);
+        if (offset != null) {
+          kept.add(new FilteredEvent(offset, visible));
+        }
+      }
+    }
+    return kept;
+  }
+
+  private Page fetchMergedPage(Query query, long afterOffset, int limit) {
     int fetchLimit = limit + 1;
     List<ChangeEventRecord> records = new ArrayList<>();
     records.addAll(
         dao.listAfter(
-            ENTITY_CREATED, entityCreatedList, timestamp, endTs, afterOffset, fetchLimit));
+            ENTITY_CREATED,
+            query.entityCreatedList(),
+            query.timestamp(),
+            query.endTs(),
+            afterOffset,
+            fetchLimit));
     records.addAll(
         dao.listAfter(
-            ENTITY_UPDATED, entityUpdatedList, timestamp, endTs, afterOffset, fetchLimit));
+            ENTITY_UPDATED,
+            query.entityUpdatedList(),
+            query.timestamp(),
+            query.endTs(),
+            afterOffset,
+            fetchLimit));
     records.addAll(
         dao.listAfter(
-            ENTITY_RESTORED, entityRestoredList, timestamp, endTs, afterOffset, fetchLimit));
+            ENTITY_RESTORED,
+            query.entityRestoredList(),
+            query.timestamp(),
+            query.endTs(),
+            afterOffset,
+            fetchLimit));
     records.addAll(
         dao.listAfter(
-            ENTITY_DELETED, entityDeletedList, timestamp, endTs, afterOffset, fetchLimit));
+            ENTITY_DELETED,
+            query.entityDeletedList(),
+            query.timestamp(),
+            query.endTs(),
+            afterOffset,
+            fetchLimit));
     records.addAll(
         dao.listAfter(
-            ENTITY_SOFT_DELETED, entityDeletedList, timestamp, endTs, afterOffset, fetchLimit));
+            ENTITY_SOFT_DELETED,
+            query.entityDeletedList(),
+            query.timestamp(),
+            query.endTs(),
+            afterOffset,
+            fetchLimit));
+    return mergePage(records, limit);
+  }
 
-    Page page = mergePage(records, limit);
-    List<ChangeEvent> events = new ArrayList<>();
-    for (ChangeEventRecord record : page.records()) {
+  private static List<ChangeEvent> deserializeEvents(List<ChangeEventRecord> records) {
+    List<ChangeEvent> events = new ArrayList<>(records.size());
+    for (ChangeEventRecord record : records) {
       events.add(JsonUtils.readValue(record.json(), ChangeEvent.class));
     }
-    return new ResultList<>(events, null, page.afterCursor(), events.size());
+    return events;
   }
+
+  private static int filterBatchSize(int limit) {
+    return Math.min(Math.max(limit, MIN_FILTER_BATCH_SIZE), MAX_FILTER_BATCH_SIZE);
+  }
+
+  private record FilteredEvent(long offset, ChangeEvent event) {}
 
   record Page(List<ChangeEventRecord> records, String afterCursor) {}
 
