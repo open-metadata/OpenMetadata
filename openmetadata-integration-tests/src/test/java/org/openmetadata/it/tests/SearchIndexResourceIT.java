@@ -98,7 +98,7 @@ public class SearchIndexResourceIT extends BaseEntityIT<SearchIndex, CreateSearc
   }
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("SearchIndexResourceIT");
-  private static SearchService sharedService;
+  private static volatile SearchService sharedService;
 
   @BeforeAll
   static void createSharedService() {
@@ -107,7 +107,15 @@ public class SearchIndexResourceIT extends BaseEntityIT<SearchIndex, CreateSearc
 
   @AfterAll
   static void deleteSharedService() {
+    sharedService = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private SearchService resolveService(TestNamespace ns) {
+    SearchService service = sharedService;
+    return service != null && ns.belongsTo(SearchIndexResourceIT.class)
+        ? service
+        : SearchServiceTestFactory.createElasticSearch(ns);
   }
 
   // ===================================================================
@@ -125,7 +133,7 @@ public class SearchIndexResourceIT extends BaseEntityIT<SearchIndex, CreateSearc
 
     CreateSearchIndex request = new CreateSearchIndex();
     request.setName(ns.prefix("searchindex"));
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setDescription("Test search index created by integration test");
     request.setFields(fields);
 
@@ -138,7 +146,7 @@ public class SearchIndexResourceIT extends BaseEntityIT<SearchIndex, CreateSearc
 
     CreateSearchIndex request = new CreateSearchIndex();
     request.setName(name);
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setFields(fields);
 
     return request;

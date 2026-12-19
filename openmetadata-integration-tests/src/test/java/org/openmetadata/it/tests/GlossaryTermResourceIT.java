@@ -128,7 +128,7 @@ import org.openmetadata.service.resources.settings.SettingsCache;
 public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlossaryTerm> {
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("GlossaryTermResourceIT");
-  private static Glossary sharedGlossary;
+  private static volatile Glossary sharedGlossary;
 
   @BeforeAll
   static void createSharedGlossary() {
@@ -143,7 +143,15 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
 
   @AfterAll
   static void deleteSharedGlossary() {
+    sharedGlossary = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private Glossary resolveGlossary(final TestNamespace ns) {
+    final Glossary glossary = sharedGlossary;
+    return glossary != null && ns.belongsTo(GlossaryTermResourceIT.class)
+        ? glossary
+        : getOrCreateGlossary(ns);
   }
 
   // Disable tests that don't apply to GlossaryTerm
@@ -178,7 +186,8 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
 
   @Override
   protected CreateGlossaryTerm createMinimalRequest(final TestNamespace ns) {
-    final Glossary glossary = lastCreatedGlossary != null ? lastCreatedGlossary : sharedGlossary;
+    final Glossary glossary =
+        lastCreatedGlossary != null ? lastCreatedGlossary : resolveGlossary(ns);
 
     return new CreateGlossaryTerm()
         .withName(ns.prefix("term"))
@@ -190,7 +199,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   protected CreateGlossaryTerm createRequest(final String name, final TestNamespace ns) {
     return new CreateGlossaryTerm()
         .withName(name)
-        .withGlossary(sharedGlossary.getFullyQualifiedName())
+        .withGlossary(resolveGlossary(ns).getFullyQualifiedName())
         .withDescription("Test glossary term");
   }
 

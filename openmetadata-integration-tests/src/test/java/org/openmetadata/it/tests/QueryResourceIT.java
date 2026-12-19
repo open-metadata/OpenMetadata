@@ -106,8 +106,8 @@ public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
   }
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("QueryResourceIT");
-  private static DatabaseService sharedService;
-  private static Table sharedTable;
+  private static volatile DatabaseService sharedService;
+  private static volatile Table sharedTable;
 
   @BeforeAll
   static void createSharedTable() {
@@ -141,7 +141,21 @@ public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
 
   @AfterAll
   static void deleteSharedTable() {
+    sharedTable = null;
+    sharedService = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private Table resolveTable(TestNamespace ns) {
+    Table table = sharedTable;
+    return table != null && ns.belongsTo(QueryResourceIT.class) ? table : getOrCreateTable(ns);
+  }
+
+  private DatabaseService resolveService(TestNamespace ns) {
+    DatabaseService service = sharedService;
+    return service != null && ns.belongsTo(QueryResourceIT.class)
+        ? service
+        : getOrCreateDatabaseService(ns);
   }
 
   @Override
@@ -150,8 +164,8 @@ public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
         .withName(ns.prefix("query"))
         .withDescription("Test query created by integration test")
         .withQuery("SELECT * FROM " + RandomStringUtils.randomAlphabetic(10))
-        .withQueryUsedIn(List.of(sharedTable.getEntityReference()))
-        .withService(sharedService.getFullyQualifiedName())
+        .withQueryUsedIn(List.of(resolveTable(ns).getEntityReference()))
+        .withService(resolveService(ns).getFullyQualifiedName())
         .withDuration(0.0)
         .withQueryDate(System.currentTimeMillis());
   }
@@ -162,8 +176,8 @@ public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
         .withName(name)
         .withDescription("Test query")
         .withQuery("SELECT * FROM " + RandomStringUtils.randomAlphabetic(10))
-        .withQueryUsedIn(List.of(sharedTable.getEntityReference()))
-        .withService(sharedService.getFullyQualifiedName())
+        .withQueryUsedIn(List.of(resolveTable(ns).getEntityReference()))
+        .withService(resolveService(ns).getFullyQualifiedName())
         .withDuration(0.0)
         .withQueryDate(System.currentTimeMillis());
   }

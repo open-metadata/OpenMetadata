@@ -54,7 +54,7 @@ public class StoredProcedureResourceIT
 
   private static final TestNamespace CLASS_NAMESPACE =
       new TestNamespace("StoredProcedureResourceIT");
-  private static DatabaseSchema sharedSchema;
+  private static volatile DatabaseSchema sharedSchema;
 
   @BeforeAll
   static void createSharedSchema() {
@@ -64,7 +64,15 @@ public class StoredProcedureResourceIT
 
   @AfterAll
   static void deleteSharedSchema() {
+    sharedSchema = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseSchema resolveSchema(TestNamespace ns) {
+    DatabaseSchema schema = sharedSchema;
+    return schema != null && ns.belongsTo(StoredProcedureResourceIT.class)
+        ? schema
+        : DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
   }
 
   // ===================================================================
@@ -81,7 +89,7 @@ public class StoredProcedureResourceIT
 
     CreateStoredProcedure request = new CreateStoredProcedure();
     request.setName(ns.prefix("storedproc"));
-    request.setDatabaseSchema(sharedSchema.getFullyQualifiedName());
+    request.setDatabaseSchema(resolveSchema(ns).getFullyQualifiedName());
     request.setDescription("Test stored procedure created by integration test");
     request.setStoredProcedureCode(code);
 
@@ -100,7 +108,7 @@ public class StoredProcedureResourceIT
 
     CreateStoredProcedure request = new CreateStoredProcedure();
     request.setName(name);
-    request.setDatabaseSchema(sharedSchema.getFullyQualifiedName());
+    request.setDatabaseSchema(resolveSchema(ns).getFullyQualifiedName());
     request.setStoredProcedureCode(code);
 
     return request;
