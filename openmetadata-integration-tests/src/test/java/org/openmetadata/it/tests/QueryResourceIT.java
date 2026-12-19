@@ -241,12 +241,13 @@ public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
   private DatabaseService getOrCreateDatabaseService(TestNamespace ns) {
     String shortId = ns.shortPrefix();
     String serviceName = "pg_q_" + shortId;
-
+    DatabaseService service;
     try {
-      return SdkClients.adminClient().databaseServices().getByName(serviceName);
+      service = SdkClients.adminClient().databaseServices().getByName(serviceName);
     } catch (Exception e) {
-      return createDatabaseService(serviceName);
+      service = ns.trackRoot(Entity.DATABASE_SERVICE, createDatabaseService(serviceName));
     }
+    return service;
   }
 
   private DatabaseService createDatabaseService(String serviceName) {

@@ -205,13 +205,17 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
 
   private Glossary getOrCreateGlossary(TestNamespace ns) {
     String glossaryName = ns.prefix("glossary");
+    Glossary glossary;
     try {
-      return SdkClients.adminClient().glossaries().getByName(glossaryName);
+      glossary = SdkClients.adminClient().glossaries().getByName(glossaryName);
     } catch (Exception e) {
       CreateGlossary createGlossary =
           new CreateGlossary().withName(glossaryName).withDescription("Test glossary for terms");
-      return SdkClients.adminClient().glossaries().create(createGlossary);
+      glossary =
+          ns.trackRoot(
+              Entity.GLOSSARY, SdkClients.adminClient().glossaries().create(createGlossary));
     }
+    return glossary;
   }
 
   @Override

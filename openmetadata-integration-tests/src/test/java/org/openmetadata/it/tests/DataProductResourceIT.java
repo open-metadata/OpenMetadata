@@ -237,16 +237,18 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
   private Domain getOrCreateDomain(TestNamespace ns) {
     String domainName = ns.prefix("domain");
+    Domain domain;
     try {
-      return SdkClients.adminClient().domains().getByName(domainName);
+      domain = SdkClients.adminClient().domains().getByName(domainName);
     } catch (Exception e) {
       CreateDomain createDomain =
           new CreateDomain()
               .withName(domainName)
               .withDescription("Test domain for data products")
               .withDomainType(DomainType.AGGREGATE);
-      return SdkClients.adminClient().domains().create(createDomain);
+      domain = ns.trackRoot(Entity.DOMAIN, SdkClients.adminClient().domains().create(createDomain));
     }
+    return domain;
   }
 
   @Override

@@ -59,6 +59,13 @@ import org.openmetadata.service.util.EntityUtil;
  * request returns the in-flight report via an indexed {@code requestSignature} lookup
  * ({@link #findActiveDuplicate(AuditReport)}) instead of generating the same pack twice.
  *
+ * <p><b>Cache invariant:</b> Every direct write to {@code audit_report_entity} through {@code
+ * CollectionDAO.auditReportDAO()} bypasses {@link EntityRepository}, so every state transition
+ * ({@code claimQueued}, {@code requeueStaleRunning}, {@code completeRunning}, {@code failRunning})
+ * must call {@link EntityRepository#invalidateCacheForEntity(String, UUID, String)} with {@link
+ * Entity#AUDIT_REPORT} afterwards so L1 and Redis caches never serve stale {@code Queued} or {@code
+ * Running} payloads to polling callers.
+ *
  * <p>Storage strategy is deliberately simple in v1: the artifact bytes are
  * embedded directly in the artifacts[] entry's downloadUrl. The requested
  * {@link AuditReportFormat} selects which artifacts are produced — {@code Json} the
