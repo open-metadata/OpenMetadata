@@ -230,6 +230,51 @@ describe('useIncidentGroupIncidents', () => {
     expect(result.current.incidents).toEqual([]);
   });
 
+  it('should not publish the permissions of a page that lands after the cache was cleared', async () => {
+    let resolveList: (value: unknown) => void = jest.fn();
+    mockList.mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      })
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    appQueryClient.clear();
+    renderHook(
+      () => useIncidentGroupIncidents({ group: GROUP, filters: FILTERS }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      }
+    );
+    await waitFor(() => expect(mockList).toHaveBeenCalled());
+
+    // A sign-out clears the cache while the page is still on its way.
+    act(() => client.clear());
+    await act(async () => {
+      resolveList({
+        data: [
+          { testCaseReference: { id: 'tc-1', fullyQualifiedName: 'svc.tc1' } },
+        ],
+        paging: { total: 1 },
+        entityPermissions: {
+          'tc-1': {
+            resource: 'testCase',
+            permissions: [{ operation: 'EditStatus', access: 'allow' }],
+          },
+        },
+      });
+    });
+
+    expect(
+      appQueryClient.getQueryData(
+        permissionQueryKeys.entity(ResourceEntity.TEST_CASE, 'svc.tc1')
+      )
+    ).toBeUndefined();
+  });
+
   it("should not show the previous group's incidents while the next one loads", async () => {
     const { result, rerender } = renderIncidents(GROUP);
     await waitFor(() => expect(result.current.incidents).toEqual(INCIDENTS));

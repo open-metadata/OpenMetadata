@@ -43,8 +43,15 @@ interface UseIncidentGroupIncidentsProps {
 const NO_INCIDENTS: TestCaseResolutionStatus[] = [];
 const NO_PERMISSIONS: Record<string, OperationPermission> = {};
 
-/** One page of incidents, with each row's test case permissions by FQN. */
-const readIncidentPage = async (params: TestCaseIncidentStatusParams) => {
+/**
+ * One page of incidents, with each row's test case permissions by FQN. A page
+ * whose query was dropped meanwhile (a sign-out clears the cache) is not
+ * published: its permissions belong to whoever asked.
+ */
+const readIncidentPage = async (
+  params: TestCaseIncidentStatusParams,
+  signal: AbortSignal
+) => {
   const response = await getListTestCaseIncidentStatus({
     ...params,
     includePermissions: true,
@@ -52,11 +59,13 @@ const readIncidentPage = async (params: TestCaseIncidentStatusParams) => {
 
   return {
     ...response,
-    permissionsByFqn: cacheInlinePermissions(
-      ResourceEntity.TEST_CASE,
-      response.data.map((incident) => incident.testCaseReference),
-      response.entityPermissions
-    ),
+    permissionsByFqn: signal.aborted
+      ? NO_PERMISSIONS
+      : cacheInlinePermissions(
+          ResourceEntity.TEST_CASE,
+          response.data.map((incident) => incident.testCaseReference),
+          response.entityPermissions
+        ),
   };
 };
 
@@ -98,17 +107,20 @@ export const useIncidentGroupIncidents = ({
     // Nothing to read without a group; `skipToken` also keeps a refetch from
     // running one.
     queryFn: group
-      ? () =>
-          readIncidentPage({
-            ...getIncidentGroupIncidentsQuery(
-              groupRef.current ?? group,
-              filters,
-              Date.now(),
-              domain
-            ),
-            limit: pageSize,
-            page: currentPage,
-          })
+      ? ({ signal }) =>
+          readIncidentPage(
+            {
+              ...getIncidentGroupIncidentsQuery(
+                groupRef.current ?? group,
+                filters,
+                Date.now(),
+                domain
+              ),
+              limit: pageSize,
+              page: currentPage,
+            },
+            signal
+          )
       : skipToken,
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[2].groupKey === groupKey ? previous : undefined,

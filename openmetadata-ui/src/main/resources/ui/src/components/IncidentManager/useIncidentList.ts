@@ -77,6 +77,16 @@ export const useIncidentList = ({
   // page the user already left must not overwrite the page they are on.
   const latestRequestId = useRef(0);
 
+  // A response landing after the page is left (a sign-out, for one) must not
+  // write rows, paging or its permissions into the shared permission cache.
+  useEffect(() => {
+    const requests = latestRequestId;
+
+    return () => {
+      requests.current += 1;
+    };
+  }, []);
+
   const fetchTestCaseIncidents = useCallback(
     async (params: TestCaseIncidentStatusParams) => {
       const requestId = ++latestRequestId.current;

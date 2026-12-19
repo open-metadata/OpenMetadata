@@ -29,7 +29,7 @@ import TestDefinitionList from './TestDefinitionList.component';
 // TestDefinitionList renders the real (unmocked) useTestDefinitionRowPermissions:
 // each row's permissions come back with the rows, in `entityPermissions`
 // keyed by definition id. `mockRowFlags` decides them for every listed row;
-// buildPermissionResponse turns those flat flags into the ResourcePermission
+// mockPermissionResponse turns those flat flags into the ResourcePermission
 // shape getOperationPermissions expects.
 const mockPermissionResponse = (flags: Record<string, boolean>) => ({
   resource: 'testDefinition',

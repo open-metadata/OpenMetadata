@@ -152,6 +152,43 @@ describe('useIncidentList', () => {
     ).toEqual({ EditStatus: true });
   });
 
+  it('should write nothing from a response that lands after the page was left', async () => {
+    let resolveList: (value: unknown) => void = jest.fn();
+    mockGetList.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      })
+    );
+    queryClient.clear();
+    mockSetUsers.mockClear();
+    const props = makeProps();
+    const { unmount } = renderHook(() => useIncidentList(props));
+    await waitFor(() => expect(mockGetList).toHaveBeenCalled());
+
+    unmount();
+    await act(async () => {
+      resolveList({
+        data: [
+          { testCaseReference: { id: 'tc-1', fullyQualifiedName: 'svc.tc1' } },
+        ],
+        paging: {},
+        entityPermissions: {
+          'tc-1': {
+            resource: 'testCase',
+            permissions: [{ operation: 'EditStatus', access: 'allow' }],
+          },
+        },
+      });
+    });
+
+    expect(
+      queryClient.getQueryData(
+        permissionQueryKeys.entity(ResourceEntity.TEST_CASE, 'svc.tc1')
+      )
+    ).toBeUndefined();
+    expect(mockSetUsers).not.toHaveBeenCalled();
+  });
+
   it('should derive deduped assignee options from the response into setUsers', async () => {
     const assignee = {
       name: 'ua',

@@ -322,11 +322,13 @@ const INCIDENT_FILTERS: Record<
  * assignee (by name) and `originEntityFQN` (the test case's table) filters
  * apply. With `includePermissions=true` the persona's permissions on each
  * row's test case come back in `entityPermissions`, keyed by test case id, as
- * the incident listing answers. Records every request.
+ * the incident listing answers; `testCases` supplies the owners its
+ * conditional rules are evaluated against. Records every request.
  */
 export const serveIncidents = (
   statuses: TestCaseResolutionStatus[],
-  persona: Persona = ADMIN
+  persona: Persona = ADMIN,
+  testCases: TestCase[] = []
 ) => {
   const calls: URL[] = [];
   worker.use(
@@ -372,7 +374,11 @@ export const serveIncidents = (
                 entityPermissions: Object.fromEntries(
                   page.data.map(({ testCaseReference }) => [
                     testCaseReference?.id,
-                    permissionsFor(persona, ResourceEntity.TEST_CASE),
+                    permissionsFor(
+                      persona,
+                      ResourceEntity.TEST_CASE,
+                      testCases.find(({ id }) => id === testCaseReference?.id)
+                    ),
                   ])
                 ),
               }
