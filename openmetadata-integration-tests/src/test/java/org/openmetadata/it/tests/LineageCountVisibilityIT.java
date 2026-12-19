@@ -237,6 +237,7 @@ public class LineageCountVisibilityIT {
     edge(behindHidden, f.hiddenUp());
     edge(hiddenFeed, f.visibleUp());
     edge(visibleFeed, f.visibleUp());
+    QueuedSearchWrites.await();
     SearchDocs.awaitDoc(TABLE_INDEX, f.hiddenUp().getId(), doc -> upstreamCount(doc) == 1);
     SearchDocs.awaitDoc(TABLE_INDEX, f.visibleUp().getId(), doc -> upstreamCount(doc) == 2);
     OpenMetadataClient restricted =
@@ -367,8 +368,10 @@ public class LineageCountVisibilityIT {
     Table deleted = table(ns, schema, "unfetched_b_deleted", hidden);
     plainEdge(kept, deletedRoot);
     plainEdge(deleted, deletedRoot);
+    QueuedSearchWrites.await();
     SearchDocs.awaitDoc(TABLE_INDEX, deletedRoot.getId(), doc -> upstreamCount(doc) == 2);
     SdkClients.adminClient().tables().delete(deleted.getId());
+    QueuedSearchWrites.await();
     SearchDocs.awaitDoc(TABLE_INDEX, deleted.getId(), doc -> doc.path("deleted").asBoolean(false));
     assertTotalsMatchThePage(restricted, deletedRoot, kept, "");
 
@@ -382,6 +385,7 @@ public class LineageCountVisibilityIT {
             create -> hidden.apply(create).withTableType(TableType.View));
     plainEdge(regular, filteredRoot);
     plainEdge(view, filteredRoot);
+    QueuedSearchWrites.await();
     SearchDocs.awaitDoc(TABLE_INDEX, filteredRoot.getId(), doc -> upstreamCount(doc) == 2);
     String noViews = "{\"query\":{\"bool\":{\"must_not\":[{\"term\":{\"tableType\":\"view\"}}]}}}";
     assertTotalsMatchThePage(
@@ -497,6 +501,7 @@ public class LineageCountVisibilityIT {
     edgeVia(input.getEntityReference(), output.getEntityReference(), root);
     edgeVia(parent.getEntityReference(), output.getEntityReference(), null);
     edgeVia(elsewhereIn.getEntityReference(), elsewhereOut.getEntityReference(), parent);
+    QueuedSearchWrites.await();
     SearchDocs.awaitDoc(TABLE_INDEX, output.getId(), doc -> upstreamCount(doc) == 2);
     SearchDocs.awaitDoc(TABLE_INDEX, elsewhereOut.getId(), doc -> upstreamCount(doc) == 1);
     // The walk reads the parent pipeline's own document, which is in another index than the tables.
@@ -536,9 +541,7 @@ public class LineageCountVisibilityIT {
     plainEdge(root, near);
     plainEdge(near, far);
     plainEdge(near, hiddenFar);
-    SearchDocs.awaitDoc(TABLE_INDEX, near.getId(), doc -> upstreamCount(doc) == 1);
-    SearchDocs.awaitDoc(TABLE_INDEX, far.getId(), doc -> upstreamCount(doc) == 1);
-    SearchDocs.awaitDoc(TABLE_INDEX, hiddenFar.getId(), doc -> upstreamCount(doc) == 1);
+    QueuedSearchWrites.await();
     return new Chain(root, restricted);
   }
 
@@ -953,12 +956,14 @@ public class LineageCountVisibilityIT {
    * lineage response, which may be cached before the last edge is indexed.
    */
   private static void awaitIndexed(Fixture f) {
+    QueuedSearchWrites.await();
     SearchDocs.awaitDoc(TABLE_INDEX, f.root().getId(), doc -> upstreamCount(doc) == 2);
     SearchDocs.awaitDoc(TABLE_INDEX, f.hiddenDown().getId(), doc -> upstreamCount(doc) == 1);
     SearchDocs.awaitDoc(TABLE_INDEX, f.visibleDown().getId(), doc -> upstreamCount(doc) == 1);
   }
 
   private static void awaitIndexed(String index, UUID id) {
+    QueuedSearchWrites.await();
     SearchDocs.awaitDoc(index, id, doc -> id.toString().equals(doc.path("id").asText()));
   }
 
