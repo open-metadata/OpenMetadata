@@ -1131,25 +1131,31 @@ class SearchRepositoryBehaviorTest {
         awaitChildListings(vector, 1));
   }
 
+  /**
+   * A domain's owner change lists its data products from their index, and its sub-domains at every
+   * level from the database, once the refresh runs.
+   */
   @Test
-  void aDomainOwnerChangeListsItsSubDomainsAndDataProducts() throws Exception {
-    VectorIndexService vector = vectorSearchOn(repository);
-    EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
+  void aDomainOwnerChangeListsItsDataProductsAndItsSubDomainsFromTheDatabase() throws Exception {
+    final VectorIndexService vector = vectorSearchOn(repository);
+    final SearchRepository spied = withoutSubDomains(repository);
+    final EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
 
-    repository.propagateInheritedFieldsToChildren(
+    spied.propagateInheritedFieldsToChildren(
         Entity.DOMAIN, "domain-id", ownersAdded(), DOMAIN_MAPPING, domain);
 
     assertEquals(
         List.of(
-            "/cluster_domain_search_index/_search?scroll=15m&ignore_unavailable=true parent.id",
             "/cluster_data_product_search_index/_search?scroll=15m&ignore_unavailable=true"
                 + " domains.id"),
-        awaitChildListings(vector, 2));
+        awaitChildListings(vector, 1));
+    verify(spied, timeout(10_000)).descendantDomainIds("domain-id", "", 500);
   }
 
   @Test
   void aChangeChunksDoNotFilterOnListsNoChildren() throws Exception {
     VectorIndexService vector = vectorSearchOn(repository);
+    SearchRepository spied = withoutSubDomains(repository);
     EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
     ChangeDescription described =
         changeDescription(
@@ -1157,12 +1163,12 @@ class SearchRepositoryBehaviorTest {
             List.of(new FieldChange().withName(Entity.FIELD_DESCRIPTION).withNewValue("new")),
             List.of());
 
-    repository.propagateInheritedFieldsToChildren(
+    spied.propagateInheritedFieldsToChildren(
         Entity.DOMAIN, "domain-id", described, DOMAIN_MAPPING, domain);
-    repository.propagateInheritedFieldsToChildren(
+    spied.propagateInheritedFieldsToChildren(
         Entity.DOMAIN, "domain-id", ownersAdded(), DOMAIN_MAPPING, domain);
 
-    assertEquals(2, awaitChildListings(vector, 2).size(), "only the owner change lists them");
+    assertEquals(1, awaitChildListings(vector, 1).size(), "only the owner change lists them");
   }
 
   /**
@@ -1196,6 +1202,423 @@ class SearchRepositoryBehaviorTest {
                 "service.id",
                 service.getId().toString())),
         scheduled.getValue().children());
+  }
+
+  /**
+   * A sub-domain inherits its parent's owners at every level, and a data product its domain's: each
+   * listed sub-domain is followed by its own data products.
+   */
+  @Test
+  void aDomainOwnerChangeListsTheDataProductsOfEachSubDomainItLists() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
+    final UUID subDomain = UUID.randomUUID();
+
+    repository.propagateInheritedFieldsToChildren(
+        Entity.DOMAIN, "domain-id", ownersAdded(), DOMAIN_MAPPING, domain);
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(List.of(dataProductsOf("domain-id")), scheduled.getValue().children());
+    final ChildChunkAccessRefresh.Listing subDomains = scheduled.getValue().listings().getFirst();
+    assertEquals(
+        List.of(dataProductsOf(subDomain.toString())),
+        subDomains.below().apply(new EntityReference().withId(subDomain).withType(Entity.DOMAIN)));
+  }
+
+  private static ChildChunkAccessRefresh.Children dataProductsOf(String domainId) {
+    return new ChildChunkAccessRefresh.Children(
+        List.of("cluster_data_product_search_index"),
+        List.of(Entity.DATA_PRODUCT),
+        "domains.id",
+        domainId);
+  }
+
+  private static SearchRepository withoutSubDomains(SearchRepository target) {
+    final SearchRepository spied = spy(target);
+    doReturn(List.of()).when(spied).descendantDomainIds(anyString(), anyString(), anyInt());
+    return spied;
+  }
+
+  /** A test case on a column inherits the column's tags, which no update-by-query carries. */
+  @Test
+  void aColumnTagChangeRefreshesTheChunksOfTheTablesTestCases() throws Exception {
+    ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    UUID tableId = UUID.randomUUID();
+    EntityInterface<?> table = mockEntity(Entity.TABLE, tableId, "orders");
+    SearchRepository spied = spy(repository);
+    doReturn(true).when(spied).tableHasTestCases(tableId);
+
+    spied.refreshDependentChunkAccess(
+        Entity.TABLE,
+        table,
+        changeDescription(
+            List.of(new FieldChange().withName("columns.id.tags")),
+            List.of(new FieldChange().withName(Entity.FIELD_DESCRIPTION)),
+            List.of()));
+    spied.refreshDependentChunkAccess(
+        Entity.TABLE, table, changeDescription(List.of(), List.of(), List.of()));
+
+    ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(
+        List.of(
+            new ChildChunkAccessRefresh.Children(
+                List.of("cluster_testCase"),
+                List.of(Entity.TEST_CASE),
+                "table.id",
+                tableId.toString())),
+        scheduled.getValue().children());
+  }
+
+  /** A table without test cases has no test-case chunks to refresh, so none are listed. */
+  @Test
+  void aColumnTagChangeOfATableWithoutTestCasesSchedulesNothing() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final UUID tableId = UUID.randomUUID();
+    final SearchRepository spied = spy(repository);
+    doReturn(false).when(spied).tableHasTestCases(tableId);
+
+    spied.refreshDependentChunkAccess(
+        Entity.TABLE,
+        mockEntity(Entity.TABLE, tableId, "orders"),
+        changeDescription(
+            List.of(new FieldChange().withName("columns.id.tags")), List.of(), List.of()));
+
+    verify(chunkAccess, never()).schedule(any());
+  }
+
+  /**
+   * A test case inherits its test suites' reviewers. The suite's test cases are read from its
+   * relationship rows a page at a time when the refresh runs, not while the change is in flight.
+   */
+  @Test
+  void aTestSuiteReviewerChangeListsItsTestCasesAPageAtATimeWhenTheRefreshRuns() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final UUID suiteId = UUID.randomUUID();
+    final UUID testCaseId = UUID.randomUUID();
+    final EntityInterface<?> suite = mockEntity(Entity.TEST_SUITE, suiteId, "orders.testSuite");
+    final SearchRepository spied = spy(repository);
+    doReturn(List.of(testCaseId.toString())).when(spied).suiteTestCaseIds(suiteId, "", 500);
+
+    spied.refreshDependentChunkAccess(
+        Entity.TEST_SUITE,
+        suite,
+        changeDescription(
+            List.of(), List.of(), List.of(new FieldChange().withName(Entity.FIELD_REVIEWERS))));
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    verify(spied, never()).suiteTestCaseIds(any(), anyString(), anyInt());
+    assertTrue(scheduled.getValue().entities().isEmpty());
+    final List<EntityReference> listed = new ArrayList<>();
+    scheduled.getValue().listings().getFirst().pages().forEachPage(500, listed::addAll);
+    assertEquals(
+        List.of(new EntityReference().withId(testCaseId).withType(Entity.TEST_CASE)), listed);
+  }
+
+  @Test
+  void nothingIsScheduledForDependentsWhileVectorSearchIsOff() throws Exception {
+    ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+
+    repository.refreshDependentChunkAccess(
+        Entity.TABLE,
+        table,
+        changeDescription(
+            List.of(new FieldChange().withName("columns.id.tags")), List.of(), List.of()));
+    repository.refreshChunkAccessAfterRename(Entity.TAG, UUID.randomUUID(), "Cls.old", "Cls.new");
+    repository.refreshChunkAccessAfterDelete(mockEntity(Entity.DOMAIN, UUID.randomUUID(), "d"));
+
+    verify(chunkAccess, never()).schedule(any());
+  }
+
+  /**
+   * After a rename only the chunks still hold the old name. The refresh of their entities reads the
+   * database, so it is scheduled once the rename commits, not while it is in flight.
+   */
+  @Test
+  void aRenameRefreshesTheChunksThatHoldTheOldNameOnceItCommits() throws Exception {
+    ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+
+    SearchRepository.beginSearchWriteDeferral();
+    try {
+      repository.refreshChunkAccessAfterRename(Entity.DOMAIN, SALES_ID, "Sales", "Revenue");
+      repository.refreshChunkAccessAfterRename(
+          Entity.GLOSSARY_TERM, UUID.randomUUID(), "G.term", "G.word");
+      repository.refreshChunkAccessAfterRename(
+          Entity.TAG, UUID.randomUUID(), "Cls.same", "Cls.same");
+      repository.refreshChunkAccessAfterRename(
+          Entity.TABLE, UUID.randomUUID(), "s.d.sc.a", "s.d.sc.b");
+      verify(chunkAccess, never()).schedule(any());
+      SearchRepository.drainSearchWriteDeferred()
+          .forEach(SearchRepository.DeferredSearchWrite::run);
+    } finally {
+      SearchRepository.clearSearchWriteDeferred();
+    }
+
+    ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess, times(2)).schedule(scheduled.capture());
+    assertEquals(
+        List.of(
+            List.of(
+                new ChildChunkAccessRefresh.HeldName(
+                    List.of("domains.fullyQualifiedName"), "Sales")),
+            List.of(new ChildChunkAccessRefresh.HeldName(LABEL_NAME_FIELDS, "G.term"))),
+        scheduled.getAllValues().stream().map(ChildChunkAccessRefresh.Refresh::heldNames).toList());
+  }
+
+  /**
+   * A rename whose refresh cannot run is queued under the entity's id and the name it left: a later
+   * rename of the same entity queues its own row instead of replacing this one.
+   */
+  @Test
+  void aRenameThatCannotRunIsQueuedUnderTheIdAndTheOldName() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    repository.refreshChunkAccessAfterRename(Entity.DOMAIN, SALES_ID, "Sales", "Revenue");
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+
+    try (MockedStatic<SearchIndexRetryQueue> queue =
+        mockStatic(SearchIndexRetryQueue.class, Mockito.CALLS_REAL_METHODS)) {
+      queue
+          .when(() -> SearchIndexRetryQueue.enqueue(anyString(), anyString(), anyString(), any()))
+          .thenAnswer(invocation -> null);
+      scheduled.getValue().requeue().run();
+
+      final ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+      queue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueue(
+                  eq(SALES_ID.toString()), eq("Sales"), eq(Entity.DOMAIN), reason.capture()));
+      assertEquals(
+          "Revenue",
+          SearchIndexRetryQueue.getPropagationContext(reason.getValue())
+              .getFieldsUpdated()
+              .getFirst()
+              .getNewValue());
+    }
+  }
+
+  /**
+   * A deleted domain, tag or glossary term leaves the database but not the chunks: the chunks that
+   * hold its name exactly are listed once the delete commits. A name below it belongs to a child
+   * whose own delete lists it, and a domain created again under the name must not match it.
+   */
+  @Test
+  void aDeleteRefreshesTheChunksThatHoldTheDeletedNameOnceItCommits() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final EntityInterface<?> domain = mockEntity(Entity.DOMAIN, UUID.randomUUID(), "finance");
+    final EntityInterface<?> term = mockEntity(Entity.GLOSSARY_TERM, UUID.randomUUID(), "term");
+    final EntityInterface<?> table = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
+
+    SearchRepository.beginSearchWriteDeferral();
+    try {
+      repository.refreshChunkAccessAfterDelete(domain);
+      repository.refreshChunkAccessAfterDelete(term);
+      repository.refreshChunkAccessAfterDelete(table);
+      verify(chunkAccess, never()).schedule(any());
+      SearchRepository.drainSearchWriteDeferred()
+          .forEach(SearchRepository.DeferredSearchWrite::run);
+    } finally {
+      SearchRepository.clearSearchWriteDeferred();
+    }
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess, times(2)).schedule(scheduled.capture());
+    assertEquals(
+        List.of(
+            List.of(
+                ChildChunkAccessRefresh.HeldName.exactly(
+                    List.of("domains.fullyQualifiedName"),
+                    domain.getFullyQualifiedName(),
+                    List.of())),
+            List.of(
+                ChildChunkAccessRefresh.HeldName.exactly(
+                    LABEL_NAME_FIELDS, term.getFullyQualifiedName(), List.of()))),
+        scheduled.getAllValues().stream().map(ChildChunkAccessRefresh.Refresh::heldNames).toList());
+  }
+
+  /**
+   * A soft-deleted tag or glossary term has its labels removed from the assets, as a hard-deleted
+   * one does; a soft-deleted classification keeps them, and a restore adds nothing back to remove.
+   */
+  @Test
+  void aSoftDeleteRefreshesTheChunksOnlyForALabelItRemoves() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final EntityInterface<?> tag = mockEntity(Entity.TAG, UUID.randomUUID(), "Cls.pii");
+
+    repository.refreshChunkAccessAfterSoftDelete(tag, true);
+    repository.refreshChunkAccessAfterSoftDelete(tag, false);
+    repository.refreshChunkAccessAfterSoftDelete(
+        mockEntity(Entity.CLASSIFICATION, UUID.randomUUID(), "Cls"), true);
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(tag.getFullyQualifiedName(), scheduled.getValue().heldNames().getFirst().value());
+  }
+
+  /**
+   * A deleted logical test suite no longer gives its reviewers to its test cases: the test-case
+   * chunks that hold one of them are refreshed. A basic suite's test cases are deleted with it.
+   */
+  @Test
+  void aLogicalSuiteDeleteRefreshesTheTestCaseChunksThatHoldItsReviewers() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final UUID reviewer = UUID.randomUUID();
+    final List<EntityReference> reviewers =
+        List.of(new EntityReference().withId(reviewer).withType(Entity.USER));
+
+    repository.refreshChunkAccessAfterDelete(testSuite("logical", false, reviewers));
+    repository.refreshChunkAccessAfterDelete(testSuite("s.d.sc.orders.testSuite", true, reviewers));
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(
+        List.of(
+            ChildChunkAccessRefresh.HeldName.exactly(
+                List.of("reviewers.id"), reviewer.toString(), List.of(Entity.TEST_CASE))),
+        scheduled.getValue().heldNames());
+  }
+
+  private static TestSuite testSuite(String fqn, boolean basic, List<EntityReference> reviewers) {
+    final TestSuite suite =
+        spy(
+            new TestSuite()
+                .withId(UUID.randomUUID())
+                .withName(fqn)
+                .withFullyQualifiedName(fqn)
+                .withBasic(basic)
+                .withReviewers(reviewers));
+    doReturn(
+            new EntityReference()
+                .withId(suite.getId())
+                .withType(Entity.TEST_SUITE)
+                .withFullyQualifiedName(fqn))
+        .when(suite)
+        .getEntityReference();
+    return suite;
+  }
+
+  /** A queued delete is replayed from the values it names, whether the entity resolves or not. */
+  @Test
+  void aQueuedDeleteIsReplayedAsTheSameRefresh() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final UUID termId = UUID.randomUUID();
+    final EntityInterface<?> term = mockEntity(Entity.GLOSSARY_TERM, termId, "term");
+    final String termFqn = term.getFullyQualifiedName();
+    repository.refreshChunkAccessAfterDelete(term);
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    final ArgumentCaptor<String> reason = ArgumentCaptor.forClass(String.class);
+    try (MockedStatic<SearchIndexRetryQueue> queue =
+        mockStatic(SearchIndexRetryQueue.class, Mockito.CALLS_REAL_METHODS)) {
+      queue
+          .when(() -> SearchIndexRetryQueue.enqueue(anyString(), anyString(), anyString(), any()))
+          .thenAnswer(invocation -> null);
+      scheduled.getValue().requeue().run();
+      queue.verify(
+          () ->
+              SearchIndexRetryQueue.enqueue(
+                  eq(termId.toString()), eq(termFqn), eq(Entity.GLOSSARY_TERM), reason.capture()));
+    }
+
+    repository.replayChunkAccessAfterDelete(
+        new SearchRepository.QueuedUnder(Entity.GLOSSARY_TERM, termId, termFqn),
+        SearchIndexRetryQueue.getPropagationContext(reason.getValue()));
+
+    verify(chunkAccess, times(2)).schedule(scheduled.capture());
+    assertEquals(
+        scheduled.getAllValues().getFirst().heldNames(),
+        scheduled.getAllValues().getLast().heldNames());
+  }
+
+  /**
+   * The domains and data products below a renamed domain have new names of their own; their chunks
+   * are written again on their lanes once the rename commits.
+   */
+  @Test
+  void theDomainsBelowARenamedDomainHaveTheirChunksWrittenAgainOnceItCommits() throws Exception {
+    vectorSearchOn(repository);
+    setPrivateField(repository, "vectorEmbeddingHandler", mock(VectorEmbeddingHandler.class));
+    final EntityLifecycleEventDispatcher dispatcher = mock(EntityLifecycleEventDispatcher.class);
+    final UUID subDomain = UUID.randomUUID();
+
+    try (MockedStatic<EntityLifecycleEventDispatcher> dispatchers =
+        mockStatic(EntityLifecycleEventDispatcher.class)) {
+      dispatchers.when(EntityLifecycleEventDispatcher::getInstance).thenReturn(dispatcher);
+      SearchRepository.beginSearchWriteDeferral();
+      try {
+        repository.rewriteChunksOfRenamed(Entity.DOMAIN, List.of(subDomain));
+        verifyNoInteractions(dispatcher);
+        SearchRepository.drainSearchWriteDeferred()
+            .forEach(SearchRepository.DeferredSearchWrite::run);
+      } finally {
+        SearchRepository.clearSearchWriteDeferred();
+      }
+    }
+
+    verify(dispatcher)
+        .submitInEntityOrder(
+            eq(List.of(new EntityReference().withId(subDomain).withType(Entity.DOMAIN))),
+            eq("rewriteChunksOfRenamed"),
+            any());
+  }
+
+  /** A rename whose refresh could not run is queued for the renamed entity, and replayed. */
+  @Test
+  void aQueuedRenameIsReplayedAsTheSameRefresh() throws Exception {
+    ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    EntityInterface<?> tag = mockEntity(Entity.TAG, UUID.randomUUID(), "Cls.new");
+
+    repository.replayChunkAccess(
+        Entity.TAG,
+        tag,
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_FULLY_QUALIFIED_NAME)
+                    .withOldValue("Cls.old")
+                    .withNewValue("Cls.new")),
+            List.of()));
+
+    ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals("Cls.old", scheduled.getValue().heldNames().getFirst().value());
   }
 
   /**
@@ -1233,6 +1656,10 @@ class SearchRepositoryBehaviorTest {
 
     assertEquals(List.of(List.of(to)), rewritten);
   }
+
+  private static final UUID SALES_ID = UUID.randomUUID();
+  private static final List<String> LABEL_NAME_FIELDS =
+      List.of("tags.tagFQN", "policyTags", "tier.tagFQN", "certification.tagLabel.tagFQN");
 
   private VectorIndexService vectorSearchOn(SearchRepository target) throws Exception {
     VectorIndexService vector = mock(VectorIndexService.class);

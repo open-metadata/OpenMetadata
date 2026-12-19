@@ -1079,8 +1079,15 @@ public class DomainRepository extends EntityRepository<Domain> {
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.DOMAIN, renamedDomains);
       EntityRepository.finishInvalidateCacheForRenameCascade(
           Entity.DATA_PRODUCT, renamedDataProducts);
+      // The domains and data products below this one have new names of their own
+      searchRepository.rewriteChunksOfRenamed(Entity.DOMAIN, idsOf(renamedDomains));
+      searchRepository.rewriteChunksOfRenamed(Entity.DATA_PRODUCT, idsOf(renamedDataProducts));
       // Cached authorization contexts hold the old FQN that hasDomain() matches on
       dropUserContextsNowAndEverywhereAfterCommit();
+    }
+
+    private static List<UUID> idsOf(List<EntityDAO.EntityIdFqnPair> renamed) {
+      return renamed.stream().map(pair -> pair.id).toList();
     }
 
     private void invalidateDomainReferencers(UUID domainId) {
@@ -1135,6 +1142,10 @@ public class DomainRepository extends EntityRepository<Domain> {
       searchRepository.updateAssetDomainFqnByPrefix(oldFqn, newFqn);
       LOG.info(
           "Bulk updated all asset domain references in search index from {} to {}", oldFqn, newFqn);
+
+      // Vector chunks keep their own copy of the domain names their access filter reads
+      searchRepository.refreshChunkAccessAfterRename(
+          Entity.DOMAIN, updated.getId(), oldFqn, newFqn);
     }
 
     private void updateTagUsage(String oldFqn, String newFqn) {

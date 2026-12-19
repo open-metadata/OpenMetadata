@@ -2276,7 +2276,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     // displayName change
     if (!Objects.equals(original.getFullyQualifiedName(), updated.getFullyQualifiedName())
         || !Objects.equals(original.getDisplayName(), updated.getDisplayName())) {
-      updateAssetIndexes(original.getFullyQualifiedName(), updated.getFullyQualifiedName());
+      updateAssetIndexes(
+          updated.getId(), original.getFullyQualifiedName(), updated.getFullyQualifiedName());
     }
   }
 
@@ -2759,11 +2760,10 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   @Override
   protected void postDelete(GlossaryTerm entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    if (hardDelete) {
-      // Assets cache their tags by entity id, which tag_usage does not record. Look them up in
-      // search while their documents still carry the label: deleteFromSearch runs after this.
-      invalidateCacheForTaggedEntities(entity.getFullyQualifiedName());
-    }
+    // Assets cache their tags by entity id, which tag_usage does not record. Look them up in
+    // search while their documents still carry the label: deleteFromSearch runs after this. A soft
+    // delete removes the labels below as a hard delete does, so it evicts them too.
+    invalidateCacheForTaggedEntities(entity.getFullyQualifiedName());
     daoCollection
         .tagUsageDAO()
         .deleteTagLabels(TagSource.GLOSSARY.ordinal(), entity.getFullyQualifiedName());
@@ -2909,7 +2909,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
   }
 
-  private void updateAssetIndexes(String oldFqn, String newFqn) {
+  private void updateAssetIndexes(UUID id, String oldFqn, String newFqn) {
     searchRepository.deferIfFlushScopeActive(
         () ->
             searchRepository
@@ -2919,6 +2919,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         null,
         newFqn,
         Entity.GLOSSARY_TERM);
+    searchRepository.refreshChunkAccessAfterRename(Entity.GLOSSARY_TERM, id, oldFqn, newFqn);
   }
 
   private void updateEntityLinks(String oldFqn, String newFqn, GlossaryTerm updated) {
@@ -3700,7 +3701,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
       if (parentChanged || glossaryChanged || nameChanged) {
         invalidateTerm(updated.getId());
-        updateAssetIndexes(oldFqn, newFqn);
+        updateAssetIndexes(updated.getId(), oldFqn, newFqn);
       }
 
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.GLOSSARY_TERM, renamedTerms);
@@ -3768,7 +3769,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
             "parent", original.getParent(), updated.getParent(), true, entityReferenceMatch);
         invalidateTerm(updated.getId());
       }
-      updateAssetIndexes(oldFqn, newFqn);
+      updateAssetIndexes(updated.getId(), oldFqn, newFqn);
 
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.GLOSSARY_TERM, renamedTerms);
       reindexRenamedDescendants(Entity.GLOSSARY_TERM, renamedTerms, newFqn);

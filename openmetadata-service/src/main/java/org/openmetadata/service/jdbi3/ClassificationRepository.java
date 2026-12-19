@@ -509,17 +509,19 @@ public class ClassificationRepository extends EntityRepository<Classification> {
 
     if (!Objects.equals(original.getFullyQualifiedName(), updated.getFullyQualifiedName())
         || !Objects.equals(original.getDisplayName(), updated.getDisplayName())) {
-      updateAssetIndexes(original.getFullyQualifiedName(), updated.getFullyQualifiedName());
+      updateAssetIndexes(
+          updated.getId(), original.getFullyQualifiedName(), updated.getFullyQualifiedName());
     }
   }
 
-  private void updateAssetIndexes(String oldFqn, String newFqn) {
+  private void updateAssetIndexes(UUID id, String oldFqn, String newFqn) {
     searchRepository.deferIfFlushScopeActive(
         () -> runAssetIndexRewrite(oldFqn, newFqn),
         "classificationUpdateAssetIndexes",
         null,
         newFqn,
         Entity.TAG);
+    searchRepository.refreshChunkAccessAfterRename(Entity.CLASSIFICATION, id, oldFqn, newFqn);
   }
 
   private void runAssetIndexRewrite(String oldFqn, String newFqn) {
@@ -617,7 +619,7 @@ public class ClassificationRepository extends EntityRepository<Classification> {
       recordChange("name", FullyQualifiedName.unquoteName(oldFqn), updated.getName());
 
       updateEntityLinks(oldFqn, newFqn, updated);
-      updateAssetIndexes(oldFqn, newFqn);
+      updateAssetIndexes(updated.getId(), oldFqn, newFqn);
 
       PolicyConditionUpdater.updateAllPolicyConditions(
           condition ->
