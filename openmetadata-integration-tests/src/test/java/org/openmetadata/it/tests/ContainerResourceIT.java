@@ -14,6 +14,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -23,6 +25,7 @@ import org.junit.jupiter.api.parallel.Resources;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateContainer;
@@ -71,17 +74,28 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
     supportsDataContract = true;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("ContainerResourceIT");
+  private static StorageService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = StorageServiceTestFactory.createS3(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
 
   @Override
   protected CreateContainer createMinimalRequest(TestNamespace ns) {
-    StorageService service = StorageServiceTestFactory.createS3(ns);
-
     CreateContainer request = new CreateContainer();
     request.setName(ns.prefix("container"));
-    request.setService(service.getFullyQualifiedName());
+    request.setService(sharedService.getFullyQualifiedName());
     request.setDescription("Test container created by integration test");
 
     return request;
@@ -89,11 +103,9 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
 
   @Override
   protected CreateContainer createRequest(String name, TestNamespace ns) {
-    StorageService service = StorageServiceTestFactory.createS3(ns);
-
     CreateContainer request = new CreateContainer();
     request.setName(name);
-    request.setService(service.getFullyQualifiedName());
+    request.setService(sharedService.getFullyQualifiedName());
 
     return request;
   }

@@ -101,8 +101,11 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @Execution(ExecutionMode.CONCURRENT)
 public class DerivedTaskAssigneesIT {
   private static final Duration TIMEOUT = Duration.ofMinutes(3);
-  private static final Duration POLL = Duration.ofSeconds(2);
-  private static final Duration HOLD = Duration.ofSeconds(15);
+  private static final Duration POLL = Duration.ofMillis(250);
+  // GenericBackgroundWorker wakes on enqueue instead of sleeping 10s, so 5s is ample to observe
+  // any unintended refresh while HOLD_AT_MOST preserves the full 10s of slack for slow CI polls.
+  private static final Duration HOLD = Duration.ofSeconds(5);
+  private static final Duration HOLD_AT_MOST = HOLD.plus(Duration.ofSeconds(10));
   private static final ObjectMapper MAPPER = new ObjectMapper();
   private static final String REVIEWERS_RULE =
       "{\"addReviewers\": true, \"addOwners\": false, \"candidates\": []}";
@@ -348,7 +351,7 @@ public class DerivedTaskAssigneesIT {
   private void holdTermStatuses(GlossaryTerm approved, GlossaryTerm rejected) {
     Awaitility.await("decided terms keep their status")
         .during(HOLD)
-        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .atMost(HOLD_AT_MOST)
         .pollInterval(POLL)
         .until(
             () ->
@@ -479,7 +482,7 @@ public class DerivedTaskAssigneesIT {
 
     Awaitility.await("one approval after a rejection does not publish the edit")
         .during(HOLD)
-        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .atMost(HOLD_AT_MOST)
         .pollInterval(POLL)
         .until(
             () ->
@@ -606,7 +609,7 @@ public class DerivedTaskAssigneesIT {
 
     Awaitility.await("the held edit's review stays open after the term is approved")
         .during(HOLD)
-        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .atMost(HOLD_AT_MOST)
         .pollInterval(POLL)
         .until(() -> readTask(edit.task().getId()).getStatus(), TaskEntityStatus.Open::equals);
   }
@@ -1049,7 +1052,7 @@ public class DerivedTaskAssigneesIT {
             "about");
     Awaitility.await("only review %s on %s".formatted(expectedTaskId, aboutFqn))
         .during(HOLD)
-        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .atMost(HOLD_AT_MOST)
         .pollInterval(POLL)
         .until(
             () ->
@@ -1073,7 +1076,7 @@ public class DerivedTaskAssigneesIT {
             "about");
     Awaitility.await("no review on %s".formatted(aboutFqn))
         .during(HOLD)
-        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .atMost(HOLD_AT_MOST)
         .pollInterval(POLL)
         .until(
             () ->
@@ -1510,7 +1513,7 @@ public class DerivedTaskAssigneesIT {
   private void holdAssignees(UUID taskId, Set<UUID> expected) {
     Awaitility.await("task %s keeps %s".formatted(taskId, expected))
         .during(HOLD)
-        .atMost(HOLD.plus(POLL.multipliedBy(5)))
+        .atMost(HOLD_AT_MOST)
         .pollInterval(POLL)
         .until(() -> ids(readTask(taskId).getAssignees()), expected::equals);
   }

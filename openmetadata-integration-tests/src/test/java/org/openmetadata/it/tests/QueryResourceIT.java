@@ -17,6 +17,8 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -24,6 +26,10 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateDatabase;
@@ -99,32 +105,65 @@ public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
     return QueryResource.COLLECTION_PATH;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("QueryResourceIT");
+  private static DatabaseService sharedService;
+  private static Table sharedTable;
+
+  @BeforeAll
+  static void createSharedTable() {
+    SdkClients.adminClient();
+    final String shortId = CLASS_NAMESPACE.shortPrefix();
+    sharedService =
+        DatabaseServiceTestFactory.createPostgresWithName("pg_q_" + shortId, CLASS_NAMESPACE);
+    final Database database =
+        DatabaseTestFactory.createWithName(
+            sharedService.getFullyQualifiedName(), "db_q_" + shortId);
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.create(database.getFullyQualifiedName(), "s_q_" + shortId);
+    sharedTable = createSharedTableInSchema(schema, shortId);
+  }
+
+  private static Table createSharedTableInSchema(
+      final DatabaseSchema schema, final String shortId) {
+    final CreateTable tableRequest =
+        new CreateTable()
+            .withName("t_q_" + shortId)
+            .withDatabaseSchema(schema.getFullyQualifiedName())
+            .withColumns(
+                List.of(
+                    new Column().withName("id").withDataType(ColumnDataType.INT),
+                    new Column()
+                        .withName("name")
+                        .withDataType(ColumnDataType.VARCHAR)
+                        .withDataLength(255)));
+    return SdkClients.adminClient().tables().create(tableRequest);
+  }
+
+  @AfterAll
+  static void deleteSharedTable() {
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
   @Override
   protected CreateQuery createMinimalRequest(TestNamespace ns) {
-    Table table = getOrCreateTable(ns);
-    DatabaseService service = getOrCreateDatabaseService(ns);
-
     return new CreateQuery()
         .withName(ns.prefix("query"))
         .withDescription("Test query created by integration test")
         .withQuery("SELECT * FROM " + RandomStringUtils.randomAlphabetic(10))
-        .withQueryUsedIn(List.of(table.getEntityReference()))
-        .withService(service.getFullyQualifiedName())
+        .withQueryUsedIn(List.of(sharedTable.getEntityReference()))
+        .withService(sharedService.getFullyQualifiedName())
         .withDuration(0.0)
         .withQueryDate(System.currentTimeMillis());
   }
 
   @Override
   protected CreateQuery createRequest(String name, TestNamespace ns) {
-    Table table = getOrCreateTable(ns);
-    DatabaseService service = getOrCreateDatabaseService(ns);
-
     return new CreateQuery()
         .withName(name)
         .withDescription("Test query")
         .withQuery("SELECT * FROM " + RandomStringUtils.randomAlphabetic(10))
-        .withQueryUsedIn(List.of(table.getEntityReference()))
-        .withService(service.getFullyQualifiedName())
+        .withQueryUsedIn(List.of(sharedTable.getEntityReference()))
+        .withService(sharedService.getFullyQualifiedName())
         .withDuration(0.0)
         .withQueryDate(System.currentTimeMillis());
   }
