@@ -18,6 +18,7 @@ import traceback
 
 from sqlalchemy import text
 from sqlalchemy.engine import Engine, reflection
+from sqlalchemy.exc import NoReferencedTableError
 from sqlalchemy.schema import CreateTable, MetaData
 
 from metadata.utils.logger import ingestion_logger
@@ -158,14 +159,39 @@ def _reflect_schema(inspector, connection, schema_name: str, reflection_options:
     else:
         return meta
     meta = MetaData()
+    # resolve_fks=False: following a foreign key would reflect the referenced
+    # table too, so a table pointing at the bad one would fail with it.
     for table_name in inspector.get_table_names(schema=schema_name):
         try:
-            meta.reflect(bind=connection, schema=schema_name, only=[table_name], **reflection_options)
+            meta.reflect(
+                bind=connection,
+                schema=schema_name,
+                only=[table_name],
+                **{**reflection_options, "resolve_fks": False},
+            )
         except Exception as exc:
             logger.debug(traceback.format_exc())
             logger.warning("Failed to get table ddl for %s.%s: %s", schema_name, table_name, exc)
             _rollback(connection)
+    _drop_foreign_keys_to_missing_tables(meta)
     return meta
+
+
+def _drop_foreign_keys_to_missing_tables(meta: MetaData) -> None:
+    """Drop foreign keys to tables that failed to reflect.
+
+    SQLAlchemy can neither sort nor render a table whose foreign key points at a
+    table missing from the metadata, so such a key would cost the table its DDL.
+    """
+    for table in meta.tables.values():
+        for constraint in list(table.foreign_key_constraints):
+            try:
+                constraint.referred_table  # noqa: B018
+            except NoReferencedTableError:
+                table.constraints.discard(constraint)
+                for element in constraint.elements:
+                    element.parent.foreign_keys.discard(element)
+                    table.foreign_keys.discard(element)
 
 
 @reflection.cache

@@ -309,7 +309,7 @@ def test_create_sqlalchemy_type_renders_in_ddl():
         schema="public",
     )
 
-    assert "g GEOMETRY" in str(CreateTable(table))
+    assert "g GEOMETRY(Point,4326)" in str(CreateTable(table))
 
 
 class TestCreateSqlalchemyType:

@@ -63,6 +63,22 @@ def test_an_unreflectable_table_does_not_cost_the_others_their_ddl(connection, w
     assert any("main.my_table_b" in record.getMessage() for record in warnings_logged.records)
 
 
+def test_a_table_referencing_an_unreflectable_table_keeps_its_ddl(connection):
+    connection.execute(text("CREATE TABLE my_table_a_ref (my_column INTEGER PRIMARY KEY)"))
+    connection.execute(text("CREATE TABLE my_table_b_ref (my_column INTEGER PRIMARY KEY, my_shape UNBUILDABLE)"))
+    connection.execute(
+        text(
+            "CREATE TABLE my_table_d (my_a INTEGER REFERENCES my_table_a_ref (my_column),"
+            " my_b INTEGER REFERENCES my_table_b_ref (my_column))"
+        )
+    )
+
+    ddl = table_ddls(connection)["my_table_d"]
+
+    assert "REFERENCES main.my_table_a_ref (my_column)" in ddl
+    assert "my_table_b_ref" not in ddl
+
+
 def test_the_connection_stays_usable_after_a_reflection_failure(connection):
     table_ddls(connection)
 
