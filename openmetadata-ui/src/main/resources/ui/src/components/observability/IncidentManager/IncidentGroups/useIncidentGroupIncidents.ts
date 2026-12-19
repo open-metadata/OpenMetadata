@@ -14,10 +14,16 @@
 import { skipToken, useQuery } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 import { DEFAULT_DOMAIN_VALUE } from '../../../../constants/constants';
+import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
+import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { TestCaseIncidentGroup } from '../../../../generated/tests/testCaseIncidentGroup';
 import { TestCaseResolutionStatus } from '../../../../generated/tests/testCaseResolutionStatus';
 import { useDomainStore } from '../../../../hooks/useDomainStore';
-import { getListTestCaseIncidentStatus } from '../../../../rest/incidentManagerAPI';
+import { cacheInlinePermissions } from '../../../../hooks/useEntityPermissions/cacheInlinePermissions';
+import {
+  getListTestCaseIncidentStatus,
+  TestCaseIncidentStatusParams,
+} from '../../../../rest/incidentManagerAPI';
 import { incidentGroupIncidentsQueryKey } from '../../../../rest/queries/incidentGroupsQuery';
 import { getIncidentGroupIncidentsQuery } from './IncidentGroupIncidents.utils';
 import { IncidentGroupFilters } from './IncidentGroups.types';
@@ -35,6 +41,33 @@ interface UseIncidentGroupIncidentsProps {
 }
 
 const NO_INCIDENTS: TestCaseResolutionStatus[] = [];
+const NO_PERMISSIONS: Record<string, OperationPermission> = {};
+
+/**
+ * One page of incidents, with each row's test case permissions by FQN. A page
+ * whose query was dropped meanwhile (a sign-out clears the cache) is not
+ * published: its permissions belong to whoever asked.
+ */
+const readIncidentPage = async (
+  params: TestCaseIncidentStatusParams,
+  signal: AbortSignal
+) => {
+  const response = await getListTestCaseIncidentStatus({
+    ...params,
+    includePermissions: true,
+  });
+
+  return {
+    ...response,
+    permissionsByFqn: signal.aborted
+      ? NO_PERMISSIONS
+      : cacheInlinePermissions(
+          ResourceEntity.TEST_CASE,
+          response.data.map((incident) => incident.testCaseReference),
+          response.entityPermissions
+        ),
+  };
+};
 
 /**
  * The incidents of one group, a page at a time. Nothing is read without a
@@ -74,17 +107,20 @@ export const useIncidentGroupIncidents = ({
     // Nothing to read without a group; `skipToken` also keeps a refetch from
     // running one.
     queryFn: group
-      ? () =>
-          getListTestCaseIncidentStatus({
-            ...getIncidentGroupIncidentsQuery(
-              groupRef.current ?? group,
-              filters,
-              Date.now(),
-              domain
-            ),
-            limit: pageSize,
-            page: currentPage,
-          })
+      ? ({ signal }) =>
+          readIncidentPage(
+            {
+              ...getIncidentGroupIncidentsQuery(
+                groupRef.current ?? group,
+                filters,
+                Date.now(),
+                domain
+              ),
+              limit: pageSize,
+              page: currentPage,
+            },
+            signal
+          )
       : skipToken,
     placeholderData: (previous, previousQuery) =>
       previousQuery?.queryKey[2].groupKey === groupKey ? previous : undefined,
@@ -111,14 +147,19 @@ export const useIncidentGroupIncidents = ({
     refetch();
   }, [refetch]);
 
-  const shown =
-    incidentsQuery.isError && !incidentsQuery.isFetching
-      ? undefined
-      : incidentsQuery.data;
+  const {
+    data: incidents = NO_INCIDENTS,
+    // Each row's test case permissions came in the same response as the rows.
+    permissionsByFqn = NO_PERMISSIONS,
+    paging,
+  } = (incidentsQuery.isError && !incidentsQuery.isFetching
+    ? undefined
+    : incidentsQuery.data) ?? {};
 
   return {
-    incidents: shown?.data ?? NO_INCIDENTS,
-    paging: shown?.paging,
+    incidents,
+    permissionsByFqn,
+    paging,
     currentPage,
     pageSize,
     isLoading: incidentsQuery.isFetching,

@@ -11,10 +11,13 @@
  *  limitations under the License.
  */
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { ResourceEntity } from '../../enums/permissions.enum';
 import { Table } from '../../generated/entity/data/table';
 import { Include } from '../../generated/type/include';
 import { usePaging } from '../../hooks/paging/usePaging';
 import { useDomainStore } from '../../hooks/useDomainStore';
+import { permissionQueryKeys } from '../../hooks/useEntityPermissions/permissionQueryKeys';
+import { queryClient } from '../../queryClient';
 import { getListTestCaseIncidentStatusFromSearch } from '../../rest/incidentManagerAPI';
 import { showErrorToast } from '../../utils/ToastUtils';
 import { useIncidentList, UseIncidentListProps } from './useIncidentList';
@@ -113,6 +116,77 @@ describe('useIncidentList', () => {
     );
     expect(callArg.domain).toBeUndefined();
     expect(callArg.originEntityFQN).toBeUndefined();
+  });
+
+  it("should read each row's test case permissions from the listing and publish them to the permission cache", async () => {
+    mockGetList.mockResolvedValueOnce({
+      data: [
+        { testCaseReference: { id: 'tc-1', fullyQualifiedName: 'svc.tc1' } },
+        { testCaseReference: { id: 'tc-2', fullyQualifiedName: 'svc.tc2' } },
+      ],
+      paging: {},
+      entityPermissions: {
+        'tc-1': {
+          resource: 'testCase',
+          permissions: [{ operation: 'EditStatus', access: 'allow' }],
+        },
+      },
+    });
+    const props = makeProps();
+    const { result } = renderHook(() => useIncidentList(props));
+
+    await waitFor(() =>
+      expect(result.current.testCaseListData.isLoading).toBe(false)
+    );
+
+    expect(mockGetList.mock.calls[0][0]).toEqual(
+      expect.objectContaining({ includePermissions: true })
+    );
+    expect(result.current.testCaseListData.permissionsByFqn).toEqual({
+      'svc.tc1': { EditStatus: true },
+    });
+    expect(
+      queryClient.getQueryData(
+        permissionQueryKeys.entity(ResourceEntity.TEST_CASE, 'svc.tc1')
+      )
+    ).toEqual({ EditStatus: true });
+  });
+
+  it('should write nothing from a response that lands after the page was left', async () => {
+    let resolveList: (value: unknown) => void = jest.fn();
+    mockGetList.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      })
+    );
+    queryClient.clear();
+    mockSetUsers.mockClear();
+    const props = makeProps();
+    const { unmount } = renderHook(() => useIncidentList(props));
+    await waitFor(() => expect(mockGetList).toHaveBeenCalled());
+
+    unmount();
+    await act(async () => {
+      resolveList({
+        data: [
+          { testCaseReference: { id: 'tc-1', fullyQualifiedName: 'svc.tc1' } },
+        ],
+        paging: {},
+        entityPermissions: {
+          'tc-1': {
+            resource: 'testCase',
+            permissions: [{ operation: 'EditStatus', access: 'allow' }],
+          },
+        },
+      });
+    });
+
+    expect(
+      queryClient.getQueryData(
+        permissionQueryKeys.entity(ResourceEntity.TEST_CASE, 'svc.tc1')
+      )
+    ).toBeUndefined();
+    expect(mockSetUsers).not.toHaveBeenCalled();
   });
 
   it('should derive deduped assignee options from the response into setUsers', async () => {

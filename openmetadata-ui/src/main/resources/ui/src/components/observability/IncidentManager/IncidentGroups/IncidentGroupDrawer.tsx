@@ -103,6 +103,7 @@ const IncidentGroupDrawer = ({
     handlePageChange,
     handlePageSizeChange,
     refresh,
+    permissionsByFqn,
   } = useIncidentGroupIncidents({
     group,
     filters,
@@ -236,6 +237,7 @@ const IncidentGroupDrawer = ({
                         isScrollable
                         incidents={incidents}
                         isLoading={isLoading}
+                        permissionsByFqn={permissionsByFqn}
                         onIncidentChange={() => {
                           refresh();
                           onIncidentChange();

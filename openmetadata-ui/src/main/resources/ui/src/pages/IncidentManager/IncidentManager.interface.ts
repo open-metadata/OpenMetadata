@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
 import { TestCasePageTabs } from '../../enums/TestSuite.enum';
 import { TestCaseResolutionStatus } from '../../generated/tests/testCaseResolutionStatus';
 
@@ -20,4 +21,6 @@ export { TestCasePageTabs };
 export interface TestCaseIncidentStatusData {
   data: TestCaseResolutionStatus[];
   isLoading: boolean;
+  /** Each row's test case permissions, keyed by test case FQN, as listed. */
+  permissionsByFqn?: Record<string, OperationPermission>;
 }

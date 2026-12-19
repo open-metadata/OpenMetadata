@@ -14,10 +14,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { MemoryRouter } from 'react-router-dom';
-import { ResourceEntity } from '../../../enums/permissions.enum';
 import { ProviderType } from '../../../generated/entity/bot';
 import { Access } from '../../../generated/entity/policies/accessControl/resourcePermission';
-import { getEntityPermissionByFqn } from '../../../rest/permissionAPI';
 import {
   deleteTestDefinitionByFqn,
   getListTestDefinitions,
@@ -28,24 +26,12 @@ import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import TestDefinitionForm from '../TestDefinitionForm/TestDefinitionForm.component';
 import TestDefinitionList from './TestDefinitionList.component';
 
-// TestDefinitionList renders the real (unmocked) useTestDefinitionRowPermissions,
-// now folded onto useBulkEntityPermissions (Task 9) — the per-row fetch moved
-// from usePermissionProvider().getEntityPermissionByFqn to rest/permissionAPI's
-// getEntityPermissionByFqn (react-query owned). mockGetEntityPermissionByFqn is
-// wired to that seam; buildPermissionResponse turns the old flat
-// { Create, Delete, ViewAll, ... } fixtures this file used into the raw
-// ResourcePermission shape getOperationPermissions expects. A fresh QueryClient
-// per render() call (via createWrapper()) keeps each test's permission cache
-// isolated from the others.
-const mockGetEntityPermissionByFqn = jest.fn();
-
-jest.mock('../../../rest/permissionAPI', () => ({
-  getEntityPermissionByFqn: (
-    ...args: Parameters<typeof getEntityPermissionByFqn>
-  ) => mockGetEntityPermissionByFqn(...args),
-}));
-
-const buildPermissionResponse = (flags: Record<string, boolean>) => ({
+// TestDefinitionList renders the real (unmocked) useTestDefinitionRowPermissions:
+// each row's permissions come back with the rows, in `entityPermissions`
+// keyed by definition id. `mockRowFlags` decides them for every listed row;
+// mockPermissionResponse turns those flat flags into the ResourcePermission
+// shape getOperationPermissions expects.
+const mockPermissionResponse = (flags: Record<string, boolean>) => ({
   resource: 'testDefinition',
   permissions: Object.entries(flags).map(([operation, allow]) => ({
     operation,
@@ -60,6 +46,8 @@ const FULL_ACCESS_FLAGS = {
   ViewBasic: true,
   EditAll: true,
 };
+
+let mockRowFlags: Record<string, boolean> = FULL_ACCESS_FLAGS;
 
 const createWrapper = () => {
   const queryClient = new QueryClient({
@@ -251,9 +239,17 @@ const mockTestDefinitions = {
 };
 
 jest.mock('../../../rest/testAPI', () => ({
-  getListTestDefinitions: jest
-    .fn()
-    .mockImplementation(() => Promise.resolve(mockTestDefinitions)),
+  getListTestDefinitions: jest.fn().mockImplementation(() =>
+    Promise.resolve({
+      ...mockTestDefinitions,
+      entityPermissions: Object.fromEntries(
+        mockTestDefinitions.data.map((definition) => [
+          definition.id,
+          mockPermissionResponse(mockRowFlags),
+        ])
+      ),
+    })
+  ),
   patchTestDefinition: jest.fn().mockImplementation(() => Promise.resolve({})),
   deleteTestDefinitionByFqn: jest
     .fn()
@@ -355,9 +351,7 @@ jest.mock('../../common/DeleteModal/DeleteModal', () => ({
 describe('TestDefinitionList Component', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockGetEntityPermissionByFqn.mockResolvedValue(
-      buildPermissionResponse(FULL_ACCESS_FLAGS)
-    );
+    mockRowFlags = FULL_ACCESS_FLAGS;
   });
 
   it('should render component with test definitions table', async () => {
@@ -404,6 +398,7 @@ describe('TestDefinitionList Component', () => {
         q: undefined,
         sortField: 'displayName',
         sortOrder: 'asc',
+        includePermissions: true,
       });
     });
   });
@@ -635,33 +630,6 @@ describe('TestDefinitionList Component', () => {
     });
   });
 
-  it('should not fetch permissions for System test definitions', async () => {
-    // beforeEach already resolves mockGetEntityPermissionByFqn with full
-    // access — this test only asserts the call pattern.
-    render(<TestDefinitionList />, { wrapper: createWrapper() });
-
-    await waitFor(() => {
-      // Permissions fetched for all definitions (including system and external)
-      expect(mockGetEntityPermissionByFqn).toHaveBeenCalledTimes(4);
-      expect(mockGetEntityPermissionByFqn).toHaveBeenCalledWith(
-        ResourceEntity.TEST_DEFINITION,
-        'columnValuesToBeNotNull'
-      );
-      expect(mockGetEntityPermissionByFqn).toHaveBeenCalledWith(
-        ResourceEntity.TEST_DEFINITION,
-        'tableRowCountToBeBetween'
-      );
-      expect(mockGetEntityPermissionByFqn).toHaveBeenCalledWith(
-        ResourceEntity.TEST_DEFINITION,
-        'dbtSchemaTest'
-      );
-      expect(mockGetEntityPermissionByFqn).toHaveBeenCalledWith(
-        ResourceEntity.TEST_DEFINITION,
-        'greatExpectationsTest'
-      );
-    });
-  });
-
   it('should enable switch when user has EditAll permission', async () => {
     render(<TestDefinitionList />, { wrapper: createWrapper() });
 
@@ -778,8 +746,8 @@ describe('TestDefinitionList Component', () => {
     });
 
     it('should disable toggle for external tests even with EditAll permission', async () => {
-      // beforeEach already resolves mockGetEntityPermissionByFqn with full
-      // access, matching this test's intent.
+      // beforeEach already lists every row with full access, matching this
+      // test's intent.
       render(<TestDefinitionList />, { wrapper: createWrapper() });
 
       const switches = await screen.findAllByRole('switch');
@@ -792,21 +760,15 @@ describe('TestDefinitionList Component', () => {
 
   describe('Permission-based Toggle Behavior', () => {
     it('should disable enabled switch when user lacks EditAll permission', async () => {
-      mockGetEntityPermissionByFqn.mockResolvedValue(
-        buildPermissionResponse({
-          Create: false,
-          Delete: false,
-          ViewAll: true,
-          ViewBasic: true,
-          EditAll: false,
-        })
-      );
+      mockRowFlags = {
+        Create: false,
+        Delete: false,
+        ViewAll: true,
+        ViewBasic: true,
+        EditAll: false,
+      };
 
       render(<TestDefinitionList />, { wrapper: createWrapper() });
-
-      await waitFor(() => {
-        expect(mockGetEntityPermissionByFqn).toHaveBeenCalled();
-      });
 
       const switches = await screen.findAllByRole('switch');
 

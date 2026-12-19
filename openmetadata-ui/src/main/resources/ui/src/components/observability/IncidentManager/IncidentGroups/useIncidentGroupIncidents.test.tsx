@@ -15,11 +15,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { DEFAULT_DOMAIN_VALUE } from '../../../../constants/constants';
+import { ResourceEntity } from '../../../../enums/permissions.enum';
 import {
   IncidentGroupBy,
   TestCaseIncidentGroup,
 } from '../../../../generated/tests/testCaseIncidentGroup';
 import { useDomainStore } from '../../../../hooks/useDomainStore';
+import { permissionQueryKeys } from '../../../../hooks/useEntityPermissions/permissionQueryKeys';
+import { queryClient as appQueryClient } from '../../../../queryClient';
 import { getListTestCaseIncidentStatus } from '../../../../rest/incidentManagerAPI';
 import { runQueryNotificationsSynchronously } from '../../../../test/unit/test-utils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
@@ -113,6 +116,40 @@ describe('useIncidentGroupIncidents', () => {
     expect(result.current.paging).toEqual({ total: 9, after: 'cursor-2' });
   });
 
+  it("should read each row's test case permissions from the same response", async () => {
+    mockList.mockResolvedValue({
+      data: [
+        {
+          id: 'incident-1',
+          testCaseReference: { id: 'tc-1', fullyQualifiedName: 'svc.tc1' },
+        },
+      ],
+      paging: { total: 1 },
+      entityPermissions: {
+        'tc-1': {
+          resource: 'testCase',
+          permissions: [{ operation: 'EditStatus', access: 'allow' }],
+        },
+      },
+    });
+    const { result } = renderIncidents(GROUP);
+
+    await waitFor(() =>
+      expect(result.current.permissionsByFqn).toEqual({
+        'svc.tc1': { EditStatus: true },
+      })
+    );
+
+    expect(mockList).toHaveBeenCalledWith(
+      expect.objectContaining({ includePermissions: true })
+    );
+    expect(
+      appQueryClient.getQueryData(
+        permissionQueryKeys.entity(ResourceEntity.TEST_CASE, 'svc.tc1')
+      )
+    ).toEqual({ EditStatus: true });
+  });
+
   it('should jump to a page and refetch in a new page size', async () => {
     const { result } = renderIncidents(GROUP);
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -191,6 +228,51 @@ describe('useIncidentGroupIncidents', () => {
     });
 
     expect(result.current.incidents).toEqual([]);
+  });
+
+  it('should not publish the permissions of a page that lands after the cache was cleared', async () => {
+    let resolveList: (value: unknown) => void = jest.fn();
+    mockList.mockReturnValue(
+      new Promise((resolve) => {
+        resolveList = resolve;
+      })
+    );
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    appQueryClient.clear();
+    renderHook(
+      () => useIncidentGroupIncidents({ group: GROUP, filters: FILTERS }),
+      {
+        wrapper: ({ children }: { children: ReactNode }) => (
+          <QueryClientProvider client={client}>{children}</QueryClientProvider>
+        ),
+      }
+    );
+    await waitFor(() => expect(mockList).toHaveBeenCalled());
+
+    // A sign-out clears the cache while the page is still on its way.
+    act(() => client.clear());
+    await act(async () => {
+      resolveList({
+        data: [
+          { testCaseReference: { id: 'tc-1', fullyQualifiedName: 'svc.tc1' } },
+        ],
+        paging: { total: 1 },
+        entityPermissions: {
+          'tc-1': {
+            resource: 'testCase',
+            permissions: [{ operation: 'EditStatus', access: 'allow' }],
+          },
+        },
+      });
+    });
+
+    expect(
+      appQueryClient.getQueryData(
+        permissionQueryKeys.entity(ResourceEntity.TEST_CASE, 'svc.tc1')
+      )
+    ).toBeUndefined();
   });
 
   it("should not show the previous group's incidents while the next one loads", async () => {

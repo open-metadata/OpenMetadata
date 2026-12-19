@@ -38,18 +38,29 @@ public final class PagePermissionsResolver {
       String entityType,
       EntityRepository<T> repository,
       List<T> page) {
-    List<UUID> ids = idsOf(page);
-    if (ids.isEmpty()) {
-      return Map.of();
-    }
-    String user = securityContext.getUserPrincipal().getName();
-    Map<UUID, T> resolved = loadForAuthorization(repository, ids);
-    BulkFieldHydrator hydrator = tagHydrator(repository, resolved.values());
+    return resolveByIds(authorizer, securityContext, entityType, repository, idsOf(page));
+  }
+
+  /**
+   * The caller's permissions on each of {@code ids}, for a page whose rows refer to entities of
+   * {@code entityType} rather than being them (an incident and its test case, for example).
+   */
+  public static <T extends EntityInterface<?>> Map<String, ResourcePermission> resolveByIds(
+      Authorizer authorizer,
+      SecurityContext securityContext,
+      String entityType,
+      EntityRepository<T> repository,
+      List<UUID> ids) {
     Map<String, ResourcePermission> permissions = new LinkedHashMap<>();
-    for (UUID id : ids) {
-      ResourceContext<T> context =
-          contextFor(entityType, repository, resolved.get(id), id, hydrator);
-      permissions.put(id.toString(), authorizer.getPermission(securityContext, user, context));
+    if (!ids.isEmpty()) {
+      String user = securityContext.getUserPrincipal().getName();
+      Map<UUID, T> resolved = loadForAuthorization(repository, ids);
+      BulkFieldHydrator hydrator = tagHydrator(repository, resolved.values());
+      for (UUID id : ids) {
+        ResourceContext<T> context =
+            contextFor(entityType, repository, resolved.get(id), id, hydrator);
+        permissions.put(id.toString(), authorizer.getPermission(securityContext, user, context));
+      }
     }
     return permissions;
   }
