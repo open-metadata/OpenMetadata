@@ -54,10 +54,12 @@ PAGE_SIZE = 100
 # versioned REST API rather than under it.
 SCIM_API_VERSION = "scim/v2"
 SCIM_PAGE_SIZE = 100
-# Only the shared semantic-layer model(s) carry the real views/topics. The other
-# model kinds (QUERY, WORKBOOK, BRANCH, SCHEMA) are per-document and would explode
-# the number of API calls against the 60 req/min rate limit.
-SEMANTIC_MODEL_KINDS = {"SHARED"}
+# Only the shared semantic-layer model(s) carry the real views/topics. SHARED is
+# the global model and SHARED_EXTENSION adds to or overrides it (and can be the
+# base model for workbooks); both can carry their own queryable topics/views. The
+# other model kinds (QUERY, WORKBOOK, BRANCH, SCHEMA) are per-document and would
+# explode the number of API calls against the 60 req/min rate limit.
+SEMANTIC_MODEL_KINDS = {"SHARED", "SHARED_EXTENSION"}
 # Omni model YAML uses LookML-like keys. A model bundle has a top-level ``model``
 # file, ``<schema>/<name>.view`` files (physical tables + fields), and
 # ``<name>.topic`` files (curated datasets that reference a base view).
