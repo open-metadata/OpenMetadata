@@ -904,7 +904,7 @@ public class TagRepository extends EntityRepository<Tag> {
                     .updateClassificationTagByFqnPrefix(
                         GLOBAL_SEARCH_ALIAS, oldFqn, newFqn, TAGS_FQN),
             "updateClassificationTagByFqnPrefix",
-            null,
+            updated.getId().toString(),
             newFqn,
             Entity.TAG);
         reindexRenamedDescendants(Entity.TAG, renamedTags, newFqn);

@@ -10,6 +10,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -27,8 +28,7 @@ import org.openmetadata.service.search.SearchUtils;
 public class LineageIndexWriteOrderIT {
 
   @Test
-  void deletionIsIndexedBeforeItsResponseAndAReplacementIsRetained(final TestNamespace ns)
-      throws Exception {
+  void aDeletionIsIndexedAndAReplacementIsRetained(final TestNamespace ns) throws Exception {
     final TableEdge edge = TableEdge.create(ns);
     edge.add();
     edge.assertIndexed();
@@ -49,18 +49,21 @@ public class LineageIndexWriteOrderIT {
       return TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), name);
     }
 
+    /** Returns once the edge is searchable. */
     void add() {
       final var edge =
           new EntitiesEdge()
               .withFromEntity(from.getEntityReference())
               .withToEntity(to.getEntityReference());
       SdkClients.adminClient().lineage().addLineage(new AddLineage().withEdge(edge));
+      QueuedSearchWrites.await();
     }
 
     void delete() {
       SdkClients.adminClient()
           .lineage()
           .deleteLineage("table:" + from.getId(), "table:" + to.getId());
+      QueuedSearchWrites.await();
     }
 
     void assertIndexed() throws Exception {

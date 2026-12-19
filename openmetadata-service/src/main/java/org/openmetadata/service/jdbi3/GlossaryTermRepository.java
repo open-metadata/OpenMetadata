@@ -2276,7 +2276,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     // displayName change
     if (!Objects.equals(original.getFullyQualifiedName(), updated.getFullyQualifiedName())
         || !Objects.equals(original.getDisplayName(), updated.getDisplayName())) {
-      updateAssetIndexes(original.getFullyQualifiedName(), updated.getFullyQualifiedName());
+      updateAssetIndexes(
+          updated.getId(), original.getFullyQualifiedName(), updated.getFullyQualifiedName());
     }
   }
 
@@ -2909,14 +2910,14 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     }
   }
 
-  private void updateAssetIndexes(String oldFqn, String newFqn) {
+  private void updateAssetIndexes(UUID termId, String oldFqn, String newFqn) {
     searchRepository.queueFanOut(
         () ->
             searchRepository
                 .getSearchClient()
                 .updateGlossaryTermByFqnPrefix(GLOBAL_SEARCH_ALIAS, oldFqn, newFqn, TAGS_FQN),
         "updateGlossaryTermByFqnPrefix",
-        null,
+        termId.toString(),
         newFqn,
         Entity.GLOSSARY_TERM);
   }
@@ -3700,7 +3701,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
 
       if (parentChanged || glossaryChanged || nameChanged) {
         invalidateTerm(updated.getId());
-        updateAssetIndexes(oldFqn, newFqn);
+        updateAssetIndexes(updated.getId(), oldFqn, newFqn);
       }
 
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.GLOSSARY_TERM, renamedTerms);
@@ -3768,7 +3769,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
             "parent", original.getParent(), updated.getParent(), true, entityReferenceMatch);
         invalidateTerm(updated.getId());
       }
-      updateAssetIndexes(oldFqn, newFqn);
+      updateAssetIndexes(updated.getId(), oldFqn, newFqn);
 
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.GLOSSARY_TERM, renamedTerms);
       reindexRenamedDescendants(Entity.GLOSSARY_TERM, renamedTerms, newFqn);

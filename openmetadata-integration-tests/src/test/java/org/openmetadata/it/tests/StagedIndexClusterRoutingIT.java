@@ -33,6 +33,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -200,7 +201,9 @@ public class StagedIndexClusterRoutingIT {
   private static Table createTable(TestNamespace ns, String name) {
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-    return TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), name);
+    final Table table = TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), name);
+    QueuedSearchWrites.await();
+    return table;
   }
 
   private static int docStatus(SearchClient client, String index, Table table) throws IOException {

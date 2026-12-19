@@ -28,6 +28,7 @@ import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -690,6 +691,7 @@ class OntologyTermSearchIT {
             .withReleaseId(releaseId)
             .withExpectedActivationRevision(
                 ontologies.state(ontology.getId()).getActivationRevision()));
+    QueuedSearchWrites.await();
   }
 
   private static Table createTable(TestNamespace ns) {

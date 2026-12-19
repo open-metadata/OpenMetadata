@@ -683,6 +683,7 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
   void searchList_basicSuiteInheritsTableOwner(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     TestSuite testSuite = createBasicTestSuiteForOwnedTable(ns, "search_list_owner_table");
+    QueuedSearchWrites.await();
 
     Awaitility.await("search list returns the basic suite with its table's owner")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)

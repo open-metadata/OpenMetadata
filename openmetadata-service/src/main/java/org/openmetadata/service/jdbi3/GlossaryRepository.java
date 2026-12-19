@@ -814,7 +814,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
         "updateEntitiesByReference",
         updated.getId().toString(),
         newFqn,
-        GLOSSARY_TERM);
+        GLOSSARY);
 
     // Rewrite tags.tagFQN on every asset tagged with this glossary's terms in one prefix
     // update-by-query (refresh=true) — the same mechanism GlossaryTerm rename uses.
@@ -824,7 +824,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
                 .getSearchClient()
                 .updateGlossaryTermByFqnPrefix(GLOBAL_SEARCH_ALIAS, oldFqn, newFqn, TAGS_FQN),
         "updateGlossaryTermByFqnPrefix",
-        null,
+        updated.getId().toString(),
         newFqn,
         GLOSSARY);
   }

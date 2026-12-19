@@ -52,6 +52,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -60,6 +61,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
@@ -1190,7 +1193,8 @@ class SearchRepositoryBehaviorTest {
             .withType(Entity.DOMAIN)
             .withFullyQualifiedName("Sales");
 
-    repository.propagateInheritedDomainsToChildren(List.of(service, table), List.of(sales));
+    repository.propagateInheritedDomainsToChildren(
+        dataProduct(), List.of(service, table), List.of(sales));
     awaitQueuedWrites(repository);
 
     ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
@@ -1232,7 +1236,9 @@ class SearchRepositoryBehaviorTest {
     SearchRepository.beginSearchWriteDeferral();
     try {
       repository.propagateInheritedDomainsToChildren(
-          List.of(new EntityReference().withId(orders).withType(Entity.TABLE)), List.of(to));
+          dataProduct(),
+          List.of(new EntityReference().withId(orders).withType(Entity.TABLE)),
+          List.of(to));
       committedDomains.put(orders, List.of(to));
       SearchRepository.drainSearchWriteDeferred()
           .forEach(SearchRepository.DeferredSearchWrite::run);
@@ -4165,15 +4171,70 @@ class SearchRepositoryBehaviorTest {
     List<UUID> assetIds = List.of(UUID.randomUUID(), UUID.randomUUID());
 
     repository.updateAssetDomainsForDataProduct("dataProduct", oldDomains, newDomains);
-    repository.updateAssetDomainsByIds(assetIds, oldDomains, newDomains);
-    repository.updateDomainFqnByPrefix("old.domain", "new.domain");
-    repository.updateAssetDomainFqnByPrefix("old.domain", "new.domain");
+    repository.updateAssetDomainsByIds(dataProduct(), assetIds, oldDomains, newDomains);
+    repository.updateDomainFqnByPrefix(domain, "old.domain", "new.domain");
+    repository.updateAssetDomainFqnByPrefix(domain, "old.domain", "new.domain");
     awaitQueuedWrites(repository);
 
     verify(searchClient).updateAssetDomainsForDataProduct("dataProduct", oldDomains, newDomains);
     verify(searchClient).updateAssetDomainsByIds(assetIds, oldDomains, newDomains);
     verify(searchClient).updateDomainFqnByPrefix("old.domain", "new.domain");
     verify(searchClient).updateAssetDomainFqnByPrefix("old.domain", "new.domain");
+  }
+
+  private static EntityReference dataProduct() {
+    return new EntityReference().withId(UUID.randomUUID()).withType(Entity.DATA_PRODUCT);
+  }
+
+  @Test
+  void consecutiveMovesOfADataProductReachItsAssetsInOrder() throws Exception {
+    EntityReference dataProduct = dataProduct();
+    List<UUID> assets = List.of(UUID.randomUUID());
+    List<String> applied = Collections.synchronizedList(new ArrayList<>());
+    CountDownLatch overtaken = new CountDownLatch(1);
+    doAnswer(
+            call -> {
+              List<String> from = call.getArgument(1);
+              if (from.contains("a")) {
+                overtaken.await(300, TimeUnit.MILLISECONDS);
+              }
+              applied.add(from.getFirst());
+              overtaken.countDown();
+              return null;
+            })
+        .when(searchClient)
+        .updateAssetDomainsByIds(any(), any(), any());
+
+    repository.updateAssetDomainsByIds(dataProduct, assets, List.of("a"), List.of());
+    repository.updateAssetDomainsByIds(dataProduct, assets, List.of("b"), List.of());
+    awaitQueuedWrites(repository);
+
+    assertEquals(List.of("a", "b"), applied);
+  }
+
+  @Test
+  void consecutiveRenamesOfADomainAreAppliedInOrder() throws Exception {
+    EntityReference domain =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN);
+    List<String> applied = Collections.synchronizedList(new ArrayList<>());
+    CountDownLatch overtaken = new CountDownLatch(1);
+    doAnswer(
+            call -> {
+              if ("a".equals(call.getArgument(0))) {
+                overtaken.await(300, TimeUnit.MILLISECONDS);
+              }
+              applied.add(call.getArgument(1));
+              overtaken.countDown();
+              return null;
+            })
+        .when(searchClient)
+        .updateAssetDomainFqnByPrefix(anyString(), anyString());
+
+    repository.updateAssetDomainFqnByPrefix(domain, "a", "b");
+    repository.updateAssetDomainFqnByPrefix(domain, "b", "c");
+    awaitQueuedWrites(repository);
+
+    assertEquals(List.of("b", "c"), applied);
   }
 
   @Test

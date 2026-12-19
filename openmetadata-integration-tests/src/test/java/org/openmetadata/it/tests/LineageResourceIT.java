@@ -3574,6 +3574,7 @@ public class LineageResourceIT {
     options.queryParam("nodeDepth", "1");
     options.queryParam("maxDepth", "2");
     options.queryParam("type", "table");
+    QueuedSearchWrites.await();
 
     String response =
         client

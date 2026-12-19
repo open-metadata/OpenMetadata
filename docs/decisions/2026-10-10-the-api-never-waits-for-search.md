@@ -40,6 +40,9 @@ nor recorded what they missed.
   up to four per processor (32 to 128) since they mostly wait on search, so a slow one holds up only
   its own entity's later fan-outs. At most 16,000 fan-outs are queued in total; one submitted when
   the queue is full, or after shutdown begins, becomes a retry row for its entity instead.
+- A fan-out that replaces an old value by a new one (a rename, a data product's domain move) names
+  the changed entity by its id. Two renames in a row share no name, so keyed by name they could run
+  in either order and leave the older value.
 - The waits are bounded. A fan-out waits at most 2 minutes for the writes queued before it, then
   runs anyway; a document it overtook is corrected by its entity's next write or a repair. A write
   by query waits at most 30 minutes for its task, then cancels it and records the scope. A repair
