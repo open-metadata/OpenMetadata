@@ -23,7 +23,7 @@ from metadata.generated.schema.entity.services.databaseService import (
     DatabaseServiceType,
 )
 
-from ..features.database.catalog.derive import derive_expected_service
+from ..features.database.catalog.derive import derive_expected_service, derive_expected_tables
 from ..features.database.catalog.type_map import CORE_TYPE_MAP, TypeMap
 from ..features.database.catalog.types import (
     ExpectedColumn,
@@ -31,7 +31,7 @@ from ..features.database.catalog.types import (
     ExpectedStoredProcedure,
     ExpectedTable,
 )
-from .baseline import build_oracle_baseline
+from .baseline import STAR_VIEW, STAR_VIEW_BASE, SUMMARY_VIEW, build_oracle_baseline
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -93,11 +93,12 @@ def oracle_expected(
     ``tables=None`` returns the full catalog; ``tables=[...]`` filters to
     named tables only for complete-inventory filter checks.
     """
-    views = [_expected_customer_txn_summary_view()]
+    metadata = build_oracle_baseline(schema).metadata
+    views = [_expected_customer_txn_summary_view(), _expected_star_view(metadata)]
     expected = derive_expected_service(
         service_name=service_name,
         service_type=DatabaseServiceType.Oracle,
-        metadata=build_oracle_baseline(schema).metadata,
+        metadata=metadata,
         type_map=ORACLE_TYPE_MAP,
         database="default",
         views=views,
@@ -130,7 +131,7 @@ def _expected_customer_txn_summary_view() -> ExpectedTable:
     both land as NUMBER rather than BIGINT/DECIMAL.
     """
     return ExpectedTable(
-        name="customer_txn_summary",
+        name=SUMMARY_VIEW,
         table_type=TableType.View,
         columns=[
             ExpectedColumn("customer_id", DataType.INT),
@@ -139,4 +140,18 @@ def _expected_customer_txn_summary_view() -> ExpectedTable:
             ExpectedColumn("txn_count", DataType.NUMBER),
             ExpectedColumn("total_amount", DataType.NUMBER),
         ],
+    )
+
+
+def _expected_star_view(metadata) -> ExpectedTable:
+    """The `SELECT *` view carries its base table's columns and types.
+
+    A view column keeps no constraint or comment of its own, so only names and
+    types are declared.
+    """
+    base = next(table for table in derive_expected_tables(metadata, ORACLE_TYPE_MAP) if table.name == STAR_VIEW_BASE)
+    return ExpectedTable(
+        name=STAR_VIEW,
+        table_type=TableType.View,
+        columns=[replace(column, constraint=None, description=None) for column in base.columns],
     )

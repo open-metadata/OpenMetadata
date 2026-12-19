@@ -84,6 +84,7 @@ class CliRunner:
         expected_exit: int = 0,
         expected_success: bool = True,
         expected_errors: int = 0,
+        expected_warnings: int | None = 0,
         timeout: float = 600,
     ) -> RunResult:
         run_dir = self.work_dir / uuid.uuid4().hex
@@ -122,14 +123,17 @@ class CliRunner:
             exit_code != expected_exit
             or status.success is not expected_success
             or status.total_errors != expected_errors
+            or (expected_warnings is not None and status.total_warnings != expected_warnings)
         ):
             summary = []
             for failure in status.all_failures[:3]:
                 lines = (failure.get("error") or "").splitlines()
                 summary.append(lines[0][:500] if lines else "(no error text)")
             raise CliExecutionError(
-                f"CLI exit={exit_code}, success={status.success}, errors={status.total_errors}; "
+                f"CLI exit={exit_code}, success={status.success}, errors={status.total_errors}, "
+                f"warnings={status.total_warnings}; "
                 f"expected exit={expected_exit}, success={expected_success}, errors={expected_errors}"
+                + (f", warnings={expected_warnings}" if expected_warnings is not None else "")
                 + ("; failures: " + "; ".join(summary) if summary else "")
             )
         return RunResult(exit_code=exit_code, status=status)

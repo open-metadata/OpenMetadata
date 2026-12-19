@@ -23,7 +23,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Column, Integer, MetaData, Table
+from sqlalchemy import Column, Computed, Integer, MetaData, Table, text
 from sqlalchemy.dialects import oracle
 
 from ..features.database.common_baseline import (
@@ -32,6 +32,12 @@ from ..features.database.common_baseline import (
     build_common_metadata,
 )
 from ..features.database.source import SqlSourceBaseline, TableSeed
+
+SUMMARY_VIEW = "customer_txn_summary"
+# A view created with `SELECT *` (v1's case). Oracle stores it with the star expanded into the
+# base table's columns, so every column must carry lineage.
+STAR_VIEW = "txn_select_star"
+STAR_VIEW_BASE = "transactions"
 
 # -----------------------------------------------------------------------------
 # all_types — Oracle-specific native types (exercises connector type mapping)
@@ -64,6 +70,10 @@ def _declare_all_types(md: MetaData) -> Table:
         Column("date_col", oracle.DATE, nullable=True),
         Column("timestamp_col", oracle.TIMESTAMP, nullable=True),
         Column("timestamp_tz_col", oracle.TIMESTAMP(timezone=True), nullable=True),
+        # Oracle-specific column shapes v1 exercised: a virtual column, never inserted,
+        # and a server-side default every seeded row takes.
+        Column("virtual_col", oracle.NUMBER(19), Computed("number_int_col * 2"), nullable=True),
+        Column("default_date_col", oracle.DATE, server_default=text("sysdate"), nullable=True),
     )
 
 
@@ -108,10 +118,11 @@ def build_oracle_baseline(schema: str) -> SqlSourceBaseline:
     ]
 
     ddl = [
-        # Columns are projected explicitly so the view carries real column-level lineage;
-        # `SELECT *` would not.
+        # A zero-length BLOB beside row 1's bytes and row 3's NULL. EMPTY_BLOB() has no
+        # bind-parameter form, so it is written after the seeds.
+        f"UPDATE {schema}.all_types SET blob_col = EMPTY_BLOB() WHERE id = 2",
         f"""
-        CREATE VIEW {schema}.customer_txn_summary AS
+        CREATE VIEW {schema}.{SUMMARY_VIEW} AS
         SELECT
             c.id AS customer_id,
             c.full_name,
@@ -122,6 +133,7 @@ def build_oracle_baseline(schema: str) -> SqlSourceBaseline:
         LEFT JOIN {schema}.transactions t ON c.id = t.customer_id
         GROUP BY c.id, c.full_name, c.status
         """,
+        f"CREATE VIEW {schema}.{STAR_VIEW} AS SELECT * FROM {schema}.{STAR_VIEW_BASE}",
         f"""
         CREATE PROCEDURE {schema}.sp_active_customer_count(p_count OUT NUMBER) AS
         BEGIN

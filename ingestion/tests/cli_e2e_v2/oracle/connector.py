@@ -49,6 +49,9 @@ def _connection() -> dict[str, Any]:
         "password": Env("E2E_ORACLE_PASSWORD").ref(),
         "hostPort": Env("E2E_ORACLE_HOST_PORT").ref(),
         "oracleConnectionType": {"oracleServiceName": Env("E2E_ORACLE_SERVICE_NAME").ref()},
+        # The CLI runs on the runner, which has no Oracle Client at the default /instantclient;
+        # thin mode avoids a "could not initialize thick client" warning on every connection.
+        "instantClientDirectory": "",
     }
 
 

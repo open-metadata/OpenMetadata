@@ -80,6 +80,8 @@ def _view_lineage():
 def test_catalog(cli, redshift):
     cli.run(redshift.invocation(_metadata_options()))
     expect.poll(redshift.catalog_query()).satisfies(catalog_matches(_expected(redshift)))
+    # includeDDL stores a table's DDL too, not only a view's definition.
+    expect.poll(redshift.table_query(NATIVE_TABLE)).satisfies(table_has_schema_definition("CREATE TABLE"))
 
 
 @pytest.mark.e2e_contract("procedure.code")

@@ -131,6 +131,14 @@ class DashboardSnapshot:
     def find(self, entity: type, fqn: str):
         return next((item for item in self.entities(entity) if model_str(item.fullyQualifiedName) == fqn), None)
 
+    def identities(self) -> dict[str, tuple[Any, Any]]:
+        """FQN -> (id, version) of every entity: a re-run over unchanged content must keep both, so
+        it neither recreated nor re-patched anything."""
+        return {
+            model_str(item.fullyQualifiedName): (item.id, item.version.root if item.version else None)
+            for item in (*self.dashboards, *self.charts, *self.datamodels)
+        }
+
 
 def read_dashboard_catalog(om: OpenMetadata, service_name: str) -> DashboardSnapshot:
     """Every non-deleted dashboard, chart and data model of the service, over every page.
@@ -223,6 +231,23 @@ def dashboard_catalog_matches(expected: ExpectedDashboardCatalog) -> Callable[[D
             )
         if diffs:
             raise AssertionError(f"{len(diffs)} dashboard catalog diff(s):\n" + "\n".join(sorted(diffs)))
+
+    return check
+
+
+def catalog_unchanged(
+    expected: ExpectedDashboardCatalog, before: DashboardSnapshot
+) -> Callable[[DashboardSnapshot], None]:
+    """`dashboard_catalog_matches`, and every entity keeps the id and version it had in `before`: a
+    re-run over unchanged content must neither recreate nor re-patch anything."""
+    matches = dashboard_catalog_matches(expected)
+    identities = before.identities()
+
+    def check(snapshot: DashboardSnapshot) -> None:
+        matches(snapshot)
+        after = snapshot.identities()
+        changed = sorted(fqn for fqn in identities.keys() | after.keys() if identities.get(fqn) != after.get(fqn))
+        assert not changed, f"re-run recreated or re-versioned unchanged entities: {changed}"
 
     return check
 
