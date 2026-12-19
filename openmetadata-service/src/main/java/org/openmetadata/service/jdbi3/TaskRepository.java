@@ -930,7 +930,7 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   @Override
-  protected void preDelete(Task task, String deletedBy) {
+  protected void preDelete(Task task, String deletedBy, boolean hardDelete) {
     OntologyApprovalWorkflow.requireDeletable(task);
   }
 

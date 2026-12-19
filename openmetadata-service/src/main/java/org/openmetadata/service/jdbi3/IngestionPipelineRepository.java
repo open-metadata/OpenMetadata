@@ -157,6 +157,17 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   private static final String RUNNER_NAME_TAKEN =
       "Ingestion pipeline '%s' cannot be sent to the ingestion runner: the runner knows it by the"
           + " same name as the deployed pipeline '%s'. Recreate one of the two under another name.";
+
+  /**
+   * Set only inside {@link #forceDelete}, which clears it in a {@code finally}: its runner teardown
+   * tolerates an unreachable runner and records here whether it skipped the cleanup.
+   */
+  private static final ThreadLocal<ForcedRunnerCleanup> FORCED_RUNNER_CLEANUP = new ThreadLocal<>();
+
+  private static final class ForcedRunnerCleanup {
+    private boolean wasSkipped;
+  }
+
   @Setter private PipelineServiceClientInterface pipelineServiceClient;
   @Setter @Getter private LogStorageInterface logStorage;
   @Setter @Getter private LogStorageConfiguration logStorageConfiguration;
@@ -1098,42 +1109,56 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * restored or hard-deleted; pausing it would need a restore-time redeploy hook that does not
    * exist yet.
    *
-   * <p>The teardown stays here rather than moving to {@link #entitySpecificCleanup} (where the
-   * pipeline's time series went) because it is a blocking remote call that must not run inside the
-   * real transaction {@code cleanup()} opens, and because {@code forceDelete} threads
-   * {@code allowUnavailableRunner} through the overload below and reads back the skip flag.
+   * <p>A direct hard delete already removed the runner schedule in {@link #preDelete}, before its
+   * rows went. Only a cascade's descendants are torn down here, after the commit. It is not in
+   * {@link #entitySpecificCleanup} because it is a blocking remote call that must not run inside the
+   * real transaction {@code cleanup()} opens.
    */
   @Override
   protected void postDelete(IngestionPipeline entity, boolean hardDelete) {
+    finishDelete(entity, hardDelete);
     // Inside an ancestor's cascade the user asked to delete a service, not this DAG. Letting an
-    // unreachable Airflow propagate here aborted the entire subtree delete and rolled the rows
+    // unreachable runner propagate here aborted the entire subtree delete and rolled the rows
     // back, so a service with any ingestion pipeline under it became undeletable whenever the
-    // scheduler was down. A direct delete of the pipeline itself still surfaces the failure.
-    boolean cascading = EntityRepository.isInHardDeleteCascade();
-    if (postDelete(entity, hardDelete, cascading) && cascading) {
-      LOG.warn(
-          "Ingestion runner unreachable during cascade delete; DAG left behind [pipelineFqn={}, pipelineId={}]",
-          entity.getFullyQualifiedName(),
-          entity.getId());
+    // runner was down.
+    boolean isCascadeTeardown = hardDelete && EntityRepository.isInHardDeleteCascade();
+    if (isCascadeTeardown && deleteDeployedPipeline(entity, true)) {
+      warnRunnerCleanupSkippedInCascade(entity);
     }
   }
 
-  /**
-   * Variant of {@link #postDelete(IngestionPipeline, boolean)} for {@code forceDelete}: tolerates an
-   * unreachable ingestion runner when {@code allowUnavailableRunner} is set and reports back whether
-   * the runner cleanup was skipped, so the caller can warn about the DAG left behind.
-   */
-  private boolean postDelete(
-      IngestionPipeline entity, boolean hardDelete, boolean allowUnavailableRunner) {
+  private void finishDelete(IngestionPipeline entity, boolean hardDelete) {
     if (hardDelete) {
       scheduleSecretDeletion(entity);
     }
     super.postDelete(entity, hardDelete);
-    boolean wasRunnerCleanupSkipped = false;
-    if (hardDelete) {
-      wasRunnerCleanupSkipped = deleteDeployedPipeline(entity, allowUnavailableRunner);
+  }
+
+  /**
+   * The runner goes first on a direct hard delete. Its rows are committed before {@code postDelete}
+   * runs, so a runner failure there left the pipeline gone and its schedule running, with nothing
+   * left to retry from (ADR:2026-12-18-a-direct-pipeline-delete-removes-its-runner-schedule-first).
+   * Here a failure keeps the pipeline; force delete still tolerates an unreachable runner. A
+   * cascade's descendants are torn down in {@code postDelete} instead: this runs inside the cascade's
+   * transaction, where a blocking remote call must not happen.
+   */
+  @Override
+  protected void preDelete(IngestionPipeline entity, String deletedBy, boolean hardDelete) {
+    super.preDelete(entity, deletedBy, hardDelete);
+    if (hardDelete && !EntityRepository.isInHardDeleteCascade()) {
+      ForcedRunnerCleanup forced = FORCED_RUNNER_CLEANUP.get();
+      boolean wasRunnerCleanupSkipped = deleteDeployedPipeline(entity, forced != null);
+      if (forced != null) {
+        forced.wasSkipped = wasRunnerCleanupSkipped;
+      }
     }
-    return wasRunnerCleanupSkipped;
+  }
+
+  private static void warnRunnerCleanupSkippedInCascade(IngestionPipeline entity) {
+    LOG.warn(
+        "Ingestion runner unreachable during cascade delete; DAG left behind [pipelineFqn={}, pipelineId={}]",
+        entity.getFullyQualifiedName(),
+        entity.getId());
   }
 
   /**
@@ -1157,7 +1182,8 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     // Exception handling splits by caller intent (allowUnavailableRunner):
     //   * cascade / force delete: opt in to skipping unavailable runners
     //   * direct hard delete of a DEPLOYED pipeline: surface the unavailable
-    //     runner (caller needs to know cleanup didn't happen)
+    //     runner; this runs before the rows go, so the pipeline stays and the
+    //     delete can be retried
     //   * direct hard delete of an UNDEPLOYED pipeline: return false rather
     //     than throwing — the pipeline may never have touched Airflow at all
     //     (metadata-only intent), and requiring a live runner just to hard-
@@ -1305,18 +1331,24 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
 
   @Transaction
   public ForcedDeleteResult forceDelete(String deletedBy, UUID id) {
-    RestUtil.DeleteResponse<IngestionPipeline> response =
-        deleteInternal(deletedBy, id, false, true);
-    boolean wasRunnerCleanupSkipped = postDelete(response.entity(), true, true);
+    ForcedRunnerCleanup runnerCleanup = new ForcedRunnerCleanup();
+    RestUtil.DeleteResponse<IngestionPipeline> response;
+    FORCED_RUNNER_CLEANUP.set(runnerCleanup);
+    try {
+      response = deleteInternal(deletedBy, id, false, true);
+    } finally {
+      FORCED_RUNNER_CLEANUP.remove();
+    }
+    finishDelete(response.entity(), true);
     deleteFromSearch(response.entity(), true);
-    if (wasRunnerCleanupSkipped) {
+    if (runnerCleanup.wasSkipped) {
       LOG.warn(
           "Force delete skipped ingestion runner cleanup [user={}, pipelineFqn={}, pipelineId={}]",
           deletedBy,
           response.entity().getFullyQualifiedName(),
           id);
     }
-    return new ForcedDeleteResult(response, wasRunnerCleanupSkipped);
+    return new ForcedDeleteResult(response, runnerCleanup.wasSkipped);
   }
 
   public record ForcedDeleteResult(
