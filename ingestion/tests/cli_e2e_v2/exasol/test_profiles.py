@@ -18,7 +18,7 @@ from ..features.database.entities import entity_exists
 from ..features.database.pipelines import MetadataPipeline, ProfilerPipeline
 from ..features.database.profiles import column_has_metrics, table_has_row_count
 from ..runtime import expect
-from .baseline import NATIVE_ROWS, NATIVE_TABLE
+from .baseline import NATIVE_ROWS, NATIVE_TABLE, NATIVE_VIEW
 
 _PROFILED_TABLES = ("customers", "transactions", NATIVE_TABLE)
 _ROW_SAMPLE = 3
@@ -55,8 +55,9 @@ def _filters(*names):
     return {"tableFilterPattern": {"includes": [f"^({'|'.join(names)})$"]}}
 
 
-def _profiler(sample, sample_type, *, randomized):
+def _profiler(sample, sample_type, *, randomized, include_views=False):
     return ProfilerPipeline(
+        includeViews=include_views,
         metrics=_ALL_PROFILER_METRICS,
         profileSampleConfig={
             "sampleConfigType": "STATIC",
@@ -103,6 +104,19 @@ def test_profiler_metrics(cli, exasol):
         column_has_metrics("amount", valuesCount=5, distinctCount=4, sum=pytest.approx(570.98))
     )
     expect.poll(exasol.profile_query(NATIVE_TABLE)).satisfies(
+        column_has_metrics("col_decimal", valuesCount=2, nullCount=0, min=-18.5, max=18.5, sum=0)
+    )
+
+
+@pytest.mark.e2e_contract("profile.views")
+def test_profiler_profiles_views(cli, exasol):
+    """v1 profiled the owned view, because its schema include also turned on includeViews."""
+    filters = _filters(NATIVE_VIEW)
+    cli.run(exasol.invocation(MetadataPipeline(), filters=filters))
+    expect.poll(exasol.table_query(NATIVE_VIEW)).satisfies(entity_exists)
+    cli.run(exasol.invocation(_profiler(100, "PERCENTAGE", randomized=False, include_views=True), filters=filters))
+    expect.poll(exasol.profile_query(NATIVE_VIEW)).satisfies(table_has_row_count(len(NATIVE_ROWS)))
+    expect.poll(exasol.profile_query(NATIVE_VIEW)).satisfies(
         column_has_metrics("col_decimal", valuesCount=2, nullCount=0, min=-18.5, max=18.5, sum=0)
     )
 

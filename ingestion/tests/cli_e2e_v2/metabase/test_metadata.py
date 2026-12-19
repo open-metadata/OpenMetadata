@@ -19,7 +19,7 @@ from metadata.generated.schema.metadataIngestion.dashboardServiceMetadataPipelin
 )
 from metadata.ingestion.ometa.utils import model_str
 
-from ..features.dashboard.catalog import ExpectedDashboardCatalog, dashboard_catalog_matches
+from ..features.dashboard.catalog import ExpectedDashboardCatalog, catalog_unchanged, dashboard_catalog_matches
 from ..features.dashboard.entities import is_deleted
 from ..runtime import expect
 from .expected import DEFAULT_DASHBOARD, metabase_expected
@@ -38,9 +38,12 @@ def _ids(snapshot) -> dict[str, object]:
 
 @pytest.mark.e2e_contract("ingest.repeat")
 def test_repeat_ingest_preserves_ids_and_updates_changed_fields(cli, metabase):
+    """An unchanged re-run keeps every id and version; a changed field is updated in place."""
     expected = metabase_expected(metabase.service_name, metabase.source)
     cli.run(metabase.invocation())
     before = expect.poll(metabase.catalog_query()).satisfies(dashboard_catalog_matches(expected))
+    cli.run(metabase.invocation())
+    expect.poll(metabase.catalog_query()).satisfies(catalog_unchanged(expected, before))
 
     metabase.source.update_dashboard("sales", description="Revenue, refunds and transactions.")
     metabase.source.update_card("customers", description="Every customer, active or not.")

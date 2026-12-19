@@ -31,6 +31,7 @@ from ..features.dashboard.catalog import (
     ExpectedDashboard,
     ExpectedDashboardCatalog,
     ExpectedDataModel,
+    catalog_unchanged,
     dashboard_catalog_matches,
     read_dashboard_catalog,
 )
@@ -386,3 +387,21 @@ def test_deleted_state_requires_the_entity(charts):
         is_deleted(deleted=True)(charts[0])
     with pytest.raises(AssertionError, match="entity missing"):
         is_deleted(deleted=False)(None)
+
+
+def test_an_unchanged_catalog_keeps_every_id_and_version(snapshot, charts, expected):
+    _, costs = charts
+    assert set(snapshot.identities()) == {"svc.42", "svc.43", "svc.101", "svc.102"}
+    unchanged = catalog_unchanged(expected, snapshot)
+    unchanged(replace(snapshot))
+    # Same names and fields, so only the identity check can tell them apart.
+    re_versioned = replace(
+        snapshot, charts=(_chart("101", 101, version=0.2, displayName="Daily revenue", chartType="Bar"), costs)
+    )
+    new = _chart("101", 901, displayName="Daily revenue", chartType="Bar")
+    relinked = _dashboard("42", 42, [_ref(new)], displayName="Revenue", project="Finance")
+    recreated = replace(snapshot, dashboards=(relinked, snapshot.dashboards[1]), charts=(new, costs))
+    for changed in (re_versioned, recreated):
+        dashboard_catalog_matches(expected)(changed)
+        with pytest.raises(AssertionError, match=r"re-versioned unchanged entities: \['svc.101'\]"):
+            unchanged(changed)

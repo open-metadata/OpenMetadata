@@ -16,6 +16,8 @@ template project and the template workbook, and `tableau_template` has already f
 if the template drifted from `baseline.py`.
 """
 
+import re
+
 import pytest
 
 from metadata.generated.schema.metadataIngestion.dashboardServiceMetadataPipeline import (
@@ -77,3 +79,13 @@ def test_datamodel_custom_sql(cli, template, tableau_template):
     cli.run(template.invocation())
     expected = expected_datamodels(tableau_template.catalog, sql=True)
     expect.poll(template.tagged_query()).satisfies(datamodels_match(expected))
+
+
+@pytest.mark.e2e_contract("filter.datamodel.exclude")
+def test_excluded_datamodels_are_not_ingested_or_linked(cli, template, tableau_template):
+    """The embedded and published datasources share one name, so one exclude drops both; with data
+    models on, `test_datamodels_and_their_dashboard_links` is the control that they would be there."""
+    excluded = {"excludes": [f"^{re.escape(baseline.DATASOURCE_NAME)}$"]}
+    cli.run(template.invocation(DashboardServiceMetadataPipeline(dataModelFilterPattern=excluded)))
+    expected = tableau_expected(template.service_name, [(tableau_template.workbook, None)])
+    expect.poll(template.catalog_query()).satisfies(dashboard_catalog_matches(expected))

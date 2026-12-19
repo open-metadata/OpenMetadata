@@ -41,6 +41,8 @@ def _expected(athena, *, tables=None):
 def test_catalog(cli, athena):
     cli.run(athena.invocation(MetadataPipeline(includeDDL=True)))
     expect.poll(athena.catalog_query()).satisfies(catalog_matches(_expected(athena)))
+    # includeDDL stores a table's DDL too, not only a view's definition; a Hive table's is EXTERNAL.
+    expect.poll(athena.table_query("customers")).satisfies(table_has_schema_definition("CREATE EXTERNAL TABLE"))
 
 
 @pytest.mark.e2e_contract("schema.description")

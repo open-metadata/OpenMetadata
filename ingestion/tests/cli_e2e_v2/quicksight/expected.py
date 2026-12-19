@@ -45,9 +45,8 @@ def quicksight_expected(
 ) -> ExpectedDashboardCatalog:
     """The complete catalog when exactly the dashboards in `layout` hold exactly the listed sheets.
 
-    The connector sets a dashboard's URL while it walks the dashboard's charts, so a dashboard whose
-    every sheet is filtered out keeps whatever URL the previous dashboard left; that URL is unchecked.
-    The connector never links data models to dashboards, so dashboards declare none.
+    A dashboard's URL is built from the dashboard alone, so it is checked even when every sheet is
+    filtered out. The connector never links data models to dashboards, so dashboards declare none.
     """
     charts = []
     dashboards = []
@@ -68,7 +67,7 @@ def quicksight_expected(
                 frozenset(names),
                 display_name=source.dashboard_name(key),
                 description=source.dashboards[key].description,
-                source_url=url if sheets else None,
+                source_url=url,
             )
         )
     models = tuple(
