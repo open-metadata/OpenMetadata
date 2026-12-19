@@ -196,6 +196,30 @@ class EntityFieldUtilsTest {
   }
 
   @Test
+  void setEntityFieldRejectsAFieldTheEntityDoesNotHave() {
+    TestEntity entity = entity();
+
+    IllegalArgumentException failure =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                EntityFieldUtils.setEntityField(
+                    entity, "domain", "admin", "noSuchField", "x", false));
+
+    assertTrue(failure.getMessage().contains("noSuchField"));
+    assertTrue(failure.getMessage().contains("domain"));
+  }
+
+  @Test
+  void setEntityFieldSetsATextFieldOutsideTheNamedBranches() {
+    TestEntity entity = entity();
+
+    EntityFieldUtils.setEntityField(entity, "domain", "admin", "customField", "set", false);
+
+    assertEquals("set", entity.getCustomField());
+  }
+
+  @Test
   void appendTagsAddsResolvedTagsSkipsDuplicatesAndLookupFailures() {
     TestEntity entity = entity();
     entity.setTags(List.of(tagLabel("PII.Existing", TagSource.CLASSIFICATION)));

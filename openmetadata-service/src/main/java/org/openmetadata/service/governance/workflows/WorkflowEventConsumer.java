@@ -214,7 +214,7 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
           .ifPresent(
               change -> {
                 refreshDerivedAssignees(change);
-                startInheritedChangeWorkflows(change);
+                startInheritedChangeWorkflows(change, event.getTimestamp());
               });
     } catch (RuntimeException e) {
       // Isolation boundary: reading what the children see must not fail the event, which would
@@ -258,9 +258,9 @@ public class WorkflowEventConsumer implements Destination<ChangeEvent> {
     }
   }
 
-  private static void startInheritedChangeWorkflows(ParentChange change) {
+  private static void startInheritedChangeWorkflows(ParentChange change, Long changedAt) {
     try {
-      InheritedChangeFanOut.startFor(change);
+      InheritedChangeFanOut.startFor(change, changedAt);
     } catch (RuntimeException e) {
       LOG.error(
           "Could not start the workflows of the entities under {} {}",
