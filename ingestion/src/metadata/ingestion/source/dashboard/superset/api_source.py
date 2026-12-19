@@ -92,6 +92,18 @@ class SupersetAPISource(SupersetSourceMixin):
                     continue
                 yield dashboard
 
+    def _dashboard_description(self, dashboard_details: DashboardResult) -> str | None:
+        # Superset 7 returns description on the dashboard list API, so expect
+        # it there: when the field is present (even as null) trust it and do
+        # not call export. Older Superset omits the field, so fall back to
+        # the export bundle; failure there must not fail ingestion and the
+        # description falls back to None.
+        if "description" in dashboard_details.model_fields_set:
+            return dashboard_details.description or None
+        if dashboard_details.id is None:
+            return None
+        return self.client.fetch_dashboard_description(dashboard_details.id)
+
     def yield_dashboard(self, dashboard_details: DashboardResult) -> Iterable[Either[CreateDashboardRequest]]:
         """
         Method to Get Dashboard Entity
@@ -100,6 +112,9 @@ class SupersetAPISource(SupersetSourceMixin):
             dashboard_request = CreateDashboardRequest(
                 name=EntityName(str(dashboard_details.id)),
                 displayName=dashboard_details.dashboard_title,
+                description=(
+                    Markdown(description) if (description := self._dashboard_description(dashboard_details)) else None
+                ),
                 sourceUrl=SourceUrl(f"{clean_uri(self.service_connection.hostPort)}{dashboard_details.url}"),
                 charts=[
                     FullyQualifiedEntityName(
