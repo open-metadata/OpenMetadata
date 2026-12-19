@@ -3843,6 +3843,8 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     ValidateGlossaryTagsRequest validate =
         new ValidateGlossaryTagsRequest().withGlossaryTags(List.of(setup.glossaryTagLabel));
     String path = "/v1/glossaryTerms/" + setup.term.getId() + "/tags/validate";
+    // Which of the assets the caller may view is read from their search documents.
+    QueuedSearchWrites.await();
     BulkOperationResult result =
         denied.getHttpClient().execute(HttpMethod.PUT, path, validate, BulkOperationResult.class);
 
