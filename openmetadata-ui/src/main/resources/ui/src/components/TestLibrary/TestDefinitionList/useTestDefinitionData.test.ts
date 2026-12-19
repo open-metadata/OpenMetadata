@@ -157,6 +157,25 @@ describe('useTestDefinitionData', () => {
       );
     });
 
+    it('should hand nothing over from a response that lands after the page was left', async () => {
+      let resolveList: (value: unknown) => void = jest.fn();
+      (getListTestDefinitions as jest.Mock).mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveList = resolve;
+        })
+      );
+      const { unmount } = renderData();
+      await waitFor(() => expect(getListTestDefinitions).toHaveBeenCalled());
+
+      unmount();
+      await act(async () => {
+        resolveList({ data: MOCK_TEST_DEFINITIONS, paging: MOCK_PAGING });
+      });
+
+      expect(mockFetchPermissions).not.toHaveBeenCalled();
+      expect(mockHandlePagingChange).not.toHaveBeenCalled();
+    });
+
     it('should forward the first entityType and testPlatform url filter to the list call', async () => {
       await renderAndSettle(
         makeProps({

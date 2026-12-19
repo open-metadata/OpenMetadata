@@ -76,6 +76,16 @@ export const useTestDefinitionData = ({
   // user has already moved on from. Only the newest request may write state.
   const latestRequestRef = useRef(0);
 
+  // A response landing after the page is left (a sign-out, for one) must not
+  // write rows or publish its permissions into the shared permission cache.
+  useEffect(() => {
+    const requests = latestRequestRef;
+
+    return () => {
+      requests.current += 1;
+    };
+  }, []);
+
   const fetchTestDefinitions = useCallback(
     async (pagingOffset?: Partial<Paging>) => {
       const requestId = ++latestRequestRef.current;
