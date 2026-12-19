@@ -8,6 +8,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.same;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.openmetadata.service.search.SearchConstants.GLOSSARY_ASSET_SORT_FIELD;
@@ -19,9 +21,11 @@ import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.StringReader;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedFieldQuery;
@@ -374,6 +378,57 @@ class DefaultInheritedFieldEntitySearchTest {
         inheritedFieldSearch
             .getAggregatedCountsByField("owners.name", "{\"query\":{}}", 5)
             .isEmpty());
+  }
+
+  @Test
+  void shouldCountEveryTagFromOneAggregationOfTermFilters() throws IOException {
+    SubjectContext caller = mock(SubjectContext.class);
+    ArgumentCaptor<String> queryFilter = ArgumentCaptor.forClass(String.class);
+    ArgumentCaptor<SearchAggregation> aggregation =
+        ArgumentCaptor.forClass(SearchAggregation.class);
+    when(searchRepository.aggregate(
+            queryFilter.capture(), any(), aggregation.capture(), any(), same(caller)))
+        .thenReturn(
+            jsonObject(
+                """
+                {"filter#tag_count_0": {"doc_count": 7},
+                 "filter#tag_count_1": {"doc_count": 2},
+                 "filter#tag_count_2": {"doc_count": 0}}
+                """));
+
+    var counts =
+        inheritedFieldSearch.getTagAssetCounts(
+            List.of("Commerce.Café", "Commerce.Order", "Commerce.Unused"), caller);
+
+    assertEquals(Map.of("Commerce.Café", 7, "Commerce.Order", 2, "Commerce.Unused", 0), counts);
+    assertEquals(
+        List.of("Commerce.Café", "Commerce.Order", "Commerce.Unused"),
+        List.copyOf(counts.keySet()),
+        "request order");
+    var filters = aggregation.getValue().getAggregationTree().getChildren();
+    assertEquals(
+        List.of("filter", "filter", "filter"),
+        filters.stream().map(SearchAggregationNode::getType).toList());
+    // The FQN goes to the engine as typed, so the field's normalizer folds case and accents
+    assertTrue(filters.getFirst().getValue().get("query").contains("Commerce.Café"));
+    assertFalse(queryFilter.getValue().contains("deleted"), "deleted assets are counted");
+    verify(searchRepository, never()).getSearchGateway();
+  }
+
+  @Test
+  void shouldCountEachTagWhenTheAggregationIsRefused() throws IOException {
+    SubjectContext caller = mock(SubjectContext.class);
+    when(searchRepository.aggregate(any(), any(), any(), any(), same(caller)))
+        .thenThrow(new IllegalStateException("search policy can only be approximated"));
+    Response threeAssets = mockESResponse(3, 0);
+    when(searchGateway.search(any(), any())).thenReturn(threeAssets);
+
+    var counts =
+        inheritedFieldSearch.getTagAssetCounts(
+            List.of("Commerce.Customer", "Commerce.Order"), caller);
+
+    assertEquals(Map.of("Commerce.Customer", 3, "Commerce.Order", 3), counts);
+    verify(searchGateway, times(2)).search(any(), eq(AccessScope.forUser(caller)));
   }
 
   @Test
