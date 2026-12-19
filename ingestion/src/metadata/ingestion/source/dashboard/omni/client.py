@@ -171,24 +171,24 @@ class OmniApiClient:
         The Omni API's ``modelKind`` query param is single-valued, so we issue one
         paginated request per semantic model kind rather than joining the set into
         an invalid CSV value (which the API does not accept for this param). A
-        failure for one kind (timeout, invalid extension response) does not
-        discard models already fetched for another kind -- the failed kind is
-        reported and skipped. A duplicate model returned when a server ignores
-        the ``modelKind`` filter is de-duped by id so topics are not indexed
-        twice and dashboard lineage is not dropped as ambiguous.
+        failure listing any kind returns an empty list so the empty-run guard in
+        the stale data-model deletion step keeps previously ingested models safe
+        (a partial list would otherwise soft-delete the models we failed to
+        fetch). A duplicate model returned when a server ignores the
+        ``modelKind`` filter is de-duped by id so topics are not indexed twice
+        and dashboard lineage is not dropped as ambiguous.
         """
         # Keep the server-side param and the client-side guard in sync by deriving
         # both from SEMANTIC_MODEL_KINDS.
         requested_kinds = sorted(SEMANTIC_MODEL_KINDS)
         models: list[OmniModel] = []
-        failed_kinds: list[str] = []
-        for kind in requested_kinds:
-            try:
+        try:
+            for kind in requested_kinds:
                 models.extend(self._paginate("/models", ModelsResponse, params={"modelKind": kind}))
-            except Exception as exc:  # pylint: disable=broad-except
-                logger.debug(traceback.format_exc())
-                logger.error("Error fetching Omni models of kind %s: %s", kind, exc)
-                failed_kinds.append(kind)
+        except Exception as exc:  # pylint: disable=broad-except
+            logger.debug(traceback.format_exc())
+            logger.error("Error fetching Omni models: %s", exc)
+            return []
         # If a server ignores the ``modelKind`` filter, the same model can come
         # back for more than one request. Indexing the same model twice in
         # ``prepare()`` would fetch its YAML twice and trip

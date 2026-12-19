@@ -1423,11 +1423,12 @@ def test_get_models_paginates_each_kind_to_completion():
     ]
 
 
-def test_get_models_failure_for_one_kind_preserves_models_already_fetched(caplog):
+def test_get_models_returns_empty_when_any_kind_fetch_fails(caplog):
     """If a per-kind request raises (e.g. a timeout on the SHARED_EXTENSION
-    request after the SHARED request succeeded), models already fetched are
-    preserved -- `get_models` no longer discards the whole list. The failed
-    kind is reported in the error log so it can be diagnosed."""
+    request after the SHARED request succeeded), `get_models` returns an empty
+    list so the stale data-model deletion step's empty-run guard keeps
+    previously ingested models safe (a partial list would otherwise soft-delete
+    the models we failed to fetch). The failure is reported in the error log."""
     client = _omni_api_client()
     client.client.get.side_effect = [
         _models_page({"id": "m-shared", "name": "shared", "modelKind": "SHARED"}),
@@ -1437,9 +1438,9 @@ def test_get_models_failure_for_one_kind_preserves_models_already_fetched(caplog
     with caplog.at_level(logging.ERROR):
         models = client.get_models()
 
-    assert [m.id for m in models] == ["m-shared"]
+    assert models == []
     errors = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
-    assert any("SHARED_EXTENSION" in msg and "boom" in msg for msg in errors)
+    assert any("boom" in msg for msg in errors)
 
 
 def test_get_models_dedupes_models_returned_twice_when_server_ignores_modellkind():
