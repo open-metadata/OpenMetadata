@@ -1118,8 +1118,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
   // search opens none, so it picks the indices to rewrite.
   private List<String> indicesHoldingMatches(final List<String> indexNames, final Query query)
       throws IOException {
-    return IndexNameBatches.send(indexNames, batch -> indicesOfBatchHoldingMatches(batch, query))
-        .stream()
+    return IndexNameBatches.send(indexNames, batch -> indicesToRewrite(batch, query)).stream()
         .flatMap(List::stream)
         .distinct()
         .toList();
@@ -1132,6 +1131,22 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
             client
                 .indices()
                 .refresh(r -> r.index(batch).ignoreUnavailable(true).allowNoIndices(true)));
+  }
+
+  /**
+   * The indices of one batch that hold a match, or all of them when that cannot be told. The search
+   * only narrows the request; giving the rename up with it would leave nothing to find the tagged
+   * documents again, while the request itself records a repair of whatever it misses.
+   */
+  private List<String> indicesToRewrite(final List<String> indexNames, final Query query) {
+    List<String> indices;
+    try {
+      indices = indicesOfBatchHoldingMatches(indexNames, query);
+    } catch (IOException | ElasticsearchException unknown) {
+      LOG.warn("Rewriting every index of {}: {}", indexNames, unknown.getMessage());
+      indices = List.copyOf(indexNames);
+    }
+    return indices;
   }
 
   private List<String> indicesOfBatchHoldingMatches(
@@ -1152,7 +1167,7 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
     if (Boolean.TRUE.equals(response.timedOut())) {
       throw new IOException("Search for matching indices timed out in " + indexNames);
     }
-    // A shard the search could not reach may hold a match, so the rename goes to the retry queue.
+    // A shard the search could not reach may hold a match, so its answer cannot narrow the request.
     if (response.shards().failed().intValue() > 0) {
       throw new IOException(
           "Search for the indices tagged in '%s' failed on %s shards"
@@ -1219,7 +1234,6 @@ public class ElasticSearchEntityManager implements EntityManagementClient {
           outcome.updatedDocuments());
 
     } catch (Exception e) {
-      // Finding the indexes to rewrite can fail before any request whose repair is recorded.
       SearchIndexRetryQueue.enqueue(
           null,
           newFqnPrefix,

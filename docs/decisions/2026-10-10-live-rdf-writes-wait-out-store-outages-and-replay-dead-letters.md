@@ -24,6 +24,9 @@ until the next full rebuild.
   reloads its row, and an edge change applies only if the database still agrees with it, so a write
   delivered late cannot put back older data. A relationship stored as one row for both directions
   agrees with both of its edges, as `RdfProjectionLoaders.relationshipExists` decides. Producers keep the enqueue lock that RDF freshness needs.
+- A glossary relation's removal carries the predicates its type had when it was removed. The type can
+  be deleted before the removal is applied; looking it up then failed all ten attempts, held every
+  later write for about four minutes, and left a dead letter no replay could clear.
 - While the live queue is idle, up to 50 dead letters are replayed every 5 minutes once the store
   answers. Health clears only when every failure since the last repair was a replayed dead letter;
   a replay records an untracked write in the same transaction, so reasoning results read before it

@@ -4053,8 +4053,11 @@ public class RdfRepository {
    * @param fromTermId The source glossary term ID
    * @param toTermId The target glossary term ID
    * @param relationType The type of relation (e.g., 'synonym', 'broader', 'relatedTo')
+   * @param knownPredicates The predicates the type had when the relation was removed. The type may be
+   *     deleted before this runs, and then nothing else names the edge
    */
-  public void removeGlossaryTermRelation(UUID fromTermId, UUID toTermId, String relationType) {
+  public void removeGlossaryTermRelation(
+      UUID fromTermId, UUID toTermId, String relationType, Set<String> knownPredicates) {
     if (!isEnabled()) {
       return;
     }
@@ -4062,14 +4065,24 @@ public class RdfRepository {
     try {
       String fromUri = config.getBaseUri().toString() + "entity/glossaryTerm/" + fromTermId;
       String toUri = config.getBaseUri().toString() + "entity/glossaryTerm/" + toTermId;
-      final Set<String> predicateUris = getGlossaryTermRelationPredicateUris(relationType);
-
-      // The target term sees the inverse type, and live or rebuilt graphs may contain either
-      // predicate in either direction for the same SQL relation.
-      String sparqlUpdate = buildGlossaryTermRelationDeleteUpdate(fromUri, toUri, predicateUris);
-
-      storageService.executeSparqlUpdate(sparqlUpdate);
-      LOG.debug("Removed glossary term relation {} -> {} ({})", fromTermId, toTermId, relationType);
+      final Set<String> predicateUris = new LinkedHashSet<>(knownPredicates);
+      predicateUris.addAll(glossaryTermRelationPredicates(relationType));
+      if (predicateUris.isEmpty()) {
+        // Failing would hold up every later write for minutes, and no retry can bring the type
+        // back.
+        LOG.warn(
+            "Cannot remove glossary term relation {} -> {}: its type '{}' no longer exists",
+            fromTermId,
+            toTermId,
+            relationType);
+      } else {
+        // The target term sees the inverse type, and live or rebuilt graphs may contain either
+        // predicate in either direction for the same SQL relation.
+        storageService.executeSparqlUpdate(
+            buildGlossaryTermRelationDeleteUpdate(fromUri, toUri, predicateUris));
+        LOG.debug(
+            "Removed glossary term relation {} -> {} ({})", fromTermId, toTermId, relationType);
+      }
     } catch (RuntimeException e) {
       recordFailure(e);
       LOG.error(
@@ -4082,16 +4095,24 @@ public class RdfRepository {
     }
   }
 
-  private Set<String> getGlossaryTermRelationPredicateUris(final String relationType) {
-    final RelationshipTypeResolver resolver = relationshipTypeResolver();
-    final RelationshipType type =
-        resolver.requireIgnoreCase(relationType == null ? "relatedTo" : relationType);
+  /** The predicates a relation of this type may be stored under; none when the type is gone. */
+  public Set<String> glossaryTermRelationPredicates(final String relationType) {
     final Set<String> predicateUris = new LinkedHashSet<>();
-    predicateUris.add(type.getRdfPredicate().toString());
-    resolver
-        .inverseOf(type, Include.ALL)
-        .ifPresent(inverse -> predicateUris.add(inverse.getRdfPredicate().toString()));
+    findGlossaryRelationType(relationType)
+        .ifPresent(
+            type -> {
+              addPredicate(predicateUris, type);
+              relationshipTypeResolver()
+                  .inverseOf(type, Include.ALL)
+                  .ifPresent(inverse -> addPredicate(predicateUris, inverse));
+            });
     return predicateUris;
+  }
+
+  private static void addPredicate(final Set<String> predicateUris, final RelationshipType type) {
+    if (type.getRdfPredicate() != null) {
+      predicateUris.add(type.getRdfPredicate().toString());
+    }
   }
 
   private Optional<RelationshipType> findGlossaryRelationType(final String relationType) {

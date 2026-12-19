@@ -17,6 +17,7 @@ import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
@@ -116,12 +117,27 @@ public sealed interface RdfLiveWrite {
     }
   }
 
-  record GlossaryRelationChange(UUID fromId, UUID toId, String relationType, boolean remove)
+  /**
+   * A typed relation between two terms added or removed. A removal carries the predicates its type
+   * had, because the type can be deleted before the removal is applied; rows queued before that was
+   * recorded carry none.
+   */
+  record GlossaryRelationChange(
+      UUID fromId, UUID toId, String relationType, boolean remove, Set<String> predicates)
       implements RdfLiveWrite {
+    public GlossaryRelationChange {
+      predicates = predicates == null ? Set.of() : Set.copyOf(predicates);
+    }
+
+    public GlossaryRelationChange(
+        final UUID fromId, final UUID toId, final String relationType, final boolean remove) {
+      this(fromId, toId, relationType, remove, Set.of());
+    }
+
     @Override
     public void apply(final RdfRepository repository) {
       if (remove) {
-        repository.removeGlossaryTermRelation(fromId, toId, relationType);
+        repository.removeGlossaryTermRelation(fromId, toId, relationType, predicates);
       } else {
         repository.refreshGlossaryTermRelation(fromId, toId, relationType);
       }
