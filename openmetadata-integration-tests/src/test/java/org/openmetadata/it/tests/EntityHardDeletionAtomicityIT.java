@@ -308,6 +308,14 @@ class EntityHardDeletionAtomicityIT {
                       && async.getOperationActiveCount(
                               AsyncService.DatabaseOperation.TEST_CASE_CLEANUP)
                           == 0);
+      Awaitility.await("rolled-back or failed deletion leaves incident and result rows intact")
+          .during(Duration.ofMillis(200))
+          .atMost(Duration.ofSeconds(5))
+          .until(
+              () ->
+                  rowCount("test_case", testCase.getId()) == 1
+                      && rowCount("test_case_resolution_status_time_series", status.getId()) == 1
+                      && rowCount("data_quality_data_time_series", resultId) == 1);
     }
     assertAll(
         () -> assertEquals(expected, rowCount("test_case", testCase.getId())),
