@@ -6,7 +6,7 @@
   moved to ADR:2026-12-04-every-caller-searches-user-email); v5 2026-12-10 (snapshot charts are
   filtered by the caller's policy, see
   ADR:2026-12-10-data-insights-snapshot-charts-apply-the-callers-search-policy); v6 2026-12-14
-  (how long search follows an access-field change)
+  (how long search follows an access-field change); v7 2026-12-18 (test result domain scope)
 - **Deciders:** Mohit Yadav
 - **Guard:** `SearchAccessRulesIT`, `McpSearchEmailIT`, `FieldVisibilityTest`,
   `SearchGatewayTest`, `ValueReadsTest`,
@@ -126,3 +126,14 @@ access; the reverse was not timed.
   servers are told by publish and subscribe (best effort; a missed message falls back to the time
   to live); without Redis they wait it out. An entity's own change: the entity cache (30 s by
   default) follows the same rule.
+
+## Amendment (v7, 2026-12-18)
+The top-level domains in a test result document come from the table the test case currently
+tests. The named result endpoint uses that table to authorize the read. The embedded test case
+carries its own effective domains.
+
+Historical results follow changes to the linked table and its domains. A full live result write
+checks the projection against the database after writing. A staged rebuild reconciles the results
+against the database before swapping its aliases. This ordering preserves a domain change when
+an in-flight write started with an earlier copy. The upgrade stages a new index because the old
+dynamic domain ID mapping cannot be changed in place.

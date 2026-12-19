@@ -53,22 +53,12 @@ public record TestCaseResultIndex(TestCaseResult testCaseResult) implements Sear
 
   @Override
   public Map<String, Object> buildSearchIndexDocInternal(Map<String, Object> esDoc) {
-    TestCase testCase;
-    try {
-      testCase =
-          Entity.getEntityByName(
-              Entity.TEST_CASE,
-              testCaseResult.getTestCaseFQN(),
-              "testSuites,testSuite,testDefinition,entityLink,owners,tags,domains",
-              Include.ALL);
-    } catch (EntityNotFoundException ex) {
-      LOG.warn(
-          "TestCase [{}] not found during search indexing: {}",
-          testCaseResult.getTestCaseFQN(),
-          ex.getMessage());
-      esDoc.put("@timestamp", testCaseResult.getTimestamp());
-      return esDoc;
-    }
+    TestCase testCase =
+        Entity.getEntityByName(
+            Entity.TEST_CASE,
+            testCaseResult.getTestCaseFQN(),
+            "testSuites,testSuite,testDefinition,entityLink,owners,tags,domains",
+            Include.ALL);
 
     TestDefinition testDefinition = null;
     if (testCase.getTestDefinition() != null) {
@@ -100,9 +90,6 @@ public record TestCaseResultIndex(TestCaseResult testCaseResult) implements Sear
     if (testDefinition != null) {
       esDoc.put("testDefinition", buildTestDefinitionMap(testDefinition, testCase));
     }
-    if (!nullOrEmpty(testCase.getDomains())) {
-      esDoc.put("domains", getEntitiesWithDisplayName(testCase.getDomains()));
-    }
     setParentRelationships(parentTable, esDoc);
     return esDoc;
   }
@@ -116,9 +103,6 @@ public record TestCaseResultIndex(TestCaseResult testCaseResult) implements Sear
    * written, which leaves the cascade responsible only for documents that already exist.
    */
   private void inheritParentTerms(TestCase testCase, Table parentTable) {
-    if (parentTable == null) {
-      return;
-    }
     List<TagLabel> inherited = Entity.inheritedParentTerms(parentTable.getTags());
     if (!inherited.isEmpty()) {
       testCase.setTags(EntityRepository.mergeInheritedTags(testCase.getTags(), inherited));
@@ -127,27 +111,15 @@ public record TestCaseResultIndex(TestCaseResult testCaseResult) implements Sear
 
   private Table resolveParentTable(TestCase testCase) {
     if (nullOrEmpty(testCase.getEntityLink())) {
-      return null;
+      throw EntityNotFoundException.byMessage(
+          "No tested table for " + testCase.getFullyQualifiedName());
     }
     MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(testCase.getEntityLink());
-    if (!Entity.TABLE.equals(entityLink.getEntityType())) {
-      return null;
-    }
-    Table table = null;
-    try {
-      table =
-          Entity.getEntityByName(
-              Entity.TABLE,
-              entityLink.getEntityFQN(),
-              "database,databaseSchema,service,certification,tags",
-              Include.ALL);
-    } catch (EntityNotFoundException ex) {
-      LOG.warn(
-          "Table [{}] not found during search indexing: {}",
-          entityLink.getEntityFQN(),
-          ex.getMessage());
-    }
-    return table;
+    return Entity.getEntityByName(
+        Entity.TABLE,
+        entityLink.getEntityFQN(),
+        "database,databaseSchema,service,certification,tags,domains",
+        Include.ALL);
   }
 
   /**
@@ -182,16 +154,15 @@ public record TestCaseResultIndex(TestCaseResult testCaseResult) implements Sear
 
   /** Denormalizes the parent relationships for search. */
   private void setParentRelationships(Table table, Map<String, Object> esDoc) {
-    if (table == null) {
-      return;
-    }
     esDoc.put("database", table.getDatabase());
     esDoc.put("databaseSchema", table.getDatabaseSchema());
     esDoc.put("service", table.getService());
+    esDoc.put("table", table.getEntityReference());
+    // The named result endpoint evaluates domain rules against the tested table.
+    esDoc.put(Entity.FIELD_DOMAINS, getEntitiesWithDisplayName(table.getDomains()));
     if (table.getServiceType() != null) {
       esDoc.put("serviceType", table.getServiceType());
     }
-    esDoc.put("table", table.getEntityReference());
     if (table.getCertification() != null) {
       esDoc.put("certification", table.getCertification());
     }
