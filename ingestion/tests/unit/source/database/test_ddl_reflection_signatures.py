@@ -1,0 +1,51 @@
+#  Copyright 2026 Collate
+#  Licensed under the Collate Community License, Version 1.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#  https://github.com/open-metadata/OpenMetadata/blob/main/ingestion/LICENSE
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+"""Dialect overrides keep the signatures SQLAlchemy 2 calls them with while reflecting table DDL."""
+
+import importlib
+from unittest.mock import MagicMock, patch
+
+from sqlalchemy.dialects.oracle.base import OracleDialect
+from sqlalchemy.engine.reflection import ObjectKind, ObjectScope
+from sqlalchemy_redshift.dialect import RedshiftDialect
+
+# Importing the sources installs their dialect overrides.
+for _source in ("oracle", "redshift"):
+    importlib.import_module(f"metadata.ingestion.source.database.{_source}.metadata")
+
+
+def test_redshift_multi_columns_passes_the_reflection_scope_through():
+    """MetaData.reflect calls get_multi_columns with kind, schema, filter_names and scope."""
+    dialect = RedshiftDialect()
+    columns = [{"name": "id"}]
+    with patch.object(RedshiftDialect, "get_columns", return_value=columns) as get_columns:
+        reflected = dict(
+            dialect.get_multi_columns(
+                MagicMock(),
+                schema="owned",
+                filter_names=["customers"],
+                # ANY/ANY takes filter_names as given, so no name query reaches the mock connection.
+                kind=ObjectKind.ANY,
+                scope=ObjectScope.ANY,
+            )
+        )
+    assert reflected == {("owned", "customers"): columns}
+    assert get_columns.call_args.args[1:] == ("customers",)
+    assert get_columns.call_args.kwargs["schema"] == "owned"
+
+
+def test_oracle_view_names_accept_a_positional_dblink():
+    """OracleDialect passes dblink positionally: get_view_names(connection, schema, dblink, **kw)."""
+    dialect = OracleDialect()
+    connection = MagicMock()
+    connection.execute.return_value = [("CUSTOMER_VIEW",)]
+    assert dialect.get_view_names(connection, "owned", None, info_cache={}) == ["customer_view"]
+    assert dialect.get_mview_names(connection, "owned", None, info_cache={}) == ["customer_view"]

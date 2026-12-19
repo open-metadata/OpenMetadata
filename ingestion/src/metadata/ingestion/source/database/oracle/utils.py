@@ -473,7 +473,9 @@ def get_view_names(self, schema=None):
 
 
 @reflection.cache
-def get_view_names_dialect(self, connection, schema=None, **kw):
+def get_view_names_dialect(self, connection, schema=None, dblink=None, **kw):  # pylint: disable=unused-argument
+    # SQLAlchemy 2 passes dblink positionally while reflecting (MetaData.reflect); views are
+    # always read from the local dictionary.
     schema = self.denormalize_name(schema or self.default_schema_name)
     sql_query = sql.text(GET_VIEW_NAMES.format(prefix=_get_table_prefix(self)))
     cursor = connection.execute(sql_query, {"owner": self.denormalize_name(schema)})
@@ -493,7 +495,7 @@ def get_mview_names(self, schema=None):
 
 
 @reflection.cache
-def get_mview_names_dialect(self, connection, schema=None, **kw):
+def get_mview_names_dialect(self, connection, schema=None, dblink=None, **kw):  # pylint: disable=unused-argument
     schema = self.denormalize_name(schema or self.default_schema_name)
     sql_query = sql.text(GET_MATERIALIZED_VIEW_NAMES.format(prefix=_get_table_prefix(self)))
     cursor = connection.execute(sql_query, {"owner": self.denormalize_name(schema)})
