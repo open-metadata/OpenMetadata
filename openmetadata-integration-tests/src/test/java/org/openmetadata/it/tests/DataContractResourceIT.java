@@ -36,6 +36,8 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -44,11 +46,13 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.ContractSLA;
 import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.api.data.CreateDataContract;
+import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.CreateTableProfile;
@@ -94,6 +98,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.tests.TestDefinition;
@@ -121,6 +126,7 @@ import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.DataContracts;
 import org.openmetadata.sdk.fluent.DataContracts.FluentDataContract;
+import org.openmetadata.sdk.fluent.DatabaseServices;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
@@ -213,32 +219,67 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
                 .withDataLength(255)));
   }
 
-  private Table createTestTable(TestNamespace ns, List<Column> columns) {
-    String shortId = ns.uniqueShortId();
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("DataContractResourceIT");
+  private static Database sharedDatabase;
+  private static DatabaseSchema sharedSchema;
 
-    org.openmetadata.schema.services.connections.database.PostgresConnection conn =
-        org.openmetadata.sdk.fluent.DatabaseServices.postgresConnection()
-            .hostPort("localhost:5432")
-            .username("test")
-            .build();
-
+  @BeforeAll
+  static void createSharedSchema() {
+    SdkClients.adminClient();
+    String shortId = CLASS_NAMESPACE.uniqueShortId();
+    PostgresConnection conn =
+        DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
     DatabaseService service =
-        org.openmetadata.sdk.fluent.DatabaseServices.builder()
-            .name("dc_svc_" + shortId)
-            .connection(conn)
-            .description("Test Postgres service for data contract")
-            .create();
-
-    org.openmetadata.schema.api.data.CreateDatabase dbReq =
-        new org.openmetadata.schema.api.data.CreateDatabase();
+        CLASS_NAMESPACE.trackRoot(
+            Entity.DATABASE_SERVICE,
+            DatabaseServices.builder()
+                .name("dc_svc_" + shortId)
+                .connection(conn)
+                .description("Test Postgres service for data contract")
+                .create());
+    CreateDatabase dbReq = new CreateDatabase();
     dbReq.setName("dc_db_" + shortId);
     dbReq.setService(service.getFullyQualifiedName());
-    Database database = SdkClients.adminClient().databases().create(dbReq);
+    sharedDatabase = SdkClients.adminClient().databases().create(dbReq);
 
     CreateDatabaseSchema schemaReq = new CreateDatabaseSchema();
     schemaReq.setName("dc_schema_" + shortId);
-    schemaReq.setDatabase(database.getFullyQualifiedName());
-    DatabaseSchema schema = SdkClients.adminClient().databaseSchemas().create(schemaReq);
+    schemaReq.setDatabase(sharedDatabase.getFullyQualifiedName());
+    sharedSchema = SdkClients.adminClient().databaseSchemas().create(schemaReq);
+  }
+
+  @AfterAll
+  static void deleteSharedSchema() {
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private Table createTestTable(TestNamespace ns, List<Column> columns) {
+    return createTestTableInSchema(ns, sharedSchema, columns);
+  }
+
+  // Schema-level contract tests attach a DataContract to the table's DatabaseSchema, so each one
+  // needs its own schema under sharedDatabase to avoid leaking inheritance to sibling tests.
+  private Table createTestTableInIsolatedSchema(TestNamespace ns) {
+    String shortId = ns.uniqueShortId();
+    CreateDatabaseSchema schemaReq = new CreateDatabaseSchema();
+    schemaReq.setName("dc_iso_schema_" + shortId);
+    schemaReq.setDatabase(sharedDatabase.getFullyQualifiedName());
+    DatabaseSchema isolatedSchema = SdkClients.adminClient().databaseSchemas().create(schemaReq);
+    return createTestTableInSchema(
+        ns,
+        isolatedSchema,
+        List.of(
+            new Column().withName("id").withDataType(ColumnDataType.BIGINT),
+            new Column().withName("name").withDataType(ColumnDataType.VARCHAR).withDataLength(255),
+            new Column()
+                .withName("email")
+                .withDataType(ColumnDataType.VARCHAR)
+                .withDataLength(255)));
+  }
+
+  private Table createTestTableInSchema(
+      TestNamespace ns, DatabaseSchema schema, List<Column> columns) {
+    String shortId = ns.uniqueShortId();
 
     CreateTable tableRequest = new CreateTable();
     tableRequest.setName("dc_table_" + shortId);
@@ -393,7 +434,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Test
   void testTableInheritsApprovedSchemaContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
+    Table table = createTestTableInIsolatedSchema(ns);
 
     DataContract schemaContract =
         createEntity(
@@ -415,7 +456,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Test
   void testTableKeepsSchemaContractStatusAfterValidationGivesItAnEmptyContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
+    Table table = createTestTableInIsolatedSchema(ns);
     createApprovedSchemaContract(ns, table);
 
     validateByEntity(table);
@@ -428,7 +469,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Test
   void testTableContractWithOwnRulesKeepsItsOwnStatusOverSchemaContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
+    Table table = createTestTableInIsolatedSchema(ns);
     createApprovedSchemaContract(ns, table);
     createEntity(
         new CreateDataContract()
@@ -450,7 +491,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Test
   void testTableKeepsRejectedStatusOfItsEmptyContractOverSchemaContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
+    Table table = createTestTableInIsolatedSchema(ns);
     createApprovedSchemaContract(ns, table);
     createEntity(
         new CreateDataContract()
@@ -467,7 +508,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   @Test
   void testTableShowsSchemaContractDescriptionAfterValidationGivesItAnEmptyContract(
       TestNamespace ns) {
-    Table table = createTestTable(ns);
+    Table table = createTestTableInIsolatedSchema(ns);
     DataContract schemaContract = createApprovedSchemaContract(ns, table);
 
     validateByEntity(table);
@@ -480,7 +521,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Test
   void testTableContractKeepsItsOwnDescriptionOverSchemaContract(TestNamespace ns) {
-    Table table = createTestTable(ns);
+    Table table = createTestTableInIsolatedSchema(ns);
     createApprovedSchemaContract(ns, table);
     createEntity(
         new CreateDataContract()
@@ -496,7 +537,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Test
   void testRunNowOnASchemaContractValidatesEveryTableItGoverns(TestNamespace ns) {
-    Table first = createTestTable(ns);
+    Table first = createTestTableInIsolatedSchema(ns);
     Table second = siblingTable(first, ns.uniqueShortId());
     DataContract schemaContract =
         createEntity(
@@ -535,7 +576,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @Test
   void testRunNowOnASchemaContractSkipsTablesThatDidNotChange(TestNamespace ns) {
-    Table table = createTestTable(ns);
+    Table table = createTestTableInIsolatedSchema(ns);
     DataContract schemaContract =
         createEntity(
             new CreateDataContract()
@@ -585,11 +626,16 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   private static String latestResultIdOf(Table table) {
     DataContract stored =
         SdkClients.adminClient().dataContracts().getByEntityId(table.getId(), "table");
-    return SdkClients.adminClient()
-        .dataContracts()
-        .getLatestResult(stored.getId())
-        .getId()
-        .toString();
+    // Before the background validator materializes the table's own results contract, getByEntityId
+    // returns the inherited schema contract; wait for the table's own contract so we never capture
+    // the parent contract's result id as firstResult.
+    return Boolean.TRUE.equals(stored.getInherited())
+        ? null
+        : SdkClients.adminClient()
+            .dataContracts()
+            .getLatestResult(stored.getId())
+            .getId()
+            .toString();
   }
 
   private static Table siblingTable(Table table, String suffix) {

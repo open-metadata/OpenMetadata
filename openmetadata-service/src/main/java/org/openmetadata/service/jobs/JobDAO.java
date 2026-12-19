@@ -22,6 +22,7 @@ import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.jdbi.BindJson;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,8 +52,10 @@ public interface JobDAO {
     } catch (Exception e) {
       throw new IllegalArgumentException("jobArgs must be a valid JSON string");
     }
-    return insertJobInternal(
-        jobType, handler.getClass().getSimpleName(), jobArgs, createdBy, runAt);
+    final long jobId =
+        insertJobInternal(jobType, handler.getClass().getSimpleName(), jobArgs, createdBy, runAt);
+    PostCommitActionQueue.runOrDefer(GenericBackgroundWorker::notifyJobEnqueued);
+    return jobId;
   }
 
   @ConnectionAwareSqlUpdate(

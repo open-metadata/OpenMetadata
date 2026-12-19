@@ -25,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.StatementContext;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.TestNamespace;
@@ -100,6 +101,7 @@ class OntologyCheckReconcileCostIT extends BaseOntologyApprovalIT {
   }
 
   @Test
+  @Tag("scale")
   void hundred(final TestNamespace ns) throws InterruptedException {
     measure(ns, 100);
   }

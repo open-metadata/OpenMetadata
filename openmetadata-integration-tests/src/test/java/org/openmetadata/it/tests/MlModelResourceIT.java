@@ -11,10 +11,13 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
 import java.util.stream.Stream;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateMlModel;
@@ -55,17 +58,28 @@ public class MlModelResourceIT extends BaseEntityIT<MlModel, CreateMlModel> {
     supportsDataContract = true;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("MlModelResourceIT");
+  private static MlModelService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = MlModelServiceTestFactory.createMlflow(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
 
   @Override
   protected CreateMlModel createMinimalRequest(TestNamespace ns) {
-    MlModelService service = MlModelServiceTestFactory.createMlflow(ns);
-
     CreateMlModel request = new CreateMlModel();
     request.setName(ns.prefix("mlmodel"));
-    request.setService(service.getFullyQualifiedName());
+    request.setService(sharedService.getFullyQualifiedName());
     request.setAlgorithm("Random Forest");
     request.setDescription("Test ML model created by integration test");
 
@@ -74,11 +88,9 @@ public class MlModelResourceIT extends BaseEntityIT<MlModel, CreateMlModel> {
 
   @Override
   protected CreateMlModel createRequest(String name, TestNamespace ns) {
-    MlModelService service = MlModelServiceTestFactory.createMlflow(ns);
-
     CreateMlModel request = new CreateMlModel();
     request.setName(name);
-    request.setService(service.getFullyQualifiedName());
+    request.setService(sharedService.getFullyQualifiedName());
     request.setAlgorithm("Random Forest");
 
     return request;

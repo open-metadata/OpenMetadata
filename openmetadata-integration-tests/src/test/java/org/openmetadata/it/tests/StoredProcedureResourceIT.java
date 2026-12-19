@@ -7,11 +7,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateStoredProcedure;
@@ -49,15 +52,27 @@ public class StoredProcedureResourceIT
     supportsDataContract = true;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE =
+      new TestNamespace("StoredProcedureResourceIT");
+  private static DatabaseSchema sharedSchema;
+
+  @BeforeAll
+  static void createSharedSchema() {
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+    sharedSchema = DatabaseSchemaTestFactory.createSimple(CLASS_NAMESPACE, service);
+  }
+
+  @AfterAll
+  static void deleteSharedSchema() {
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
 
   @Override
   protected CreateStoredProcedure createMinimalRequest(TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
     StoredProcedureCode code =
         new StoredProcedureCode()
             .withCode(
@@ -66,7 +81,7 @@ public class StoredProcedureResourceIT
 
     CreateStoredProcedure request = new CreateStoredProcedure();
     request.setName(ns.prefix("storedproc"));
-    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setDatabaseSchema(sharedSchema.getFullyQualifiedName());
     request.setDescription("Test stored procedure created by integration test");
     request.setStoredProcedureCode(code);
 
@@ -75,9 +90,6 @@ public class StoredProcedureResourceIT
 
   @Override
   protected CreateStoredProcedure createRequest(String name, TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-
     StoredProcedureCode code =
         new StoredProcedureCode()
             .withCode(
@@ -88,7 +100,7 @@ public class StoredProcedureResourceIT
 
     CreateStoredProcedure request = new CreateStoredProcedure();
     request.setName(name);
-    request.setDatabaseSchema(schema.getFullyQualifiedName());
+    request.setDatabaseSchema(sharedSchema.getFullyQualifiedName());
     request.setStoredProcedureCode(code);
 
     return request;
