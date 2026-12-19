@@ -290,6 +290,11 @@ public class DerivedTaskAssigneesIT {
     Glossary glossary = createGlossary(ns, shared().USER1);
     GlossaryTerm term = createTerm(glossary, null, "terminated_in_review", List.of(), List.of());
     Task approval = awaitOpenTask(term.getFullyQualifiedName(), Set.of(shared().USER1.getId()));
+    Awaitility.await("Flowable user task links to %s".formatted(approval.getId()))
+        .atMost(TIMEOUT)
+        .pollInterval(POLL)
+        .ignoreExceptions()
+        .until(() -> WorkflowHandler.getInstance().getTaskNode(approval.getId()) != null);
     String workflowInstanceId = approval.getWorkflowInstanceId().toString();
 
     try (AutoCloseable ignored = anotherServerHolds(approval)) {
@@ -556,8 +561,15 @@ public class DerivedTaskAssigneesIT {
     Task second =
         awaitOpenTask(
             term.getFullyQualifiedName(), Set.of(shared().USER1.getId(), shared().USER2.getId()));
-    Task superseded = readTask(first.getId());
     assertTrue(!second.getId().equals(first.getId()), "the workflow run must open a new task");
+    Task superseded =
+        Awaitility.await("superseded approval task %s is cancelled".formatted(first.getId()))
+            .atMost(TIMEOUT)
+            .pollInterval(POLL)
+            .ignoreExceptions()
+            .until(
+                () -> readTask(first.getId()),
+                task -> task.getStatus() == TaskEntityStatus.Cancelled);
     assertEquals(TaskEntityStatus.Cancelled, superseded.getStatus());
     assertEquals(Set.of(shared().USER1.getId()), ids(superseded.getAssignees()));
   }

@@ -56,7 +56,7 @@ public class ChartResourceIT extends BaseEntityIT<Chart, CreateChart> {
   }
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("ChartResourceIT");
-  private static DashboardService sharedService;
+  private static volatile DashboardService sharedService;
 
   @BeforeAll
   static void createSharedService() {
@@ -65,7 +65,15 @@ public class ChartResourceIT extends BaseEntityIT<Chart, CreateChart> {
 
   @AfterAll
   static void deleteSharedService() {
+    sharedService = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DashboardService resolveService(TestNamespace ns) {
+    DashboardService service = sharedService;
+    return service != null && ns.belongsTo(ChartResourceIT.class)
+        ? service
+        : DashboardServiceTestFactory.createMetabase(ns);
   }
 
   // ===================================================================
@@ -76,7 +84,7 @@ public class ChartResourceIT extends BaseEntityIT<Chart, CreateChart> {
   protected CreateChart createMinimalRequest(TestNamespace ns) {
     CreateChart request = new CreateChart();
     request.setName(ns.prefix("chart"));
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setChartType(ChartType.Bar);
     request.setDescription("Test chart created by integration test");
 
@@ -87,7 +95,7 @@ public class ChartResourceIT extends BaseEntityIT<Chart, CreateChart> {
   protected CreateChart createRequest(String name, TestNamespace ns) {
     CreateChart request = new CreateChart();
     request.setName(name);
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setChartType(ChartType.Bar);
 
     return request;
