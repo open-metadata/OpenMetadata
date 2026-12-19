@@ -1751,11 +1751,11 @@ def test_tile_with_workbook_model_id_resolves_to_base_model(omni_source):
 # ---------------------------------------------------------------------------
 
 
-def test_prepare_marks_datamodel_listing_failed_when_client_signals_failure(omni_source):
+def test_prepare_ingests_topics_when_client_signals_failure(omni_source):
     """When ``OmniApiClient.models_listing_failed`` is set (a per-kind request
-    failed), ``prepare()`` propagates it to ``datamodel_listing`` so the stale
-    delete step knows to skip. The successful models already fetched are still
-    ingested as data models -- only the deletion step is suppressed."""
+    failed), ``prepare()`` still ingests the models already fetched. Surfacing
+    the failure flag into ``datamodel_listing`` is deferred to a follow-up per
+    review feedback; the stale-delete guard is kept but not driven until then."""
     shared_model = OmniModel(id="m-shared", name="sales", modelKind="SHARED")
     shared_topic = OmniTopic(
         model_id="m-shared",
@@ -1773,11 +1773,11 @@ def test_prepare_marks_datamodel_listing_failed_when_client_signals_failure(omni
 
     omni_source.prepare()
 
-    # The SHARED model's topic is still ingested...
+    # The SHARED model's topic is still ingested.
     assert [t.name for t in omni_source.topics] == ["orders"]
-    # ...but the listing is marked failed so the missing extension models are not
-    # later soft-deleted by ``mark_datamodels_as_deleted``.
-    assert omni_source.datamodel_listing.has_failed is True
+    # Listing-state propagation is deferred to a follow-up; the listing stays
+    # unmarked so the base class's ``allow_empty_seen=False`` guard keeps it safe.
+    assert omni_source.datamodel_listing.has_failed is False
 
 
 def test_prepare_leaves_datamodel_listing_clean_when_client_listing_succeeded(omni_source):
@@ -1825,21 +1825,20 @@ def test_mark_datamodels_as_deleted_runs_when_listing_succeeded(omni_source):
     assert kwargs["entity_source_state"] == {"mock_omni.sales.orders"}
 
 
-def test_prepare_marks_datamodel_listing_complete_on_successful_listing(omni_source):
-    """A successful model listing marks ``datamodel_listing`` complete so the
-    server can treat an empty seen-set as authoritative (rather than ambiguous).
-    The listing is confirmed at the end of the data-model stage (the sentinel
-    handler), not in ``prepare()``, mirroring PowerBI."""
+def test_listing_stays_unconfirmed_after_successful_run(omni_source):
+    """Listing confirmation (``mark_complete``) is deferred to a follow-up per
+    review feedback, so a successful run leaves the listing unconfirmed. The
+    base class's ``allow_empty_seen=False`` guard keeps an empty seen-set safe
+    until the follow-up wires the confirmation."""
     from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
 
     omni_source.client.get_models = lambda *_: [OmniModel(id="m1", name="sales")]
     omni_source.client.get_model_topics = lambda *_: [MOCK_TOPIC]
     omni_source._yield_datamodel_table_lineage = lambda *_: []
     omni_source.prepare()
-    # Not yet confirmed -- the sentinel handler marks the listing complete.
-    assert omni_source.datamodel_listing.is_complete is False
     list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
-    assert omni_source.datamodel_listing.is_complete is True
+    # Listing confirmation is deferred -- it stays unconfirmed and not failed.
+    assert omni_source.datamodel_listing.is_complete is False
     assert omni_source.datamodel_listing.has_failed is False
 
 
@@ -1860,31 +1859,12 @@ def test_prepare_leaves_listing_unconfirmed_when_client_failed_and_no_topics(omn
     assert omni_source.datamodel_listing.has_failed is False
 
 
-def test_listing_marked_complete_even_when_client_is_a_mock(omni_source):
-    """A test that stubs the client with a ``MagicMock`` (which auto-attributes
-    every access, including ``models_listing_failed``) must still mark the listing
-    complete at the end of the data-model stage: the ``is True`` guard collapses
-    the truthy ``MagicMock`` to False so the sentinel handler fires."""
-    from unittest.mock import MagicMock
-
-    from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
-
-    omni_source.client = MagicMock()
-    omni_source.client.get_models = lambda *_: [OmniModel(id="m1", name="sales")]
-    omni_source.client.get_model_topics = lambda *_: [MOCK_TOPIC]
-    omni_source._yield_datamodel_table_lineage = lambda *_: []
-    omni_source.prepare()
-    list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
-    assert omni_source.datamodel_listing.has_failed is False
-    assert omni_source.datamodel_listing.is_complete is True
-
-
 def test_mark_datamodels_as_deleted_marks_empty_run_authoritative_when_listing_complete(omni_source):
     """A confirmed-empty listing (listing complete, nothing indexed) is passed
     through to the server as authoritative so it soft-deletes what earlier runs
-    ingested -- ``confirms_nothing_to_ingest`` is True."""
-    from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
-
+    ingested -- ``confirms_nothing_to_ingest`` is True. Listing confirmation is
+    deferred to a follow-up, so the test marks it complete manually to exercise
+    the wire-body path the follow-up will drive."""
     omni_source.source_config.markDeletedDataModels = True
     omni_source.source_config.includeDataModels = True
     omni_source.client.get_models = lambda *_: []
@@ -1892,8 +1872,8 @@ def test_mark_datamodels_as_deleted_marks_empty_run_authoritative_when_listing_c
     omni_source.datamodel_source_state = set()
     omni_source._yield_datamodel_table_lineage = lambda *_: []
     omni_source.prepare()
-    list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
-    assert omni_source.datamodel_listing.is_complete is True
+    # Simulate the follow-up confirming the listing was complete.
+    omni_source.datamodel_listing.mark_complete()
 
     with patch("metadata.ingestion.source.dashboard.dashboard_service.delete_entity_from_source") as patched:
         patched.return_value = iter([])

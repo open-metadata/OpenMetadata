@@ -171,24 +171,24 @@ class OmniSource(DashboardServiceSource):
                     self._topic_name_index[key].append(topic)
                 for key in self._topic_alias_keys(topic):
                     self._topic_alias_index[key].append(topic)
-        # A per-kind ``modelKind`` request (e.g. ``SHARED_EXTENSION``) or a
-        # model's YAML read that failed leaves the seen-set partial. Mark the
-        # listing failed so ``mark_datamodels_as_deleted`` skips the soft-delete
-        # step -- otherwise the missing models would be deleted even though they
-        # still exist on the server. Only do this when we actually indexed topics:
-        # an empty seen-set (no models fetched at all, or every model's YAML read
-        # failed) is already safe -- the base class's ``allow_empty_seen`` guard
-        # prevents deletion -- and marking it failed would skip the base-class call
-        # entirely. ``is True`` avoids a truthy ``MagicMock`` client (which
-        # attributes every access) falsely marking the listing failed. The listing
-        # is marked complete once every data model has been yielded (in
-        # ``_yield_bulk_datamodel_lineage``), not here -- mirroring PowerBI, which
-        # confirms the listing at the end of the data-model stage.
-        if self.topics and getattr(self.client, "models_listing_failed", False) is True:
-            self.datamodel_listing.mark_failed()
+        # The stale data-model deletion guard (``mark_datamodels_as_deleted``)
+        # is kept in this PR; the listing-state confirmation that would drive it
+        # (marking the listing failed/complete) is handled in a separate follow-up
+        # per review feedback. Until then an empty seen-set stays unconfirmed and
+        # the base class's ``allow_empty_seen=False`` guard keeps it safe.
+        self._propagate_listing_failure()
         logger.info("Fetched %d Omni topics across models", len(self.topics))
         if self.source_config.includeOwners:
             self._load_owner_emails()
+
+    def _propagate_listing_failure(self) -> None:
+        """Surface a client listing failure to ``datamodel_listing``.
+
+        Currently a no-op: the stale-delete guard is kept (see
+        ``mark_datamodels_as_deleted``) but wiring the failure flag into
+        ``datamodel_listing`` is deferred to a follow-up. Kept as the hook the
+        follow-up fills in, mirroring Looker/SSRS.
+        """
 
     @classmethod
     def _topic_name_keys(cls, topic: OmniTopic) -> set[str]:
@@ -355,14 +355,9 @@ class OmniSource(DashboardServiceSource):
         Runs in the bulk data-model stage (before any dashboard is processed), so
         table lineage is emitted even for models/topics that no dashboard uses.
         """
-        # Every topic has been yielded, so the listing is complete -- mark it so
-        # an empty seen-set is sent as authoritative (``allowEmptySeenFqns=True``).
-        # Don't override a failure flag set during ``prepare`` or signal an
-        # incomplete listing (both per-kind requests failed): those runs must stay
-        # ambiguous. The ``is True`` guard mirrors ``prepare`` and keeps a truthy
-        # ``MagicMock`` client from marking the listing either way.
-        if not self.datamodel_listing.has_failed and getattr(self.client, "models_listing_failed", False) is not True:
-            self.datamodel_listing.mark_complete()
+        # Listing confirmation (mark_complete) is deferred to a follow-up per
+        # review feedback; until then an empty seen-set stays unconfirmed and the
+        # base class's ``allow_empty_seen=False`` guard keeps it safe.
         # Persist the data models buffered by this stage before resolving them.
         yield Either(right=Barrier(reason="omni_datamodel_lineage_flush"))
         for db_service_prefix in self.get_db_service_prefixes() or [None]:
