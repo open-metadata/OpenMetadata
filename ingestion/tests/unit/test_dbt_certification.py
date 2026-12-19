@@ -10,18 +10,18 @@
 #  limitations under the License.
 """
 dbt meta.openmetadata.certification lands on exactly one table and is not overridden by tags of
-the active certification classification in the model's ordinary tags (#35322)
+the declared certification's classification in the model's ordinary tags (#35322)
 """
 
 from unittest.mock import patch
 
 import pytest
 
-from metadata.generated.schema.configuration.assetCertificationSettings import AssetCertificationSettings
+from metadata.generated.schema.entity.classification.tag import Tag
 from metadata.generated.schema.entity.data.glossaryTerm import GlossaryTerm
-from metadata.generated.schema.settings.settings import Settings, SettingType
 from metadata.generated.schema.type.tagLabel import LabelType, State, TagLabel, TagSource
 from metadata.ingestion.ometa.utils import model_str
+from metadata.utils import fqn
 
 from . import test_dbt as dbt_cases  # noqa: TID252
 
@@ -45,7 +45,11 @@ def _label(tag_fqn, source=TagSource.Classification):
 def _known_tag(*_args, tag_name, classification_name=None, tag_type=None, **_kwargs):
     if tag_type is GlossaryTerm:
         return _label(tag_name, TagSource.Glossary)
-    return None if tag_name == UNKNOWN_TAG else _label(f"{classification_name}.{tag_name}")
+    return (
+        None
+        if tag_name == UNKNOWN_TAG
+        else _label(fqn.build(None, Tag, classification_name=classification_name, tag_name=tag_name))
+    )
 
 
 def _payload(certification="Certification.Gold", meta_tags=None, model_tags=None, glossary=None, database="RAW_DB"):
@@ -60,18 +64,9 @@ def _payload(certification="Certification.Gold", meta_tags=None, model_tags=None
     return payload
 
 
-def _run(*table_fqns, payload, catalog_mapping=None, certification_classification=None):
+def _run(*table_fqns, payload, catalog_mapping=None):
     source = dbt_cases.TestDbtSourceIdentifiers._source(*table_fqns, catalog_mapping=catalog_mapping)
-    source.metadata.get_settings_by_name.return_value = (
-        Settings(
-            config_type=SettingType.assetCertificationSettings,
-            config_value=AssetCertificationSettings(
-                allowedClassification=certification_classification, validityPeriod="P30D"
-            ),
-        )
-        if certification_classification
-        else None
-    )
+    source.metadata.get_settings_by_name.side_effect = PermissionError("System settings require admin")
     with (
         patch(f"{DBT_METADATA}.get_tag_label", side_effect=_known_tag),
         patch("metadata.utils.tag_utils.get_tag_label", side_effect=_known_tag),
@@ -183,21 +178,40 @@ class TestDbtCertificationWinsOverOrdinaryTags:
         assert _model_tags(links) == ["Certification.Bronze"]
         assert _certification_patches(source) == []
 
+    @pytest.mark.parametrize("declared", ["Gold", "Certification..Gold", '"Certification.Gold'])
+    def test_an_unqualified_or_malformed_declaration_keeps_ordinary_tags(self, declared):
+        source, links = _run(
+            PHYSICAL_FQN,
+            MODEL_FQN,
+            payload=_payload(certification=declared, meta_tags=["Certification.Bronze", "Quality.Silver"]),
+        )
+
+        assert _model_tags(links) == ["Certification.Bronze", "Quality.Silver"]
+        assert _certification_patches(source) == []
+        assert len(_certification_warnings(source)) == 1
+
     def test_a_glossary_term_named_like_the_classification_is_kept(self):
         _, links = _run(PHYSICAL_FQN, MODEL_FQN, payload=_payload(glossary=["Certification.Customer"]))
 
         assert _model_tags(links) == ["Certification.Customer"]
 
-    def test_only_tags_of_the_configured_certification_classification_are_dropped(self):
+    @pytest.mark.parametrize(
+        ("declared", "competing", "canonical"),
+        [
+            ("Tier.Tier1", "Tier.Tier2", "Tier.Tier1"),
+            ('"Tier".Tier1', "Tier.Tier2", "Tier.Tier1"),
+            ('"Custom.Tier".Tier1', '"Custom.Tier".Tier2', '"Custom.Tier".Tier1'),
+        ],
+    )
+    def test_only_tags_of_the_declared_certification_classification_are_dropped(self, declared, competing, canonical):
         source, links = _run(
             PHYSICAL_FQN,
             MODEL_FQN,
-            payload=_payload(certification="Tier.Tier1", meta_tags=["Certification.Bronze", "Tier.Tier2"]),
-            certification_classification="Tier",
+            payload=_payload(certification=declared, meta_tags=["Certification.Bronze", competing]),
         )
 
         assert _model_tags(links) == ["Certification.Bronze"]
-        assert _certification_patches(source) == [(MODEL_FQN, "Tier.Tier1")]
+        assert _certification_patches(source) == [(MODEL_FQN, canonical)]
 
 
 class TestDbtCertificationValue:
