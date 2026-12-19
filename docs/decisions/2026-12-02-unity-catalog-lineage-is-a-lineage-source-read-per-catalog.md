@@ -1,10 +1,10 @@
 # Unity Catalog lineage is a LineageSource and reads the system tables one catalog at a time
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-02 (initial)
+- **Revisions:** v1 2026-12-02 (initial) · v2 2026-12-16 (each catalog's read is fetched in full before any lookup)
 - **Deciders:** Ingestion maintainers
 - **Guard:** `TestViewLineage` and `TestNativeLineageIsReadPerCatalog` in `ingestion/tests/unit/topology/database/test_unity_catalog_lineage.py`
-- **Related:** #39541, #18558, ADR:2026-10-19-unity-catalog-lineage-resolves-only-upstreams-across-services
+- **Related:** #39541, #39975, #18558, ADR:2026-10-19-unity-catalog-lineage-resolves-only-upstreams-across-services
 
 ## Context
 #18558 moved view lineage from the metadata workflow into `LineageSource`. The Unity Catalog
@@ -43,3 +43,18 @@ no lineage, night after night.
   still be read.
 - `processQueryLineage: false` now turns native lineage off as well, as it does for every other
   connector.
+
+## Amendment
+**v2 2026-12-16 — each catalog's read is fetched in full before any lookup (#39975).** Reading per
+catalog was not enough: a catalog with thousands of targets still streamed its read while every
+target was looked up and sent, and Databricks dropped it, so every target after the drop lost its
+lineage on every run. The connector now reads a catalog's rows in full, releases the connection,
+then looks up and emits. The consequence above that a single catalog can still be dropped no longer
+holds; a read now fails only if the query itself does, and then the catalog emits nothing rather
+than the targets before the drop.
+
+The cost is memory: one catalog's aggregated edges, `column_pairs` and `statement_text` included,
+are held at once (an estimate, not a measurement: about 150 MB for 30k edges at 5 KB each). The
+whole-window spool stays rejected, because only one catalog is held at a time and excluded
+catalogs are never read. If a catalog outgrows the ingestion container's memory, page its read by
+target-name range, at the price of one more scan of the lookback window per page.
