@@ -244,13 +244,20 @@ class SearchLineagePermissionFilterTest {
       edges.put(
           name,
           new EsLineageData()
-              .withFromEntity(new RelationshipRef().withFullyQualifiedName(ends[0]))
-              .withToEntity(new RelationshipRef().withFullyQualifiedName(ends[1])));
+              .withFromEntity(identified(ends[0]))
+              .withToEntity(identified(ends[1])));
     }
     return new SearchLineageResult()
         .withNodes(nodes)
         .withUpstreamEdges(new HashMap<>())
         .withDownstreamEdges(edges);
+  }
+
+  /** An edge end, which names its asset by id as indexed lineage does. */
+  private static RelationshipRef identified(String fqn) {
+    return new RelationshipRef()
+        .withFullyQualifiedName(fqn)
+        .withId(UUID.nameUUIDFromBytes(fqn.getBytes()));
   }
 
   private static SearchLineageRequest filteredPage(String parentFqn) {
