@@ -68,6 +68,8 @@ const databaseSchemaLoaders: Partial<
     loadConnectionSchema('connections/database/impalaConnection.json'),
   [DatabaseServiceType.Informix]: () =>
     loadConnectionSchema('connections/database/informixConnection.json'),
+  [DatabaseServiceType.Iris]: () =>
+    loadConnectionSchema('connections/database/irisConnection.json'),
   [DatabaseServiceType.MariaDB]: () =>
     loadConnectionSchema('connections/database/mariaDBConnection.json'),
   [DatabaseServiceType.Mssql]: () =>

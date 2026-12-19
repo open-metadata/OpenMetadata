@@ -88,6 +88,7 @@ class PythonDialects(Enum):
     IbmDbSa = "ibm_db_sa"
     Ibmi = "ibmi"
     Informix = "informix"
+    Iris = "iris"
     MariaDB = "mariadb"
     MSSQL = "mssql"
     MySQL = "mysql"
