@@ -19,7 +19,7 @@ import {
 import {
   Clock,
   CpuChip02,
-  Database01,
+  Database,
   Flag04,
   MessageTextSquare01,
   UsersRight,
@@ -37,7 +37,6 @@ import {
 import { Task } from '../../../rest/tasksAPI';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
 import EntityLink from '../../../utils/EntityLink';
-import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityDetailsPath } from '../../../utils/RouterUtils';
 
 interface FeedbackApprovalTaskProps {
@@ -163,7 +162,7 @@ const FeedbackApprovalTask: FC<FeedbackApprovalTaskProps> = ({ task }) => {
         </>
       )}
 
-      {feedback.createdBy && (
+      {feedback.createdBy?.name && (
         <>
           <Grid.Item span={8}>
             <Typography
@@ -176,9 +175,9 @@ const FeedbackApprovalTask: FC<FeedbackApprovalTaskProps> = ({ task }) => {
           <Grid.Item span={16}>
             <UserPopOverCard
               showUserName
-              displayName={getEntityName(feedback.createdBy)}
+              displayName={feedback.createdBy.displayName}
               profileWidth={22}
-              userName={feedback.createdBy.name || '-'}
+              userName={feedback.createdBy.name}
             />
           </Grid.Item>
         </>
@@ -208,7 +207,10 @@ const FeedbackApprovalTask: FC<FeedbackApprovalTaskProps> = ({ task }) => {
             <Typography
               as="p"
               className="tw:flex tw:items-center tw:gap-2 tw:text-secondary tw:min-w-0">
-              <Database01 className="tw:shrink-0 tw:text-gray-500" size={16} />
+              <Database
+                className="tw:shrink-0 tw:text-utility-gray-500"
+                size={16}
+              />
               {t('label.entity-link')}
             </Typography>
           </Grid.Item>

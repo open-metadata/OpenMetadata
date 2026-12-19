@@ -11,57 +11,45 @@
  *  limitations under the License.
  */
 
-import { Tooltip } from '@openmetadata/ui-core-components';
+import { Box, Tooltip } from '@openmetadata/ui-core-components';
+import {
+  AiSuggestionOmd as AISuggestionIcon,
+  Automated,
+  CheckCircleFilled,
+  Propagated,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as AISuggestionIcon } from '../../../assets/svg/ic-ai-suggestion.svg';
-import { ReactComponent as AutomatedIcon } from '../../../assets/svg/ic-automated.svg';
-import { ReactComponent as CheckCircleIcon } from '../../../assets/svg/ic-check-circle.svg';
-import { ReactComponent as PropagatedIcon } from '../../../assets/svg/ic-propagated.svg';
 import { ChangeSource } from '../../../generated/type/changeSummaryMap';
 import {
   formatDate,
-  formatDateTime,
   getShortRelativeTime,
 } from '../../../utils/date-time/DateTimeUtils';
 import UserPopOverCard from '../PopOverCard/UserPopOverCard';
-import './description-source-badge.less';
 import { DescriptionSourceBadgeProps } from './DescriptionSourceBadge.interface';
 
 interface BadgeConfig {
-  labelKey: string;
   tooltipKey: string;
   icon: React.ReactNode;
-  className: string;
   testId: string;
-  iconOnly?: boolean;
 }
 
 const BADGE_CONFIG: Partial<Record<ChangeSource, BadgeConfig>> = {
   [ChangeSource.Suggested]: {
-    labelKey: 'label.ai',
     tooltipKey: 'label.ai-generated-description',
-    icon: <AISuggestionIcon height={14} width={14} />,
-    className: 'badge-suggested',
+    icon: <AISuggestionIcon size={14} />,
     testId: 'ai-suggested-badge',
-    iconOnly: true,
   },
   [ChangeSource.Automated]: {
-    labelKey: 'label.automated',
     tooltipKey: 'label.automated-description',
-    icon: <AutomatedIcon height={16} width={16} />,
-    className: 'badge-automated',
+    icon: <Automated className="tw:text-utility-gray-500" size={16} />,
     testId: 'automated-badge',
-    iconOnly: true,
   },
   [ChangeSource.Propagated]: {
-    labelKey: 'label.propagated',
     tooltipKey: 'label.description-inherited-from-parent-entity',
-    icon: <PropagatedIcon height={16} width={16} />,
-    className: 'badge-propagated',
+    icon: <Propagated className="tw:text-utility-gray-500" size={16} />,
     testId: 'propagated-badge',
-    iconOnly: true,
   },
 };
 
@@ -92,27 +80,25 @@ const ActorInfo = ({
 
   return (
     <span
-      className={classNames('description-source-text', {
-        'description-source-text-success': Boolean(config),
-      })}
+      className={classNames(
+        'description-source-text tw:inline-flex tw:items-center tw:gap-1 tw:text-[length:var(--tw-text-xs)] tw:font-medium',
+        {
+          'description-source-text-success': Boolean(config),
+        }
+      )}
       data-testid="source-actor">
       {config ? (
-        <CheckCircleIcon
-          className="tw:text-fg-brand-primary"
-          height={12}
-          width={12}
-        />
+        <CheckCircleFilled className="tw:text-fg-brand-primary" size={12} />
       ) : null}
       <span className="d-flex items-center gap-1">
         <span className="text-grey-500">{actorLabel}</span>
 
         <UserPopOverCard
           showUserName
-          className="text-grey-900 actor-username"
-          displayName={changedBy}
+          className="text-grey-900 actor-username tw:max-w-50"
           profileWidth={16}
           showUserProfile={false}
-          userName={changedBy || '-'}
+          userName={changedBy}
         />
       </span>
     </span>
@@ -135,45 +121,22 @@ const DescriptionSourceBadge = ({
     return BADGE_CONFIG[changeSummaryEntry.changeSource] ?? null;
   }, [changeSummaryEntry?.changeSource]);
 
-  const tooltipContent = useMemo(
-    () =>
-      changeSummaryEntry?.changedAt
-        ? formatDateTime(changeSummaryEntry.changedAt)
-        : undefined,
-    [changeSummaryEntry?.changedAt]
-  );
-
   const renderTooltipContent = useMemo(() => {
     if (!showBadge || !config) {
       return '';
     }
 
     return (
-      <>
-        {config.iconOnly ? (
-          <Tooltip title={t(config.tooltipKey)}>
-            <output
-              aria-live="polite"
-              className="description-source-icon"
-              data-testid={config.testId}>
-              {config.icon}
-            </output>
-          </Tooltip>
-        ) : (
-          <Tooltip title={tooltipContent}>
-            <div
-              className={classNames(
-                'description-source-badge',
-                config.className
-              )}>
-              {config.icon}
-              <span>{t(config.labelKey)}</span>
-            </div>
-          </Tooltip>
-        )}
-      </>
+      <Tooltip title={t(config.tooltipKey)}>
+        <output
+          aria-live="polite"
+          className="description-source-icon tw:mr-1 tw:flex"
+          data-testid={config.testId}>
+          {config.icon}
+        </output>
+      </Tooltip>
     );
-  }, [showBadge, config, t, tooltipContent]);
+  }, [showBadge, config, t]);
 
   const hasNothingToShow = useMemo(() => {
     const isManualChange =
@@ -203,7 +166,9 @@ const DescriptionSourceBadge = ({
   );
 
   const timestampInfo = hasTimestampInfo ? (
-    <span className="description-source-time" data-testid="source-timestamp">
+    <span
+      className="description-source-time tw:text-[length:var(--tw-text-xs)] tw:font-medium tw:text-utility-gray-500"
+      data-testid="source-timestamp">
       {relativeTime}
     </span>
   ) : null;
@@ -225,20 +190,30 @@ const DescriptionSourceBadge = ({
   }
 
   return (
-    <div
+    <Box
+      inline
+      align="start"
       className="description-source-container"
-      data-testid="description-source-container">
+      data-testid="description-source-container"
+      gap={2}
+      wrap="nowrap">
       {renderTooltipContent}
       {hasMetadata && (
-        <div className="description-source-metadata">
+        <Box
+          inline
+          align="center"
+          className="description-source-metadata tw:gap-1.5"
+          wrap="wrap">
           {actorInfo}
           {showSeparator && (
-            <span className="description-source-separator">•</span>
+            <span className="description-source-separator tw:text-xs tw:leading-none tw:text-utility-gray-400">
+              •
+            </span>
           )}
           {timestampInfo}
-        </div>
+        </Box>
       )}
-    </div>
+    </Box>
   );
 };
 

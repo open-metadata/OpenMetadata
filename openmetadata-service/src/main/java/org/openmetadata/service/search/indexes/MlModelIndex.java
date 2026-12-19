@@ -1,6 +1,5 @@
 package org.openmetadata.service.search.indexes;
 
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -12,6 +11,13 @@ public class MlModelIndex implements DataAssetIndex {
 
   public MlModelIndex(MlModel mlModel) {
     this.mlModel = mlModel;
+  }
+
+  @Override
+  public Set<String> getRequiredReindexFields() {
+    Set<String> fields = new HashSet<>(DataAssetIndex.super.getRequiredReindexFields());
+    fields.add("usageSummary");
+    return Set.copyOf(fields);
   }
 
   @Override
@@ -27,13 +33,6 @@ public class MlModelIndex implements DataAssetIndex {
   @Override
   public Object getIndexServiceType() {
     return mlModel.getServiceType();
-  }
-
-  @Override
-  public Set<String> getRequiredReindexFields() {
-    final Set<String> fields = new HashSet<>(DataAssetIndex.super.getRequiredReindexFields());
-    fields.add("usageSummary");
-    return Collections.unmodifiableSet(fields);
   }
 
   public Map<String, Object> buildSearchIndexDocInternal(Map<String, Object> doc) {

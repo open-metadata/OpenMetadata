@@ -1,5 +1,10 @@
 # OpenMetadata Playwright Testing Handbook
 
+> **Pick the layer first.** Page behaviour (paging, search, sort, URL state, forms, pickers,
+> permission-driven controls, empty/error states) goes in a Vitest browser test
+> (`*.browser.test.tsx`), not here: see `.claude/rules/frontend-browser-tests.md` and the
+> `writing-browser-tests` skill. Playwright is for journeys across features against a real server.
+
 ## Table of Contents
 
 - [Testing Philosophy](#testing-philosophy)
@@ -398,7 +403,7 @@ reads.
 - Never JSON-Patch by array index (`/tags/1`, `/customProperties/3`) on shared documents — indexes
   shift under concurrent writes. Append with `/-`, address by name, or guard with a JSON Patch `test`
   op.
-- Specs that toggle server-wide config (auth config, search settings, `enableAccessControl`, data
+- Specs that toggle server-wide config (auth config, search settings, search enforcement in `/api/v1/rbac/preferences`, data
   asset rules) or trigger a **full reindex** must run in their dedicated single-worker project in
   `playwright.config.ts` (`sso-auth`, `DomainIsolation`, `Reindex`, `DataAssetRules*`, …). Never
   add them to the parallel `chromium` lane.
@@ -574,7 +579,7 @@ When adding `data-testid` to components:
 await page.waitForTimeout(5000);
 
 // WRONG - Brittle positional selectors
-await page.locator(".ant-btn-primary").first();
+await page.locator(".btn-primary").first();
 await page.locator(".table-row").last();
 await page.locator(".option").nth(2);
 
@@ -647,61 +652,32 @@ its own and focusing a hidden element is a silent no-op.
 Only for controls the browser activates with Enter (buttons, links, menu items). A checkbox needs
 Space; a custom widget may need its own key. Check the target is a real `<button>` before switching.
 
-### ⚠️ CRITICAL: The :visible Selector Chain Pattern
+### ⚠️ CRITICAL: Resolve Popup Options at Click Time
 
 **This is the #1 cause of dropdown flakiness!**
 
 ```typescript
 // ❌ WRONG - Storing :visible locator (becomes stale)
-const dropdown = page.locator(".ant-select-dropdown:visible");
+const dropdown = page.locator(".dropdown:visible");
 await dropdown.waitFor({ state: "visible" });
 const option = dropdown.locator('[title="Option"]');
 await option.click(); // FAILS - dropdown reference is stale!
 
-// ✅ CORRECT - Chain :visible selector directly (never store it)
-await page.click('[data-testid="select"]');
-const option = page
-  .locator(".ant-select-dropdown:visible")
-  .locator('[title="Option"]');
+// ✅ CORRECT - Resolve the option by role at click time (never store the popup)
+await page.getByTestId("select").click();
+const option = page.getByRole("option", { name: "Option" });
 await expect(option).toBeVisible();
 await option.click();
 
 // Verify dropdown closed
-await expect(page.locator(".ant-select-dropdown:visible")).not.toBeVisible();
+await expect(page.getByRole("listbox")).toBeHidden();
 ```
 
-**Why**: Stored `:visible` locators become stale when re-queried. Always chain them inline!
+**Why**: A stored popup locator goes stale when the popup re-renders. Resolve the option by role at click time instead of keeping a handle to the popup.
 
-### ⚠️ CRITICAL: Clicking an Ant Design Dropdown Menu Item
+### Assert the Post-Click State
 
-**A click on the item you located can select the item above it.**
-
-Ant Design animates a dropdown open with `transform: scaleY(0.8) -> scaleY(1)` around
-`transform-origin: 0 0`, and rc-motion applies the start class one frame before the `-active`
-class that begins the transition. Playwright's actionability check ("bounding box unchanged
-across two consecutive animation frames") can be satisfied on those pre-transition frames, so
-the click point is computed against the 0.8-scaled menu. Once the menu finishes growing, that
-point has slid onto the previous item. Under CI worker contention this happens often.
-
-```typescript
-// ❌ WRONG - clicks while the menu is still scaling open
-await trigger.click();
-const response = page.waitForResponse("/api/v1/activity/following");
-await page.getByRole("menuitem", { name: "Following" }).click();
-await response; // may hang forever - "My Data" was selected and my-feed was fetched
-
-// ✅ CORRECT - wait for the popup to settle, then assert the selection took
-await trigger.click();
-const menuItem = page.getByRole("menuitem", { name: "Following" });
-await expect(menuItem).toBeVisible();
-await waitForAntdPopupToSettle(page); // from playwright/utils/common.ts
-const response = page.waitForResponse("/api/v1/activity/following");
-await menuItem.click();
-await expect(trigger).toContainText("Following"); // fails fast if the click drifted
-await response;
-```
-
-**Always assert the post-click state** (trigger label, `ant-*-item-selected`, rendered content)
+**Always assert the post-click state** (trigger label, selected item, rendered content)
 before awaiting a response. A `waitForResponse` whose predicate can never match does not fail —
 it hangs until the test timeout and then reports `Target page, context or browser has been
 closed`, which points nowhere near the real cause.
@@ -717,7 +693,7 @@ await option.click();
 
 // ✅ CORRECT - Manually close stubborn dropdowns
 await page.getByText("Header Text").click();
-await expect(page.locator(".ant-select-dropdown:visible")).not.toBeVisible();
+await expect(page.getByRole("listbox")).toBeHidden();
 
 // ✅ CORRECT - Scope to specific container
 await expect(
@@ -808,12 +784,15 @@ await expect(selectAll).not.toBeChecked();
 ```
 
 Use `check()` / `uncheck()` / `fill()` / `selectOption()` — they converge on a target state.
-`click()` flips whatever the state happens to be.
+`click()` flips whatever the state happens to be. Exception: the core `Checkbox`
+(`@openmetadata/ui-core-components`) puts `data-testid` on its react-aria `<label>`, not the
+`<input>`, so `.check()`/`.uncheck()` on `getByTestId('asset-checkbox')` rejects with "not a
+checkbox or radio button" — `.click()` the label instead.
 
 ### Ambiguous Page-Global Locators
 
 A locator that matches both a modal's editor and the page behind it is not fixed by `.first()` — the
-click lands on the page and fails with `ant-modal-wrap intercepts pointer events`. Scope it to the
+click lands on the page and fails because the modal overlay intercepts pointer events. Scope it to the
 dialog (`page.getByRole('dialog').getByTestId(...)`), or use the dedicated resolvers such as
 `fillDescriptionBox` / `getDescriptionBox` (`playwright/utils/common.ts`), which prefer the editor
 inside an open dialog.
@@ -832,7 +811,7 @@ Pick the wait that proves the state the **next step depends on** — not a gener
 | An entity created/updated via API showing up in search-backed UI | `waitForSearchIndexed` / `waitForOwnerIndexed` / `waitForOwnedAssetCount` (`playwright/utils/polling.ts`) | a bare `/search/query` wait — the component's initial query satisfies it |
 | A dropdown's aggregation for typed text | `waitForAggregation(page, { field, value })` (`playwright/utils/searchAggregation.ts`) | `waitForResponse('/search/aggregate*')` |
 | An async backend job (move, validation, propagation) | `expect.poll` on the entity GET | the 200 of the triggering call |
-| An Ant Design overlay/dropdown to finish animating | `waitForAntOverlayToOpen(overlay)` / `waitForAntdPopupToSettle(page)` | `toBeVisible()` alone |
+| A modal or popover to finish fading in | `waitForOverlayToOpen(overlay)` | `toBeVisible()` alone |
 | Client-side persistence with no network call | poll the store (`waitForDraftPersisted`, `waitForRecentlyViewed` in `playwright/utils/ContextCenterUtil.ts`) | a hard wait |
 
 ### Search index lag
@@ -1070,16 +1049,14 @@ await test.step("Update description", async () => {
 await test.step("Select from dropdown", async () => {
   await page.getByTestId("dropdown-trigger").click();
 
-  // CRITICAL: Chain :visible selector directly - never store it!
-  const option = page
-    .locator(".ant-select-dropdown:visible")
-    .locator('[title="Option Name"]');
+  // CRITICAL: Resolve the option by role at click time - never store the popup!
+  const option = page.getByRole("option", { name: "Option Name" });
 
   await expect(option).toBeVisible();
   await option.click();
 
   // Verify dropdown closed
-  await expect(page.locator(".ant-select-dropdown:visible")).not.toBeVisible();
+  await expect(page.getByRole("listbox")).toBeHidden();
 });
 ```
 
@@ -1135,8 +1112,7 @@ root-caused to the problem it solves. Paths are relative to `playwright/`.
 |---|---|---|
 | `waitForResponseWithStatus(page, predicate, status)` | `utils/waitHelpers.ts` | Awaiting a response: matches the request, then throws a legible error on the wrong status |
 | `clickAndWaitFor(page, locator, urlPattern, status?)` | `utils/waitHelpers.ts` | Click + hoisted response listener + status check in one call |
-| `waitForAntOverlayToOpen(overlay)` | `utils/waitHelpers.ts` | Before clicking inside an Ant modal/popover still running its zoom animation |
-| `waitForAntdPopupToSettle(page)` | `utils/common.ts` | Before clicking an Ant dropdown menu item (scale animation drift) |
+| `waitForOverlayToOpen(overlay)` | `utils/waitHelpers.ts` | Before clicking inside a modal or popover that is still fading in |
 | `waitForAllLoadersToDisappear(page)` | `utils/entity.ts` | Data loaders gone |
 | `waitForWidgetsToRender(page)` | `utils/entity.ts` | Right-panel Suspense skeletons gone (tags, owners, glossary, domain) |
 | `waitForPageLoaded(page)` | `utils/polling.ts` | `domcontentloaded` + loaders + widgets; the `networkidle` replacement |
@@ -1167,9 +1143,9 @@ root-caused to the problem it solves. Paths are relative to `playwright/`.
 | `scrollIntoViewAndSettle(locator)` | `utils/common.ts` | Before opening a React Aria popover near a scroll container |
 | `selectOptionWithRetry(trigger, option, open?)` | `utils/common.ts` | React Aria Select/ComboBox option picks |
 | `chooseSelectOption(trigger, option)` | `utils/common.ts` | Keyboard-driven combobox selection |
+| `pickSelectOption(trigger, option, selected)` | `utils/common.ts` | Select picks whose option list jumps after opening, so a mouse pick lands on the wrong row or nothing |
 | `clickIgnoringToasts(locator)` | `utils/common.ts` | Clicking anything the bottom-center toast strip can cover (pagination, dialog footers) |
 | `waitForToastToDisappear` / `expectNoErrorToast` / `dismissToasts` | `utils/common.ts` | Toasts under cross-worker notifications |
-| `dismissHoverPopovers(page)` | `utils/common.ts` | Lingering Ant hover popovers covering the next target |
 | `fillDescriptionBox` / `getDescriptionBox` | `utils/common.ts` | The description editor, preferring the one inside an open dialog |
 | `scrollHierarchyToNode` | `utils/ContextCenterUtil.ts` | Infinite-scroll trees |
 | `setupWebSocketMock` / `emitWebSocketEvent` / `cleanupWebSocketMock` | `utils/websocket.ts` | Websocket-driven UI isolated from other workers' events |
@@ -1477,7 +1453,7 @@ Before finalizing tests, verify:
 - [ ] No positional selectors (`.first()`, `.last()`, `.nth()`)
 - [ ] No stored `:visible` locator references
 - [ ] All dropdowns use `:visible` chain pattern correctly
-- [ ] Ant dropdown items clicked only after `waitForAntdPopupToSettle`; post-click selection asserted
+- [ ] Post-click selection asserted before awaiting its response
 - [ ] React Aria pickers use `scrollIntoViewAndSettle` / `selectOptionWithRetry`
 - [ ] No branching on `isVisible()` / `textContent()` / `count()` — web-first assertions only
 - [ ] Every negative assertion is preceded by a positive one proving the view rendered

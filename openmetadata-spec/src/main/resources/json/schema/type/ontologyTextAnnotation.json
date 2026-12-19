@@ -1,0 +1,31 @@
+{
+  "$id": "https://open-metadata.org/schema/type/ontologyTextAnnotation.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyTextAnnotation",
+  "description": "An RDF text annotation in its source language. An absent language represents a plain string.",
+  "javaType": "org.openmetadata.schema.type.OntologyTextAnnotation",
+  "type": "object",
+  "properties": {
+    "predicate": {
+      "type": "string",
+      "enum": [
+        "http://www.w3.org/2000/01/rdf-schema#label",
+        "http://www.w3.org/2000/01/rdf-schema#comment",
+        "http://www.w3.org/2004/02/skos/core#prefLabel",
+        "http://www.w3.org/2004/02/skos/core#altLabel",
+        "http://www.w3.org/2004/02/skos/core#definition"
+      ],
+      "javaEnums": [
+        {"name": "RDFS_LABEL"},
+        {"name": "RDFS_COMMENT"},
+        {"name": "SKOS_PREF_LABEL"},
+        {"name": "SKOS_ALT_LABEL"},
+        {"name": "SKOS_DEFINITION"}
+      ]
+    },
+    "value": { "type": "string" },
+    "language": { "type": "string", "pattern": "^[A-Za-z]+(?:-[A-Za-z0-9]+)*$" }
+  },
+  "required": ["predicate", "value"],
+  "additionalProperties": false
+}

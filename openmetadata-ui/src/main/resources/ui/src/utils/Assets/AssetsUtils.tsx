@@ -31,6 +31,7 @@ import {
   getApiEndPointByFQN,
   patchApiEndPoint,
 } from '../../rest/apiEndpointsAPI';
+import { getContextFileByFqn, updateContextFile } from '../../rest/assetAPI';
 import { getChartByFqn, patchChartDetails } from '../../rest/chartsAPI';
 import {
   getDashboardByFqn,
@@ -46,6 +47,7 @@ import {
   getDataModelByFqn,
   patchDataModelDetails,
 } from '../../rest/dataModelsAPI';
+import { getDataProductByName } from '../../rest/dataProductAPI';
 import { getDomainByName, patchDomains } from '../../rest/domainAPI';
 import {
   getDriveAssetByFqn,
@@ -104,7 +106,7 @@ type GetEntityAPIFn = (
   params?: ListParams
 ) => Promise<MapPatchAPIResponse[keyof MapPatchAPIResponse]>;
 
-const SERVICE_ENTITY_TYPES: (keyof MapPatchAPIResponse)[] = [
+const SERVICE_ENTITY_TYPES: Set<keyof MapPatchAPIResponse> = new Set([
   EntityType.MESSAGING_SERVICE,
   EntityType.DASHBOARD_SERVICE,
   EntityType.PIPELINE_SERVICE,
@@ -115,7 +117,7 @@ const SERVICE_ENTITY_TYPES: (keyof MapPatchAPIResponse)[] = [
   EntityType.API_SERVICE,
   EntityType.SECURITY_SERVICE,
   EntityType.DRIVE_SERVICE,
-];
+]);
 
 const PATCH_API_MAP: Partial<Record<keyof MapPatchAPIResponse, PatchAPIFn>> = {
   [EntityType.TABLE]: patchTableDetails,
@@ -149,6 +151,7 @@ const PATCH_API_MAP: Partial<Record<keyof MapPatchAPIResponse, PatchAPIFn>> = {
   [EntityType.WORKSHEET]: (id: string, data: Operation[]) =>
     patchDriveAssetDetails<Worksheet>(id, data, EntityType.WORKSHEET),
   [EntityType.KNOWLEDGE_PAGE]: patchKnowledgePage,
+  [EntityType.CONTEXT_FILE]: updateContextFile,
 };
 
 const GET_ENTITY_API_MAP: Partial<
@@ -176,6 +179,7 @@ const GET_ENTITY_API_MAP: Partial<
   [EntityType.API_ENDPOINT]: getApiEndPointByFQN,
   [EntityType.METRIC]: getMetricByFqn,
   [EntityType.DOMAIN]: getDomainByName,
+  [EntityType.DATA_PRODUCT]: getDataProductByName,
   [EntityType.DIRECTORY]: (fqn: string, params?: ListParams) =>
     getDriveAssetByFqn<Directory>(
       fqn,
@@ -205,12 +209,13 @@ const GET_ENTITY_API_MAP: Partial<
       params?.include
     ),
   [EntityType.KNOWLEDGE_PAGE]: getKnowledgePageByFqn,
+  [EntityType.CONTEXT_FILE]: getContextFileByFqn,
 };
 
 const getServicePatchAPI = (
   source: keyof MapPatchAPIResponse
 ): PatchAPIFn | undefined => {
-  if (!SERVICE_ENTITY_TYPES.includes(source)) {
+  if (!SERVICE_ENTITY_TYPES.has(source)) {
     return undefined;
   }
 
@@ -224,7 +229,7 @@ const getServicePatchAPI = (
 const getServiceEntityAPI = (
   source: keyof MapPatchAPIResponse
 ): GetEntityAPIFn | undefined => {
-  if (!SERVICE_ENTITY_TYPES.includes(source)) {
+  if (!SERVICE_ENTITY_TYPES.has(source)) {
     return undefined;
   }
 
@@ -299,7 +304,6 @@ export const getEntityFqnQueryFilter = (fqns: string[]) => {
 export interface EntityIconProps {
   className?: string;
   size?: number;
-  strokeWidth?: number;
 }
 
 export const getEntityIconWithBg = (
@@ -312,11 +316,7 @@ export const getEntityIconWithBg = (
   const Icon = style?.icon;
   const { className: containerClassName, ...restContainerProps } =
     containerProps ?? {};
-  const {
-    className: iconClassName,
-    size = 14,
-    strokeWidth = 1.2,
-  } = iconProps ?? {};
+  const { className: iconClassName, size = 14 } = iconProps ?? {};
 
   return (
     <Box
@@ -332,11 +332,10 @@ export const getEntityIconWithBg = (
       {Icon && (
         <Icon
           className={classNames(
-            style?.iconClass ?? 'tw:text-gray-500',
+            style?.iconClass ?? 'tw:text-quaternary',
             iconClassName
           )}
           height={size}
-          strokeWidth={strokeWidth}
           width={size}
         />
       )}

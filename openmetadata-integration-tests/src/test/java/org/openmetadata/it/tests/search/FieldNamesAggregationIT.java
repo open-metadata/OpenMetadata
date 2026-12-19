@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.openmetadata.it.server.SearchTestImages;
 import org.openmetadata.service.search.opensearch.OsUtils;
-import org.opensearch.testcontainers.OpensearchContainer;
+import org.opensearch.testcontainers.OpenSearchContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import os.org.opensearch.client.json.jackson.JacksonJsonpMapper;
@@ -49,8 +49,8 @@ import os.org.opensearch.client.transport.httpclient5.ApacheHttpClient5Transport
 class FieldNamesAggregationIT {
 
   @Container
-  static OpensearchContainer<?> opensearch =
-      new OpensearchContainer<>(
+  static OpenSearchContainer<?> opensearch =
+      new OpenSearchContainer<>(
               SearchTestImages.openSearchWithAnalysisPlugins(SearchTestImages.OPENSEARCH_IMAGE))
           .withStartupTimeout(Duration.ofMinutes(5))
           .withEnv("discovery.type", "single-node")

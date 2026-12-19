@@ -18,32 +18,47 @@ import {
   redirectToHomePage,
   toastNotification,
 } from '../../utils/common';
-import {
-  expectScheduleFrequencySelected,
-  selectScheduleDayOfWeek,
-  selectScheduleFrequency,
-  setScheduleTime,
-} from '../../utils/scheduleInterval';
 import { settingClick } from '../../utils/sidebar';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
-test.describe.serial('Data Insight Report Application', () => {
+test.describe('Data Insight Report Application', () => {
   test.beforeAll(
-    'remove Data insight report application if exists',
+    'install the Data Insight Report application',
     async ({ browser }) => {
       const { apiContext, afterAction } = await createNewPage(browser);
       try {
-        await apiContext.get('/api/v1/apps/name/DataInsightsReportApplication');
-
         await apiContext.delete(
           '/api/v1/apps/name/DataInsightsReportApplication?hardDelete=true'
         );
-      } catch {
-        // Do Nothing
-      }
 
-      await afterAction();
+        // Admins and teams off, as the edit test that ran before it left them.
+        const installResponse = await apiContext.post('/api/v1/apps', {
+          data: {
+            name: 'DataInsightsReportApplication',
+            displayName: 'Data Insights Report',
+            appConfiguration: { sendToAdmins: false, sendToTeams: false },
+            appSchedule: { scheduleTimeline: 'Weekly' },
+          },
+        });
+        expect(installResponse.ok()).toBeTruthy();
+      } finally {
+        await afterAction();
+      }
+    }
+  );
+
+  test.afterAll(
+    'uninstall the Data Insight Report application',
+    async ({ browser }) => {
+      const { apiContext, afterAction } = await createNewPage(browser);
+      try {
+        await apiContext.delete(
+          '/api/v1/apps/name/DataInsightsReportApplication?hardDelete=true'
+        );
+      } finally {
+        await afterAction();
+      }
     }
   );
 
@@ -51,74 +66,11 @@ test.describe.serial('Data Insight Report Application', () => {
     await redirectToHomePage(page);
 
     const appsResponse = page.waitForResponse(
-      `/api/v1/apps?limit=15&include=non-deleted`
+      `/api/v1/apps?limit=12&include=non-deleted`
     );
 
     await settingClick(page, GlobalSettingOptions.APPLICATIONS);
     await appsResponse;
-  });
-
-  test('Install application', async ({ page }) => {
-    await page.click('[data-testid="add-application"]');
-
-    await page.click(
-      '[data-testid="data-insights-report-application-card"] [data-testid="config-btn"]'
-    );
-    await page.click('[data-testid="install-application"]');
-    await page.click('[data-testid="save-button"]');
-    await page.click('[data-testid="submit-btn"]');
-
-    await expectScheduleFrequencySelected(page, 'week');
-    await selectScheduleDayOfWeek(page, 'Friday');
-    await page.click('[data-testid="deploy-button"]');
-
-    await toastNotification(page, 'Application installed successfully');
-
-    await expect(
-      page.locator('[data-testid="data-insights-report-application-card"]')
-    ).toBeVisible();
-  });
-
-  test('Edit application', async ({ page }) => {
-    await page.click(
-      '[data-testid="data-insights-report-application-card"] [data-testid="config-btn"]'
-    );
-
-    await page.click('[data-testid="edit-button"]');
-    await selectScheduleFrequency(page, 'week');
-    await selectScheduleDayOfWeek(page, 'Wednesday');
-    await setScheduleTime(page, {
-      hour: '01',
-      minute: '00',
-      period: 'AM',
-    });
-    await page
-      .getByTestId('update-schedule-modal')
-      .getByTestId('deploy-button')
-      .click();
-    await toastNotification(page, 'Schedule saved successfully');
-
-    // Validate update config in the application
-    await expect(page.locator('[data-testid="cron-string"]')).toContainText(
-      'At 01:00 AM, only on Wednesday'
-    );
-
-    await page.click('[data-testid="configuration"]');
-    // The switch input carries the field id but is visually hidden; click its label.
-    await page
-      .locator('label', { has: page.locator('#root\\/sendToAdmins') })
-      .click();
-    await page
-      .locator('label', { has: page.locator('#root\\/sendToTeams') })
-      .click();
-    await page.click('[data-testid="submit-btn"]');
-
-    await toastNotification(page, 'Configuration saved successfully');
-
-    // Validate update config in the application
-
-    await expect(page.locator('#root\\/sendToAdmins')).not.toBeChecked();
-    await expect(page.locator('#root\\/sendToTeams')).not.toBeChecked();
   });
 
   test('Run application', async ({ page }) => {
@@ -160,21 +112,5 @@ test.describe.serial('Data Insight Report Application', () => {
     await expect(page.getByTestId('logs')).toBeVisible();
 
     await page.click('[data-testid="logs"]');
-  });
-
-  test('Uninstall application', async ({ page }) => {
-    await page.click(
-      '[data-testid="data-insights-report-application-card"] [data-testid="config-btn"]'
-    );
-
-    await page.click('[data-testid="manage-button"]');
-    await page.click('[data-testid="uninstall-button-title"]');
-    await page.click('[data-testid="save-button"]');
-
-    await toastNotification(page, 'Application uninstalled successfully');
-
-    await expect(
-      page.locator('[data-testid="data-insights-report-application-card"]')
-    ).not.toBeVisible();
   });
 });

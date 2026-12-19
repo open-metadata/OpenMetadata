@@ -10,7 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import type { Edge } from 'reactflow';
 import { CANVAS_BUTTON_COLORS } from '../constants/Color.constants';
+import { EntityType } from '../enums/entity.enum';
 import { StatusType } from '../generated/entity/data/pipeline';
 import { resolveCssColor } from './common/cssColor.utils';
 
@@ -29,6 +31,54 @@ export interface CanvasButton {
   executionStatus?: StatusType;
   isPipelineRootNode?: boolean;
 }
+
+export interface CanvasButtonHitData {
+  button: CanvasButton;
+  edge: Edge;
+}
+
+export interface CanvasPipelinePreview {
+  key: string;
+  button: CanvasButton;
+  entityFQN: string;
+  entityType: EntityType.PIPELINE | EntityType.STORED_PROCEDURE;
+  executionStatus?: StatusType;
+}
+
+export const getCanvasPipelinePreview = ({
+  button,
+  edge,
+}: CanvasButtonHitData): CanvasPipelinePreview | undefined => {
+  if (button.type !== ECanvasButtonType.Pipeline) {
+    return;
+  }
+
+  const details = edge.data?.edge;
+  const pipeline = details?.pipeline;
+  const entityFQN = pipeline?.fullyQualifiedName;
+  const entityType =
+    details?.pipelineEntityType ?? pipeline?.type ?? EntityType.PIPELINE;
+
+  if (
+    typeof entityFQN !== 'string' ||
+    !entityFQN.trim() ||
+    (entityType !== EntityType.PIPELINE &&
+      entityType !== EntityType.STORED_PROCEDURE)
+  ) {
+    return;
+  }
+
+  return {
+    key: JSON.stringify([edge.id, entityType, pipeline.id, entityFQN]),
+    button,
+    entityFQN,
+    entityType,
+    executionStatus: button.executionStatus,
+  };
+};
+
+export const isSameCanvasButtonPosition = (a: CanvasButton, b: CanvasButton) =>
+  a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
 const BUTTON_SIZE = 36;
 const ICON_SIZE = 14;
@@ -60,29 +110,29 @@ export type CanvasButtonColors = Record<
 
 const CANVAS_BUTTON_COLOR_TOKENS: CanvasButtonColors = {
   DEFAULT: {
-    background: 'var(--om-color-bg-primary)',
-    border: 'var(--om-color-border-secondary)',
-    icon: 'var(--om-color-text-primary)',
+    background: 'var(--tw-background-color-primary)',
+    border: 'var(--tw-border-color-secondary)',
+    icon: 'var(--tw-text-color-primary)',
   },
   FAILED: {
-    background: 'var(--om-color-bg-error)',
-    border: 'var(--om-color-border-error)',
-    icon: 'var(--om-color-fg-error)',
+    background: 'var(--tw-background-color-error-primary)',
+    border: 'var(--tw-border-color-error)',
+    icon: 'var(--tw-color-fg-error-primary)',
   },
   HOVER: {
-    background: 'var(--om-color-bg-primary)',
-    border: 'var(--om-color-border-brand)',
-    icon: 'var(--om-color-fg-brand)',
+    background: 'var(--tw-background-color-primary)',
+    border: 'var(--tw-border-color-brand)',
+    icon: 'var(--tw-color-fg-brand-primary)',
   },
   PENDING: {
-    background: 'var(--om-color-bg-warning)',
-    border: 'var(--om-color-fg-warning)',
-    icon: 'var(--om-color-fg-warning)',
+    background: 'var(--tw-background-color-warning-primary)',
+    border: 'var(--tw-color-fg-warning-primary)',
+    icon: 'var(--tw-color-fg-warning-primary)',
   },
   SUCCESS: {
-    background: 'var(--om-color-bg-success)',
-    border: 'var(--om-color-fg-success)',
-    icon: 'var(--om-color-fg-success)',
+    background: 'var(--tw-background-color-success-primary)',
+    border: 'var(--tw-color-fg-success-primary)',
+    icon: 'var(--tw-color-fg-success-primary)',
   },
 };
 

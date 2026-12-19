@@ -37,10 +37,6 @@ jest.mock('components/Tag/TagsContainerV2/TagsContainerV2', () =>
     ))
 );
 
-jest.mock('components/common/Loader/Loader', () =>
-  jest.fn().mockImplementation(() => <div data-testid="loader">Loader</div>)
-);
-
 jest.mock('react-router-dom', () => ({
   DataNode: jest.fn(),
   useNavigate: jest.fn().mockImplementation(() => mockPush),
@@ -58,7 +54,6 @@ jest.mock('components/common/ProfilePicture/ProfilePicture', () => {
 
 const mockProps = {
   knowledgePage: MOCK_KNOWLEDGE_PAGE_VERSION_DATA,
-  loading: false,
 };
 
 describe('Knowledge page version', () => {
@@ -102,12 +97,6 @@ describe('Knowledge page version', () => {
     expect(versionButton).toHaveTextContent('1.1');
   });
 
-  it('Should show the loader if loading is true', async () => {
-    render(<KnowledgePageVersion {...mockProps} loading />);
-
-    expect(screen.getByTestId('loader')).toBeInTheDocument();
-  });
-
   it('Version button should redirect to entity page', async () => {
     render(<KnowledgePageVersion {...mockProps} />);
 
@@ -122,5 +111,38 @@ describe('Knowledge page version', () => {
         '/context-center/articles/Article_oRKYYTCu'
       );
     });
+  });
+
+  it('Should not treat a custom property containing "description" as the article diff', () => {
+    const BlockEditor = jest.requireMock(
+      'components/BlockEditor/BlockEditor'
+    ) as jest.Mock;
+    BlockEditor.mockClear();
+
+    render(
+      <KnowledgePageVersion
+        knowledgePage={{
+          ...MOCK_KNOWLEDGE_PAGE_VERSION_DATA,
+          description: 'Real article body',
+          changeDescription: {
+            ...MOCK_KNOWLEDGE_PAGE_VERSION_DATA.changeDescription,
+            fieldsAdded: [],
+            fieldsDeleted: [],
+            fieldsUpdated: [
+              {
+                name: 'extension.descriptionSource',
+                oldValue: '"old seo text"',
+                newValue: '"new seo text"',
+              },
+            ],
+          },
+        }}
+      />
+    );
+
+    const { content } = BlockEditor.mock.calls[0][0];
+
+    expect(content).toContain('Real article body');
+    expect(content).not.toContain('seo text');
   });
 });

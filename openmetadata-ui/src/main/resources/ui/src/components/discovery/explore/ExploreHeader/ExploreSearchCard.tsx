@@ -17,13 +17,13 @@ import type { FormEvent } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { SearchIndex } from '../../../../enums/search.enum';
-import { useCurrentUserPreferences } from '../../../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
-import { useSearchStore } from '../../../../hooks/useSearchStore';
+import { useNlqSearchToggle } from '../../../../hooks/useNlqSearchToggle';
 import { searchQuery } from '../../../../rest/searchAPI';
 import { addToRecentSearched } from '../../../../utils/RecentActivityUtils';
 import { getExplorePath } from '../../../../utils/RouterUtils';
 import searchClassBase from '../../../../utils/SearchClassBase';
+import { DomainFilterChip } from '../../../common/DomainFilterChip/DomainFilterChip.component';
 import { ExploreQuickFilters } from './ExploreQuickFilters';
 import type { QuickFilter } from './ExploreQuickFilters.interface';
 import { ExploreSearchCardInfo } from './ExploreSearchCardInfo';
@@ -34,11 +34,11 @@ export const ExploreSearchCard = () => {
   const location = useLocation();
   const searchCriteria = useApplicationStore((state) => state.searchCriteria);
   const currentUser = useApplicationStore((state) => state.currentUser);
-  const { initNLP, isNLPActive, isNLPEnabled, setNLPActive } = useSearchStore();
   const {
-    preferences: { isNLPActive: persistedNLPActive },
-    setPreference,
-  } = useCurrentUserPreferences();
+    isEnabled: isNLPEnabled,
+    isActive: isNLPActive,
+    toggle: toggleNLP,
+  } = useNlqSearchToggle();
   const searchContainerRef = useRef<HTMLFormElement>(null);
   // Keep the AI search input aligned with the Explore URL so entity-type tab
   // changes preserve the visible query instead of resetting local state.
@@ -55,14 +55,6 @@ export const ExploreSearchCard = () => {
     () => debounce((value: string) => setSuggestionSearch(value), 400),
     []
   );
-
-  useEffect(() => {
-    initNLP();
-
-    if (persistedNLPActive !== undefined) {
-      setNLPActive(persistedNLPActive);
-    }
-  }, [initNLP, persistedNLPActive, setNLPActive]);
 
   useEffect(() => {
     let isMounted = true;
@@ -189,13 +181,10 @@ export const ExploreSearchCard = () => {
   );
 
   const handleNLPToggle = useCallback(() => {
-    const next = !isNLPActive;
-    setNLPActive(next);
-    setPreference({ isNLPActive: next });
-    if (next) {
+    if (toggleNLP()) {
       setIsSearchBoxOpen(true);
     }
-  }, [isNLPActive, setNLPActive, setPreference]);
+  }, [toggleNLP]);
 
   const handleClearSearch = useCallback(() => {
     debouncedSuggestionSearch.cancel();
@@ -212,11 +201,11 @@ export const ExploreSearchCard = () => {
   }, [debouncedSuggestionSearch, navigate]);
 
   // Keep the inset on the shared wrapper so the search and quick filters stay
-  // aligned. The 896px cap minus 48px per side leaves the requested 800px
-  // usable width without introducing another arbitrary outer width.
+  // aligned. Centred, at least 56rem (the old 800px usable width) and 55% of
+  // the header row beyond that, so it grows on wide screens without spanning it.
   const searchActions = (
     <Box
-      className="tw:mx-auto tw:flex tw:w-full tw:max-w-4xl tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-3 tw:px-12"
+      className="tw:mx-auto tw:flex tw:w-full tw:max-w-[max(56rem,55%)] tw:min-w-0 tw:flex-1 tw:flex-col tw:gap-3 tw:px-12"
       data-testid="explore-search-actions"
       direction="col">
       <ExploreSearchInput
@@ -237,6 +226,7 @@ export const ExploreSearchCard = () => {
       <div className="tw:w-full">
         <ExploreQuickFilters onFilterClick={handleQuickFilterClick} />
       </div>
+      <DomainFilterChip />
     </Box>
   );
 

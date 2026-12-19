@@ -62,7 +62,9 @@ class RdfRepositoryProjectionHealthTest {
   void bulkTranslationFailureCannotBeAcknowledgedAsDelivered() {
     final Table table = new Table().withId(UUID.randomUUID()).withName("untranslatable");
     final JsonLdTranslator translator = mock(JsonLdTranslator.class);
-    when(translator.toRdf(table)).thenThrow(new IllegalArgumentException("invalid RDF value"));
+    final JsonLdTranslator.Page page = mock(JsonLdTranslator.Page.class);
+    when(translator.page(List.of(table))).thenReturn(page);
+    when(page.toRdf(table)).thenThrow(new IllegalArgumentException("invalid RDF value"));
     final RdfRepository repository =
         new RdfRepository(configuration(), mock(RdfStorageInterface.class), translator);
 

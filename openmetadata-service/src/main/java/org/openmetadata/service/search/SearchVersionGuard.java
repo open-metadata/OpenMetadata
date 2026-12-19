@@ -104,11 +104,13 @@ public final class SearchVersionGuard {
 
   /**
    * Guards {@code update} with the time its content was read, and stamps the entity's state. A
-   * relationship replacement is left to its revision fence and changes nothing else.
+   * relationship replacement is left to its revision fence, and a follower delta, which commutes
+   * with every other follow, is applied whenever it lands; both change nothing else.
    */
   public static SearchDocumentUpdate apply(
       final SearchDocumentUpdate update, final EntityInterface<?> entity, final long readAt) {
-    if (SearchDocumentUpdates.isRelationshipReplacement(update)) {
+    if (SearchDocumentUpdates.isRelationshipReplacement(update)
+        || SearchPartialUpdate.isFollowerDelta(update)) {
       return update;
     }
     return new SearchDocumentUpdate(

@@ -41,17 +41,6 @@ jest.mock('../../../Visualisations/Chart/CustomAreaChart.component', () =>
 );
 
 // Mock SVG icons
-jest.mock('../../../../assets/svg/ic-check.svg', () => ({
-  ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
-    <svg data-testid="success-icon" {...props} />
-  ),
-}));
-
-jest.mock('../../../../assets/svg/ic-warning-2.svg', () => ({
-  ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
-    <svg data-testid="failed-icon" {...props} />
-  ),
-}));
 
 jest.mock('@openmetadata/ui-core-components', () => ({
   Skeleton: ({
@@ -336,10 +325,7 @@ describe('TestCaseStatusAreaChartWidget', () => {
     });
 
     expect(screen.getByRole('link')).toHaveAttribute('href', redirectPath);
-
-    const card = screen.getByTestId('test-case-Success-area-chart-widget');
-
-    expect(card).toHaveClass('chart-widget-link-no-underline');
+    expect(screen.getByRole('link')).toHaveClass('no-underline');
   });
 
   it('should not render as a link when redirectPath is not provided', async () => {

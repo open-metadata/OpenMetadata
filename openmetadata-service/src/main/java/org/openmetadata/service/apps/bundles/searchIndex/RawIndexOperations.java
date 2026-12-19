@@ -19,8 +19,10 @@ import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.search.SearchClient;
@@ -82,6 +84,20 @@ class RawIndexOperations {
     } finally {
       clearScroll(scrollId);
     }
+  }
+
+  /** The {@code ids} with no document in {@code index}. */
+  List<String> absentIds(final String index, final List<String> ids) throws IOException {
+    final ObjectNode body = JsonUtils.getObjectNode();
+    ids.forEach(body.putArray("ids")::add);
+    final JsonNode response = send(POST, "/" + index + "/_mget?_source=false", body.toString());
+    final Set<String> found = new HashSet<>();
+    for (final JsonNode document : response.path("docs")) {
+      if (document.path("found").asBoolean()) {
+        found.add(document.path("_id").asText());
+      }
+    }
+    return ids.stream().filter(id -> !found.contains(id)).toList();
   }
 
   /** Deletes the documents with {@code ids}; one a concurrent write changed is left alone. */

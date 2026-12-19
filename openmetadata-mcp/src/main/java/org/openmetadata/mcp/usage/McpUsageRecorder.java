@@ -16,10 +16,9 @@ package org.openmetadata.mcp.usage;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppExtension;
 import org.openmetadata.schema.entity.app.mcp.McpToolCallUsage;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.apps.AbstractNativeApplication;
-import org.openmetadata.service.apps.ApplicationContext;
 import org.openmetadata.service.apps.bundles.mcp.McpAppConstants;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.slf4j.Logger;
@@ -43,21 +42,18 @@ public final class McpUsageRecorder {
    * Records a tool invocation with the full Phase 3 payload.
    *
    * @param toolName name of the tool that was invoked
-   * @param userName principal name from the security context
+   * @param caller who made the call, through which client label, and with which credential
    * @param success true when the tool returned without an error result
    * @param latencyMs wall-clock duration in milliseconds, or null when timing wasn't captured
    * @param errorCategory bucket the failure falls into (null on success or when we couldn't
    *     classify the exception)
-   * @param clientName best-effort name of the calling client (Claude Desktop / Cursor / VS Code /
-   *     CLI), or null when the client didn't identify itself
    */
   public static void record(
       String toolName,
-      String userName,
+      McpCaller caller,
       boolean success,
       Long latencyMs,
-      McpToolCallUsage.ErrorCategory errorCategory,
-      String clientName) {
+      McpToolCallUsage.ErrorCategory errorCategory) {
     try {
       App app = resolveMcpApp();
       if (app == null) {
@@ -72,26 +68,32 @@ public final class McpUsageRecorder {
               .withTimestamp(System.currentTimeMillis())
               .withExtension(AppExtension.ExtensionType.LIMITS)
               .withToolName(toolName)
-              .withUserName(userName)
+              .withUserName(caller.userName())
               .withSuccess(success)
               .withLatencyMs(latencyMs)
               .withErrorCategory(errorCategory)
-              .withClientName(clientName);
+              .withClientName(caller.clientName())
+              .withTokenKind(caller.tokenKind())
+              .withOauthClientId(caller.oauthClientId())
+              .withActingBotUser(caller.actingBotUser());
       getDao().insert(JsonUtils.pojoToJson(usage), AppExtension.ExtensionType.LIMITS.toString());
     } catch (Exception e) {
       LOG.warn(
           "Failed to record MCP usage for tool={} user={} success={}: {}",
           toolName,
-          userName,
+          caller.userName(),
           success,
           e.getMessage());
     }
   }
 
+  /**
+   * Read from the repository, not ApplicationContext: Disable takes the app out of the context of
+   * the server that handled it, and Enable never puts it back.
+   */
   private static App resolveMcpApp() {
-    AbstractNativeApplication app =
-        ApplicationContext.getInstance().getAppIfExists(McpAppConstants.MCP_APP_NAME);
-    return app != null ? app.getApp() : null;
+    return Entity.findEntityByNameOrNull(
+        Entity.APPLICATION, McpAppConstants.MCP_APP_NAME, Include.ALL);
   }
 
   private static CollectionDAO.AppExtensionTimeSeries getDao() {

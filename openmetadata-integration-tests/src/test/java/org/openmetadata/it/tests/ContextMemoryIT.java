@@ -2,32 +2,42 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.context.CreateContextMemory;
+import org.openmetadata.schema.api.data.CreatePage;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemoryScope;
+import org.openmetadata.schema.entity.context.ContextMemorySourceType;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.context.ContextMemoryType;
+import org.openmetadata.schema.entity.context.MemoryOutcomes;
 import org.openmetadata.schema.entity.context.MemoryShareConfig;
 import org.openmetadata.schema.entity.context.MemorySharedPrincipal;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
+import org.openmetadata.schema.entity.data.Article;
+import org.openmetadata.schema.entity.data.Page;
+import org.openmetadata.schema.entity.data.PageType;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
@@ -39,6 +49,8 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.services.context.ContextMemoryService;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 
 /**
  * Integration tests for ContextMemory entity operations.
@@ -58,7 +70,6 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
     supportsOwners = true;
     supportsDomains = true;
     supportsDataProducts = false;
-    supportsCustomExtension = true;
     supportsSearchIndex = true;
   }
 
@@ -129,7 +140,7 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
 
   @Override
   protected ContextMemoryStatus expectedInitialEntityStatus() {
-    return ContextMemoryStatus.UNPROCESSED;
+    return ContextMemoryStatus.APPROVED;
   }
 
   // Ordinary search returns trusted memories. Keep search fixtures explicitly approved while
@@ -570,6 +581,109 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
   }
 
   @Test
+  void pendingListsAndTotalsAreRestrictedToTheOwnerAndAdmin(TestNamespace ns) {
+    String title = "Refund policy " + ns.uniqueShortId();
+    var anchor = ShortStackFactory.table(ns);
+    EntityReference anchorRef = new EntityReference().withId(anchor.getId()).withType(Entity.TABLE);
+    EntityReference reader =
+        new EntityReference().withId(testUser2().getId()).withType(Entity.USER);
+    List<ContextMemory> memories =
+        Stream.of(
+                ContextMemoryStatus.APPROVED,
+                ContextMemoryStatus.UNPROCESSED,
+                ContextMemoryStatus.DRAFT)
+            .map(
+                status ->
+                    createEntity(
+                        memoryWithVisibility(
+                                ns, "pending-list-" + status.value(), MemoryVisibility.SHARED)
+                            .withTitle(title + " " + status.value())
+                            .withEntityStatus(status)
+                            .withMemoryScope(ContextMemoryScope.ENTITY_SCOPED)
+                            .withPrimaryEntity(anchorRef)
+                            .withOwners(List.of(testUser1Ref()))
+                            .withShareConfig(
+                                new MemoryShareConfig()
+                                    .withVisibility(MemoryVisibility.SHARED)
+                                    .withSharedWith(
+                                        List.of(
+                                            new MemorySharedPrincipal().withPrincipal(reader))))))
+            .toList();
+    Set<UUID> allIds = memories.stream().map(ContextMemory::getId).collect(Collectors.toSet());
+    Set<UUID> approvedId = Set.of(memories.getFirst().getId());
+
+    for (boolean searchBacked : List.of(false, true)) {
+      for (int limit : List.of(10, 0)) {
+        ListParams params = new ListParams();
+        params.setLimit(limit);
+        if (searchBacked) {
+          params.setOffset(0);
+          params.addQueryParam("q", "refund");
+          params.addQueryParam("assets", anchor.getId().toString());
+          params.addQueryParam("statuses", "Approved,Unprocessed,Draft");
+        } else {
+          params.addQueryParam("primaryEntityId", anchor.getId().toString());
+        }
+        if (searchBacked && limit > 0) {
+          Awaitility.await("all stages must be indexed before checking pending-list visibility")
+              .atMost(Duration.ofSeconds(30))
+              .untilAsserted(() -> assertListedMemories(SdkClients.adminClient(), params, allIds));
+        }
+        assertListedMemories(SdkClients.adminClient(), params, allIds);
+        assertListedMemories(SdkClients.user1Client(), params, allIds);
+        assertListedMemories(SdkClients.user2Client(), params, approvedId);
+      }
+    }
+  }
+
+  @Test
+  void anArticleOwnerCanListItsPendingPillsEvenWhenAnotherUserOwnsTheMemories(TestNamespace ns) {
+    Page article =
+        SdkClients.adminClient()
+            .pages()
+            .create(
+                new CreatePage()
+                    .withName(ns.prefix("pill-source"))
+                    .withPageType(PageType.ARTICLE)
+                    .withPage(new Article())
+                    .withOwners(List.of(testUser1Ref())));
+    try {
+      EntityReference source = new EntityReference().withId(article.getId()).withType(Entity.PAGE);
+      ContextMemory pill =
+          createEntity(
+              memoryWithVisibility(ns, "pending-pill", MemoryVisibility.ENTITY)
+                  .withEntityStatus(ContextMemoryStatus.UNPROCESSED)
+                  .withMemoryScope(ContextMemoryScope.ENTITY_SCOPED)
+                  .withPrimaryEntity(source)
+                  .withSourceType(ContextMemorySourceType.PAGE_EXTRACTION)
+                  .withSourceEntity(source));
+
+      for (int limit : List.of(10, 0)) {
+        ListParams params =
+            new ListParams().addQueryParam("sourceEntityId", article.getId().toString());
+        params.setLimit(limit);
+        assertListedMemories(SdkClients.adminClient(), params, Set.of(pill.getId()));
+        assertListedMemories(SdkClients.user1Client(), params, Set.of(pill.getId()));
+        assertListedMemories(SdkClients.user2Client(), params, Set.of());
+      }
+    } finally {
+      SdkClients.adminClient()
+          .pages()
+          .delete(article.getId().toString(), Map.of("hardDelete", "true"));
+    }
+  }
+
+  private void assertListedMemories(
+      OpenMetadataClient client, ListParams params, Set<UUID> expected) {
+    ListResponse<ContextMemory> response =
+        new ContextMemoryService(client.getHttpClient()).list(params);
+    assertEquals(expected.size(), response.getTotal());
+    Set<UUID> ids =
+        response.getData().stream().map(ContextMemory::getId).collect(Collectors.toSet());
+    assertEquals(params.getLimit() == 0 ? Set.of() : expected, ids);
+  }
+
+  @Test
   void memoryStaysInSearchIndexAcrossVisibilityFlips(TestNamespace ns) throws Exception {
     ContextMemory memory = createEntity(memoryWithVisibility(ns, "flip", MemoryVisibility.ENTITY));
     String id = memory.getId().toString();
@@ -584,6 +698,191 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
     toEntity.setShareConfig(new MemoryShareConfig().withVisibility(MemoryVisibility.ENTITY));
     patchEntity(id, toEntity);
     awaitSearchPresence(id, "a memory flipped back to ENTITY stays searchable");
+  }
+
+  /**
+   * "Most used" sorts on the applied count, which only memories a recount reached carry. Memories no
+   * recount reached must still rank by the usage they recorded, not tie in arbitrary order.
+   */
+  @Test
+  void mostUsedRanksUncountedMemoriesByTheirRecordedUsage(TestNamespace ns) {
+    ContextMemory unused =
+        createEntity(memoryWithVisibility(ns, "usage-none", MemoryVisibility.PUBLIC));
+    ContextMemory usedFive =
+        createEntity(memoryWithVisibility(ns, "usage-five", MemoryVisibility.PUBLIC));
+    ContextMemory usedNine =
+        createEntity(memoryWithVisibility(ns, "usage-nine", MemoryVisibility.PUBLIC));
+    recordUsage(usedFive, 5);
+    recordUsage(usedNine, 9);
+    List<String> expected =
+        Stream.of(usedNine, usedFive, unused).map(memory -> memory.getId().toString()).toList();
+
+    Awaitility.await("uncounted memories rank by their recorded usage under Most used")
+        .pollDelay(Duration.ofMillis(500))
+        .pollInterval(Duration.ofSeconds(2))
+        .atMost(Duration.ofSeconds(180))
+        .ignoreExceptions()
+        .untilAsserted(() -> assertEquals(expected, mostUsedOrderOf(expected)));
+  }
+
+  /** A memory a recount reached ranks by its applied count, above memories only usage ranks. */
+  @Test
+  void mostUsedRanksCountedMemoriesAboveUncountedOnesWithMoreUsage(TestNamespace ns) {
+    ContextMemory uncounted =
+        createEntity(memoryWithVisibility(ns, "usage-uncounted", MemoryVisibility.PUBLIC));
+    ContextMemory counted =
+        createEntity(memoryWithVisibility(ns, "usage-counted", MemoryVisibility.PUBLIC));
+    recordUsage(uncounted, 9);
+    recordOutcomes(counted, 2);
+    recordUsage(counted, 1);
+    List<String> expected =
+        Stream.of(counted, uncounted).map(memory -> memory.getId().toString()).toList();
+
+    Awaitility.await("a counted memory outranks an uncounted one under Most used")
+        .pollDelay(Duration.ofMillis(500))
+        .pollInterval(Duration.ofSeconds(2))
+        .atMost(Duration.ofSeconds(180))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              List<ContextMemory> listed = mostUsedListingOf(expected);
+              assertEquals(expected, listed.stream().map(m -> m.getId().toString()).toList());
+              assertEquals(2, listed.getFirst().getOutcomes().getAppliedCount());
+            });
+  }
+
+  @Test
+  void updatedBySortOrdersTheListingByTheLastEditor(TestNamespace ns) {
+    // A word only these two memories contain keeps the listing to them while other ITs index more.
+    String topic = "sortprobe" + UUID.randomUUID().toString().replace("-", "");
+    String question = "Who last edited the " + topic + " memory?";
+    ContextMemory byAdmin =
+        createEntity(
+            memoryWithVisibility(ns, "sort-by-admin", MemoryVisibility.PUBLIC)
+                .withQuestion(question));
+    ContextMemory byOwner =
+        createEntity(
+            memoryWithVisibility(ns, "sort-by-owner", MemoryVisibility.PUBLIC)
+                .withQuestion(question)
+                .withOwners(List.of(testUser1Ref())));
+    ContextMemoryService ownerService =
+        new ContextMemoryService(SdkClients.user1Client().getHttpClient());
+    ContextMemory ownerEdit = ownerService.get(byOwner.getId().toString());
+    ownerEdit.setDescription("Edited by its owner");
+    byOwner = ownerService.update(ownerEdit.getId().toString(), ownerEdit);
+
+    List<ContextMemory> ascending =
+        Stream.of(byAdmin, byOwner)
+            .sorted(Comparator.comparing(ContextMemory::getUpdatedBy))
+            .toList();
+    List<String> expectedAsc = ascending.stream().map(m -> m.getId().toString()).toList();
+    List<String> expectedDesc = expectedAsc.reversed();
+    assertNotEquals(byAdmin.getUpdatedBy(), byOwner.getUpdatedBy());
+
+    Awaitility.await("the Updated By sort orders memories by their last editor")
+        .pollDelay(Duration.ofMillis(500))
+        .pollInterval(Duration.ofSeconds(2))
+        .atMost(Duration.ofSeconds(180))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertEquals(expectedAsc, updatedByOrderOf(topic, "asc"));
+              assertEquals(expectedDesc, updatedByOrderOf(topic, "desc"));
+            });
+  }
+
+  private List<String> updatedByOrderOf(String topic, String sortOrder) {
+    ListParams params =
+        new ListParams()
+            .addFilter("q", topic)
+            .addFilter("sortBy", "updatedBy")
+            .addFilter("sortOrder", sortOrder);
+    params.setLimit(10);
+    params.setOffset(0);
+    return new ContextMemoryService(SdkClients.adminClient().getHttpClient())
+        .list(params).getData().stream().map(memory -> memory.getId().toString()).toList();
+  }
+
+  /** Most cited asks for no stages, so a memory still awaiting review stays out however cited. */
+  @Test
+  void mostUsedListingWithoutStatusesOmitsPendingMemories(TestNamespace ns) {
+    ContextMemory approved =
+        createEntity(memoryWithVisibility(ns, "cited-approved", MemoryVisibility.PUBLIC));
+    ContextMemory pending =
+        createEntity(
+            memoryWithVisibility(ns, "cited-pending", MemoryVisibility.PUBLIC)
+                .withEntityStatus(ContextMemoryStatus.UNPROCESSED));
+    recordOutcomes(approved, 2);
+    recordOutcomes(pending, 20);
+    List<String> both = Stream.of(approved, pending).map(m -> m.getId().toString()).toList();
+
+    Awaitility.await("only the approved memory is listed under Most used")
+        .pollDelay(Duration.ofMillis(500))
+        .pollInterval(Duration.ofSeconds(2))
+        .atMost(Duration.ofSeconds(180))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertEquals(List.of(approved.getId().toString()), mostUsedOrderOf(both));
+              assertEquals(
+                  List.of(pending.getId().toString(), approved.getId().toString()),
+                  mostUsedListingOf(both, "Unprocessed,Approved").stream()
+                      .map(memory -> memory.getId().toString())
+                      .toList());
+            });
+  }
+
+  private void recordOutcomes(ContextMemory memory, int applied) {
+    long countedAt = System.currentTimeMillis();
+    MemoryOutcomes outcomes =
+        new MemoryOutcomes()
+            .withAppliedCount(applied)
+            .withPositiveCount(applied)
+            .withNegativeCount(0)
+            .withCorrectedCount(0)
+            .withLastAppliedAt(countedAt - 1_000L)
+            .withCountedAt(countedAt);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/contextCenter/memories/" + memory.getId() + "/outcomes",
+            outcomes,
+            ContextMemory.class);
+  }
+
+  /** Records usage as retrieval did, then writes the memory so its search document holds it. */
+  private void recordUsage(ContextMemory memory, int times) {
+    CollectionDAO collection = Entity.getDao();
+    var dao = collection.contextMemoryDAO();
+    for (int i = 0; i < times; i++) {
+      dao.recordUsage(memory.getId(), System.currentTimeMillis());
+    }
+    ContextMemory toReindex = getEntity(memory.getId().toString());
+    toReindex.setDescription("Recorded " + times + " uses");
+    patchEntity(memory.getId().toString(), toReindex);
+  }
+
+  private List<String> mostUsedOrderOf(List<String> ids) {
+    return mostUsedListingOf(ids).stream().map(memory -> memory.getId().toString()).toList();
+  }
+
+  private List<ContextMemory> mostUsedListingOf(List<String> ids) {
+    return mostUsedListingOf(ids, null);
+  }
+
+  private List<ContextMemory> mostUsedListingOf(List<String> ids, String statuses) {
+    ListParams params = new ListParams().addFilter("sortBy", "appliedCount");
+    if (statuses != null) {
+      params.addFilter("statuses", statuses);
+    }
+    params.addFilter("sortOrder", "desc");
+    params.setLimit(1000);
+    params.setOffset(0);
+    return new ContextMemoryService(SdkClients.adminClient().getHttpClient())
+        .list(params).getData().stream()
+            .filter(memory -> ids.contains(memory.getId().toString()))
+            .toList();
   }
 
   private void awaitSearchPresence(String id, String message) {
@@ -722,13 +1021,8 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
     ListParams params = new ListParams();
     params.setLimit(100);
     params.setFields("primaryEntity,relatedEntities");
-    ListResponse<ContextMemory> response = listEntities(params);
 
-    ContextMemory listed =
-        response.getData().stream()
-            .filter(memory -> memory.getId().equals(created.getId()))
-            .findFirst()
-            .orElseThrow(() -> new AssertionError("Created memory not found in list response"));
+    ContextMemory listed = findListed(params, created.getId());
 
     assertNotNull(
         listed.getPrimaryEntity(), "primaryEntity must populate on the list path (bulk fetch)");
@@ -741,6 +1035,26 @@ public class ContextMemoryIT extends BaseEntityIT<ContextMemory, CreateContextMe
         listed.getRelatedEntities().stream()
             .anyMatch(ref -> ref.getId().equals(testUser2().getId())),
         "relatedEntities must contain the related user reference");
+  }
+
+  /** Pages through the list: memories other tests create concurrently can sort ahead of it. */
+  private ContextMemory findListed(ListParams params, UUID id) {
+    ListResponse<ContextMemory> page = listEntities(params);
+    ContextMemory listed = findById(page, id);
+    while (listed == null && page.getPaging().getAfter() != null) {
+      params.setAfter(page.getPaging().getAfter());
+      page = listEntities(params);
+      listed = findById(page, id);
+    }
+    assertNotNull(listed, "Created memory not found in list response");
+    return listed;
+  }
+
+  private static ContextMemory findById(ListResponse<ContextMemory> page, UUID id) {
+    return page.getData().stream()
+        .filter(memory -> memory.getId().equals(id))
+        .findFirst()
+        .orElse(null);
   }
 
   @Test

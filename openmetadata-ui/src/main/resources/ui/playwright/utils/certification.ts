@@ -10,35 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { APIRequestContext, Page } from '@playwright/test';
-import { waitForAllLoadersToDisappear } from './entity';
-import { setClassificationDisabled, setTagDisabledByFqn } from './tag';
+import { APIRequestContext } from '@playwright/test';
+import { setTagDisabledByFqn } from './tag';
 
 export { setTagDisabled, setTagDisabledByFqn } from './tag';
 
-export const setCertificationClassificationDisabled = async (
-  apiContext: APIRequestContext,
-  disabled: boolean
-) => {
-  await setClassificationDisabled(apiContext, 'Certification', disabled);
-};
-
-export const openCertificationDropdown = async (page: Page) => {
-  const certificationResponse = page.waitForResponse(
-    '/api/v1/search/query?*index=tag&*'
-  );
-  await page.getByTestId('edit-certification').click();
-  await certificationResponse;
-  await page.getByTestId('drop-down-menu').waitFor({ state: 'visible' });
-  await waitForAllLoadersToDisappear(page);
-};
-
-export const closeCertificationDropdown = async (page: Page) => {
-  await page.keyboard.press('Escape');
-  await page.getByTestId('drop-down-menu').waitFor({ state: 'hidden' });
-};
-
-export const SYSTEM_CERTIFICATION_TAGS = [
+const SYSTEM_CERTIFICATION_TAGS = [
   'Certification.Gold',
   'Certification.Silver',
   'Certification.Bronze',
@@ -51,21 +28,4 @@ export const setAllSystemCertificationTagsDisabled = async (
   for (const tagFqn of SYSTEM_CERTIFICATION_TAGS) {
     await setTagDisabledByFqn(apiContext, tagFqn, disabled);
   }
-};
-
-/**
- * Restores the Certification classification and all system certification tags
- * (Gold, Silver, Bronze) to an enabled state.
- *
- * Disabling a classification can cascade and mark individual tags as
- * disabled=true at the tag level. Re-enabling the classification alone does NOT
- * reverse that cascade. This helper must be used instead of
- * setCertificationClassificationDisabled(false) in any finally/cleanup block to
- * guarantee a clean state for subsequent tests.
- */
-export const restoreCertificationState = async (
-  apiContext: APIRequestContext
-) => {
-  await setCertificationClassificationDisabled(apiContext, false);
-  await setAllSystemCertificationTagsDisabled(apiContext, false);
 };

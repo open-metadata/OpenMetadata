@@ -43,7 +43,9 @@ import TeamPermissionsSection from './permissions/TeamPermissionsSection';
 
 interface PermissionsTabProps {
   userData: User;
-  updateUserDetails: (data: Partial<User>, key: keyof User) => Promise<void>;
+  updateUserDetails: (data: Partial<User>, key: keyof User) => Promise<boolean>;
+  /** Overrides the Teams row's admin-only default (e.g. EditAll on the user). */
+  canEditTeams?: boolean;
 }
 
 interface SectionBlockProps {
@@ -78,36 +80,38 @@ const StatTile: React.FC<StatTileProps> = ({
   icon,
 }) => (
   <Card className="tw:flex-1" variant="muted">
-    <Card.Content className="tw:flex tw:flex-col tw:gap-2">
-      <Box align="center" gap={2}>
-        <FeaturedIcon
-          color="success"
-          icon={icon}
-          shape="square"
-          size="sm"
-          theme="light"
-        />
-        <Box direction="col">
-          <Typography className="tw:text-utility-gray-900" weight="semibold">
-            {count}
-          </Typography>
+    <Card.Content>
+      <Box direction="col" gap={2}>
+        <Box align="center" gap={2}>
+          <FeaturedIcon
+            color="success"
+            icon={icon}
+            shape="square"
+            size="sm"
+            theme="light"
+          />
+          <Box direction="col">
+            <Typography className="tw:text-utility-gray-900" weight="semibold">
+              {count}
+            </Typography>
+            <Typography
+              className="tw:text-utility-gray-700"
+              size="text-sm"
+              weight="medium">
+              {label}
+            </Typography>
+          </Box>
+        </Box>
+        <Divider className="tw:h-0 tw:bg-transparent tw:border-t tw:border-dashed tw:border-border-secondary tw:-mx-1" />
+        {subLabel && (
           <Typography
             className="tw:text-utility-gray-700"
-            size="text-sm"
-            weight="medium">
-            {label}
+            size="text-xs"
+            weight="regular">
+            {subLabel}
           </Typography>
-        </Box>
+        )}
       </Box>
-      <Divider className="tw:h-0 tw:bg-transparent tw:border-t tw:border-dashed tw:border-border-secondary tw:-mx-1" />
-      {subLabel && (
-        <Typography
-          className="tw:text-utility-gray-700"
-          size="text-xs"
-          weight="regular">
-          {subLabel}
-        </Typography>
-      )}
     </Card.Content>
   </Card>
 );
@@ -142,6 +146,7 @@ const getPermissionSummaryStats = (
 const PermissionsTab: React.FC<PermissionsTabProps> = ({
   userData,
   updateUserDetails,
+  canEditTeams,
 }) => {
   const { t } = useTranslation();
   const { currentUser } = useApplicationStore();
@@ -172,9 +177,10 @@ const PermissionsTab: React.FC<PermissionsTabProps> = ({
   const stats = getPermissionSummaryStats(debugInfo?.summary);
   const { allowedOperations, deniedOperations } = stats;
 
-  const sections: React.ReactNode[] = [
+  const sections: React.ReactElement[] = [
     <SectionBlock key="membership" title={t('label.membership')}>
       <MembershipSection
+        canEditTeams={canEditTeams}
         updateUserDetails={updateUserDetails}
         userData={userData}
       />
@@ -250,7 +256,7 @@ const PermissionsTab: React.FC<PermissionsTabProps> = ({
 
   return (
     <Box
-      className="tw:w-full tw:max-w-[800px]"
+      className="tw:w-full"
       data-testid="profile-permissions"
       direction="col"
       gap={6}>

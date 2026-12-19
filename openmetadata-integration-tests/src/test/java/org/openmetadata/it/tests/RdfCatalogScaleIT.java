@@ -73,19 +73,14 @@ public class RdfCatalogScaleIT {
   @Test
   void validateFullCatalogAndInterruptedRebuild(final TestNamespace namespace) throws Exception {
     requireIsolatedDiskStorage();
-    pauseScheduledRdfJobs();
+    pauseScheduledRdfIndexing();
     validateCatalog(namespace);
   }
 
-  private static void pauseScheduledRdfJobs() throws SchedulerException {
-    final var scheduler = AppScheduler.getInstance().getScheduler();
-    final var jobs =
-        List.of(
-            new JobKey("RdfIndexApp", AppScheduler.APPS_JOB_GROUP),
-            new JobKey("RdfInferenceApp", AppScheduler.APPS_JOB_GROUP));
-    // The dedicated launcher destroys this session. Resuming missed cron triggers at teardown
-    // would start unmeasured inference over the full graph just before destroying its containers.
-    for (var job : jobs) scheduler.pauseJob(job);
+  private static void pauseScheduledRdfIndexing() throws SchedulerException {
+    AppScheduler.getInstance()
+        .getScheduler()
+        .pauseJob(new JobKey("RdfIndexApp", AppScheduler.APPS_JOB_GROUP));
   }
 
   private static void requireIsolatedDiskStorage() {

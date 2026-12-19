@@ -95,7 +95,7 @@ export const useDrawerFooter = (config: DrawerFooterConfig = {}) => {
     }
 
     return (
-      <SlideoutMenu.Footer className={`tw:flex tw:gap-2 ${ALIGN_MAP[align]}`}>
+      <SlideoutMenu.Footer className={ALIGN_MAP[align]}>
         {buttonsToRender.map((button) => (
           <Button
             color={button.color || 'primary'}
@@ -103,7 +103,7 @@ export const useDrawerFooter = (config: DrawerFooterConfig = {}) => {
             isDisabled={button.disabled || button.loading}
             isLoading={button.loading}
             key={button.label}
-            size="sm"
+            size="md"
             onClick={button.onClick}>
             {button.label}
           </Button>

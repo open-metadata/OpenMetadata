@@ -15,8 +15,10 @@ package org.openmetadata.service.migration.utils.v220;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -31,6 +33,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityDataDAOs.ApplicationDAO;
 import org.openmetadata.service.jdbi3.ListFilter;
+import org.openmetadata.service.jdbi3.MigrationDAO;
 
 class ReindexScheduleMigrationTest {
   private static final String SEARCH_INDEXING = "SearchIndexingApplication";
@@ -63,6 +66,28 @@ class ReindexScheduleMigrationTest {
       assertEquals(ScheduleTimeline.NONE, app.getAppSchedule().getScheduleTimeline());
       assertNull(app.getAppSchedule().getCronExpression());
     }
+  }
+
+  @Test
+  void aWeeklyScheduleChosenAgainAfterTheUpgradeIsKept() {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final MigrationDAO migrationDAO = mock(MigrationDAO.class);
+    when(migrationDAO.getSqlQuery(eq("2.2.0"), anyString())).thenReturn("already applied");
+
+    ReindexScheduleMigration.retireOnce(migrationDAO, "2.2.0", collectionDAO);
+
+    verify(collectionDAO, never()).applicationDAO();
+  }
+
+  @Test
+  void aFailureContinuesTheUpgradeAndIsTriedAgain() {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final MigrationDAO migrationDAO = mock(MigrationDAO.class);
+    when(collectionDAO.applicationDAO()).thenThrow(new IllegalStateException("database down"));
+
+    ReindexScheduleMigration.retireOnce(migrationDAO, "2.2.0", collectionDAO);
+
+    verify(migrationDAO, never()).upsertServerMigrationSQL(anyString(), anyString(), anyString());
   }
 
   private static String appJson(

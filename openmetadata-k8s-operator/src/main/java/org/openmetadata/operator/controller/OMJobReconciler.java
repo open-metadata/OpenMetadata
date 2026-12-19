@@ -17,12 +17,12 @@ import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
 import io.javaoperatorsdk.operator.api.reconciler.ControllerConfiguration;
-import io.javaoperatorsdk.operator.api.reconciler.ErrorStatusHandler;
 import io.javaoperatorsdk.operator.api.reconciler.ErrorStatusUpdateControl;
 import io.javaoperatorsdk.operator.api.reconciler.Reconciler;
 import io.javaoperatorsdk.operator.api.reconciler.UpdateControl;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import org.openmetadata.operator.config.OperatorConfig;
 import org.openmetadata.operator.model.OMJobPhase;
@@ -47,10 +47,12 @@ import org.slf4j.LoggerFactory;
  * Namespace configuration is controlled by WATCH_NAMESPACES environment variable.
  */
 @ControllerConfiguration(name = "omjob-controller")
-public class OMJobReconciler
-    implements Reconciler<OMJobResource>, ErrorStatusHandler<OMJobResource> {
+public class OMJobReconciler implements Reconciler<OMJobResource> {
 
   private static final Logger LOG = LoggerFactory.getLogger(OMJobReconciler.class);
+
+  static final String REASON_RESOURCES_CLEANED_UP = "ResourcesCleanedUp";
+  static final String MESSAGE_RESOURCES_CLEANED_UP = "Deleted %d pods after TTL expiration";
 
   private PodManager podManager;
   private EventPublisher eventPublisher;
@@ -129,7 +131,7 @@ public class OMJobReconciler
       eventPublisher.publishWarningEvent(
           omJob, "ReconciliationError", "Failed to reconcile OMJob: " + e.getMessage());
 
-      return UpdateControl.updateStatus(omJob).rescheduleAfter(requeueDelay);
+      return UpdateControl.patchStatus(omJob).rescheduleAfter(requeueDelay);
     }
   }
 
@@ -148,7 +150,7 @@ public class OMJobReconciler
 
     eventPublisher.publishWarningEvent(omJob, "ReconciliationFailed", "Failed to reconcile");
 
-    return ErrorStatusUpdateControl.updateStatus(omJob);
+    return ErrorStatusUpdateControl.patchStatus(omJob);
   }
 
   // Phase handlers
@@ -162,7 +164,7 @@ public class OMJobReconciler
       LOG.info("Main pod already exists, transitioning to RUNNING");
       omJob.getStatus().transitionTo(OMJobPhase.RUNNING, "Main pod found");
       omJob.getStatus().setMainPodName(existingMainPod.get().getMetadata().getName());
-      return UpdateControl.updateStatus(omJob).rescheduleAfter(pollingInterval);
+      return UpdateControl.patchStatus(omJob).rescheduleAfter(pollingInterval);
     }
 
     try {
@@ -179,14 +181,14 @@ public class OMJobReconciler
           "Created main ingestion pod: " + mainPod.getMetadata().getName());
 
       // Transition to RUNNING phase immediately since we have the pod
-      return UpdateControl.updateStatus(omJob).rescheduleAfter(pollingInterval);
+      return UpdateControl.patchStatus(omJob).rescheduleAfter(pollingInterval);
 
     } catch (Exception e) {
       LOG.error("Failed to create main pod for OMJob: {}", omJob.getMetadata().getName(), e);
       omJob
           .getStatus()
           .transitionTo(OMJobPhase.FAILED, "Failed to create main pod: " + e.getMessage());
-      return UpdateControl.updateStatus(omJob);
+      return UpdateControl.patchStatus(omJob);
     }
   }
 
@@ -214,7 +216,7 @@ public class OMJobReconciler
           "Main pod not found for OMJob: {} after timeout, transitioning to FAILED",
           omJob.getMetadata().getName());
       omJob.getStatus().transitionTo(OMJobPhase.FAILED, "Main pod not found after timeout");
-      return UpdateControl.updateStatus(omJob);
+      return UpdateControl.patchStatus(omJob);
     }
 
     Pod pod = mainPod.get();
@@ -245,7 +247,7 @@ public class OMJobReconciler
 
     eventPublisher.publishNormalEvent(omJob, "MainPodCompleted", message);
 
-    return UpdateControl.updateStatus(omJob).rescheduleAfter(Duration.ofSeconds(1));
+    return UpdateControl.patchStatus(omJob).rescheduleAfter(Duration.ofSeconds(1));
   }
 
   private UpdateControl<OMJobResource> handleExitHandlerRunningPhase(OMJobResource omJob) {
@@ -264,7 +266,7 @@ public class OMJobReconciler
             "ExitHandlerCreated",
             "Created exit handler pod: " + exitPod.getMetadata().getName());
 
-        return UpdateControl.updateStatus(omJob).rescheduleAfter(pollingInterval);
+        return UpdateControl.patchStatus(omJob).rescheduleAfter(pollingInterval);
 
       } catch (Exception e) {
         LOG.error(
@@ -272,7 +274,7 @@ public class OMJobReconciler
         omJob
             .getStatus()
             .transitionTo(OMJobPhase.FAILED, "Failed to create exit handler: " + e.getMessage());
-        return UpdateControl.updateStatus(omJob);
+        return UpdateControl.patchStatus(omJob);
       }
     }
 
@@ -303,9 +305,9 @@ public class OMJobReconciler
     // Without this, the SDK applies its max reconciliation interval (10h)
     Integer ttl = omJob.getSpec() != null ? omJob.getSpec().getTtlSecondsAfterFinished() : null;
     if (ttl != null && ttl > 0) {
-      return UpdateControl.updateStatus(omJob).rescheduleAfter(Duration.ofSeconds(ttl));
+      return UpdateControl.patchStatus(omJob).rescheduleAfter(Duration.ofSeconds(ttl));
     }
-    return UpdateControl.updateStatus(omJob);
+    return UpdateControl.patchStatus(omJob);
   }
 
   private UpdateControl<OMJobResource> handleTerminalPhase(OMJobResource omJob) {
@@ -314,10 +316,14 @@ public class OMJobReconciler
     // Check if cleanup is needed based on TTL
     if (omJob.shouldCleanup()) {
       LOG.info("TTL expired for OMJob: {}, cleaning up pods", omJob.getMetadata().getName());
-      podManager.deletePods(omJob);
-
-      eventPublisher.publishNormalEvent(
-          omJob, "ResourcesCleanedUp", "Cleaned up pods due to TTL expiration");
+      List<String> deletedPodNames = podManager.deletePods(omJob);
+      // Finished OMJobs are reconciled again on every restart, so only report real deletions
+      if (!deletedPodNames.isEmpty()) {
+        eventPublisher.publishNormalEvent(
+            omJob,
+            REASON_RESOURCES_CLEANED_UP,
+            String.format(MESSAGE_RESOURCES_CLEANED_UP, deletedPodNames.size()));
+      }
 
       return UpdateControl.<OMJobResource>noUpdate();
     }

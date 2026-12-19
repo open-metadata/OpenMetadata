@@ -12,6 +12,7 @@
  */
 import {
   Avatar,
+  ButtonUtility,
   Popover,
   Tabs,
   Tag,
@@ -19,7 +20,7 @@ import {
   TagList,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Users01 } from '@openmetadata/ui-core-components/icons';
+import { Edit01, Users01 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { isArray, isEmpty, noop, toString } from 'lodash';
 import React, {
@@ -45,9 +46,9 @@ import {
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getEntityReferenceListFromEntities } from '../../../utils/EntityReferenceUtils';
 import { getTermQuery } from '../../../utils/SearchPureUtils';
-import { EditIconButton } from '../IconButtons/EditIconButton';
 import { SelectableList } from '../SelectableList/SelectableList.component';
 import { UserSelectDropdownProps } from './UserTeamSelectableList.interface';
+import { getTabCounts, searchOptions } from './UserTeamSelectableList.utils';
 
 export const TeamListItemRenderer = (props: EntityReference) => {
   return (
@@ -73,8 +74,12 @@ export const UserTeamSelectableList = ({
   tooltipText,
   overlayClassName,
   triggerDataTestId = 'edit-owner',
+  triggerClassName,
+  options,
 }: UserSelectDropdownProps) => {
   const { t } = useTranslation();
+  // What the picker selects: the preview header, its tags and the dialog name.
+  const getEntityLabel = () => label ?? t('label.owner-plural');
   const triggerRef = useRef<HTMLSpanElement>(null);
   // react-aria's Popover cannot position (and therefore keeps hidden) an
   // overlay whose isOpen is already true on the very first render, because
@@ -106,6 +111,13 @@ export const UserTeamSelectableList = ({
   } | null>(null);
 
   const [selectedUsers, setSelectedUsers] = useState<EntityReference[]>([]);
+  // Latest list for onRemove, so removals batched before a re-render each see the
+  // previous one. Written wherever the list is set, never in render.
+  const selectedUsersRef = useRef(selectedUsers);
+  const updateSelectedUsers = (users: EntityReference[]) => {
+    selectedUsersRef.current = users;
+    setSelectedUsers(users);
+  };
 
   const ownerType = useMemo(() => {
     if (owner) {
@@ -114,6 +126,11 @@ export const UserTeamSelectableList = ({
 
     return EntityType.TEAM;
   }, [owner]);
+
+  // Ids that arrive after the picker opened must re-read the open lists.
+  const optionsKey = options?.map((option) => option.id).join(',');
+
+  const tabCounts = getTabCounts(count, options);
 
   const isMultiUser = multiple.user;
   const isMultiTeam = multiple.team;
@@ -128,6 +145,9 @@ export const UserTeamSelectableList = ({
   }, [selectedUsers]);
 
   const fetchUserOptions = async (searchText: string, after?: string) => {
+    if (options) {
+      return searchOptions(options, EntityType.USER, searchText);
+    }
     const afterPage = isNaN(Number(after)) ? 1 : Number(after);
     const isInitialPage = !searchText && afterPage <= 1;
 
@@ -171,6 +191,9 @@ export const UserTeamSelectableList = ({
   };
 
   const fetchTeamOptions = async (searchText: string, after?: string) => {
+    if (options) {
+      return searchOptions(options, EntityType.TEAM, searchText);
+    }
     const afterPage = isNaN(Number(after)) ? 1 : Number(after);
     const isInitialPage = !searchText && afterPage <= 1;
 
@@ -252,6 +275,9 @@ export const UserTeamSelectableList = ({
   };
 
   const getUserCount = async () => {
+    if (options) {
+      return;
+    }
     const res = await searchQuery({
       query: '',
       pageNumber: 1,
@@ -264,6 +290,9 @@ export const UserTeamSelectableList = ({
   };
 
   const getTeamCount = async () => {
+    if (options) {
+      return;
+    }
     const res = await searchQuery({
       query: '',
       pageNumber: 1,
@@ -295,19 +324,17 @@ export const UserTeamSelectableList = ({
   };
 
   const onRemove = (id: string) => {
-    setSelectedUsers((prevUsers) => {
-      const removedUser = prevUsers.find((user) => user.id === id);
-      const isTeamId = removedUser && removedUser.type === 'team';
-      const isUserId = removedUser && removedUser.type === 'user';
+    const currentUsers = selectedUsersRef.current;
+    const removedUser = currentUsers.find((user) => user.id === id);
+    const isTeamId = removedUser && removedUser.type === 'team';
+    const isUserId = removedUser && removedUser.type === 'user';
+    const updatedUsers = currentUsers.filter((user) => user.id !== id);
 
-      const updatedUsers = prevUsers.filter((user) => user.id !== id);
-
-      if ((isTeamId && !isMultiTeam) || (isUserId && !isMultiUser)) {
-        handleUpdate(updatedUsers);
-      }
-
-      return updatedUsers;
-    });
+    updateSelectedUsers(updatedUsers);
+    // Called outside the state updater so the parent's onUpdate never runs during render.
+    if ((isTeamId && !isMultiTeam) || (isUserId && !isMultiUser)) {
+      handleUpdate(updatedUsers);
+    }
   };
 
   const handleChange = (selectedItems: EntityReference[]) => {
@@ -315,9 +342,9 @@ export const UserTeamSelectableList = ({
       const { itemsFromOtherTab, itemsFromCurrentTab } =
         getOwnerItemBasedOnTab(selectedItems);
 
-      setSelectedUsers([...itemsFromOtherTab, ...itemsFromCurrentTab]);
+      updateSelectedUsers([...itemsFromOtherTab, ...itemsFromCurrentTab]);
     } else {
-      setSelectedUsers(selectedItems);
+      updateSelectedUsers(selectedItems);
     }
   };
 
@@ -328,7 +355,7 @@ export const UserTeamSelectableList = ({
     } else if (owner) {
       activeOwners = [owner];
     }
-    setSelectedUsers(activeOwners);
+    updateSelectedUsers(activeOwners);
   }, [owner]);
 
   useEffect(() => {
@@ -381,12 +408,11 @@ export const UserTeamSelectableList = ({
   };
 
   const defaultTrigger = hasPermission ? (
-    <span ref={triggerRef}>
-      <EditIconButton
-        newLook
+    <span className="tw:inline-flex" ref={triggerRef}>
+      <ButtonUtility
         data-testid={triggerDataTestId}
-        size="small"
-        title={getEditTriggerTitle()}
+        icon={Edit01}
+        tooltip={getEditTriggerTitle()}
         onClick={handleTriggerClick}
       />
     </span>
@@ -406,6 +432,7 @@ export const UserTeamSelectableList = ({
   // swallow the event, so the popover reliably opens for add-owner/edit-owner.
   const triggerElement = children ? (
     <span
+      className={triggerClassName}
       ref={triggerRef}
       onClickCapture={handleTriggerClick}
       onKeyDownCapture={handleTriggerKeyDown}>
@@ -424,13 +451,17 @@ export const UserTeamSelectableList = ({
       <div className="tw:flex tw:flex-col tw:gap-2 tw:px-3 tw:py-3 tw:bg-secondary tw:border-b tw:border-primary">
         <Typography color="secondary" size="text-sm">
           {t('label.selected-entity', {
-            entity: label ?? t('label.owner-plural'),
+            entity: getEntityLabel(),
           })}
         </Typography>
-        <TagGroup label={label ?? t('label.owner-plural')} size="sm">
+        <TagGroup label={getEntityLabel()} size="sm">
           <TagList className="tw:flex tw:max-h-24 tw:flex-wrap tw:gap-1 tw:overflow-y-auto">
             {selectedUsers.map((user) => (
-              <Tag id={user.id} key={user.id} onClose={() => onRemove(user.id)}>
+              <Tag
+                id={user.id}
+                key={user.id}
+                textValue={getEntityName(user)}
+                onClose={() => onRemove(user.id)}>
                 <Avatar
                   initials={
                     user.type === EntityType.TEAM
@@ -454,6 +485,7 @@ export const UserTeamSelectableList = ({
     <SelectableList
       fetchOptions={fetchUserOptions}
       height={listHeight}
+      key={optionsKey}
       multiSelect={isMultiUser}
       searchBarDataTestId="owner-select-users-search-bar"
       searchPlaceholder={t('label.search-for-type', {
@@ -479,11 +511,11 @@ export const UserTeamSelectableList = ({
           data-testid="select-owner-tabs"
           selectedKey={activeTab}
           onSelectionChange={(key) => setActiveTab(key as 'teams' | 'users')}>
-          <Tabs.List className="tw:px-2 tw:pt-2" size="sm" type="underline">
-            <Tabs.Item badge={count.team} id="teams">
+          <Tabs.List className="tw:px-3 tw:pt-3" size="sm" type="underline">
+            <Tabs.Item badge={tabCounts.team} id="teams">
               {t('label.team-plural')}
             </Tabs.Item>
-            <Tabs.Item badge={count.user} id="users">
+            <Tabs.Item badge={tabCounts.user} id="users">
               {t('label.user-plural')}
             </Tabs.Item>
           </Tabs.List>
@@ -492,6 +524,7 @@ export const UserTeamSelectableList = ({
               customTagRenderer={TeamListItemRenderer}
               fetchOptions={fetchTeamOptions}
               height={listHeight}
+              key={optionsKey}
               multiSelect={isMultiTeam}
               searchBarDataTestId="owner-select-teams-search-bar"
               searchPlaceholder={t('label.search-for-type', {
@@ -508,7 +541,7 @@ export const UserTeamSelectableList = ({
           </Tabs.Panel>
         </Tabs>
       ) : (
-        <div className="tw:p-2" data-testid="owner-select-users-panel">
+        <div className="tw:pt-1" data-testid="owner-select-users-panel">
           {usersList}
         </div>
       )}
@@ -519,6 +552,9 @@ export const UserTeamSelectableList = ({
     <>
       {triggerElement}
       <Popover
+        aria-label={t('label.select-entity', {
+          entity: getEntityLabel(),
+        })}
         containerClassName={classNames(
           'tw:max-h-[inherit] tw:overflow-y-auto tw:p-0',
           overlayClassName

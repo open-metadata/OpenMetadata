@@ -23,6 +23,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.events.lifecycle.KeyedTaskRunner;
 import org.openmetadata.service.events.lifecycle.OrderedLaneExecutor;
@@ -90,6 +91,11 @@ public final class LiveSearchWrites implements AutoCloseable {
         entity, UPDATE, snapshot -> repository.updateEntityIndex(snapshot, relationshipRevision));
   }
 
+  /** {@link #updateEntityIndex(EntityInterface)} for an entity read before this call. */
+  public void updateEntityIndexReadAt(final EntityInterface<?> entity, final long readAt) {
+    queueSnapshot(entity, UPDATE, readAt, repository::updateEntityIndex);
+  }
+
   public void updateEntitiesIndex(
       final List<? extends EntityInterface<?>> entities,
       final Map<UUID, Long> relationshipRevisions) {
@@ -99,9 +105,14 @@ public final class LiveSearchWrites implements AutoCloseable {
 
   /** Rebuilds the document from the row when the write runs, so nothing is snapshotted. */
   public void updateEntity(final EntityReference reference) {
+    updateEntity(reference, Include.NON_DELETED);
+  }
+
+  /** {@link #updateEntity(EntityReference)} for a row that may be soft-deleted. */
+  public void updateEntity(final EntityReference reference, final Include include) {
     queue(
         new OrderedLaneTask(
-            readWhenRun(() -> repository.updateEntity(reference)),
+            readWhenRun(() -> repository.updateEntity(reference, include)),
             UPDATE_REFERENCE,
             idOf(reference.getId()),
             reference.getFullyQualifiedName(),
@@ -233,11 +244,19 @@ public final class LiveSearchWrites implements AutoCloseable {
       final EntityInterface<?> entity,
       final String operation,
       final Consumer<EntityInterface<?>> write) {
+    queueSnapshot(entity, operation, clock.getAsLong(), write);
+  }
+
+  private void queueSnapshot(
+      final EntityInterface<?> entity,
+      final String operation,
+      final long readAt,
+      final Consumer<EntityInterface<?>> write) {
     final EntityInterface<?> snapshot = JsonUtils.deepCopy(entity, entity.getClass());
     final EntityReference reference = entity.getEntityReference();
     queue(
         new OrderedLaneTask(
-            SearchVersionGuard.readAt(clock.getAsLong(), () -> write.accept(snapshot)),
+            SearchVersionGuard.readAt(readAt, () -> write.accept(snapshot)),
             operation,
             idOf(entity.getId()),
             entity.getFullyQualifiedName(),
@@ -297,8 +316,7 @@ public final class LiveSearchWrites implements AutoCloseable {
    */
   private void queue(final OrderedLaneTask task, final UUID laneKey) {
     final OrderedLaneTask write = isolated(task);
-    SearchRepository.runAfterCommit(
-        () -> lanes.submit(laneKey, write), task.operation(), task.entityFqn());
+    SearchRepository.runAfterCommit(() -> lanes.submit(laneKey, write), task);
   }
 
   static void retryLater(final OrderedTask task, final Throwable failure) {

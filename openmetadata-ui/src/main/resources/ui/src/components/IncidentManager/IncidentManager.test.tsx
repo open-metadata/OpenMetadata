@@ -21,8 +21,8 @@ import {
   renderWithQueryClient as render,
   runQueryNotificationsSynchronously,
 } from '../../test/unit/test-utils';
+import { getPastDaysRange } from '../../utils/date-time/calendarDate.utils';
 import observabilityRouterClassBase from '../../utils/ObservabilityRouterClassBase';
-import { getPastDaysRange } from '../observability/DataQuality/Dashboard/calendarDate.utils';
 import IncidentManager from './IncidentManager.component';
 
 jest.mock('../common/NextPrevious/NextPrevious', () => {
@@ -148,18 +148,6 @@ jest.mock('@openmetadata/ui-core-components', () => {
 
   return {
     ...jest.requireActual('@openmetadata/ui-core-components'),
-    EmptyPlaceholder: ({
-      title,
-      description,
-    }: {
-      title?: React.ReactNode;
-      description?: React.ReactNode;
-    }) => (
-      <div data-testid="empty-placeholder">
-        <span>{title}</span>
-        <span>{description}</span>
-      </div>
-    ),
     Skeleton: jest
       .fn()
       .mockImplementation(() => <div data-testid="skeleton" />),
@@ -283,6 +271,37 @@ jest.mock('../../rest/miscAPI', () => ({
   getUserAndTeamSearch: jest
     .fn()
     .mockImplementation(() => Promise.resolve({ data: [] })),
+  postAggregateFieldOptions: jest.fn().mockResolvedValue({
+    data: {
+      aggregations: {
+        'sterms#testCaseResolutionStatusDetails.assignee.id': {
+          buckets: [
+            {
+              'top_hits#top': {
+                hits: {
+                  hits: [
+                    {
+                      _source: {
+                        testCaseResolutionStatusDetails: {
+                          assignee: {
+                            id: 'user-1',
+                            type: 'user',
+                            name: 'user1',
+                            displayName: 'User One',
+                            deleted: false,
+                          },
+                        },
+                      },
+                    },
+                  ],
+                },
+              },
+            },
+          ],
+        },
+      },
+    },
+  }),
 }));
 jest.mock('../../rest/userAPI', () => ({
   getUsers: jest.fn().mockImplementation(() => Promise.resolve({ data: [] })),
@@ -531,6 +550,43 @@ describe('IncidentManagerPage', () => {
       { replace: true }
     );
     expect(screen.queryByTestId('select-owner-tabs')).not.toBeInTheDocument();
+  });
+
+  it('offers only the users and teams some incident is assigned to', async () => {
+    const mockSearchQuery = require('../../rest/searchAPI').searchQuery;
+    await act(async () => {
+      render(<IncidentManager />);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('select-assignee'));
+    });
+
+    expect(
+      screen.getByRole('tab', { name: /label.team-plural/ })
+    ).toHaveTextContent('0');
+    expect(
+      screen.getByRole('tab', { name: /label.user-plural/ })
+    ).toHaveTextContent('1');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('tab', { name: /label.user-plural/ }));
+    });
+
+    expect(
+      within(screen.getByTestId('owner-select-users-panel')).getAllByTestId(
+        'owner-option'
+      )
+    ).toHaveLength(1);
+    expect(screen.getByTestId('owner-select-users-panel')).toHaveTextContent(
+      'User One'
+    );
+    // The picker lists the assignees it was given, not the user/team indexes.
+    expect(mockSearchQuery).not.toHaveBeenCalledWith(
+      expect.objectContaining({ searchIndex: 'user' })
+    );
+    expect(mockSearchQuery).not.toHaveBeenCalledWith(
+      expect.objectContaining({ searchIndex: 'team' })
+    );
   });
 
   it('clears a URL-selected assignee after reopening the picker without needing a combobox', async () => {
@@ -800,6 +856,9 @@ describe('IncidentManagerPage', () => {
         dateField: 'updatedAt',
         key: 'last7days',
         title: 'Last 7 days',
+        currentPage: 5,
+        cursorType: 'after',
+        cursorValue: 'foo',
         domain: 'Finance',
       }),
     });
@@ -814,6 +873,77 @@ describe('IncidentManagerPage', () => {
       { search: 'domain=Finance' },
       { replace: true }
     );
+  });
+
+  describe('empty list', () => {
+    beforeEach(() => {
+      (getListTestCaseIncidentStatusFromSearch as jest.Mock).mockResolvedValue({
+        data: [],
+        paging: { total: 0 },
+      });
+    });
+
+    const renderEmptyListAt = async (params: Record<string, unknown>) => {
+      const navigate = jest.fn();
+      require('react-router-dom').useNavigate.mockReturnValue(navigate);
+      require('../../hooks/useCustomLocation/useCustomLocation').mockReturnValue(
+        { search: QueryString.stringify(params) }
+      );
+      await act(async () => {
+        render(<IncidentManager />);
+      });
+
+      return {
+        navigate,
+        placeholder: within(await screen.findByTestId('empty-placeholder')),
+      };
+    };
+
+    it.each([
+      ['status', { testCaseResolutionStatusType: 'Resolved' }],
+      ['assignee', { assignee: 'user1' }],
+      ['test case', { testCaseFQN: 'test_case_1' }],
+      ['date range', { startTs: 1709510400000, endTs: 1710115199999 }],
+    ])(
+      'says the %s filter matched nothing and offers to clear it',
+      async (_, params) => {
+        const { navigate, placeholder } = await renderEmptyListAt(params);
+
+        expect(
+          placeholder.getByText('label.no-result-for-these-filter-plural')
+        ).toBeInTheDocument();
+        expect(
+          placeholder.queryByText('message.no-active-incidents')
+        ).not.toBeInTheDocument();
+
+        await act(async () => {
+          fireEvent.click(
+            placeholder.getByRole('button', {
+              name: 'label.clear-filter-plural',
+            })
+          );
+        });
+
+        expect(navigate).toHaveBeenCalledWith(
+          { search: '' },
+          { replace: true }
+        );
+      }
+    );
+
+    // The date field only picks the timestamp a range applies to, so without a
+    // range the list is still unfiltered.
+    it.each([
+      ['no filter is set', {}],
+      ['only the date field is changed', { dateField: 'updatedAt' }],
+    ])('says there are no active incidents when %s', async (_, params) => {
+      const { placeholder } = await renderEmptyListAt(params);
+
+      expect(
+        placeholder.getByText('message.no-active-incidents')
+      ).toBeInTheDocument();
+      expect(placeholder.queryByRole('button')).not.toBeInTheDocument();
+    });
   });
 
   it('should fetch incidents with dateField from URL params', async () => {
@@ -872,27 +1002,31 @@ describe('IncidentManagerPage', () => {
       mockHandlePageSizeChange.mockClear();
     });
 
-    it('should fetch next page when Next is clicked', async () => {
+    // usePaging is mocked, so a click cannot move `currentPage`; the click must
+    // only hand the page to usePaging, whose change drives the single fetch
+    // (covered with the real usePaging in useIncidentManagerListPage.integration.test).
+    const clickAndCountListRequests = async (testId: string) => {
+      const listMock = getListTestCaseIncidentStatusFromSearch as jest.Mock;
+      const button = await screen.findByTestId(testId);
+      const callsBefore = listMock.mock.calls.length;
+      await act(async () => {
+        fireEvent.click(button);
+      });
+
+      return listMock.mock.calls.length - callsBefore;
+    };
+
+    it('should move to the next page when Next is clicked', async () => {
       const { mockHandlePageChange } = require('../../hooks/paging/usePaging');
       await act(async () => {
         render(<IncidentManager />);
       });
 
-      const nextButton = await screen.findByTestId('pagination-next');
-      await act(async () => {
-        fireEvent.click(nextButton);
-      });
-
-      expect(getListTestCaseIncidentStatusFromSearch).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          limit: 10,
-          offset: 10,
-        })
-      );
+      expect(await clickAndCountListRequests('pagination-next')).toBe(0);
       expect(mockHandlePageChange).toHaveBeenCalledWith(2);
     });
 
-    it('should fetch previous page when Previous is clicked', async () => {
+    it('should move to the previous page when Previous is clicked', async () => {
       const usePagingModule = require('../../hooks/paging/usePaging');
       const { usePaging, mockHandlePageChange } = usePagingModule;
       usePaging.mockReturnValue({
@@ -909,50 +1043,23 @@ describe('IncidentManagerPage', () => {
         render(<IncidentManager />);
       });
 
-      const previousButton = await screen.findByTestId('pagination-previous');
-      await act(async () => {
-        fireEvent.click(previousButton);
-      });
-
       expect(getListTestCaseIncidentStatusFromSearch).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          limit: 10,
-          offset: 0,
-        })
+        expect.objectContaining({ limit: 10, offset: 10 })
       );
+      expect(await clickAndCountListRequests('pagination-previous')).toBe(0);
       expect(mockHandlePageChange).toHaveBeenCalledWith(1);
     });
 
-    it('should fetch correct page when page number is clicked', async () => {
+    it('should move to the clicked page number', async () => {
       const { mockHandlePageChange } = require('../../hooks/paging/usePaging');
       await act(async () => {
         render(<IncidentManager />);
       });
 
-      const page2Button = await screen.findByTestId('pagination-page-2');
-      await act(async () => {
-        fireEvent.click(page2Button);
-      });
-
-      expect(getListTestCaseIncidentStatusFromSearch).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          limit: 10,
-          offset: 10,
-        })
-      );
+      expect(await clickAndCountListRequests('pagination-page-2')).toBe(0);
       expect(mockHandlePageChange).toHaveBeenCalledWith(2);
 
-      const page3Button = await screen.findByTestId('pagination-page-3');
-      await act(async () => {
-        fireEvent.click(page3Button);
-      });
-
-      expect(getListTestCaseIncidentStatusFromSearch).toHaveBeenLastCalledWith(
-        expect.objectContaining({
-          limit: 10,
-          offset: 20,
-        })
-      );
+      expect(await clickAndCountListRequests('pagination-page-3')).toBe(0);
       expect(mockHandlePageChange).toHaveBeenCalledWith(3);
     });
 
@@ -1023,7 +1130,7 @@ describe('IncidentManagerPage', () => {
     });
   });
 
-  describe('permission gating (useIncidentManagerListPage.commonTestCasePermission)', () => {
+  describe('without a resource-level test case view grant', () => {
     // usePermissionProvider is called more than once per render (this component plus
     // useIncidentManagerListPage internally), so `mockReturnValueOnce` only overrides the
     // FIRST call and silently falls back to the granted default for the rest — use a
@@ -1041,7 +1148,7 @@ describe('IncidentManagerPage', () => {
       }
     });
 
-    it('shows the permission placeholder instead of the table when neither ViewAll nor ViewBasic is granted', async () => {
+    it('renders the incident table and its empty state when the list API refuses a caller without a view grant', async () => {
       (usePermissionProvider as jest.Mock).mockReturnValue({
         permissions: {
           testCase: {
@@ -1051,19 +1158,20 @@ describe('IncidentManagerPage', () => {
         },
         getEntityPermissionByFqn: jest.fn().mockResolvedValue({}),
       });
+      (
+        getListTestCaseIncidentStatusFromSearch as jest.Mock
+      ).mockRejectedValueOnce({ response: { status: 403 } });
 
       await act(async () => {
         render(<IncidentManager />);
       });
 
       expect(
-        await screen.findByTestId('permission-error-placeholder')
+        await screen.findByTestId('test-case-incident-manager-table')
       ).toBeInTheDocument();
+      expect(screen.getByTestId('empty-placeholder')).toBeInTheDocument();
       expect(
-        screen.queryByTestId('test-case-incident-manager-table')
-      ).not.toBeInTheDocument();
-      expect(
-        screen.queryByTestId('incident-filter-bar')
+        screen.queryByTestId('permission-error-placeholder')
       ).not.toBeInTheDocument();
     });
   });

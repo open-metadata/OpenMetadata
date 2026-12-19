@@ -23,7 +23,6 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
-import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -31,7 +30,6 @@ import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.SearchIndexEntityTypes;
 import org.openmetadata.service.exception.EntityNotFoundException;
-import org.openmetadata.service.jdbi3.EntityTimeSeriesRepository;
 import org.openmetadata.service.search.SearchClient.RawSearchResponse;
 import org.openmetadata.service.search.indexes.ColumnSearchIndex;
 
@@ -269,41 +267,14 @@ public class SearchScopeRepair {
   }
 
   /** A time-series document is rewritten from its record, or deleted when the record is gone. */
-  private int rebuildRecords(final List<MatchedDocument> documents) throws IOException {
+  private int rebuildRecords(final List<MatchedDocument> documents) throws Exception {
     int handled = 0;
     for (final MatchedDocument document : documents) {
-      final Optional<EntityTimeSeriesRepository<? extends EntityTimeSeriesInterface>> records =
-          recordsOf(typeOf(document));
-      if (records.isPresent()) {
-        rebuildRecord(records.get(), document);
+      if (rebuilder.rebuildRecord(typeOf(document), UUID.fromString(document.id()))) {
         handled++;
       }
     }
     return handled;
-  }
-
-  private void rebuildRecord(
-      final EntityTimeSeriesRepository<? extends EntityTimeSeriesInterface> records,
-      final MatchedDocument document)
-      throws IOException {
-    final EntityTimeSeriesInterface record = records.getById(UUID.fromString(document.id()));
-    if (record == null) {
-      deleteDocument(document.index(), document.id());
-    } else {
-      searchRepository.updateTimeSeriesEntity(record);
-    }
-  }
-
-  /** A time-series type indexed without a repository of records has nothing to rebuild from. */
-  private static Optional<EntityTimeSeriesRepository<? extends EntityTimeSeriesInterface>>
-      recordsOf(final String entityType) {
-    Optional<EntityTimeSeriesRepository<? extends EntityTimeSeriesInterface>> records;
-    try {
-      records = Optional.of(Entity.getEntityTimeSeriesRepository(entityType));
-    } catch (EntityNotFoundException noRepository) {
-      records = Optional.empty();
-    }
-    return records;
   }
 
   private void deleteDocument(final String index, final String id) throws IOException {

@@ -15,14 +15,14 @@ import { waitFor } from '@testing-library/react';
 import { useParams } from 'react-router-dom';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
-import { TabSpecificField } from '../../enums/entity.enum';
+import { EntityType, TabSpecificField } from '../../enums/entity.enum';
 import { ResourceEntity } from '../../enums/permissions.enum';
 import { Include } from '../../generated/type/include';
+import { useEntityFeedCounts } from '../../hooks/useEntityFeedCounts';
 import { useFqn } from '../../hooks/useFqn';
 import { getApiCollectionByFQN } from '../../rest/apiCollectionsAPI';
 import { getApiEndPoints } from '../../rest/apiEndpointsAPI';
 import { renderWithQueryClient } from '../../test/unit/test-utils';
-import { fetchEntityTaskCountsInto } from '../../utils/FeedUtilsPure';
 import { getDerivedPermissionFlags } from '../../utils/PermissionDerivation';
 import { showErrorToast } from '../../utils/ToastUtils';
 import APICollectionPage from './APICollectionPage';
@@ -79,10 +79,13 @@ jest.mock('../../utils/EntityDisplayPureUtils', () => ({
 jest.mock('../../utils/EntityNameUtils', () => ({
   getEntityName: jest.fn().mockReturnValue('test-api-collection'),
 }));
-jest.mock('../../utils/FeedUtilsPure', () => ({
-  fetchEntityActivityCountInto: jest.fn(),
-  fetchEntityTaskCountsInto: jest.fn(),
-  getFeedCounts: jest.fn(),
+jest.mock('../../hooks/useEntityFeedCounts', () => ({
+  useEntityFeedCounts: jest.fn().mockReturnValue({
+    feedCount: jest.requireActual('../../constants/entity.constants')
+      .FEED_COUNT_INITIAL_DATA,
+    getEntityFeedCount: jest.fn(),
+    handleFeedCount: jest.fn(),
+  }),
 }));
 
 jest.mock('../../hooks/useFqn', () => ({
@@ -110,10 +113,6 @@ jest.mock('react-router-dom', () => ({
     .mockReturnValue({ fqn: 'api.collection.v1', tab: 'api_endpoint' }),
   useLocation: jest.fn().mockReturnValue({ pathname: '/test' }),
 }));
-
-jest.mock('../../components/common/ErrorWithPlaceholder/ErrorPlaceHolder', () =>
-  jest.fn().mockImplementation(() => <div>ErrorPlaceHolder</div>)
-);
 
 jest.mock('../../components/common/Loader/Loader', () => ({
   __esModule: true,
@@ -260,9 +259,10 @@ describe('APICollectionPage', () => {
         paging: { limit: 0 },
         include: Include.NonDeleted,
       });
-      expect(fetchEntityTaskCountsInto).toHaveBeenCalledWith(
+      expect(useEntityFeedCounts).toHaveBeenCalledWith(
+        EntityType.API_COLLECTION,
         'api.collection.v1',
-        expect.any(Function)
+        { enabled: true }
       );
     });
 
@@ -291,16 +291,16 @@ describe('APICollectionPage', () => {
         paging: { limit: 0 },
         include: Include.NonDeleted,
       });
-      expect(fetchEntityTaskCountsInto).toHaveBeenCalledWith(
+      expect(useEntityFeedCounts).toHaveBeenCalledWith(
+        EntityType.API_COLLECTION,
         'api.collection.v2',
-        expect.any(Function)
+        { enabled: true }
       );
     });
 
     // Verify each API was called exactly once with new FQN
     expect(getApiCollectionByFQN).toHaveBeenCalledTimes(1);
     expect(getApiEndPoints).toHaveBeenCalledTimes(1);
-    expect(fetchEntityTaskCountsInto).toHaveBeenCalledTimes(1);
   });
 
   it('should pass entity name as pageTitle to PageLayoutV1', async () => {

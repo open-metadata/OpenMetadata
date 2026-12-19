@@ -11,26 +11,22 @@
  *  limitations under the License.
  */
 
-import {
-  Badge,
-  Box,
-  Button,
-  EmptyPlaceholder,
-  Toggle,
-} from '@openmetadata/ui-core-components';
+import { Badge, Box, Button, Toggle } from '@openmetadata/ui-core-components';
 import { Edit01, Mail01, Plus } from '@openmetadata/ui-core-components/icons';
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { EMAIL_CONFIG_FORM_FIELDS } from '../../../../../../constants/EmailConfig.constants';
 import { SMTPSettings } from '../../../../../../generated/email/smtpSettings';
 import { SettingType } from '../../../../../../generated/settings/settings';
 import { getSettingsConfigFromConfigType } from '../../../../../../rest/settingConfigAPI';
+import NoDataPlaceholder from '../../../../../common/EmptyPlaceholder/NoDataPlaceholder';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import SettingsSourceBanner from '../../../../../platform/settings/SettingsSourceBanner/SettingsSourceBanner';
 import SettingsSection, { ReadOnlyRow } from '../../components/SettingsSection';
 import type { PlatformSettingsPageProps } from './PlatformSettings.types';
 import { SettingsSkeleton } from './SettingsFormLayout';
 import SettingValue from './SettingValue';
-import TestEmailModal from './TestEmailModal';
+import TestEmailPopover from './TestEmailPopover';
 import { useDeploymentManagedFields } from './useDeploymentManagedFields';
 import { useSettingsFetch } from './useSettingsFetch';
 
@@ -50,6 +46,7 @@ const EmailSettings = ({
   const {
     data: config,
     isLoading,
+    isFetchFailed,
     reload,
   } = useSettingsFetch(fetchEmailConfig);
   const {
@@ -61,24 +58,15 @@ const EmailSettings = ({
     SettingType.EmailConfiguration,
     EMAIL_CONFIG_FORM_FIELDS
   );
-  const [isTestEmailOpen, setIsTestEmailOpen] = useState(false);
 
   useEffect(() => {
-    if (isLoading || isSourceLoading) {
+    if (isLoading || isSourceLoading || isFetchFailed) {
       return undefined;
     }
 
     onSetHeaderActions(
       <Box direction="row" gap={3}>
-        {config?.senderMail && (
-          <Button
-            color="secondary"
-            data-testid="test-email-button"
-            size="xs"
-            onPress={() => setIsTestEmailOpen(true)}>
-            {t('label.test-email')}
-          </Button>
-        )}
+        {config?.senderMail && <TestEmailPopover />}
         {!isFullyManaged && (
           <Button
             color="primary"
@@ -97,6 +85,7 @@ const EmailSettings = ({
     return () => onSetHeaderActions(undefined);
   }, [
     config,
+    isFetchFailed,
     isFullyManaged,
     isLoading,
     isSourceLoading,
@@ -104,6 +93,14 @@ const EmailSettings = ({
     onSetHeaderActions,
     t,
   ]);
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return <SettingsSkeleton rows={8} />;
@@ -123,9 +120,9 @@ const EmailSettings = ({
         {sourceBanner}
         {/* The placeholder centres itself in its nearest positioned ancestor. */}
         <div className="tw:relative tw:min-h-90">
-          <EmptyPlaceholder
+          <NoDataPlaceholder
             data-testid="email-config-empty"
-            icon={<Mail01 className="tw:text-quaternary" />}
+            icon={<Mail01 />}
             title={t('label.no-entity', {
               entity: t('label.email-configuration'),
             })}
@@ -194,10 +191,6 @@ const EmailSettings = ({
           <SettingValue testId="support-url-value" value={config.supportUrl} />
         </ReadOnlyRow>
       </SettingsSection>
-
-      {isTestEmailOpen && (
-        <TestEmailModal onClose={() => setIsTestEmailOpen(false)} />
-      )}
     </Box>
   );
 };

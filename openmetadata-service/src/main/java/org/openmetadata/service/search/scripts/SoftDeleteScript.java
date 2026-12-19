@@ -19,9 +19,11 @@ import org.openmetadata.service.search.SearchVersionGuard;
 import org.openmetadata.service.search.capability.EntityIndexCapability;
 
 /**
- * Sets the top-level {@code deleted} field on docs in indexes whose schema declares it. Refuses
- * to run against time-series indexes (no {@code deleted} field) — the previous string-template
- * version had no such guard and so polluted child docs of a soft-deleted parent.
+ * Sets the field that marks a document deleted, on docs in indexes whose capability names that
+ * field: the top-level {@code deleted} by default, or an embedded one such as an incident's {@code
+ * testCase.deleted}. Refuses to run against an index whose docs carry another deleted field or
+ * none — the previous string-template version had no such guard and so polluted child docs of a
+ * soft-deleted parent.
  *
  * <p>Also fixes a latent quoting bug: the legacy template was
  * {@code "ctx._source.put('deleted', '%s')"}, which wraps a boolean in single quotes — the
@@ -29,12 +31,17 @@ import org.openmetadata.service.search.capability.EntityIndexCapability;
  * Consumers that read {@code _source.deleted} as a boolean (the UI does) accept both forms today
  * but a stricter parser would not.
  */
-public record SoftDeleteScript(boolean deleted, Double version, Long updatedAt, Long sourceReadAt)
+public record SoftDeleteScript(
+    boolean deleted, String field, Double version, Long updatedAt, Long sourceReadAt)
     implements IndexUpdateScript {
 
   /** For descendants: their documents carry their own read times, so the write is not ordered. */
   public SoftDeleteScript(boolean deleted) {
-    this(deleted, null, null, null);
+    this(deleted, EntityIndexCapability.FIELD_DELETED);
+  }
+
+  public SoftDeleteScript(boolean deleted, String field) {
+    this(deleted, field, null, null, null);
   }
 
   /** The entity's own delete or restore, ordered by when it was read, like its other writes. */
@@ -44,12 +51,28 @@ public record SoftDeleteScript(boolean deleted, Double version, Long updatedAt, 
 
   public static SoftDeleteScript forEntity(
       boolean deleted, EntityInterface<?> entity, long readAt) {
-    return new SoftDeleteScript(deleted, entity.getVersion(), entity.getUpdatedAt(), readAt);
+    return new SoftDeleteScript(
+        deleted,
+        EntityIndexCapability.FIELD_DELETED,
+        entity.getVersion(),
+        entity.getUpdatedAt(),
+        readAt);
   }
 
+  // An embedded field is set only where its parent object exists.
   @Override
   public String painless() {
-    String update = "ctx._source.put('deleted', " + deleted + ")";
+    int lastDot = field.lastIndexOf('.');
+    String update =
+        lastDot < 0
+            ? "ctx._source.put('" + field + "', " + deleted + ")"
+            : "if (ctx._source."
+                + field.substring(0, lastDot)
+                + " != null) { ctx._source."
+                + field
+                + " = "
+                + deleted
+                + "; }";
     return isOrdered() ? SearchVersionGuard.guard(update) : update;
   }
 
@@ -72,6 +95,6 @@ public record SoftDeleteScript(boolean deleted, Double version, Long updatedAt, 
 
   @Override
   public boolean compatibleWith(EntityIndexCapability capability) {
-    return capability != null && capability.hasFieldDeleted();
+    return capability != null && field.equals(capability.deletedField());
   }
 }

@@ -17,6 +17,7 @@ import org.openmetadata.it.bench.BenchmarkMetrics;
 import org.openmetadata.it.factories.EntityLoadSpec;
 import org.openmetadata.it.factories.EntityLoadSpec.EntityKind;
 import org.openmetadata.it.factories.SeedData;
+import org.openmetadata.it.factories.SizeFactor;
 import org.openmetadata.it.search.IndexAliasInspector;
 import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.search.SearchAssertions;
@@ -30,9 +31,9 @@ import org.openmetadata.sdk.fluent.Apps;
 import org.openmetadata.service.Entity;
 
 /**
- * Reindex throughput benchmark — seeds 10k tables, runs a forced rebuild three times
- * (discarding the first as warm-up), then the default reindex, which rewrites the now current
- * live indexes in place, and emits per-mode metrics to
+ * Reindex throughput benchmark — seeds 10k tables ({@link SizeFactor} scales them), runs a forced
+ * rebuild three times (discarding the first as warm-up), then the default reindex, which rewrites
+ * the now current live indexes in place, and emits per-mode metrics to
  * {@code target/benchmark/reindex-benchmark.json}.
  *
  * <p>Tagged {@code @scale} so it's excluded from PR runs; the nightly workflow
@@ -45,7 +46,7 @@ import org.openmetadata.service.Entity;
 @ResourceLock(value = "SEARCH_INDEX_APP", mode = ResourceAccessMode.READ_WRITE)
 class ReindexBenchmarkIT {
 
-  private static final int SEED_TABLES = 10_000;
+  private static final int SEED_TABLES = SizeFactor.scale(10_000);
   private static final int COLUMNS_PER_TABLE = 5;
   private static final int LOAD_WORKERS = 16;
   private static final int WARMUP_RUNS = 1;

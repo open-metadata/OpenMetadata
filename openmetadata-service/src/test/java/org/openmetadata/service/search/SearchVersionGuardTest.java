@@ -16,14 +16,21 @@ package org.openmetadata.service.search;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
 
 class SearchVersionGuardTest {
-  private static final Table ENTITY = new Table().withVersion(0.3).withUpdatedAt(30L);
+  private static final Table ENTITY =
+      new Table().withId(UUID.randomUUID()).withName("orders").withVersion(0.3).withUpdatedAt(30L);
 
   @Test
   void aPartialUpdateIsStampedWithTheEntityState() {
@@ -37,6 +44,38 @@ class SearchVersionGuardTest {
         Map.of("description", "d", "version", 0.3, "updatedAt", 30L, "sourceReadAt", 40L),
         guarded.parameters());
     assertTrue(guarded.script().contains(partial.script()));
+  }
+
+  @Test
+  void aFollowIsAppliedWhateverItsReadTime() {
+    final EntityReference follower = new EntityReference().withId(UUID.randomUUID());
+    final FieldChange followed =
+        new FieldChange().withName(Entity.FIELD_FOLLOWERS).withNewValue(List.of(follower));
+    final SearchDocumentUpdate follow =
+        SearchPartialUpdate.prepare(
+            ENTITY, new ChangeDescription().withFieldsAdded(List.of(followed)));
+
+    assertEquals(follow, SearchVersionGuard.apply(follow, ENTITY, 40L));
+    assertEquals(
+        Map.of("followersToAdd", List.of(follower.getId().toString())), follow.parameters());
+  }
+
+  @Test
+  void aFollowTogetherWithAnotherChangeIsOrderedByItsReadTime() {
+    final EntityReference follower = new EntityReference().withId(UUID.randomUUID());
+    final ChangeDescription changes =
+        new ChangeDescription()
+            .withFieldsAdded(
+                List.of(
+                    new FieldChange()
+                        .withName(Entity.FIELD_FOLLOWERS)
+                        .withNewValue(List.of(follower)),
+                    new FieldChange().withName(Entity.FIELD_DESCRIPTION).withNewValue("d")));
+
+    final SearchDocumentUpdate guarded =
+        SearchVersionGuard.apply(SearchPartialUpdate.prepare(ENTITY, changes), ENTITY, 40L);
+
+    assertEquals(40L, guarded.parameters().get(SearchVersionGuard.SOURCE_READ_AT));
   }
 
   @Test

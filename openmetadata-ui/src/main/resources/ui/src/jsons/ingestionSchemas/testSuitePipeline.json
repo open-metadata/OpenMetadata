@@ -596,33 +596,6 @@
                             "PowerBI"
                           ],
                           "default": "PowerBI"
-                        },
-                        "localConfig": {
-                          "title": "Local Config",
-                          "description": "Local config source where no extra information needs to be sent.",
-                          "type": "object",
-                          "properties": {
-                            "pbitFileConfigType": {
-                              "description": "pbit File Configuration type",
-                              "type": "string",
-                              "enum": [
-                                "local"
-                              ],
-                              "default": "local"
-                            },
-                            "path": {
-                              "title": "Path",
-                              "description": "Directory path for the pbit files",
-                              "type": "string"
-                            },
-                            "pbitFilesExtractDir": {
-                              "title": "pbit Files Extraction Directory",
-                              "description": "Path of the folder where the .pbit files will be unzipped and datamodel schema will be extracted",
-                              "type": "string",
-                              "default": "/tmp/pbitFiles"
-                            }
-                          },
-                          "additionalProperties": false
                         }
                       },
                       "properties": {
@@ -697,12 +670,43 @@
                           "type": "boolean",
                           "default": false
                         },
+                        "includeHiddenFields": {
+                          "title": "Include Hidden Fields",
+                          "description": "Ingest tables, columns and measures that are marked as hidden in Power BI.",
+                          "type": "boolean",
+                          "default": true
+                        },
                         "pbitFilesSource": {
                           "title": "PowerBI .pbit Files Source",
                           "description": "Source to get the .pbit files to extract lineage information",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/2/definitions/localConfig"
+                              "title": "Local Config",
+                              "description": "Local config source where no extra information needs to be sent.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.dashboard.powerbi.PowerBILocalConfig",
+                              "properties": {
+                                "pbitFileConfigType": {
+                                  "description": "pbit File Configuration type",
+                                  "type": "string",
+                                  "enum": [
+                                    "local"
+                                  ],
+                                  "default": "local"
+                                },
+                                "path": {
+                                  "title": "Path",
+                                  "description": "Directory path for the pbit files",
+                                  "type": "string"
+                                },
+                                "pbitFilesExtractDir": {
+                                  "title": "pbit Files Extraction Directory",
+                                  "description": "Path of the folder where the .pbit files will be unzipped and datamodel schema will be extracted",
+                                  "type": "string",
+                                  "default": "/tmp/pbitFiles"
+                                }
+                              },
+                              "additionalProperties": false
                             },
                             {
                               "title": "AzureConfig",
@@ -1215,6 +1219,42 @@
                                 "personalAccessTokenSecret"
                               ],
                               "additionalProperties": false
+                            },
+                            {
+                              "title": "TableauConnectedAppAuth",
+                              "description": "Tableau connected app (direct trust) credentials. OpenMetadata signs a short-lived JWT with the secret and signs in as the given Tableau user.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.security.credentials.TableauConnectedAppAuth",
+                              "properties": {
+                                "clientId": {
+                                  "title": "Client ID",
+                                  "description": "Client ID of the Tableau connected app.",
+                                  "type": "string"
+                                },
+                                "secretId": {
+                                  "title": "Secret ID",
+                                  "description": "ID of the connected app secret.",
+                                  "type": "string"
+                                },
+                                "secretValue": {
+                                  "title": "Secret Value",
+                                  "description": "Value of the connected app secret.",
+                                  "type": "string",
+                                  "format": "password"
+                                },
+                                "username": {
+                                  "title": "Username",
+                                  "description": "Tableau user to sign in as; ingestion runs with this user's permissions. On Tableau Cloud this is the user's email address.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "clientId",
+                                "secretId",
+                                "secretValue",
+                                "username"
+                              ],
+                              "additionalProperties": false
                             }
                           ]
                         },
@@ -1601,46 +1641,6 @@
                             "QlikSense"
                           ],
                           "default": "QlikSense"
-                        },
-                        "qlikCertificatePath": {
-                          "description": "Qlik Authentication Certificate File Path",
-                          "title": "Qlik Certificates By File Path",
-                          "type": "object",
-                          "properties": {
-                            "clientCertificate": {
-                              "title": "Client Certificate Path",
-                              "description": "Client Certificate",
-                              "type": "string"
-                            },
-                            "clientKeyCertificate": {
-                              "title": "Client Key Certificate",
-                              "description": "Client Key Certificate.",
-                              "type": "string"
-                            },
-                            "rootCertificate": {
-                              "title": "Root Certificate",
-                              "description": "Root Certificate.",
-                              "type": "string"
-                            }
-                          },
-                          "required": [
-                            "clientCertificate",
-                            "clientKeyCertificate",
-                            "rootCertificate"
-                          ]
-                        },
-                        "qlikCertificateValues": {
-                          "description": "Qlik Authentication Certificate By Values",
-                          "title": "Qlik Certificates By Values",
-                          "type": "object",
-                          "properties": {
-                            "sslConfig": {
-                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/sslConfig"
-                            }
-                          },
-                          "required": [
-                            "sslConfig"
-                          ]
                         }
                       },
                       "properties": {
@@ -1667,10 +1667,46 @@
                         "certificates": {
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/11/definitions/qlikCertificateValues"
+                              "title": "Qlik Certificates By Values",
+                              "description": "Qlik Authentication Certificate By Values",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.dashboard.qlikSense.QlikCertificateValues",
+                              "properties": {
+                                "sslConfig": {
+                                  "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/sslConfig"
+                                }
+                              },
+                              "required": [
+                                "sslConfig"
+                              ]
                             },
                             {
-                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/11/definitions/qlikCertificatePath"
+                              "title": "Qlik Certificates By File Path",
+                              "description": "Qlik Authentication Certificate File Path",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.dashboard.qlikSense.QlikCertificatePath",
+                              "properties": {
+                                "clientCertificate": {
+                                  "title": "Client Certificate Path",
+                                  "description": "Client Certificate",
+                                  "type": "string"
+                                },
+                                "clientKeyCertificate": {
+                                  "title": "Client Key Certificate",
+                                  "description": "Client Key Certificate.",
+                                  "type": "string"
+                                },
+                                "rootCertificate": {
+                                  "title": "Root Certificate",
+                                  "description": "Root Certificate.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "clientCertificate",
+                                "clientKeyCertificate",
+                                "rootCertificate"
+                              ]
                             }
                           ]
                         },
@@ -1842,9 +1878,15 @@
                         "hostPort": {
                           "expose": true,
                           "title": "Host and Port",
-                          "description": "Host and Port of the MicroStrategy instance.",
+                          "description": "Host and Port of the MicroStrategy instance, without the Library path, such as `https://host:port`.",
                           "type": "string",
                           "format": "uri"
+                        },
+                        "libraryPath": {
+                          "title": "Library Path",
+                          "description": "Path of the MicroStrategy Library web app on the server, such as `MicroStrategyLibrary`. Change it only when the Library app is deployed under another name, for example `MicroStrategyLibrary2`.",
+                          "type": "string",
+                          "default": "MicroStrategyLibrary"
                         },
                         "projectName": {
                           "title": "Project Name",
@@ -1853,9 +1895,16 @@
                         },
                         "loginMode": {
                           "title": "Login Mode",
-                          "description": "Login Mode for Microstrategy's REST API connection. You can authenticate with one of the following authentication modes: `Standard (1)`, `Anonymous (8)`. Default will be `Standard (1)`. If you're using demo account for Microstrategy, it will be needed to authenticate through loginMode `8`.",
+                          "description": "Login Mode for Microstrategy's REST API connection. You can authenticate with one of the following authentication modes: `Standard (1)`, `Anonymous (8)`, `LDAP (16)`. Default will be `Standard (1)`. If you're using demo account for Microstrategy, it will be needed to authenticate through loginMode `8`.",
                           "type": "string",
                           "default": "1"
+                        },
+                        "verifySSL": {
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/verifySSL",
+                          "default": "no-ssl"
+                        },
+                        "sslConfig": {
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/sslConfig"
                         },
                         "dashboardFilterPattern": {
                           "description": "Regex to exclude or include dashboards that matches the pattern.",
@@ -1884,9 +1933,7 @@
                       },
                       "additionalProperties": false,
                       "required": [
-                        "hostPort",
-                        "username",
-                        "password"
+                        "hostPort"
                       ]
                     },
                     {
@@ -2023,6 +2070,12 @@
                           "description": "Sigma API version.",
                           "type": "string",
                           "default": "v2"
+                        },
+                        "listAllAssets": {
+                          "title": "List All Assets",
+                          "description": "Ingest every workbook and data model in the Sigma organization. By default, Sigma's API lists only the workbooks and data models that the owner of the client credentials can access. When on, the connector adds Sigma's skipPermissionCheck=true parameter to the workbook and data model listings, and excludeExplorations=true to the workbook listing so that private custom views are not ingested. The client credentials must belong to a user with the Admin account type: Sigma documents skipPermissionCheck as available only to admins.",
+                          "type": "boolean",
+                          "default": false
                         },
                         "dashboardFilterPattern": {
                           "description": "Regex to exclude or include dashboards that matches the pattern.",
@@ -2380,6 +2433,26 @@
                           "type": "boolean",
                           "default": true
                         },
+                        "dashboardFilterPattern": {
+                          "description": "Regex to exclude or include dashboards that matches the pattern.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "title": "Default Dashboard Filter Pattern"
+                        },
+                        "chartFilterPattern": {
+                          "description": "Regex exclude or include charts that matches the pattern.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "title": "Default Chart Filter Pattern"
+                        },
+                        "dataModelFilterPattern": {
+                          "description": "Regex exclude or include data models that matches the pattern.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "title": "Default Data Model Filter Pattern"
+                        },
+                        "projectFilterPattern": {
+                          "description": "Regex to exclude or include projects that matches the pattern.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "title": "Default Project Filter Pattern"
+                        },
                         "supportsMetadataExtraction": {
                           "title": "Supports Metadata Extraction",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
@@ -2403,79 +2476,6 @@
                             "SapS4Hana"
                           ],
                           "default": "SapS4Hana"
-                        },
-                        "sapS4HanaBasicAuthType": {
-                          "title": "Basic Auth",
-                          "description": "Username and password credentials for SAP S/4HANA.",
-                          "type": "object",
-                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaBasicAuth",
-                          "properties": {
-                            "authType": {
-                              "title": "Auth Type",
-                              "description": "Authentication type identifier.",
-                              "type": "string",
-                              "enum": [
-                                "basic"
-                              ],
-                              "default": "basic"
-                            },
-                            "username": {
-                              "title": "Username",
-                              "description": "Username to authenticate with SAP S/4HANA.",
-                              "type": "string"
-                            },
-                            "password": {
-                              "title": "Password",
-                              "description": "Password to authenticate with SAP S/4HANA.",
-                              "type": "string",
-                              "format": "password"
-                            }
-                          },
-                          "required": [
-                            "username",
-                            "password"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "sapS4HanaOAuthType": {
-                          "title": "OAuth 2.0 Client Credentials",
-                          "description": "OAuth 2.0 client credentials for SAP S/4HANA Cloud.",
-                          "type": "object",
-                          "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaOAuthCredentials",
-                          "properties": {
-                            "authType": {
-                              "title": "Auth Type",
-                              "description": "Authentication type identifier.",
-                              "type": "string",
-                              "enum": [
-                                "oauth2"
-                              ],
-                              "default": "oauth2"
-                            },
-                            "clientId": {
-                              "title": "Client ID",
-                              "description": "OAuth 2.0 client ID registered in SAP.",
-                              "type": "string"
-                            },
-                            "clientSecret": {
-                              "title": "Client Secret",
-                              "description": "OAuth 2.0 client secret.",
-                              "type": "string",
-                              "format": "password"
-                            },
-                            "tokenEndpoint": {
-                              "title": "Token Endpoint",
-                              "description": "OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).",
-                              "type": "string",
-                              "format": "uri"
-                            }
-                          },
-                          "required": [
-                            "clientId",
-                            "clientSecret",
-                            "tokenEndpoint"
-                          ],
-                          "additionalProperties": false
                         }
                       },
                       "properties": {
@@ -2497,10 +2497,77 @@
                           "description": "Choose Basic Auth (username/password) for on-premise or OAuth 2.0 Client Credentials for SAP S/4HANA Cloud.",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/21/definitions/sapS4HanaBasicAuthType"
+                              "title": "Basic Auth",
+                              "description": "Username and password credentials for SAP S/4HANA.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaBasicAuth",
+                              "properties": {
+                                "authType": {
+                                  "title": "Auth Type",
+                                  "description": "Authentication type identifier.",
+                                  "type": "string",
+                                  "enum": [
+                                    "basic"
+                                  ],
+                                  "default": "basic"
+                                },
+                                "username": {
+                                  "title": "Username",
+                                  "description": "Username to authenticate with SAP S/4HANA.",
+                                  "type": "string"
+                                },
+                                "password": {
+                                  "title": "Password",
+                                  "description": "Password to authenticate with SAP S/4HANA.",
+                                  "type": "string",
+                                  "format": "password"
+                                }
+                              },
+                              "required": [
+                                "username",
+                                "password"
+                              ],
+                              "additionalProperties": false
                             },
                             {
-                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/21/definitions/sapS4HanaOAuthType"
+                              "title": "OAuth 2.0 Client Credentials",
+                              "description": "OAuth 2.0 client credentials for SAP S/4HANA Cloud.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.dashboard.sapS4Hana.SapS4HanaOAuthCredentials",
+                              "properties": {
+                                "authType": {
+                                  "title": "Auth Type",
+                                  "description": "Authentication type identifier.",
+                                  "type": "string",
+                                  "enum": [
+                                    "oauth2"
+                                  ],
+                                  "default": "oauth2"
+                                },
+                                "clientId": {
+                                  "title": "Client ID",
+                                  "description": "OAuth 2.0 client ID registered in SAP.",
+                                  "type": "string"
+                                },
+                                "clientSecret": {
+                                  "title": "Client Secret",
+                                  "description": "OAuth 2.0 client secret.",
+                                  "type": "string",
+                                  "format": "password"
+                                },
+                                "tokenEndpoint": {
+                                  "title": "Token Endpoint",
+                                  "description": "OAuth 2.0 token endpoint URL (e.g. /sap/bc/security/oauth2/token).",
+                                  "type": "string",
+                                  "format": "uri"
+                                }
+                              },
+                              "required": [
+                                "clientId",
+                                "clientSecret",
+                                "tokenEndpoint"
+                              ],
+                              "additionalProperties": false
                             }
                           ]
                         },
@@ -2716,9 +2783,26 @@
                         },
                         "usageLocation": {
                           "title": "Usage Location",
-                          "description": "Location used to query INFORMATION_SCHEMA.JOBS_BY_PROJECT to fetch usage data. You can pass multi-regions, such as `us` or `eu`, or you specific region. Australia and Asia multi-regions are not yet in GA.",
+                          "description": "BigQuery location used for usage and profiler system metrics. Enter a multi-region such as `us` or `eu`, or the name of a single region.",
                           "type": "string",
                           "default": "us"
+                        },
+                        "systemMetricsJobProjectIds": {
+                          "title": "System Metrics Jobs Project IDs",
+                          "description": "Additional projects to query for BigQuery DML job history when collecting profiler system metrics. The billing project, or the profiled table's project when no billing project is configured, is always included.",
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          },
+                          "maxItems": 10
+                        },
+                        "systemMetricsLookbackDays": {
+                          "title": "System Metrics Lookback Days",
+                          "description": "Number of UTC calendar dates of BigQuery DML job history to collect for profiler system metrics, including the date the profiler run starts.",
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 30,
+                          "default": 2
                         },
                         "connectionOptions": {
                           "title": "Connection Options",
@@ -2776,6 +2860,12 @@
                         "supportsProfiler": {
                           "title": "Supports Profiler",
                           "description": "Supports Profiler",
+                          "type": "boolean",
+                          "default": true
+                        },
+                        "supportsAutoPartitionDetection": {
+                          "title": "Supports Auto Partition Detection",
+                          "description": "The source exposes partition metadata the profiler can use to automatically scope profiling to the most recent partitions.",
                           "type": "boolean",
                           "default": true
                         },
@@ -2927,7 +3017,7 @@
                         },
                         "workgroup": {
                           "title": "Athena Workgroup",
-                          "description": "Athena workgroup.",
+                          "description": "Athena workgroup that runs the ingestion queries and whose query history usage and lineage read. When empty, queries run in the default workgroup and query history is read from every enabled workgroup.",
                           "type": "string"
                         },
                         "catalogId": {
@@ -2996,8 +3086,7 @@
                       "additionalProperties": false,
                       "required": [
                         "s3StagingDir",
-                        "awsConfig",
-                        "workgroup"
+                        "awsConfig"
                       ]
                     },
                     {
@@ -3111,7 +3200,16 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^db_(owner|accessadmin|securityadmin|ddladmin|backupoperator|datareader|datawriter|denydatareader|denydatawriter)$",
+                              "^guest$",
+                              "^information_schema$",
+                              "^sys$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -3121,7 +3219,15 @@
                         "databaseFilterPattern": {
                           "title": "Default Database Filter Pattern",
                           "description": "Regex to only include/exclude databases that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^msdb$",
+                              "^model$",
+                              "^tempdb$"
+                            ]
+                          }
                         },
                         "supportsMetadataExtraction": {
                           "title": "Supports Metadata Extraction",
@@ -3252,7 +3358,14 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^system$",
+                              "^information_schema$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -3778,6 +3891,9 @@
                           "title": "Supports Metadata Extraction",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
                         },
+                        "supportsLineageExtraction": {
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsLineageExtraction"
+                        },
                         "supportsProfiler": {
                           "title": "Supports Profiler",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsProfiler"
@@ -3893,7 +4009,15 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^SYS(CAT|FUN|IBM|IBMADM|IBMINTERNAL|IBMTS|PROC|PUBLIC|STAT|TOOLS)$",
+                              "^NULLID$",
+                              "^SQLJ$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -3938,205 +4062,6 @@
                       ]
                     },
                     {
-                      "title": "DeltaLakeConnection",
-                      "description": "DeltaLake Database Connection Config",
-                      "type": "object",
-                      "javaType": "org.openmetadata.schema.services.connections.database.DeltaLakeConnection",
-                      "definitions": {
-                        "deltaLakeType": {
-                          "description": "Service type.",
-                          "type": "string",
-                          "enum": [
-                            "DeltaLake"
-                          ],
-                          "default": "DeltaLake"
-                        }
-                      },
-                      "properties": {
-                        "type": {
-                          "title": "Service Type",
-                          "description": "Service Type",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/9/definitions/deltaLakeType",
-                          "default": "DeltaLake"
-                        },
-                        "configSource": {
-                          "title": "DeltaLake Configuration Source",
-                          "description": "Available sources to fetch the metadata.",
-                          "oneOf": [
-                            {
-                              "title": "MetastoreConfig",
-                              "description": "Deltalake Metastore configuration.",
-                              "type": "object",
-                              "javaType": "org.openmetadata.schema.services.connections.database.deltalake.MetastoreConfig",
-                              "definitions": {
-                                "metastoreHostPortConnection": {
-                                  "title": "Hive Metastore Service",
-                                  "type": "object",
-                                  "properties": {
-                                    "metastoreHostPort": {
-                                      "title": "Hive Metastore Service",
-                                      "description": "Thrift connection to the metastore service. E.g., localhost:9083",
-                                      "type": "string"
-                                    }
-                                  },
-                                  "additionalProperties": false
-                                },
-                                "metastoreDbConnection": {
-                                  "title": "Hive Metastore Database",
-                                  "type": "object",
-                                  "properties": {
-                                    "metastoreDb": {
-                                      "title": "Hive Metastore Database",
-                                      "description": "JDBC connection to the metastore database. E.g., jdbc:mysql://localhost:3306/demo_hive",
-                                      "type": "string"
-                                    },
-                                    "username": {
-                                      "title": "Connection UserName",
-                                      "description": "Username to use against metastore database. The value will be mapped as spark.hadoop.javax.jdo.option.ConnectionUserName sparks property.",
-                                      "type": "string"
-                                    },
-                                    "password": {
-                                      "title": "Connection Password",
-                                      "description": "Password to use against metastore database. The value will be mapped as spark.hadoop.javax.jdo.option.ConnectionPassword sparks property.",
-                                      "type": "string",
-                                      "format": "password"
-                                    },
-                                    "driverName": {
-                                      "title": "Connection Driver Name",
-                                      "description": "Driver class name for JDBC metastore. The value will be mapped as spark.hadoop.javax.jdo.option.ConnectionDriverName sparks property. E.g., org.mariadb.jdbc.Driver",
-                                      "type": "string"
-                                    },
-                                    "jdbcDriverClassPath": {
-                                      "title": "JDBC Driver Class Path",
-                                      "description": "Class path to JDBC driver required for JDBC connection. The value will be mapped as spark.driver.extraClassPath sparks property.",
-                                      "type": "string"
-                                    }
-                                  },
-                                  "additionalProperties": false
-                                },
-                                "metastoreFilePathConnection": {
-                                  "title": "Hive Metastore File Path",
-                                  "type": "object",
-                                  "properties": {
-                                    "metastoreFilePath": {
-                                      "title": "Hive Metastore File Path",
-                                      "description": "Local path for the local file with metastore data. E.g., /tmp/metastore.db",
-                                      "type": "string"
-                                    }
-                                  },
-                                  "additionalProperties": false
-                                }
-                              },
-                              "properties": {
-                                "connection": {
-                                  "title": "Connection",
-                                  "description": "Metastore connection configuration, depending on your metastore type.",
-                                  "oneOf": [
-                                    {
-                                      "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/9/properties/configSource/oneOf/0/definitions/metastoreHostPortConnection"
-                                    },
-                                    {
-                                      "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/9/properties/configSource/oneOf/0/definitions/metastoreDbConnection"
-                                    },
-                                    {
-                                      "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/9/properties/configSource/oneOf/0/definitions/metastoreFilePathConnection"
-                                    }
-                                  ]
-                                },
-                                "appName": {
-                                  "title": "Application Name",
-                                  "description": "pySpark App Name.",
-                                  "type": "string",
-                                  "default": "OpenMetadata"
-                                }
-                              },
-                              "additionalProperties": false,
-                              "required": [
-                                "connection"
-                              ]
-                            },
-                            {
-                              "title": "StorageConfig",
-                              "description": "DeltaLake Storage Connection Config",
-                              "type": "object",
-                              "javaType": "org.openmetadata.schema.services.connections.database.deltalake.StorageConfig",
-                              "definitions": {
-                                "localConfig": {
-                                  "title": "Local Config",
-                                  "description": "Local config source where no extra information needs to be sent.",
-                                  "type": "object",
-                                  "additionalProperties": false
-                                }
-                              },
-                              "properties": {
-                                "connection": {
-                                  "title": "DeltaLake Storage Configuration Source",
-                                  "description": "Available sources to fetch files.",
-                                  "oneOf": [
-                                    {
-                                      "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/32/properties/configSource/oneOf/3"
-                                    }
-                                  ]
-                                },
-                                "bucketName": {
-                                  "title": "Bucket Name",
-                                  "description": "Bucket Name of the data source.",
-                                  "type": "string",
-                                  "default": ""
-                                },
-                                "prefix": {
-                                  "title": "Prefix",
-                                  "description": "Prefix of the data source.",
-                                  "type": "string",
-                                  "default": ""
-                                }
-                              },
-                              "additionalProperties": false,
-                              "required": [
-                                "connection"
-                              ]
-                            }
-                          ]
-                        },
-                        "databaseName": {
-                          "title": "Database Name",
-                          "description": "Optional name to give to the database in OpenMetadata. If left blank, we will use default as the database name.",
-                          "type": "string"
-                        },
-                        "connectionArguments": {
-                          "title": "Connection Arguments",
-                          "description": "If using Metastore, Key-Value pairs that will be used to add configs to the SparkSession.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/3/properties/connectionArguments"
-                        },
-                        "schemaFilterPattern": {
-                          "title": "Default Schema Filter Pattern",
-                          "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
-                        },
-                        "tableFilterPattern": {
-                          "title": "Default Table Filter Pattern",
-                          "description": "Regex to only include/exclude tables that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
-                        },
-                        "databaseFilterPattern": {
-                          "title": "Default Database Filter Pattern",
-                          "description": "Regex to only include/exclude databases that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
-                        },
-                        "supportsMetadataExtraction": {
-                          "title": "Supports Metadata Extraction",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
-                        },
-                        "supportsDBTExtraction": {
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsDBTExtraction"
-                        }
-                      },
-                      "additionalProperties": false,
-                      "required": [
-                        "configSource"
-                      ]
-                    },
-                    {
                       "title": "DruidConnection",
                       "description": "Druid Connection Config",
                       "type": "object",
@@ -4165,13 +4090,13 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/10/definitions/druidType",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/9/definitions/druidType",
                           "default": "Druid"
                         },
                         "scheme": {
                           "title": "Connection Scheme",
                           "description": "SQLAlchemy driver scheme options.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/10/definitions/druidScheme",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/9/definitions/druidScheme",
                           "default": "druid"
                         },
                         "username": {
@@ -4206,7 +4131,14 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^INFORMATION_SCHEMA$",
+                              "^sys$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -4261,7 +4193,7 @@
                         "type": {
                           "title": "Service Type",
                           "description": "Service Type",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/11/definitions/dynamoDBType",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/10/definitions/dynamoDBType",
                           "default": "DynamoDB"
                         },
                         "awsConfig": {
@@ -4308,6 +4240,112 @@
                       "additionalProperties": false,
                       "required": [
                         "awsConfig"
+                      ]
+                    },
+                    {
+                      "title": "DuckDBConnection",
+                      "description": "DuckDB Connection Config",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.services.connections.database.DuckDBConnection",
+                      "definitions": {
+                        "duckDBType": {
+                          "description": "Service type.",
+                          "type": "string",
+                          "enum": [
+                            "DuckDB"
+                          ],
+                          "default": "DuckDB"
+                        },
+                        "duckDBScheme": {
+                          "description": "SQLAlchemy driver scheme options.",
+                          "type": "string",
+                          "enum": [
+                            "duckdb"
+                          ],
+                          "default": "duckdb"
+                        }
+                      },
+                      "properties": {
+                        "type": {
+                          "title": "Service Type",
+                          "description": "Service Type",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/11/definitions/duckDBType",
+                          "default": "DuckDB"
+                        },
+                        "scheme": {
+                          "title": "Connection Scheme",
+                          "description": "SQLAlchemy driver scheme options.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/11/definitions/duckDBScheme",
+                          "default": "duckdb"
+                        },
+                        "databaseFilePath": {
+                          "title": "Database File Path",
+                          "description": "Path to the DuckDB database file, as seen from the machine running the ingestion. OpenMetadata opens the file in read-only mode.",
+                          "type": "string"
+                        },
+                        "databaseName": {
+                          "title": "Database Name",
+                          "description": "Optional name to give to the database in OpenMetadata. If left blank, the DuckDB catalog name (the file name without its extension) is used.",
+                          "type": "string"
+                        },
+                        "databaseSchema": {
+                          "title": "Database Schema",
+                          "description": "Database Schema of the data source. This is optional parameter, if you would like to restrict the metadata reading to a single schema.",
+                          "type": "string"
+                        },
+                        "connectionOptions": {
+                          "title": "Connection Options",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/3/properties/connectionOptions"
+                        },
+                        "connectionArguments": {
+                          "title": "Connection Arguments",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/3/properties/connectionArguments"
+                        },
+                        "schemaFilterPattern": {
+                          "title": "Default Schema Filter Pattern",
+                          "description": "Regex to only include/exclude schemas that matches the pattern.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                        },
+                        "tableFilterPattern": {
+                          "title": "Default Table Filter Pattern",
+                          "description": "Regex to only include/exclude tables that matches the pattern.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                        },
+                        "databaseFilterPattern": {
+                          "title": "Default Database Filter Pattern",
+                          "description": "Regex to only include/exclude databases that matches the pattern.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                        },
+                        "supportsMetadataExtraction": {
+                          "title": "Supports Metadata Extraction",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
+                        },
+                        "supportsDBTExtraction": {
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsDBTExtraction"
+                        },
+                        "supportsProfiler": {
+                          "title": "Supports Profiler",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsProfiler"
+                        },
+                        "supportsQueryComment": {
+                          "title": "Supports Query Comment",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsQueryComment"
+                        },
+                        "supportsLineageExtraction": {
+                          "title": "Supports Lineage Extraction",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsLineageExtraction"
+                        },
+                        "supportsViewLineageExtraction": {
+                          "title": "Supports View Lineage Extraction",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/8/properties/supportsViewLineageExtraction"
+                        },
+                        "supportsUsageExtraction": {
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsUsageExtraction"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "databaseFilePath"
                       ]
                     },
                     {
@@ -4507,7 +4545,14 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^sys$",
+                              "^information_schema$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -4641,7 +4686,13 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^_impala_builtins$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -4746,7 +4797,14 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^information_schema$",
+                              "^performance_schema$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -4963,6 +5021,11 @@
                         "supportsDataDiff": {
                           "title": "Supports Data Diff Extraction.",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsDataDiff"
+                        },
+                        "queryHistoryTable": {
+                          "title": "Query History Table",
+                          "description": "Table or view to read lineage and usage query history from, instead of Query Store or the plan-cache DMVs. It must expose the columns database_name, query_text, start_time, end_time, duration, schema_name, query_type, user_name and aborted.",
+                          "type": "string"
                         }
                       },
                       "additionalProperties": false,
@@ -4983,22 +5046,6 @@
                             "MicrosoftAccess"
                           ],
                           "default": "MicrosoftAccess"
-                        },
-                        "localFilePath": {
-                          "title": "Local File Path",
-                          "description": "Local filesystem path to a single Access database file or a directory containing Access files.",
-                          "type": "object",
-                          "properties": {
-                            "localFilePath": {
-                              "type": "string",
-                              "title": "Local File Path",
-                              "description": "Absolute path to the .accdb or .mdb file, or a directory. Supports ~ expansion (e.g. ~/data/sales.accdb). All .accdb and .mdb files found recursively in a directory will be ingested."
-                            }
-                          },
-                          "required": [
-                            "localFilePath"
-                          ],
-                          "additionalProperties": false
                         }
                       },
                       "properties": {
@@ -5013,7 +5060,21 @@
                           "description": "Choose between local file system path (object) or S3 bucket location (object) for Access database files.",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/17/definitions/localFilePath"
+                              "title": "Local File Path",
+                              "description": "Local filesystem path to a single Access database file or a directory containing Access files.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.database.microsoftAccess.MicrosoftAccessLocalFilePath",
+                              "properties": {
+                                "localFilePath": {
+                                  "type": "string",
+                                  "title": "Local File Path",
+                                  "description": "Absolute path to the .accdb or .mdb file, or a directory. Supports ~ expansion (e.g. ~/data/sales.accdb). All .accdb and .mdb files found recursively in a directory will be ingested."
+                                }
+                              },
+                              "required": [
+                                "localFilePath"
+                              ],
+                              "additionalProperties": false
                             },
                             {
                               "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/7/properties/config/oneOf/0"
@@ -5481,6 +5542,12 @@
                           "description": "Use Oracle DBA_* tables instead of ALL_* tables for metadata ingestion. Requires DBA privileges.",
                           "default": true
                         },
+                        "includeTemporaryTables": {
+                          "title": "Include Temporary Tables",
+                          "type": "boolean",
+                          "description": "Ingest Oracle Global Temporary Tables (GTTs). GTTs have permanent definitions in the data dictionary (DURATION is SYS$SESSION or SYS$TRANSACTION) but their data is session-scoped. When enabled, GTTs are ingested with TableType=Local so they can be distinguished from regular tables.",
+                          "default": false
+                        },
                         "connectionOptions": {
                           "title": "Connection Options",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/3/properties/connectionOptions"
@@ -5700,6 +5767,10 @@
                           "title": "Supports Profiler",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsProfiler"
                         },
+                        "supportsAutoPartitionDetection": {
+                          "title": "Supports Auto Partition Detection",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsAutoPartitionDetection"
+                        },
                         "supportsDatabase": {
                           "title": "Supports Database",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsDatabase"
@@ -5865,6 +5936,10 @@
                           "title": "Supports Profiler",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsProfiler"
                         },
+                        "supportsAutoPartitionDetection": {
+                          "title": "Supports Auto Partition Detection",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsAutoPartitionDetection"
+                        },
                         "supportsDatabase": {
                           "title": "Supports Database",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsDatabase"
@@ -5968,7 +6043,13 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^information_schema$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -5978,7 +6059,13 @@
                         "databaseFilterPattern": {
                           "title": "Default Database Filter Pattern",
                           "description": "Regex to only include/exclude databases that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^system$"
+                            ]
+                          }
                         },
                         "supportsMetadataExtraction": {
                           "title": "Supports Metadata Extraction",
@@ -6500,7 +6587,14 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^information_schema$",
+                              "^performance_schema$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -6615,6 +6709,14 @@
                           "type": "string",
                           "default": "SNOWFLAKE.ACCOUNT_USAGE"
                         },
+                        "systemMetricsBatchSize": {
+                          "title": "System Metrics Batch Size",
+                          "description": "Number of tables whose DML history is read from QUERY_HISTORY with a single query when the profiler computes system metrics. Higher values issue fewer scans but hold more history in memory at once.",
+                          "type": "integer",
+                          "default": 50,
+                          "minimum": 1,
+                          "maximum": 500
+                        },
                         "privateKey": {
                           "title": "Private Key",
                           "description": "Connection to Snowflake instance via Private Key",
@@ -6661,6 +6763,12 @@
                         "clientSessionKeepAlive": {
                           "title": "Client Session Keep Alive",
                           "description": "Keep the session alive for long-running scans.",
+                          "type": "boolean",
+                          "default": false
+                        },
+                        "includeTableUpdateHistory": {
+                          "title": "Include Table Update History",
+                          "description": "Read QUERY_HISTORY, ACCESS_HISTORY and DESCRIBE TRANSACTION during metadata ingestion to collect verified source modification timestamps. Requires Snowflake Enterprise Edition or higher and permission to read history and describe transactions. These reads can add warehouse time and credit cost. Disabled by default; source creation timestamps are still ingested. Independent of the useAccessHistory lineage setting.",
                           "type": "boolean",
                           "default": false
                         },
@@ -6902,7 +7010,13 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^information_schema$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -6912,7 +7026,13 @@
                         "databaseFilterPattern": {
                           "title": "Default Database Filter Pattern",
                           "description": "Regex to only include/exclude databases that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^system$"
+                            ]
+                          }
                         },
                         "supportsMetadataExtraction": {
                           "title": "Supports Metadata Extraction",
@@ -7275,6 +7395,13 @@
                           "description": "Optional name to give to the database in OpenMetadata. If left blank, we will use default as the database name.",
                           "type": "string"
                         },
+                        "csvEscapeChar": {
+                          "title": "CSV Escape Character",
+                          "description": "Escape character for CSV and TSV files. Defaults to backslash. Set to an empty string for files that use doubled quotes and literal backslashes.",
+                          "type": "string",
+                          "maxLength": 1,
+                          "default": "\\"
+                        },
                         "connectionOptions": {
                           "title": "Connection Options",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/3/properties/connectionOptions"
@@ -7568,7 +7695,14 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^SYS$",
+                              "^_SYS_(?!BIC$).*"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -7678,7 +7812,15 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^admin$",
+                              "^local$",
+                              "^config$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -7808,7 +7950,19 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^system$",
+                              "^system_auth$",
+                              "^system_schema$",
+                              "^system_distributed$",
+                              "^system_traces$",
+                              "^system_views$",
+                              "^system_virtual_schema$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -7887,7 +8041,13 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^_system$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -7997,7 +8157,14 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^information_schema$",
+                              "^gp_toolkit$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -8007,7 +8174,14 @@
                         "databaseFilterPattern": {
                           "title": "Default Database Filter Pattern",
                           "description": "Regex to only include/exclude databases that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^template1$",
+                              "^template0$"
+                            ]
+                          }
                         },
                         "supportsMetadataExtraction": {
                           "title": "Supports Metadata Extraction",
@@ -8019,6 +8193,10 @@
                         "supportsProfiler": {
                           "title": "Supports Profiler",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsProfiler"
+                        },
+                        "supportsAutoPartitionDetection": {
+                          "title": "Supports Auto Partition Detection",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsAutoPartitionDetection"
                         },
                         "supportsDatabase": {
                           "title": "Supports Database",
@@ -8117,7 +8295,15 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^information_schema$",
+                              "^performance_schema$",
+                              "^__internal_schema$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -8133,12 +8319,20 @@
                           "title": "Supports Metadata Extraction",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
                         },
+                        "supportsUsageExtraction": {
+                          "title": "Supports Usage Extraction",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsUsageExtraction"
+                        },
                         "supportsDBTExtraction": {
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsDBTExtraction"
                         },
                         "supportsProfiler": {
                           "title": "Supports Profiler",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsProfiler"
+                        },
+                        "supportsAutoPartitionDetection": {
+                          "title": "Supports Auto Partition Detection",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsAutoPartitionDetection"
                         },
                         "supportsQueryComment": {
                           "title": "Supports Query Comment",
@@ -8255,6 +8449,10 @@
                         "supportsProfiler": {
                           "title": "Supports Profiler",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsProfiler"
+                        },
+                        "supportsAutoPartitionDetection": {
+                          "title": "Supports Auto Partition Detection",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsAutoPartitionDetection"
                         },
                         "supportsQueryComment": {
                           "title": "Supports Query Comment",
@@ -8633,8 +8831,9 @@
                         },
                         "logdata": {
                           "title": "Extra data for the chosen logon authentication method (LOGDATA)",
-                          "description": "Specifies additional data needed by a logon mechanism, such as a secure token, Distinguished Name, or a domain/realm name. LOGDATA values are specific to each logon mechanism.",
-                          "type": "string"
+                          "description": "Specifies additional data needed by a logon mechanism, such as a secure token, Distinguished Name, or a domain/realm name. LOGDATA values are specific to each logon mechanism. The entire value is protected as a secret, including non-secret names. Secret references must resolve to the entire LOGDATA value.",
+                          "type": "string",
+                          "format": "password"
                         },
                         "hostPort": {
                           "title": "Host and Port",
@@ -8668,7 +8867,40 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^DBC$",
+                              "^SYS_CALENDAR$",
+                              "^SYSLIB$",
+                              "^SYSUDTLIB$",
+                              "^SYSADMIN$",
+                              "^SYSSPATIAL$",
+                              "^SYSTEMFE$",
+                              "^SYSBAR$",
+                              "^SYSJDBC$",
+                              "^SYSXML$",
+                              "^SYSUIF$",
+                              "^TD_SYS.*",
+                              "^TD_SERVER_DB$",
+                              "^TDSTATS$",
+                              "^TDQCD$",
+                              "^TDWM$",
+                              "^TDMAPS$",
+                              "^DBCMNGR$",
+                              "^LOCKLOGSHREDDER$",
+                              "^CRASHDUMPS$",
+                              "^EXTERNAL_AP$",
+                              "^SQLJ$",
+                              "^TDPUSER$",
+                              "^EXTUSER$",
+                              "^PUBLIC$",
+                              "^ALL$",
+                              "^DEFAULT$",
+                              "^CONSOLE$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -8929,7 +9161,16 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^db_(owner|accessadmin|securityadmin|ddladmin|backupoperator|datareader|datawriter|denydatareader|denydatawriter)$",
+                              "^guest$",
+                              "^information_schema$",
+                              "^sys$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -8939,7 +9180,15 @@
                         "databaseFilterPattern": {
                           "title": "Default Database Filter Pattern",
                           "description": "Regex to only include/exclude databases that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^msdb$",
+                              "^model$",
+                              "^tempdb$"
+                            ]
+                          }
                         },
                         "storedProcedureFilterPattern": {
                           "title": "Default Stored Procedure Filter Pattern",
@@ -9053,7 +9302,14 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^SYS$",
+                              "^EXA_STATISTICS$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -9074,6 +9330,10 @@
                         },
                         "supportsLineageExtraction": {
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsLineageExtraction"
+                        },
+                        "supportsProfiler": {
+                          "title": "Supports Profiler",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsProfiler"
                         }
                       },
                       "additionalProperties": false,
@@ -9173,7 +9433,15 @@
                         "schemaFilterPattern": {
                           "title": "Default Schema Filter Pattern",
                           "description": "Regex to only include/exclude schemas that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^information_schema$",
+                              "^crdb_internal$",
+                              "^pg_extension$"
+                            ]
+                          }
                         },
                         "tableFilterPattern": {
                           "title": "Default Table Filter Pattern",
@@ -9183,7 +9451,13 @@
                         "databaseFilterPattern": {
                           "title": "Default Database Filter Pattern",
                           "description": "Regex to only include/exclude databases that matches the pattern.",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
+                          "default": {
+                            "includes": [],
+                            "excludes": [
+                              "^system$"
+                            ]
+                          }
                         },
                         "supportsMetadataExtraction": {
                           "title": "Supports Metadata Extraction",
@@ -9192,6 +9466,10 @@
                         "supportsProfiler": {
                           "title": "Supports Profiler",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsProfiler"
+                        },
+                        "supportsAutoPartitionDetection": {
+                          "title": "Supports Auto Partition Detection",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsAutoPartitionDetection"
                         }
                       },
                       "additionalProperties": false,
@@ -9480,6 +9758,16 @@
                                   "description": "Password for the Dremio Software user account.",
                                   "type": "string",
                                   "format": "password"
+                                },
+                                "verifySSL": {
+                                  "title": "Verify SSL",
+                                  "description": "How the certificate of the Dremio server is checked when Host and Port is an https URL. 'no-ssl' checks it against the trusted authorities of the system, 'ignore' does not check it (self-signed certificate), 'validate' checks it against the CA Certificate of the SSL Config.",
+                                  "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/verifySSL"
+                                },
+                                "sslConfig": {
+                                  "title": "SSL Config",
+                                  "description": "The CA certificate that signed the certificate of the Dremio server. Used when Verify SSL is 'validate'.",
+                                  "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/sslConfig"
                                 }
                               },
                               "additionalProperties": false,
@@ -9593,64 +9881,11 @@
                           "oneOf": [
                             {
                               "title": "Client Secret",
-                              "description": "Authenticate the service principal with a client secret of its Microsoft Entra ID application.",
-                              "javaType": "org.openmetadata.schema.services.connections.database.microsoftFabric.ClientSecretAuthentication",
-                              "type": "object",
-                              "properties": {
-                                "clientSecret": {
-                                  "title": "Client Secret",
-                                  "description": "Client secret value (not the secret ID) from the application's Certificates & secrets page in Microsoft Entra ID.",
-                                  "type": "string",
-                                  "format": "password"
-                                }
-                              },
-                              "additionalProperties": false,
-                              "required": [
-                                "clientSecret"
-                              ]
+                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/7/properties/authType/oneOf/0"
                             },
                             {
                               "title": "Certificate",
-                              "description": "Authenticate the service principal with an X.509 certificate registered on its Microsoft Entra ID application.",
-                              "javaType": "org.openmetadata.schema.services.connections.database.microsoftFabric.CertificateAuthentication",
-                              "type": "object",
-                              "properties": {
-                                "certificate": {
-                                  "title": "Certificate",
-                                  "description": "PEM-encoded X.509 certificate uploaded to the application's Certificates & secrets page in Microsoft Entra ID. It may be followed by its issuing certificate chain.",
-                                  "type": "string",
-                                  "format": "password",
-                                  "accept": [
-                                    ".pem",
-                                    ".crt",
-                                    ".cer"
-                                  ],
-                                  "uiFieldType": "fileOrInput"
-                                },
-                                "privateKey": {
-                                  "title": "Private Key",
-                                  "description": "PEM-encoded private key of the certificate, as PKCS#8 (`BEGIN PRIVATE KEY` or `BEGIN ENCRYPTED PRIVATE KEY`) or PKCS#1 (`BEGIN RSA PRIVATE KEY`). A single PEM file holding both the key and the certificate can be supplied in both fields.",
-                                  "type": "string",
-                                  "format": "password",
-                                  "accept": [
-                                    ".pem",
-                                    ".key",
-                                    ".p8"
-                                  ],
-                                  "uiFieldType": "fileOrInput"
-                                },
-                                "privateKeyPassphrase": {
-                                  "title": "Private Key Passphrase",
-                                  "description": "Passphrase of an encrypted private key. Leave empty when the private key is not encrypted.",
-                                  "type": "string",
-                                  "format": "password"
-                                }
-                              },
-                              "additionalProperties": false,
-                              "required": [
-                                "certificate",
-                                "privateKey"
-                              ]
+                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/7/properties/authType/oneOf/1"
                             }
                           ]
                         },
@@ -9680,7 +9915,8 @@
                               "^db_.*",
                               "^guest$",
                               "^information_schema$",
-                              "^sys$"
+                              "^sys$",
+                              "^_rsc$"
                             ]
                           }
                         },
@@ -9710,6 +9946,10 @@
                         "supportsProfiler": {
                           "title": "Supports Profiler",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsProfiler"
+                        },
+                        "supportsQueryComment": {
+                          "title": "Supports Query Comment",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsQueryComment"
                         },
                         "supportsDatabase": {
                           "title": "Supports Database",
@@ -10182,9 +10422,8 @@
                         },
                         "salesforceDomain": {
                           "title": "Salesforce Domain",
-                          "description": "Domain of Salesforce instance",
-                          "type": "string",
-                          "default": "login"
+                          "description": "Your org's My Domain, without `.salesforce.com`, e.g. `mycompany.my` for `mycompany.my.salesforce.com`. The client-credentials flow works only on My Domain: Salesforce rejects `login` and `test`.",
+                          "type": "string"
                         },
                         "paginationLimit": {
                           "title": "Pagination Limit",
@@ -10202,7 +10441,8 @@
                       "additionalProperties": false,
                       "required": [
                         "consumerKey",
-                        "consumerSecret"
+                        "consumerSecret",
+                        "salesforceDomain"
                       ]
                     },
                     {
@@ -10275,6 +10515,101 @@
                         "supportsLineageExtraction": {
                           "title": "Supports Lineage Extraction",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsLineageExtraction"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "hostPort",
+                        "username",
+                        "password"
+                      ]
+                    },
+                    {
+                      "title": "Neo4jConnection",
+                      "description": "Neo4j Connection Config",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.services.connections.database.Neo4jConnection",
+                      "definitions": {
+                        "neo4jType": {
+                          "description": "Service type.",
+                          "type": "string",
+                          "enum": [
+                            "Neo4j"
+                          ],
+                          "default": "Neo4j"
+                        },
+                        "neo4jScheme": {
+                          "description": "Neo4j driver URI scheme. `+s` encrypts with full certificate validation; `+ssc` encrypts and accepts self-signed certificates.",
+                          "type": "string",
+                          "enum": [
+                            "neo4j",
+                            "neo4j+s",
+                            "neo4j+ssc",
+                            "bolt",
+                            "bolt+s",
+                            "bolt+ssc"
+                          ],
+                          "default": "neo4j"
+                        }
+                      },
+                      "properties": {
+                        "type": {
+                          "title": "Service Type",
+                          "description": "Service Type",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/60/definitions/neo4jType",
+                          "default": "Neo4j"
+                        },
+                        "scheme": {
+                          "title": "Connection Scheme",
+                          "description": "Neo4j driver URI scheme. Use `neo4j+s` for Neo4j Aura.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/60/definitions/neo4jScheme",
+                          "default": "neo4j"
+                        },
+                        "hostPort": {
+                          "title": "Host and Port",
+                          "description": "Host and port of the Neo4j server, e.g. `localhost:7687`. The port can be omitted to use 7687.",
+                          "type": "string"
+                        },
+                        "username": {
+                          "title": "Username",
+                          "description": "Username to connect to Neo4j. The user needs read access to the graph schema of the database.",
+                          "type": "string"
+                        },
+                        "password": {
+                          "title": "Password",
+                          "description": "Password to connect to Neo4j.",
+                          "type": "string",
+                          "format": "password"
+                        },
+                        "databaseName": {
+                          "title": "Database Name",
+                          "description": "Neo4j database to extract metadata from. If left blank, the user's home database is used.",
+                          "type": "string"
+                        },
+                        "includeRelationships": {
+                          "title": "Include Relationships",
+                          "description": "Also ingest relationship types as tables in the `relationships` schema, with their properties as columns.",
+                          "type": "boolean",
+                          "default": true
+                        },
+                        "propertyFilterPattern": {
+                          "title": "Property Filter Pattern",
+                          "description": "Regex to only include/exclude node and relationship properties (columns) that match the pattern, e.g. properties written back by graph algorithms.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                        },
+                        "schemaFilterPattern": {
+                          "title": "Default Schema Filter Pattern",
+                          "description": "Regex to only include/exclude schemas that matches the pattern.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                        },
+                        "tableFilterPattern": {
+                          "title": "Default Table Filter Pattern",
+                          "description": "Regex to only include/exclude tables that matches the pattern.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                        },
+                        "supportsMetadataExtraction": {
+                          "title": "Supports Metadata Extraction",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
                         }
                       },
                       "additionalProperties": false,
@@ -10381,14 +10716,94 @@
                           "description": "Confluent Kafka Consumer Config. From https://github.com/edenhill/librdkafka/blob/master/CONFIGURATION.md",
                           "type": "object",
                           "default": {},
-                          "additionalProperties": true
+                          "properties": {
+                            "sasl.password": {
+                              "title": "sasl.password",
+                              "description": "SASL password.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "sasl.oauthbearer.client.secret": {
+                              "title": "sasl.oauthbearer.client.secret",
+                              "description": "Client secret for the OAUTHBEARER (OIDC) token request.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "sasl.oauthbearer.config": {
+                              "title": "sasl.oauthbearer.config",
+                              "description": "SASL/OAUTHBEARER configuration string, which can carry a client secret.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "sasl.oauthbearer.assertion.private.key.passphrase": {
+                              "title": "sasl.oauthbearer.assertion.private.key.passphrase",
+                              "description": "Passphrase of the private key used to sign the OAUTHBEARER JWT assertion.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "sasl.oauthbearer.assertion.private.key.pem": {
+                              "title": "sasl.oauthbearer.assertion.private.key.pem",
+                              "description": "PEM private key used to sign the OAUTHBEARER JWT assertion.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "ssl.key.password": {
+                              "title": "ssl.key.password",
+                              "description": "Passphrase of the client's private key.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "ssl.key.pem": {
+                              "title": "ssl.key.pem",
+                              "description": "Client's private key as a PEM string.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "ssl.keystore.password": {
+                              "title": "ssl.keystore.password",
+                              "description": "Password of the client keystore (PKCS#12).",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "ssl.truststore.password": {
+                              "title": "ssl.truststore.password",
+                              "description": "Password of the truststore.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "additionalProperties": {
+                            "format": "password"
+                          }
                         },
                         "schemaRegistryConfig": {
                           "title": "Schema Registry Config",
                           "description": "Confluent Kafka Schema Registry Config. From https://docs.confluent.io/5.5.1/clients/confluent-kafka-python/index.html#confluent_kafka.schema_registry.SchemaRegistryClient",
                           "type": "object",
                           "default": {},
-                          "additionalProperties": true
+                          "properties": {
+                            "basic.auth.user.info": {
+                              "title": "basic.auth.user.info",
+                              "description": "Schema Registry credentials in the form of username:password.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "bearer.auth.token": {
+                              "title": "bearer.auth.token",
+                              "description": "Static bearer token for the Schema Registry.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "bearer.auth.client.secret": {
+                              "title": "bearer.auth.client.secret",
+                              "description": "Client secret for the Schema Registry OAuth token request.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "additionalProperties": {
+                            "format": "password"
+                          }
                         },
                         "schemaRegistryTopicSuffixName": {
                           "title": "Schema Registry Topic Suffix Name",
@@ -10512,14 +10927,94 @@
                           "description": "Confluent Redpanda Consumer Config",
                           "type": "object",
                           "default": {},
-                          "additionalProperties": true
+                          "properties": {
+                            "sasl.password": {
+                              "title": "sasl.password",
+                              "description": "SASL password.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "sasl.oauthbearer.client.secret": {
+                              "title": "sasl.oauthbearer.client.secret",
+                              "description": "Client secret for the OAUTHBEARER (OIDC) token request.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "sasl.oauthbearer.config": {
+                              "title": "sasl.oauthbearer.config",
+                              "description": "SASL/OAUTHBEARER configuration string, which can carry a client secret.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "sasl.oauthbearer.assertion.private.key.passphrase": {
+                              "title": "sasl.oauthbearer.assertion.private.key.passphrase",
+                              "description": "Passphrase of the private key used to sign the OAUTHBEARER JWT assertion.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "sasl.oauthbearer.assertion.private.key.pem": {
+                              "title": "sasl.oauthbearer.assertion.private.key.pem",
+                              "description": "PEM private key used to sign the OAUTHBEARER JWT assertion.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "ssl.key.password": {
+                              "title": "ssl.key.password",
+                              "description": "Passphrase of the client's private key.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "ssl.key.pem": {
+                              "title": "ssl.key.pem",
+                              "description": "Client's private key as a PEM string.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "ssl.keystore.password": {
+                              "title": "ssl.keystore.password",
+                              "description": "Password of the client keystore (PKCS#12).",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "ssl.truststore.password": {
+                              "title": "ssl.truststore.password",
+                              "description": "Password of the truststore.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "additionalProperties": {
+                            "format": "password"
+                          }
                         },
                         "schemaRegistryConfig": {
                           "title": "Schema Registry Config",
                           "description": "Confluent Redpanda Schema Registry Config.",
                           "type": "object",
                           "default": {},
-                          "additionalProperties": true
+                          "properties": {
+                            "basic.auth.user.info": {
+                              "title": "basic.auth.user.info",
+                              "description": "Schema Registry credentials in the form of username:password.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "bearer.auth.token": {
+                              "title": "bearer.auth.token",
+                              "description": "Static bearer token for the Schema Registry.",
+                              "type": "string",
+                              "format": "password"
+                            },
+                            "bearer.auth.client.secret": {
+                              "title": "bearer.auth.client.secret",
+                              "description": "Client secret for the Schema Registry OAuth token request.",
+                              "type": "string",
+                              "format": "password"
+                            }
+                          },
+                          "additionalProperties": {
+                            "format": "password"
+                          }
                         },
                         "topicFilterPattern": {
                           "description": "Regex to only fetch topics that matches the pattern.",
@@ -10606,63 +11101,6 @@
                             "Nats"
                           ],
                           "default": "Nats"
-                        },
-                        "basicAuth": {
-                          "title": "Username and Password",
-                          "description": "Username and password authentication for NATS.",
-                          "type": "object",
-                          "properties": {
-                            "username": {
-                              "title": "Username",
-                              "description": "Username for NATS authentication.",
-                              "type": "string"
-                            },
-                            "password": {
-                              "title": "Password",
-                              "description": "Password for NATS authentication.",
-                              "type": "string",
-                              "format": "password"
-                            }
-                          },
-                          "required": [
-                            "username",
-                            "password"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "tokenAuth": {
-                          "title": "Token",
-                          "description": "Token-based authentication for NATS.",
-                          "type": "object",
-                          "properties": {
-                            "token": {
-                              "title": "Token",
-                              "description": "Token for NATS authentication.",
-                              "type": "string",
-                              "format": "password"
-                            }
-                          },
-                          "required": [
-                            "token"
-                          ],
-                          "additionalProperties": false
-                        },
-                        "nkeyAuth": {
-                          "title": "NKey Seed",
-                          "description": "NKey seed authentication for NATS.",
-                          "type": "object",
-                          "properties": {
-                            "nkeySeed": {
-                              "title": "NKey Seed",
-                              "description": "NKey seed for NATS authentication.",
-                              "type": "string",
-                              "format": "password"
-                            }
-                          },
-                          "required": [
-                            "nkeySeed"
-                          ],
-                          "additionalProperties": false
                         }
                       },
                       "properties": {
@@ -10682,13 +11120,64 @@
                           "description": "NATS authentication method. Leave empty for anonymous authentication.",
                           "oneOf": [
                             {
-                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/3/properties/config/oneOf/3/definitions/basicAuth"
+                              "title": "Username and Password",
+                              "description": "Username and password authentication for NATS.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.messaging.nats.NatsBasicAuth",
+                              "properties": {
+                                "username": {
+                                  "title": "Username",
+                                  "description": "Username for NATS authentication.",
+                                  "type": "string"
+                                },
+                                "password": {
+                                  "title": "Password",
+                                  "description": "Password for NATS authentication.",
+                                  "type": "string",
+                                  "format": "password"
+                                }
+                              },
+                              "required": [
+                                "username",
+                                "password"
+                              ],
+                              "additionalProperties": false
                             },
                             {
-                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/3/properties/config/oneOf/3/definitions/tokenAuth"
+                              "title": "Token",
+                              "description": "Token-based authentication for NATS.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.messaging.nats.NatsTokenAuth",
+                              "properties": {
+                                "token": {
+                                  "title": "Token",
+                                  "description": "Token for NATS authentication.",
+                                  "type": "string",
+                                  "format": "password"
+                                }
+                              },
+                              "required": [
+                                "token"
+                              ],
+                              "additionalProperties": false
                             },
                             {
-                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/3/properties/config/oneOf/3/definitions/nkeyAuth"
+                              "title": "NKey Seed",
+                              "description": "NKey seed authentication for NATS.",
+                              "type": "object",
+                              "javaType": "org.openmetadata.schema.services.connections.messaging.nats.NatsNkeyAuth",
+                              "properties": {
+                                "nkeySeed": {
+                                  "title": "NKey Seed",
+                                  "description": "NKey seed for NATS authentication.",
+                                  "type": "string",
+                                  "format": "password"
+                                }
+                              },
+                              "required": [
+                                "nkeySeed"
+                              ],
+                              "additionalProperties": false
                             }
                           ]
                         },
@@ -10785,42 +11274,10 @@
                                   "description": "GCP Project ID to parse metadata from",
                                   "oneOf": [
                                     {
-                                      "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/credentials/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
+                                      "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/3/properties/config/oneOf/4/properties/gcpConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
                                     },
                                     {
-                                      "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/credentials/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
-                                    }
-                                  ],
-                                  "default": null
-                                }
-                              }
-                            },
-                            "gcpCredentialsPath": {
-                              "title": "GCP Credentials Path",
-                              "description": "Pass the path of file containing the GCP credentials info",
-                              "type": "object",
-                              "properties": {
-                                "type": {
-                                  "title": "Credentials Type",
-                                  "description": "Google Cloud Platform account type.",
-                                  "type": "string",
-                                  "default": "gcp_credential_path",
-                                  "const": "gcp_credential_path"
-                                },
-                                "path": {
-                                  "title": "Path",
-                                  "description": "Path of the file containing the GCP credentials info",
-                                  "type": "string"
-                                },
-                                "projectId": {
-                                  "title": "GCP Project ID",
-                                  "description": "GCP Project ID to parse metadata from",
-                                  "oneOf": [
-                                    {
-                                      "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/credentials/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
-                                    },
-                                    {
-                                      "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/credentials/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
+                                      "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/3/properties/config/oneOf/4/properties/gcpConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
                                     }
                                   ],
                                   "default": null
@@ -10882,10 +11339,10 @@
                                       "description": "Project ID",
                                       "oneOf": [
                                         {
-                                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/credentials/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
+                                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/3/properties/config/oneOf/4/properties/gcpConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
                                         },
                                         {
-                                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/credentials/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
+                                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/3/properties/config/oneOf/4/properties/gcpConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
                                         }
                                       ]
                                     },
@@ -10948,7 +11405,38 @@
                                   "additionalProperties": false
                                 },
                                 {
-                                  "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/3/properties/config/oneOf/4/properties/gcpConfig/definitions/gcpCredentialsPath"
+                                  "title": "GCP Credentials Path",
+                                  "description": "Pass the path of file containing the GCP credentials info",
+                                  "type": "object",
+                                  "javaType": "org.openmetadata.schema.security.credentials.GCPCredentialsPath",
+                                  "properties": {
+                                    "type": {
+                                      "title": "Credentials Type",
+                                      "description": "Google Cloud Platform account type.",
+                                      "type": "string",
+                                      "default": "gcp_credential_path",
+                                      "const": "gcp_credential_path"
+                                    },
+                                    "path": {
+                                      "title": "Path",
+                                      "description": "Path of the file containing the GCP credentials info",
+                                      "type": "string"
+                                    },
+                                    "projectId": {
+                                      "title": "GCP Project ID",
+                                      "description": "GCP Project ID to parse metadata from",
+                                      "oneOf": [
+                                        {
+                                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/3/properties/config/oneOf/4/properties/gcpConfig/properties/gcpConfig/oneOf/0/definitions/singleProjectId"
+                                        },
+                                        {
+                                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/3/properties/config/oneOf/4/properties/gcpConfig/properties/gcpConfig/oneOf/0/definitions/multipleProjectId"
+                                        }
+                                      ],
+                                      "default": null
+                                    }
+                                  },
+                                  "additionalProperties": false
                                 },
                                 {
                                   "type": "object",
@@ -11274,7 +11762,8 @@
                             "EN",
                             "JP",
                             "ZH",
-                            "RU"
+                            "RU",
+                            "KO"
                           ],
                           "default": "EN"
                         },
@@ -11375,10 +11864,10 @@
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/sslConfig"
                         },
                         "securityConfig": {
-                          "mask": true,
                           "description": "OpenMetadata Client security configuration.",
                           "title": "openMetadataJWTClientConfig",
                           "type": "object",
+                          "mask": true,
                           "javaType": "org.openmetadata.schema.security.client.OpenMetadataJWTClientConfig",
                           "properties": {
                             "jwtToken": {
@@ -12008,6 +12497,312 @@
                         "hostPort"
                       ],
                       "additionalProperties": false
+                    },
+                    {
+                      "title": "PurviewConnection",
+                      "description": "Microsoft Purview curated-metadata migration connection. Only governance objects and curated fields on existing OpenMetadata assets are processed.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.services.connections.metadata.PurviewConnection",
+                      "definitions": {
+                        "purviewType": {
+                          "type": "string",
+                          "enum": [
+                            "Purview"
+                          ],
+                          "default": "Purview"
+                        },
+                        "targetService": {
+                          "title": "Target Service",
+                          "type": "object",
+                          "description": "An OpenMetadata service whose assets Purview describes.",
+                          "properties": {
+                            "service": {
+                              "title": "Service",
+                              "type": "string",
+                              "description": "Name of the OpenMetadata service."
+                            },
+                            "purviewServer": {
+                              "title": "Purview Server",
+                              "type": "string",
+                              "description": "Only when Purview names this source differently from the service's connection, for example through a private endpoint or an alias. Copy it from the start of one of its assets' fully qualified names in Purview, for example myserver.database.windows.net."
+                            }
+                          },
+                          "required": [
+                            "service"
+                          ],
+                          "additionalProperties": false
+                        },
+                        "assetMapping": {
+                          "title": "Asset Mapping",
+                          "type": "object",
+                          "description": "Maps a Purview qualified name to an existing OpenMetadata asset. Captures from qualifiedNamePattern and the service name are available to targetFqnTemplate.",
+                          "properties": {
+                            "purviewType": {
+                              "type": "string",
+                              "description": "Purview Data Map entityType or Unified Catalog source.assetType."
+                            },
+                            "targetEntity": {
+                              "type": "string",
+                              "enum": [
+                                "Table",
+                                "Database",
+                                "DatabaseSchema",
+                                "Container",
+                                "Dashboard",
+                                "DashboardDataModel",
+                                "Chart",
+                                "Pipeline",
+                                "Topic",
+                                "MlModel",
+                                "SearchIndex",
+                                "StoredProcedure",
+                                "APIEndpoint"
+                              ]
+                            },
+                            "serviceName": {
+                              "type": "string",
+                              "description": "Existing OpenMetadata service name used by the target asset."
+                            },
+                            "qualifiedNamePattern": {
+                              "type": "string",
+                              "description": "Python regular expression matched against the complete Purview qualifiedName. Use Python named groups such as (?P<database>...) for targetFqnTemplate values; the source validates the pattern."
+                            },
+                            "targetFqnTemplate": {
+                              "type": "string",
+                              "description": "Existing asset FQN template, for example {service}.{database}.{schema}.{table}. Only used for lookup, never for asset creation.",
+                              "default": "{service}.{database}.{schema}.{table}"
+                            },
+                            "columnNameGroup": {
+                              "type": "string",
+                              "description": "Optional named regex group containing an existing column name. When set, only curated column descriptions and labels are patched."
+                            }
+                          },
+                          "required": [
+                            "purviewType",
+                            "targetEntity",
+                            "serviceName",
+                            "qualifiedNamePattern",
+                            "targetFqnTemplate"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "properties": {
+                        "type": {
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/7/definitions/purviewType",
+                          "default": "Purview"
+                        },
+                        "accountName": {
+                          "title": "Purview Account Name",
+                          "type": "string"
+                        },
+                        "tenantId": {
+                          "title": "Entra Tenant ID",
+                          "type": "string"
+                        },
+                        "clientId": {
+                          "title": "Entra Application Client ID",
+                          "type": "string"
+                        },
+                        "authType": {
+                          "title": "Entra Service Principal Credential",
+                          "mask": true,
+                          "oneOf": [
+                            {
+                              "title": "Client Secret Authentication",
+                              "description": "Authenticate the service principal with a client secret of its Microsoft Entra ID application.",
+                              "javaType": "org.openmetadata.schema.services.connections.database.microsoftFabric.ClientSecretAuthentication",
+                              "type": "object",
+                              "properties": {
+                                "clientSecret": {
+                                  "title": "Client Secret",
+                                  "description": "Client secret value (not the secret ID) from the application's Certificates & secrets page in Microsoft Entra ID.",
+                                  "type": "string",
+                                  "format": "password"
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "clientSecret"
+                              ]
+                            },
+                            {
+                              "title": "Certificate Authentication",
+                              "description": "Authenticate the service principal with an X.509 certificate registered on its Microsoft Entra ID application.",
+                              "javaType": "org.openmetadata.schema.services.connections.database.microsoftFabric.CertificateAuthentication",
+                              "type": "object",
+                              "properties": {
+                                "certificate": {
+                                  "title": "Certificate",
+                                  "description": "PEM-encoded X.509 certificate uploaded to the application's Certificates & secrets page in Microsoft Entra ID. It may be followed by its issuing certificate chain.",
+                                  "type": "string",
+                                  "format": "password",
+                                  "accept": [
+                                    ".pem",
+                                    ".crt",
+                                    ".cer"
+                                  ],
+                                  "uiFieldType": "fileOrInput"
+                                },
+                                "privateKey": {
+                                  "title": "Private Key",
+                                  "description": "PEM-encoded private key of the certificate, as PKCS#8 (`BEGIN PRIVATE KEY` or `BEGIN ENCRYPTED PRIVATE KEY`) or PKCS#1 (`BEGIN RSA PRIVATE KEY`). A single PEM file holding both the key and the certificate can be supplied in both fields.",
+                                  "type": "string",
+                                  "format": "password",
+                                  "accept": [
+                                    ".pem",
+                                    ".key",
+                                    ".p8"
+                                  ],
+                                  "uiFieldType": "fileOrInput"
+                                },
+                                "privateKeyPassphrase": {
+                                  "title": "Private Key Passphrase",
+                                  "description": "Passphrase of an encrypted private key. Leave empty when the private key is not encrypted.",
+                                  "type": "string",
+                                  "format": "password"
+                                }
+                              },
+                              "additionalProperties": false,
+                              "required": [
+                                "certificate",
+                                "privateKey"
+                              ]
+                            }
+                          ]
+                        },
+                        "authorityUri": {
+                          "type": "string",
+                          "format": "uri",
+                          "default": "https://login.microsoftonline.com/"
+                        },
+                        "dataMapEndpoint": {
+                          "type": "string",
+                          "format": "uri",
+                          "description": "Optional Data Map endpoint override. Defaults to https://<accountName>.purview.azure.com."
+                        },
+                        "unifiedCatalogEndpoint": {
+                          "type": "string",
+                          "format": "uri",
+                          "default": "https://api.purview-service.microsoft.com"
+                        },
+                        "enableClassicCatalog": {
+                          "type": "boolean",
+                          "default": true
+                        },
+                        "enableUnifiedCatalog": {
+                          "type": "boolean",
+                          "default": true
+                        },
+                        "dryRun": {
+                          "type": "boolean",
+                          "default": true,
+                          "description": "Inventory and validate mappings without writing to OpenMetadata."
+                        },
+                        "overwriteMetadata": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Replace existing curated descriptions when true. Existing owners and labels are retained and merged."
+                        },
+                        "includeLegacyDescriptions": {
+                          "type": "boolean",
+                          "default": false,
+                          "description": "Use classic description when userDescription is absent. Disabled by default because scans can populate description."
+                        },
+                        "includeDescriptions": {
+                          "title": "Include Descriptions",
+                          "type": "boolean",
+                          "default": true,
+                          "description": "Migrate Purview descriptions onto existing assets and their columns. Glossary terms, domains and data products always keep their description, which OpenMetadata requires."
+                        },
+                        "includeOwners": {
+                          "title": "Include Owners",
+                          "type": "boolean",
+                          "default": true,
+                          "description": "Migrate Purview owner and expert contacts, matched to existing OpenMetadata users and teams."
+                        },
+                        "includeTags": {
+                          "title": "Include Tags",
+                          "type": "boolean",
+                          "default": true,
+                          "description": "Migrate Purview classifications and labels as tags under the classification set in classificationName."
+                        },
+                        "includeGlossaries": {
+                          "title": "Include Glossaries",
+                          "type": "boolean",
+                          "default": true,
+                          "description": "Migrate Purview glossaries and terms. When disabled, term assignments on assets are skipped as well."
+                        },
+                        "includeLineage": {
+                          "title": "Include Lineage",
+                          "type": "boolean",
+                          "default": true,
+                          "description": "Migrate lineage curated in Purview, including column lineage, between existing assets."
+                        },
+                        "includeCustomProperties": {
+                          "title": "Include Custom Properties",
+                          "type": "boolean",
+                          "default": true,
+                          "description": "Migrate Purview custom attributes as custom properties on assets, glossaries, glossary terms, domains and data products."
+                        },
+                        "classificationName": {
+                          "type": "string",
+                          "default": "Purview"
+                        },
+                        "targetServices": {
+                          "title": "Target Services",
+                          "description": "Optional. The OpenMetadata services holding the assets Purview describes, for example the Azure SQL and Snowflake services. Each Purview asset is matched to the listed service its source belongs to, read from the service's connection (host, account or workspace). Leave empty to consider every service; assets whose source fits none, or several, are reported and skipped.",
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/7/definitions/targetService"
+                          },
+                          "default": []
+                        },
+                        "assetMappings": {
+                          "title": "Advanced Asset Mappings",
+                          "description": "Optional. Regular-expression rules for Purview asset types the connector does not match on its own, or to override how it matches one. A rule for a Purview type replaces the built-in matching for that type.",
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/7/definitions/assetMapping"
+                          },
+                          "default": []
+                        },
+                        "identityLimit": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000000,
+                          "default": 100000,
+                          "description": "Maximum existing users plus teams indexed for deterministic SCIM identity resolution."
+                        },
+                        "pageSize": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 1000,
+                          "default": 100
+                        },
+                        "requestTimeoutSeconds": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 300,
+                          "default": 60
+                        },
+                        "maxRetries": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 10,
+                          "default": 5
+                        },
+                        "supportsMetadataExtraction": {
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
+                        }
+                      },
+                      "required": [
+                        "accountName",
+                        "tenantId",
+                        "clientId",
+                        "authType"
+                      ],
+                      "additionalProperties": false
                     }
                   ]
                 }
@@ -12346,11 +13141,14 @@
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/16"
                         },
                         "packageConnection": {
-                          "title": "SSIS Projects Location (Local Path or S3 Bucket)",
+                          "title": "SSIS Projects Location (Local Path, S3 Bucket or Azure Blob Container)",
                           "description": "Underlying storage connection",
                           "oneOf": [
                             {
                               "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/7/properties/config/oneOf/0"
+                            },
+                            {
+                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/7/properties/config/oneOf/1"
                             },
                             {
                               "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/5/properties/config/oneOf/2/definitions/localProjectsPath"
@@ -12600,6 +13398,11 @@
                           "description": "Fivetran API Limit For Pagination.",
                           "type": "integer",
                           "default": 1000
+                        },
+                        "logSchema": {
+                          "title": "Fivetran Platform Connector Schema",
+                          "description": "Destination schema holding the Fivetran Platform Connector log table, used to extract per-phase run status. Leave empty to read the schema name from the Fivetran API.",
+                          "type": "string"
                         },
                         "pipelineFilterPattern": {
                           "description": "Regex exclude pipelines.",
@@ -13200,7 +14003,7 @@
                         },
                         "brokerConfig": {
                           "title": "Broker Configuration",
-                          "description": "Event broker configuration. Choose between Kafka and Kinesis.",
+                          "description": "Event broker configuration. Choose between Kafka, Kinesis and NATS.",
                           "oneOf": [
                             {
                               "title": "Kafka",
@@ -13368,6 +14171,155 @@
                               "required": [
                                 "streamName",
                                 "awsConfig"
+                              ]
+                            },
+                            {
+                              "title": "Nats",
+                              "description": "NATS JetStream configuration for OpenLineage events.",
+                              "javaType": "org.openmetadata.schema.services.connections.pipeline.openlineage.NatsBrokerConfig",
+                              "type": "object",
+                              "additionalProperties": false,
+                              "properties": {
+                                "natsServers": {
+                                  "title": "NATS Servers",
+                                  "description": "NATS server URLs as comma-separated values. Ex: nats://host1:4222,nats://host2:4222",
+                                  "type": "string"
+                                },
+                                "streamName": {
+                                  "title": "Stream Name",
+                                  "description": "JetStream stream holding the OpenLineage events.",
+                                  "type": "string"
+                                },
+                                "subject": {
+                                  "title": "Subject Filter",
+                                  "description": "Subject to consume from the stream. Defaults to all subjects of the stream.",
+                                  "type": "string"
+                                },
+                                "durableConsumerName": {
+                                  "title": "Durable Consumer Name",
+                                  "description": "Durable JetStream consumer name. Reusing it resumes where the previous run stopped.",
+                                  "type": "string",
+                                  "default": "openmetadata"
+                                },
+                                "consumerOffsets": {
+                                  "title": "Initial Consumer Offsets",
+                                  "description": "Where a new durable consumer starts reading.",
+                                  "default": "all",
+                                  "type": "string",
+                                  "enum": [
+                                    "all",
+                                    "new"
+                                  ],
+                                  "javaEnums": [
+                                    {
+                                      "name": "ALL"
+                                    },
+                                    {
+                                      "name": "NEW"
+                                    }
+                                  ]
+                                },
+                                "batchSize": {
+                                  "title": "Fetch Batch Size",
+                                  "description": "Number of events fetched per request.",
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "default": 100
+                                },
+                                "poolTimeout": {
+                                  "title": "Single Fetch Call Timeout",
+                                  "description": "Max allowed wait time for a single fetch, in seconds. Must be positive: the run ends once it has waited out sessionTimeout, and a zero wait would never advance that.",
+                                  "type": "number",
+                                  "exclusiveMinimum": 0,
+                                  "default": 1
+                                },
+                                "sessionTimeout": {
+                                  "title": "Broker Inactive Session Timeout",
+                                  "description": "Max allowed inactivity time before the run ends, in seconds.",
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "default": 30
+                                },
+                                "ackWait": {
+                                  "title": "Acknowledgement Wait",
+                                  "description": "How long JetStream waits for an acknowledgement before redelivering an event, in seconds.",
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "default": 60
+                                },
+                                "maxDeliver": {
+                                  "title": "Max Delivery Attempts",
+                                  "description": "How many times JetStream redelivers an event that is never acknowledged, before it gives up. Keeps an event that ingestion cannot process from being retried on every run.",
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "default": 5
+                                },
+                                "authType": {
+                                  "title": "Authentication Type",
+                                  "description": "NATS authentication method. Leave empty for anonymous authentication.",
+                                  "mask": true,
+                                  "oneOf": [
+                                    {
+                                      "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/3/properties/config/oneOf/3/properties/authType/oneOf/0"
+                                    },
+                                    {
+                                      "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/3/properties/config/oneOf/3/properties/authType/oneOf/1"
+                                    },
+                                    {
+                                      "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/3/properties/config/oneOf/3/properties/authType/oneOf/2"
+                                    },
+                                    {
+                                      "title": "Credentials File",
+                                      "description": "Decentralized authentication with the contents of a NATS .creds file (user JWT and NKey seed).",
+                                      "javaType": "org.openmetadata.schema.services.connections.pipeline.openlineage.nats.CredentialsAuth",
+                                      "type": "object",
+                                      "properties": {
+                                        "credentials": {
+                                          "title": "Credentials File Contents",
+                                          "description": "Contents of the .creds file, including the user JWT and the NKey seed.",
+                                          "type": "string",
+                                          "format": "password"
+                                        }
+                                      },
+                                      "required": [
+                                        "credentials"
+                                      ],
+                                      "additionalProperties": false
+                                    }
+                                  ]
+                                },
+                                "tlsConfig": {
+                                  "title": "TLS Configuration",
+                                  "description": "TLS/SSL configuration for secure NATS connections.",
+                                  "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/sslConfig"
+                                },
+                                "additionalConfig": {
+                                  "title": "Additional NATS Config",
+                                  "description": "Additional NATS client configuration options. See https://nats-io.github.io/nats.py/",
+                                  "type": "object",
+                                  "default": {},
+                                  "propertyNames": {
+                                    "not": {
+                                      "enum": [
+                                        "servers",
+                                        "user",
+                                        "password",
+                                        "token",
+                                        "nkeys_seed",
+                                        "nkeys_seed_str",
+                                        "tls",
+                                        "user_credentials",
+                                        "signature_cb",
+                                        "user_jwt_cb"
+                                      ]
+                                    }
+                                  },
+                                  "additionalProperties": true
+                                }
+                              },
+                              "required": [
+                                "natsServers",
+                                "streamName"
                               ]
                             }
                           ]
@@ -14167,6 +15119,11 @@
                           "type": "string",
                           "default": "https://login.microsoftonline.com/"
                         },
+                        "apiEndpoint": {
+                          "title": "API Endpoint",
+                          "description": "Microsoft Fabric REST API base URL. Change it only for a workspace with workspace-level private link.",
+                          "type": "string"
+                        },
                         "pipelineFilterPattern": {
                           "description": "Regex to only include/exclude pipelines that matches the pattern.",
                           "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern",
@@ -14227,9 +15184,8 @@
                         },
                         "salesforceDomain": {
                           "title": "Salesforce Domain",
-                          "description": "Domain of Salesforce instance",
-                          "type": "string",
-                          "default": "login"
+                          "description": "Your org's My Domain, without `.salesforce.com`, e.g. `mycompany.my` for `mycompany.my.salesforce.com`. The client-credentials flow works only on My Domain: Salesforce rejects `login` and `test`.",
+                          "type": "string"
                         },
                         "data360DbServiceName": {
                           "title": "Data 360 Database Service Name",
@@ -14262,17 +15218,23 @@
                         },
                         "supportsLineageExtraction": {
                           "title": "Supports Lineage Extraction",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsLineageExtraction"
+                          "$comment": "Lineage and run status are extracted by the metadata agent, as for every other pipeline service. Kept, defaulting to false, so stored connections still validate and the UI and AutoPilot stop offering separate Lineage and Usage agents.",
+                          "description": "Supports Lineage Extraction.",
+                          "type": "boolean",
+                          "default": false
                         },
                         "supportsUsageExtraction": {
                           "title": "Supports Operational data Extraction",
-                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/2/properties/config/oneOf/0/properties/supportsUsageExtraction"
+                          "description": "Supports Usage Extraction.",
+                          "type": "boolean",
+                          "default": false
                         }
                       },
                       "additionalProperties": false,
                       "required": [
                         "consumerKey",
-                        "consumerSecret"
+                        "consumerSecret",
+                        "salesforceDomain"
                       ]
                     },
                     {
@@ -14376,6 +15338,9 @@
                             },
                             {
                               "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/6/properties/authType/oneOf/1"
+                            },
+                            {
+                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/6/properties/authType/oneOf/2"
                             }
                           ]
                         },
@@ -14427,6 +15392,70 @@
                         "hostPort",
                         "authType"
                       ]
+                    },
+                    {
+                      "title": "LobsterConnection",
+                      "description": "Lobster Connection Config. Reads the profile exports (QuickReport and per-profile XML exports) that Lobster_data writes, from a local folder, an S3 bucket or an Azure Blob container.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.services.connections.pipeline.LobsterConnection",
+                      "definitions": {
+                        "LobsterType": {
+                          "description": "Service type.",
+                          "type": "string",
+                          "enum": [
+                            "Lobster"
+                          ],
+                          "default": "Lobster"
+                        },
+                        "localExportPath": {
+                          "title": "Local Export Path",
+                          "description": "Folder on the ingestion host that holds the Lobster XML exports. Subfolders are read too.",
+                          "type": "string"
+                        }
+                      },
+                      "properties": {
+                        "type": {
+                          "title": "Service Type",
+                          "description": "Service Type",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/5/properties/config/oneOf/28/definitions/LobsterType",
+                          "default": "Lobster"
+                        },
+                        "exportConnection": {
+                          "title": "Lobster Exports Location (Local Path, S3 Bucket or Azure Blob Container)",
+                          "description": "Where the Lobster QuickReport and ExportProfiles XML files are stored.",
+                          "oneOf": [
+                            {
+                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/7/properties/config/oneOf/0"
+                            },
+                            {
+                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/7/properties/config/oneOf/1"
+                            },
+                            {
+                              "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/5/properties/config/oneOf/28/definitions/localExportPath"
+                            }
+                          ]
+                        },
+                        "exportFileFilterPattern": {
+                          "title": "Export File Filter Pattern",
+                          "description": "Regex to include or exclude export files by their path relative to the location root. Only files ending in .xml are read.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                        },
+                        "hostPort": {
+                          "expose": true,
+                          "title": "Lobster Web UI URL",
+                          "description": "Base URL of the Lobster_data web interface, used to link each pipeline to its profile. The exports only contain the server's local address, so no link is created without this value.",
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "supportsMetadataExtraction": {
+                          "title": "Supports Metadata Extraction",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "exportConnection"
+                      ]
                     }
                   ]
                 }
@@ -14473,8 +15502,9 @@
                         },
                         "registryUri": {
                           "title": "Registry URI",
-                          "description": "Mlflow Model registry backend. E.g., mysql+pymysql://mlflow:password@localhost:3307/experiments",
-                          "type": "string"
+                          "description": "Mlflow Model registry backend. E.g., mysql+pymysql://mlflow:password@localhost:3307/experiments. The entire URI is protected as a secret, including URIs without credentials. Secret references must resolve to the entire URI.",
+                          "type": "string",
+                          "format": "password"
                         },
                         "mlModelFilterPattern": {
                           "description": "Regex to only fetch MlModels with names matching the pattern.",
@@ -15340,6 +16370,77 @@
                       "additionalProperties": true,
                       "required": [
                         "type"
+                      ]
+                    },
+                    {
+                      "title": "Solr Connection",
+                      "description": "Apache Solr Connection.",
+                      "type": "object",
+                      "javaType": "org.openmetadata.schema.services.connections.search.SolrConnection",
+                      "definitions": {
+                        "solrType": {
+                          "description": "Solr service type",
+                          "type": "string",
+                          "enum": [
+                            "Solr"
+                          ],
+                          "default": "Solr"
+                        }
+                      },
+                      "properties": {
+                        "type": {
+                          "title": "Solr Type",
+                          "description": "Solr Type",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/8/properties/config/oneOf/3/definitions/solrType",
+                          "default": "Solr"
+                        },
+                        "hostPort": {
+                          "expose": true,
+                          "title": "Host and Port",
+                          "description": "Base URL of the Solr instance, e.g. `http://localhost:8983/solr`. For SolrCloud, point at any node of the cluster.",
+                          "type": "string",
+                          "format": "uri"
+                        },
+                        "username": {
+                          "title": "Username",
+                          "description": "Username to connect to Solr. This user should have privileges to read all the metadata in Solr.",
+                          "type": "string"
+                        },
+                        "password": {
+                          "title": "Password",
+                          "description": "Password to connect to Solr.",
+                          "type": "string",
+                          "format": "password"
+                        },
+                        "verifySSL": {
+                          "title": "Verify SSL",
+                          "description": "Client SSL verification. Make sure to configure the SSLConfig if enabled.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/verifySSL",
+                          "default": "no-ssl"
+                        },
+                        "sslConfig": {
+                          "title": "SSL Config",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/0/properties/config/oneOf/0/properties/sslConfig"
+                        },
+                        "connectionTimeoutSecs": {
+                          "title": "Connection Timeout in Seconds",
+                          "description": "Connection timeout in seconds when talking to the Solr instance.",
+                          "type": "integer",
+                          "default": 30
+                        },
+                        "searchIndexFilterPattern": {
+                          "title": "Default Search Index Filter Pattern",
+                          "description": "Regex to only fetch search indexes that matches the pattern.",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/1/properties/config/oneOf/0/properties/chartFilterPattern"
+                        },
+                        "supportsMetadataExtraction": {
+                          "title": "Supports Metadata Extraction",
+                          "$ref": "#/definitions/serviceConnections/properties/serviceConnection/oneOf/4/properties/config/oneOf/0/properties/supportsMetadataExtraction"
+                        }
+                      },
+                      "additionalProperties": false,
+                      "required": [
+                        "hostPort"
                       ]
                     }
                   ]

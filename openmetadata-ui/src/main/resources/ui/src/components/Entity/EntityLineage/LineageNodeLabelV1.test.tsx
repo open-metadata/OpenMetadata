@@ -12,7 +12,11 @@
  */
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EntityType } from '../../../enums/entity.enum';
-import { DataType, ModelType } from '../../../generated/entity/data/table';
+import {
+  DataType,
+  ModelType,
+  TableType,
+} from '../../../generated/entity/data/table';
 import { useLineageStore } from '../../../hooks/useLineageStore';
 import { LineageNodeType } from '../../../interface/lineage.interface';
 import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
@@ -26,11 +30,21 @@ jest.mock('../../../rest/testAPI', () => ({
   getTestCaseExecutionSummary: jest.fn(),
 }));
 
+jest.mock('../../../utils/i18next/LocalUtil', () => ({
+  Transi18next: ({ values }: { values: { count: number; entity: string } }) => (
+    <span>{`${values.count} ${values.entity}`}</span>
+  ),
+}));
+
 jest.mock('react-i18next', () => ({
   useTranslation: () => ({
     t: (key: string) => {
       if (key === 'message.only-show-columns-with-lineage') {
         return 'Only show columns with Lineage';
+      }
+
+      if (key === 'label.view') {
+        return 'View';
       }
 
       return key;
@@ -49,20 +63,13 @@ jest.mock('../../../utils/EntityLineageNodeUtils', () => ({
   getEntityChildrenAndLabel: jest.fn((node) => {
     const children =
       node.entityType === 'pipeline' ? node.tasks ?? [] : node.columns ?? [];
-    const childrenCount = children.length;
-    const isPlural = childrenCount !== 1;
-    let childrenHeading = 'Columns';
-
-    if (node.entityType === 'pipeline') {
-      childrenHeading = isPlural ? 'Tasks' : 'Task';
-    } else if (node.entityType === 'table') {
-      childrenHeading = isPlural ? 'Columns' : 'Column';
-    }
+    const isPipeline = node.entityType === 'pipeline';
 
     return {
       children,
-      childrenHeading,
-      childrenCount,
+      childHeading: isPipeline ? 'Task' : 'Column',
+      childrenHeading: isPipeline ? 'Tasks' : 'Columns',
+      childrenCount: children.length,
     };
   }),
 }));
@@ -81,6 +88,10 @@ jest.mock('../../../utils/EntityBreadcrumbPureUtils', () => ({
 
 jest.mock('../../../utils/EntityNameUtils', () => ({
   getEntityName: jest.fn((entity) => entity?.name || entity?.displayName || ''),
+  getEntityNameLabel: jest.fn(
+    (type: string) =>
+      ({ table: 'Table', apiEndpoint: 'API Endpoint' }[type] ?? type)
+  ),
 }));
 
 const mockToggleColumnsList = jest.fn();
@@ -145,7 +156,6 @@ const mockNodeWithoutChildren = {
 
 const defaultLineageStore = {
   isDQEnabled: false,
-  isEditMode: false,
 };
 
 describe('LineageNodeLabelV1', () => {
@@ -162,6 +172,37 @@ describe('LineageNodeLabelV1', () => {
   });
 
   describe('EntityLabel Component', () => {
+    it('shows the asset count of a container node as a pill', () => {
+      render(
+        <LineageNodeLabelV1
+          isChildrenListExpanded={false}
+          node={{
+            ...mockBasicNode,
+            lineageMapSubtitle: 'Snowflake · service',
+            lineageMapCount: { count: 146, entity: 'tables' },
+          }}
+        />
+      );
+
+      expect(screen.getByTestId('lineage-node-count')).toHaveTextContent(
+        '146 tables'
+      );
+      expect(screen.getByText('Snowflake · service')).toBeInTheDocument();
+    });
+
+    it('shows no count pill for a node without a count', () => {
+      render(
+        <LineageNodeLabelV1
+          isChildrenListExpanded={false}
+          node={mockBasicNode}
+        />
+      );
+
+      expect(
+        screen.queryByTestId('lineage-node-count')
+      ).not.toBeInTheDocument();
+    });
+
     it('should render entity label with display name', () => {
       render(
         <LineageNodeLabelV1
@@ -286,6 +327,91 @@ describe('LineageNodeLabelV1', () => {
       ).not.toBeInTheDocument();
     });
 
+    describe('lineageMapChildrenCount precedence', () => {
+      it('should prefer the scene full count over the truncated local count', () => {
+        // Simulates a Field-band scene node: the backend ships a trimmed
+        // columns array (only the columns with visible edges) while the
+        // scene graph supplies the true total via lineageMapChildrenCount.
+        const truncatedNode = {
+          ...mockBasicNode,
+          columns: Array.from({ length: 10 }, (_, i) => ({
+            name: `col${i + 1}`,
+            dataType: DataType.Varchar,
+            fullyQualifiedName: `col${i + 1}`,
+          })),
+          lineageMapChildrenCount: 30,
+        } satisfies LineageNodeType;
+
+        render(
+          <LineageNodeLabelV1
+            isChildrenListExpanded={false}
+            node={truncatedNode}
+          />
+        );
+
+        expect(
+          screen.getByTestId('children-info-dropdown-btn')
+        ).toHaveTextContent('30 Columns');
+      });
+
+      it('should fall back to the local count when lineageMapChildrenCount is undefined', () => {
+        // Non-scene (regular lineage) nodes never set lineageMapChildrenCount,
+        // so the local columns.length must drive the footer.
+        const localOnlyNode = {
+          ...mockBasicNode,
+          lineageMapChildrenCount: undefined,
+        } satisfies LineageNodeType;
+
+        render(
+          <LineageNodeLabelV1
+            isChildrenListExpanded={false}
+            node={localOnlyNode}
+          />
+        );
+
+        expect(
+          screen.getByTestId('children-info-dropdown-btn')
+        ).toHaveTextContent('3 Columns');
+      });
+
+      it('should show the scene count when the local field list is empty (Asset band)', () => {
+        // On the scene's Asset band the backend strips the field list entirely,
+        // so the local count is 0 while lineageMapChildrenCount holds the total.
+        const assetBandNode = {
+          ...mockBasicNode,
+          columns: [],
+          lineageMapChildrenCount: 12,
+        } satisfies LineageNodeType;
+
+        render(
+          <LineageNodeLabelV1
+            isChildrenListExpanded={false}
+            node={assetBandNode}
+          />
+        );
+
+        expect(
+          screen.getByTestId('children-info-dropdown-btn')
+        ).toHaveTextContent('12 Columns');
+      });
+
+      it('should render no footer when both scene and local counts are zero', () => {
+        const emptyNode = {
+          ...mockBasicNode,
+          columns: [],
+          lineageMapChildrenCount: 0,
+        } satisfies LineageNodeType;
+
+        render(
+          <LineageNodeLabelV1 isChildrenListExpanded={false} node={emptyNode} />
+        );
+
+        expect(
+          screen.queryByTestId('children-info-dropdown-btn')
+        ).not.toBeInTheDocument();
+      });
+    });
+
     it('should render entity type chip', () => {
       render(
         <LineageNodeLabelV1
@@ -296,6 +422,35 @@ describe('LineageNodeLabelV1', () => {
 
       expect(screen.getByText('Table')).toBeInTheDocument();
       expect(screen.getByText('EntityIcon')).toBeInTheDocument();
+    });
+
+    it.each([
+      TableType.View,
+      TableType.SecureView,
+      TableType.MaterializedView,
+      TableType.SemanticView,
+    ])('should render View for a table with type %s', (tableType) => {
+      render(
+        <LineageNodeLabelV1
+          isChildrenListExpanded={false}
+          node={{ ...mockBasicNode, tableType }}
+        />
+      );
+
+      expect(screen.getByText('View')).toBeInTheDocument();
+      expect(screen.queryByText('Table')).not.toBeInTheDocument();
+    });
+
+    it('should label the entity type chip with its display name', () => {
+      render(
+        <LineageNodeLabelV1
+          isChildrenListExpanded={false}
+          node={{ ...mockBasicNode, entityType: EntityType.API_ENDPOINT }}
+        />
+      );
+
+      expect(screen.getByText('API Endpoint')).toBeInTheDocument();
+      expect(screen.queryByText('Apiendpoint')).not.toBeInTheDocument();
     });
 
     it('should toggle columns list when dropdown button is clicked', () => {
@@ -408,28 +563,6 @@ describe('LineageNodeLabelV1', () => {
       expect(
         mockToggleOnlyShowColumnsWithLineageFilterActive
       ).toHaveBeenCalledTimes(1);
-    });
-
-    it('should disable filter button in edit mode', () => {
-      (useLineageStore as unknown as jest.Mock).mockReturnValue({
-        ...defaultLineageStore,
-        isEditMode: true,
-      });
-
-      render(
-        <LineageNodeLabelV1
-          isChildrenListExpanded={false}
-          isOnlyShowColumnsWithLineageFilterActive={false}
-          node={mockBasicNode}
-          toggleOnlyShowColumnsWithLineageFilterActive={
-            mockToggleOnlyShowColumnsWithLineageFilterActive
-          }
-        />
-      );
-
-      const filterButton = screen.getByTestId('lineage-filter-button');
-
-      expect(filterButton).toBeDisabled();
     });
 
     it('should expose the filter button tooltip as an accessible label', () => {
@@ -731,7 +864,6 @@ describe('LineageNodeLabelV1', () => {
     it('should render complete component with all features enabled', async () => {
       (useLineageStore as unknown as jest.Mock).mockReturnValue({
         isDQEnabled: true,
-        isEditMode: false,
       });
 
       render(

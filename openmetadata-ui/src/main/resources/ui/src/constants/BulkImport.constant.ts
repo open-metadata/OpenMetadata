@@ -25,6 +25,46 @@ export const SUPPORTED_BULK_IMPORT_EDIT_ENTITY = [
   ResourceEntity.CLASSIFICATION,
 ];
 
+// Entity types are camelCase (`databaseSchema`) but label keys are kebab-case,
+// so the bulk import/edit titles look their keys up here.
+export const BULK_ENTITY_LABEL_KEYS: Partial<
+  Record<string, { singular: string; plural: string }>
+> = {
+  [EntityType.CLASSIFICATION]: {
+    singular: 'label.classification',
+    plural: 'label.classification-plural',
+  },
+  [EntityType.DATABASE]: {
+    singular: 'label.database',
+    plural: 'label.database-plural',
+  },
+  [EntityType.DATABASE_SCHEMA]: {
+    singular: 'label.database-schema',
+    plural: 'label.database-schema-plural',
+  },
+  [EntityType.DATABASE_SERVICE]: {
+    singular: 'label.database-service',
+    plural: 'label.database-service-plural',
+  },
+  [EntityType.GLOSSARY]: {
+    singular: 'label.glossary',
+    plural: 'label.glossary-plural',
+  },
+  [EntityType.GLOSSARY_TERM]: {
+    singular: 'label.glossary-term',
+    plural: 'label.glossary-term-plural',
+  },
+  [EntityType.METRIC]: {
+    singular: 'label.metric',
+    plural: 'label.metric-plural',
+  },
+  [EntityType.TABLE]: { singular: 'label.table', plural: 'label.table-plural' },
+  [EntityType.TEST_CASE]: {
+    singular: 'label.test-case',
+    plural: 'label.test-case-plural',
+  },
+};
+
 export enum VALIDATION_STEP {
   UPLOAD = 0,
   EDIT_VALIDATE = 1,

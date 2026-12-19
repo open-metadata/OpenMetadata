@@ -12,6 +12,7 @@
  */
 
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -29,18 +30,25 @@ import {
   ConversationReply,
   ConversationSource,
 } from '../../../generated/entity/feed/conversation';
+import { Access } from '../../../generated/entity/policies/accessControl/resourcePermission';
 import { ReactionType } from '../../../generated/type/reaction';
+import UserPopOverCard from '../../common/PopOverCard/UserPopOverCard';
+import FeedCardFooterNew from '../ActivityFeedCardV2/FeedCardFooter/FeedCardFooterNew';
 import ActivityFeedCardNew from './ActivityFeedcardNew.component';
 
-const mockProviderValue = {
-  activityReplies: [] as ConversationReply[],
-  isPostsLoading: false,
+const mockDeleteAccess = jest.fn();
+
+const mockFeedActions = {
   postActivityComment: jest.fn(),
   postFeed: jest.fn(),
-  selectedThread: undefined,
   updateFeed: jest.fn(),
   deleteFeed: jest.fn(),
   updateReactions: jest.fn(),
+};
+
+const mockFeedReplies = {
+  activityReplies: [] as ConversationReply[],
+  isComplete: true,
 };
 
 jest.mock('../../../hooks/useApplicationStore', () => ({
@@ -53,12 +61,31 @@ jest.mock('../../../hooks/user-profile/useUserProfile', () => ({
   useUserProfile: () => [false, undefined, { id: 'author-id', name: 'alice' }],
 }));
 
-jest.mock('../../../utils/FeedUtils', () => ({
-  getActivityEventHeaderText: jest.fn(() => 'updated description'),
+jest.mock(
+  '../../discovery/personal-space/InboxPage/useFeedDeleteAccess',
+  () => ({
+    useFeedDeleteAccess: () => mockDeleteAccess(),
+  })
+);
+
+jest.mock('../ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: () => mockFeedActions,
 }));
 
-jest.mock('../ActivityFeedProvider/ActivityFeedProvider', () => ({
-  useActivityFeedProvider: () => mockProviderValue,
+jest.mock('../ActivityFeedProvider/useFeedReplies', () => ({
+  useFeedReplies: ({
+    conversation,
+    activity,
+  }: {
+    conversation?: Conversation;
+    activity?: ActivityEvent;
+  }) => ({
+    replies: activity
+      ? mockFeedReplies.activityReplies
+      : conversation?.replies ?? [],
+    isLoading: false,
+    isComplete: mockFeedReplies.isComplete,
+  }),
 }));
 
 jest.mock('../ActivityFeedCard/FeedCardBody/FeedCardBodyNew', () =>
@@ -90,7 +117,13 @@ jest.mock('../ActivityFeedEditor/ActivityFeedEditorNew', () =>
         data-testid="reply-editor-input"
         onChange={(e) => onTextChange?.(e.target.value)}
       />
-      <button data-testid="reply-editor-save" onClick={() => onSave?.()}>
+      <button
+        data-testid="reply-editor-save"
+        onClick={(event) =>
+          onSave?.(
+            event.currentTarget.parentElement?.querySelector('input')?.value
+          )
+        }>
         save
       </button>
     </div>
@@ -186,10 +219,12 @@ const activityReply: ConversationReply = {
 describe('ActivityFeedCardNew', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    mockProviderValue.activityReplies = [];
+    mockFeedReplies.activityReplies = [];
+    mockFeedReplies.isComplete = true;
+    mockDeleteAccess.mockReturnValue(Access.ConditionalAllow);
   });
 
-  it('keeps root reactions and management actions available in the drawer', () => {
+  it('keeps root reactions and the actions menu available in the drawer', () => {
     render(
       <MemoryRouter>
         <ActivityFeedCardNew isOpenInDrawer showThread feed={conversation} />
@@ -197,28 +232,21 @@ describe('ActivityFeedCardNew', () => {
     );
 
     expect(screen.getByTestId('conversation-reaction-footer')).toBeVisible();
-
-    // Mounted before any pointer interaction: hiding these behind a hover
-    // state put them out of reach of the keyboard and of screen readers. The
-    // hover reveal is presentational, applied by CSS on the owning card.
-    expect(screen.getByTestId('feed-actions')).toBeVisible();
-    expect(screen.getByTestId('edit-message')).toBeVisible();
-
-    fireEvent.mouseEnter(screen.getByTestId('feed-card-v2-sidebar'));
-
-    expect(screen.getByTestId('feed-actions')).toBeVisible();
+    expect(screen.getByTestId('conversation-actions')).toBeVisible();
   });
 
   // FeedEditor no longer focuses itself on mount, so an editor revealed by a
   // click must ask for focus, or the user clicks twice before typing.
-  it('focuses the comment editor its placeholder reveals', async () => {
+  it('focuses the comment editor the read-only input reveals', async () => {
     render(
       <MemoryRouter>
         <ActivityFeedCardNew isOpenInDrawer showThread feed={conversation} />
       </MemoryRouter>
     );
 
-    fireEvent.click(screen.getByTestId('comments-input-field'));
+    act(() => {
+      screen.getByTestId('comments-input-field').focus();
+    });
 
     expect(await screen.findByTestId('reply-editor')).toHaveAttribute(
       'data-focused',
@@ -226,23 +254,90 @@ describe('ActivityFeedCardNew', () => {
     );
   });
 
-  it('keeps the root actions a direct child of the card body', () => {
+  it.each([
+    ['user', 'bob'],
+    ['team', 'Data Platform'],
+  ])(
+    'opens the linked %s profile, not the author, from a conversation about it',
+    (entityType, name) => {
+      render(
+        <MemoryRouter>
+          <ActivityFeedCardNew
+            feed={{
+              ...conversation,
+              about: `<#E::${entityType}::${name}>`,
+              entityRef: {
+                id: `${entityType}-id`,
+                type: entityType,
+                name,
+                fullyQualifiedName: name,
+              },
+            }}
+          />
+        </MemoryRouter>
+      );
+
+      const entityLinkPopover = (UserPopOverCard as jest.Mock).mock.calls
+        .map(([props]) => props)
+        .find((props) => props.showUserName && !props.showUserProfile);
+
+      expect(entityLinkPopover).toEqual(
+        expect.objectContaining({ type: entityType, userName: name })
+      );
+    }
+  );
+
+  it('names the field a conversation was started on after the entity', () => {
     render(
       <MemoryRouter>
-        <ActivityFeedCardNew isOpenInDrawer showThread feed={conversation} />
+        <ActivityFeedCardNew
+          showThread
+          feed={{
+            ...conversation,
+            about: '<#E::table::service.table::columns::category::description>',
+          }}
+        />
       </MemoryRouter>
     );
 
-    // The hover reveal in activity-feed-actions.less is written as
-    // `.activity-feed-card-new:hover > .activity-feed-card-new-body >
-    // .feed-actions`, so that middle step is load-bearing: drop it and the
-    // selector stops matching, leaving the reply/resolve/edit/delete bar
-    // hidden from mouse users.
-    const actions = screen.getByTestId('feed-actions');
-    const body = actions.parentElement;
+    expect(screen.getByTestId('entity-link')).toHaveTextContent('table');
+    expect(screen.getByTestId('feed-field-path-column')).toHaveAttribute(
+      'href',
+      '/table/service.table.category'
+    );
+    expect(screen.getByTestId('feed-field-path-field')).toHaveTextContent(
+      'label.description'
+    );
+  });
 
-    expect(body).toHaveClass('activity-feed-card-new-body');
-    expect(body?.parentElement).toHaveClass('activity-feed-card-new');
+  it('names the column, not the field again, for a column-level activity event', () => {
+    render(
+      <MemoryRouter>
+        <ActivityFeedCardNew
+          activity={{
+            ...activity,
+            about: '<#E::table::service.table::columns::category::description>',
+          }}
+        />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('feed-field-path-column')).toHaveTextContent(
+      'category'
+    );
+    expect(
+      screen.queryByTestId('feed-field-path-field')
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows no field path for a conversation on the entity itself', () => {
+    render(
+      <MemoryRouter>
+        <ActivityFeedCardNew showThread feed={conversation} />
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByTestId('feed-field-path')).not.toBeInTheDocument();
   });
 
   it('falls back to the activity entity when the event carries no about link', () => {
@@ -262,8 +357,68 @@ describe('ActivityFeedCardNew', () => {
     );
   });
 
+  it('reads an activity event entity from its reference without an ANTLR error', () => {
+    // The server appends whatever field changed to `about`; `entityStatus` is
+    // not in the EntityLink grammar, so parsing it logged an ANTLR error
+    // ("no viable alternative at input '::entityStatus'") on every render.
+    const errorSpy = jest.spyOn(console, 'error');
+
+    render(
+      <MemoryRouter>
+        <ActivityFeedCardNew
+          isOpenInDrawer
+          activity={{
+            ...activity,
+            about: '<#E::table::service.table::entityStatus>',
+            fieldName: 'entityStatus',
+          }}
+        />
+      </MemoryRouter>
+    );
+
+    expect(errorSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining('no viable alternative')
+    );
+    expect(screen.getByTestId('entity-link')).toHaveAttribute(
+      'href',
+      '/table/service.table'
+    );
+
+    errorSpy.mockRestore();
+  });
+
+  it('reads an activity-sourced conversation entity from its reference without an ANTLR error', () => {
+    // The server copies the activity's `about` (with the changed field) into
+    // the conversation it creates from it.
+    const errorSpy = jest.spyOn(console, 'error');
+
+    render(
+      <MemoryRouter>
+        <ActivityFeedCardNew
+          isOpenInDrawer
+          showThread
+          feed={{
+            ...conversation,
+            about: '<#E::table::service.table::entityStatus>',
+            source: ConversationSource.Activity,
+          }}
+        />
+      </MemoryRouter>
+    );
+
+    expect(errorSpy).not.toHaveBeenCalledWith(
+      expect.stringContaining('no viable alternative')
+    );
+    expect(screen.getByTestId('entity-link')).toHaveAttribute(
+      'href',
+      '/table/service.table'
+    );
+
+    errorSpy.mockRestore();
+  });
+
   it('renders activity replies in the open side panel', () => {
-    mockProviderValue.activityReplies = [activityReply];
+    mockFeedReplies.activityReplies = [activityReply];
 
     render(
       <MemoryRouter>
@@ -280,7 +435,7 @@ describe('ActivityFeedCardNew', () => {
     // Drives the real CommentCard / ActivityFeedActions the user sees, and
     // asserts what the feed provider is asked to do as a result.
     const renderReply = () => {
-      mockProviderValue.activityReplies = [activityReply];
+      mockFeedReplies.activityReplies = [activityReply];
 
       render(
         <MemoryRouter>
@@ -291,17 +446,29 @@ describe('ActivityFeedCardNew', () => {
       return within(screen.getByTestId('feed-reply-card'));
     };
 
-    it('offers edit and delete on the authors own reply', () => {
+    // The menu opens in a popover outside the reply card.
+    const chooseReplyAction = async (
+      reply: ReturnType<typeof renderReply>,
+      name: string
+    ) => {
+      fireEvent.click(reply.getByTestId('conversation-actions'));
+      fireEvent.click(await screen.findByRole('menuitem', { name }));
+    };
+
+    it('offers edit and delete on the authors own reply', async () => {
       const reply = renderReply();
 
-      expect(reply.getByTestId('edit-message')).toBeInTheDocument();
-      expect(reply.getByTestId('delete-message')).toBeInTheDocument();
+      fireEvent.click(reply.getByTestId('conversation-actions'));
+
+      expect(
+        (await screen.findAllByRole('menuitem')).map((item) => item.textContent)
+      ).toEqual(['label.edit', 'label.delete']);
     });
 
     it('patches the reply through updateFeed when the user saves an edit', async () => {
       const reply = renderReply();
 
-      fireEvent.click(reply.getByTestId('edit-message'));
+      await chooseReplyAction(reply, 'label.edit');
 
       const editor = await reply.findByTestId('reply-editor');
       fireEvent.change(within(editor).getByTestId('reply-editor-input'), {
@@ -310,7 +477,7 @@ describe('ActivityFeedCardNew', () => {
       fireEvent.click(within(editor).getByTestId('reply-editor-save'));
 
       await waitFor(() => {
-        expect(mockProviderValue.updateFeed).toHaveBeenCalledWith(
+        expect(mockFeedActions.updateFeed).toHaveBeenCalledWith(
           activity.id,
           activityReply.id,
           false,
@@ -322,11 +489,11 @@ describe('ActivityFeedCardNew', () => {
     it('removes the reply through deleteFeed when the user confirms', async () => {
       const reply = renderReply();
 
-      fireEvent.click(reply.getByTestId('delete-message'));
+      await chooseReplyAction(reply, 'label.delete');
       fireEvent.click(await screen.findByTestId('confirm-delete'));
 
       await waitFor(() => {
-        expect(mockProviderValue.deleteFeed).toHaveBeenCalledWith(
+        expect(mockFeedActions.deleteFeed).toHaveBeenCalledWith(
           activity.id,
           activityReply.id,
           false
@@ -340,7 +507,7 @@ describe('ActivityFeedCardNew', () => {
       fireEvent.click(reply.getByTestId('reply-reactions'));
 
       await waitFor(() => {
-        expect(mockProviderValue.updateReactions).toHaveBeenCalledWith(
+        expect(mockFeedActions.updateReactions).toHaveBeenCalledWith(
           activityReply,
           activity.id,
           false,
@@ -349,5 +516,192 @@ describe('ActivityFeedCardNew', () => {
         );
       });
     });
+  });
+
+  it.each([
+    ['an entity Activity tab list', {}],
+    ['an activity thread panel', { isThreadPanel: true }],
+  ])(
+    'puts only Edit and Delete in the conversation menu in %s',
+    async (_surface, props) => {
+      render(
+        <MemoryRouter>
+          <ActivityFeedCardNew feed={conversation} {...props} />
+        </MemoryRouter>
+      );
+
+      fireEvent.click(screen.getByTestId('conversation-actions'));
+
+      expect(
+        (await screen.findAllByRole('menuitem')).map((item) => item.textContent)
+      ).toEqual(['label.edit', 'label.delete']);
+    }
+  );
+
+  it('offers Delete on another users conversation when the policy allows Delete', async () => {
+    mockDeleteAccess.mockReturnValue(Access.Allow);
+
+    render(
+      <MemoryRouter>
+        <ActivityFeedCardNew
+          feed={{
+            ...conversation,
+            createdBy: { id: 'other-id', type: 'user', name: 'bob' },
+          }}
+        />
+      </MemoryRouter>
+    );
+
+    fireEvent.click(screen.getByTestId('conversation-actions'));
+
+    expect(
+      (await screen.findAllByRole('menuitem')).map((item) => item.textContent)
+    ).toEqual(['label.delete']);
+  });
+
+  it('keeps no menu and no header room for it on a conversation the user cannot manage', () => {
+    const { container, rerender } = render(
+      <MemoryRouter>
+        <ActivityFeedCardNew feed={conversation} />
+      </MemoryRouter>
+    );
+
+    expect(container.querySelector('.tw\\:pe-8')).toBeInTheDocument();
+
+    rerender(
+      <MemoryRouter>
+        <ActivityFeedCardNew
+          feed={{
+            ...conversation,
+            createdBy: { id: 'other-id', type: 'user', name: 'bob' },
+          }}
+        />
+      </MemoryRouter>
+    );
+
+    expect(
+      screen.queryByTestId('conversation-actions')
+    ).not.toBeInTheDocument();
+    expect(container.querySelector('.tw\\:pe-8')).not.toBeInTheDocument();
+  });
+
+  it('drops the "conversation" label only in the activity thread panel', () => {
+    const { rerender } = render(
+      <MemoryRouter>
+        <ActivityFeedCardNew feed={conversation} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('headerText')).toHaveTextContent(
+      'label.conversation-lowercase'
+    );
+
+    rerender(
+      <MemoryRouter>
+        <ActivityFeedCardNew isThreadPanel feed={conversation} />
+      </MemoryRouter>
+    );
+
+    expect(screen.queryByTestId('headerText')).not.toBeInTheDocument();
+    expect(screen.getByTestId('entity-link')).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      'keeps the server count while the replies are still being read',
+      false,
+      12,
+    ],
+    ['counts the replies once every one is read', true, 1],
+  ])('open thread footer %s', (_, isComplete, replyCount) => {
+    mockFeedReplies.isComplete = isComplete;
+    render(
+      <MemoryRouter>
+        <ActivityFeedCardNew
+          isThreadPanel
+          showThread
+          feed={{ ...conversation, replyCount: 12, replies: [activityReply] }}
+        />
+      </MemoryRouter>
+    );
+
+    expect(FeedCardFooterNew).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        conversation: expect.objectContaining({ replyCount }),
+      }),
+      expect.anything()
+    );
+  });
+
+  it('labels an activity event a conversation too', () => {
+    render(
+      <MemoryRouter>
+        <ActivityFeedCardNew activity={activity} />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('headerText')).toHaveTextContent(
+      'label.conversation-lowercase'
+    );
+  });
+
+  it('shows the comment input above the newest-first replies in the activity thread panel', async () => {
+    render(
+      <MemoryRouter>
+        <ActivityFeedCardNew
+          isOpenInDrawer
+          isThreadPanel
+          showThread
+          feed={{
+            ...conversation,
+            replies: [
+              {
+                ...activityReply,
+                id: 'newer',
+                createdAt: 20,
+                message: 'Newer',
+              },
+              {
+                ...activityReply,
+                id: 'older',
+                createdAt: 10,
+                message: 'Older',
+              },
+            ],
+          }}
+        />
+      </MemoryRouter>
+    );
+
+    const commentInput = screen.getByTestId('comments-input-field');
+    const replies = screen.getAllByTestId('reply-message');
+
+    expect(screen.getByText('label.comment-plural')).toBeInTheDocument();
+    expect(commentInput).toHaveAttribute(
+      'placeholder',
+      'message.input-placeholder'
+    );
+    expect(replies.map((reply) => reply.textContent)).toEqual([
+      'Newer',
+      'Older',
+    ]);
+    expect(commentInput.compareDocumentPosition(replies[0])).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING
+    );
+
+    act(() => {
+      commentInput.focus();
+    });
+    const editor = await screen.findByTestId('reply-editor');
+
+    expect(editor).toHaveAttribute('data-focused', 'true');
+
+    mockFeedActions.postFeed.mockResolvedValueOnce(undefined);
+    fireEvent.click(within(editor).getByTestId('reply-editor-save'));
+
+    expect(mockFeedActions.postFeed).toHaveBeenCalledTimes(1);
+    expect(
+      await screen.findByTestId('comments-input-field')
+    ).toBeInTheDocument();
   });
 });

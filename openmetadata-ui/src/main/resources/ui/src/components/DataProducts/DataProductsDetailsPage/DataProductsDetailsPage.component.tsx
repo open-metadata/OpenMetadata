@@ -10,60 +10,62 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Avatar, Box, Button, Tabs } from '@openmetadata/ui-core-components';
 import {
-  Announcement02 as IconAnnouncementsBlack,
+  Avatar,
+  Box,
+  Button,
+  ButtonUtility,
+  Tabs,
+} from '@openmetadata/ui-core-components';
+import {
+  Announcement02,
+  Collapse,
+  Download01,
+  Edit01,
+  Expand,
+  ImageBrush,
   RefreshCcw01,
+  Trash01,
+  Upload01,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import classNames from 'classnames';
-import { toLower, toString } from 'lodash';
+import { toString } from 'lodash';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { ReactComponent as EditIcon } from '../../../assets/svg/edit-new.svg';
-import { ReactComponent as DeleteIcon } from '../../../assets/svg/ic-delete.svg';
-import { ReactComponent as ExportIcon } from '../../../assets/svg/ic-export.svg';
-import { ReactComponent as ImportIcon } from '../../../assets/svg/ic-import.svg';
-import { ReactComponent as StyleIcon } from '../../../assets/svg/style.svg';
 import { ROUTES } from '../../../constants/constants';
-import { CONTRACT_RESULT_BUTTON_CLASS } from '../../../constants/DataContract.constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { LEARNING_PAGE_IDS } from '../../../constants/Learning.constants';
 import { AssetsOfEntity } from '../../../enums/Assets.enum';
-import {
-  EntityTabs,
-  EntityType,
-  TabSpecificField,
-} from '../../../enums/entity.enum';
+import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { ResourceEntity } from '../../../enums/permissions.enum';
 import { SearchIndex } from '../../../enums/search.enum';
-import { DataContract } from '../../../generated/entity/data/dataContract';
 import { EntityStatus } from '../../../generated/entity/data/glossaryTerm';
 import {
   ChangeDescription,
   DataProduct,
 } from '../../../generated/entity/domains/dataProduct';
+import { Operation } from '../../../generated/entity/policies/policy';
 import { PageType } from '../../../generated/system/ui/page';
 import { ContractExecutionStatus } from '../../../generated/type/contractExecutionStatus';
 import { Style } from '../../../generated/type/tagLabel';
+import { useEntityDataContract } from '../../../hooks/governance/dataContract/useEntityDataContract';
+import { useActiveAnnouncements } from '../../../hooks/useActiveAnnouncements';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useEntityRules } from '../../../hooks/useEntityRules';
 import { useFqn } from '../../../hooks/useFqn';
+import {
+  hasLifecycleRequests,
+  useLifecycleRequests,
+} from '../../../hooks/useLifecycleRequests';
 import { useMarketplaceStore } from '../../../hooks/useMarketplaceStore';
 import {
   QueryVote,
   VotingDataProps,
 } from '../../../interface/entity/vote.interface';
-import { FeedCounts } from '../../../interface/feed.interface';
-import {
-  AnnouncementEntity,
-  getActiveAnnouncements,
-} from '../../../rest/announcementsAPI';
-import { getContractByEntityId } from '../../../rest/contractAPI';
 import {
   exportDataProductToODPSYaml,
   getDataProductPortsView,
@@ -75,20 +77,13 @@ import {
   getRenderedActiveTab,
   getTabLabelMapFromTabs,
 } from '../../../utils/CustomizePage/CustomizePageEntityTabUtils';
-import { getDataContractStatusIcon } from '../../../utils/DataContract/DataContractUtils';
 import dataProductClassBase from '../../../utils/DataProduct/DataProductClassBase';
 import { getQueryFilterToIncludeDomain } from '../../../utils/DomainFilterUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getEntityFeedLink } from '../../../utils/EntityPureUtils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getEntityVersionByField } from '../../../utils/EntityVersionUtilsPure';
 import { getEntityVoteStatus } from '../../../utils/EntityVoteUtils';
 import { downloadFile } from '../../../utils/Export/ExportUtils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import { getEntityAvatarProps } from '../../../utils/IconUtils';
 import {
   getDataProductDetailsPath,
@@ -100,28 +95,32 @@ import { showErrorToast } from '../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../utils/useRequiredParams';
 import AnnouncementsWidgetV3Body from '../../common/AnnouncementsWidget/AnnouncementsWidgetV3Body.component';
 import { CoverImage } from '../../common/CoverImage/CoverImage.component';
+import { useEditCoverImage } from '../../common/CoverImage/useEditCoverImage';
 import DeleteModal from '../../common/DeleteModal/DeleteModal';
+import { DomainMismatchAlert } from '../../common/DomainMismatchAlert/DomainMismatchAlert.component';
 import AnnouncementDrawer from '../../common/EntityPageInfos/AnnouncementDrawer/AnnouncementDrawer';
 import {
   ManageMenu,
   ManageMenuItem,
 } from '../../common/EntityPageInfos/ManageButton/ManageMenu';
 import HeaderBreadcrumb from '../../common/HeaderBreadcrumb/HeaderBreadcrumb.component';
-import { AlignRightIconButton } from '../../common/IconButtons/EditIconButton';
 import { DEFAULT_DATA_PRODUCT_ICON } from '../../common/IconPicker/IconPicker.constants';
 import Loader from '../../common/Loader/Loader';
 import { ManageButtonItemLabel } from '../../common/ManageButtonContentItem/ManageButtonContentItem.component';
 import { GenericProvider } from '../../Customization/GenericProvider/GenericProvider';
 import { AssetSelectionDrawer } from '../../DataAssets/AssetsSelectionModal/AssetSelectionDrawer';
 import { StatItem } from '../../DataAssets/DataAssetsHeader/StatItem.component';
+import ContractLatestResultBadge from '../../DataContract/ContractLatestResultBadge/ContractLatestResultBadge';
 import { EntityHeader } from '../../Entity/EntityHeader/EntityHeader.component';
 import { EntityStatusBadge } from '../../Entity/EntityStatusBadge/EntityStatusBadge.component';
+import { useLifecycleManageMenu } from '../../Entity/EntityStatusBadge/useLifecycleManageMenu';
 import Voting from '../../Entity/Voting/Voting.component';
 import { EntityDetailsObjectInterface } from '../../Explore/ExplorePage.interface';
 import { AssetsTabRef } from '../../Glossary/GlossaryTerms/tabs/AssetsTabs.component';
 import { LearningIcon } from '../../Learning/LearningIcon/LearningIcon.component';
 import EntityNameModal from '../../Modals/EntityNameModal/EntityNameModal.component';
 import IconColorModal from '../../Modals/IconColorModal/IconColorModal';
+import ChangeRequestsIndicator from '../../PendingChanges/ChangeRequestsIndicator.component';
 import DataProductMetadataModal from '../DataProductMetadataModal/DataProductMetadataModal.component';
 import ODPSImportModal from '../ODPSImportModal/ODPSImportModal.component';
 import './data-products-details-page.less';
@@ -137,20 +136,6 @@ type TranslateFn = (key: string, options?: Record<string, unknown>) => string;
 // 12px padding + the 1px antd border that the core ::after outline no longer
 // takes; not-last:-mr-px keeps antd's `.ant-btn + .ant-btn` 1px overlap with
 // the next group button.
-const CONTRACT_RESULT_BUTTON_BASE_CLASS = [
-  'tw:h-10 tw:gap-2 tw:rounded-xl tw:px-3.25 tw:py-1.5 tw:text-sm tw:font-semibold tw:not-last:-mr-px',
-  'tw:shadow-[0px_2px_2px_-1px_var(--om-legacy-color-10-13-18-0-04),0px_4px_6px_-2px_var(--om-legacy-color-10-13-18-0-04),0px_12px_16px_-4px_var(--om-legacy-color-10-13-18-0-04)]!',
-].join(' ');
-
-const CONTRACT_RESULT_BUTTON_BORDER_CLASS: Partial<
-  Record<ContractExecutionStatus, string>
-> = {
-  [ContractExecutionStatus.Failed]: 'tw:after:outline-utility-error-200!',
-  [ContractExecutionStatus.Aborted]:
-    'tw:after:outline-(--om-legacy-color-f9dbaf)! tw:dark:after:outline-utility-orange-200!',
-  [ContractExecutionStatus.Running]: 'tw:after:outline-utility-brand-200!',
-};
-
 // Extracted from DataProductsDetailsPage's render to keep the component's
 // complexity down. Builds the "Manage" dropdown menu content from the
 // permission flags and the modal/action toggles the page owns.
@@ -187,7 +172,7 @@ const getManageButtonContent = ({
           label: (
             <ManageButtonItemLabel
               description={t('message.announcement-action-description')}
-              icon={IconAnnouncementsBlack}
+              icon={Announcement02}
               id="announcement-button"
               name={t('label.announcement-plural')}
             />
@@ -209,7 +194,7 @@ const getManageButtonContent = ({
               description={t('message.rename-entity', {
                 entity: t('label.data-product'),
               })}
-              icon={EditIcon}
+              icon={Edit01}
               id="rename-button"
               name={t('label.rename')}
             />
@@ -231,7 +216,7 @@ const getManageButtonContent = ({
               description={t('message.edit-entity-style-description', {
                 entity: t('label.data-product'),
               })}
-              icon={StyleIcon}
+              icon={ImageBrush}
               id="rename-button"
               name={t('label.style')}
             />
@@ -247,7 +232,7 @@ const getManageButtonContent = ({
           label: (
             <ManageButtonItemLabel
               description={t('message.edit-metadata-description')}
-              icon={EditIcon}
+              icon={Edit01}
               id="edit-metadata-button"
               name={t('label.edit-metadata')}
             />
@@ -269,7 +254,7 @@ const getManageButtonContent = ({
               description={t('message.delete-entity-type-action-description', {
                 entityType: t('label.data-product'),
               })}
-              icon={DeleteIcon}
+              icon={Trash01}
               id="delete-button"
               name={t('label.delete')}
             />
@@ -287,7 +272,7 @@ const getManageButtonContent = ({
     label: (
       <ManageButtonItemLabel
         description={t('message.export-entity-as-odps-description')}
-        icon={ExportIcon}
+        icon={Download01}
         id="export-odps-button"
         name={t('label.export-as-odps')}
       />
@@ -310,7 +295,7 @@ const getManageButtonContent = ({
           label: (
             <ManageButtonItemLabel
               description={t('message.import-odps-description')}
-              icon={ImportIcon}
+              icon={Upload01}
               id="import-odps-button"
               name={t('label.import-from-odps')}
             />
@@ -399,6 +384,13 @@ function DataProductActionButtons(
             entity: t('label.asset-plural'),
           })}
         </Button>
+      )}
+
+      {!isVersionsView && (
+        <ChangeRequestsIndicator
+          entityId={dataProduct.id}
+          entityType={EntityType.DATA_PRODUCT}
+        />
       )}
 
       <Box align="center" gap={4}>
@@ -490,6 +482,7 @@ const DataProductsDetailsPage = ({
   const {
     permissions: dataProductPermission,
     error: dataProductPermissionError,
+    can,
     canEditAll,
     canEditDisplayName,
     canCreate,
@@ -522,43 +515,26 @@ const DataProductsDetailsPage = ({
   const [previewAsset, setPreviewAsset] =
     useState<EntityDetailsObjectInterface>();
   const [assetCount, setAssetCount] = useState<number>(0);
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
-  );
+  const { feedCount, getEntityFeedCount, handleFeedCount } =
+    useEntityFeedCounts(
+      EntityType.DATA_PRODUCT,
+      dataProduct.fullyQualifiedName
+    );
   const [isAnnouncementDrawerOpen, setIsAnnouncementDrawerOpen] =
     useState<boolean>(false);
-  const [activeAnnouncements, setActiveAnnouncements] = useState<
-    AnnouncementEntity[]
-  >([]);
-  const [dataContract, setDataContract] = useState<DataContract>();
+  const {
+    announcements: activeAnnouncements,
+    refetch: refetchActiveAnnouncements,
+  } = useActiveAnnouncements(
+    EntityType.DATA_PRODUCT,
+    dataProduct.fullyQualifiedName
+  );
+  const { data: dataContract } = useEntityDataContract(
+    dataProduct.id,
+    EntityType.DATA_PRODUCT
+  );
   const [inputPortsCount, setInputPortsCount] = useState(0);
   const [outputPortsCount, setOutputPortsCount] = useState(0);
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    getFeedCounts(
-      EntityType.DATA_PRODUCT,
-      dataProduct.fullyQualifiedName ?? '',
-      handleFeedCount
-    );
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    const fqn = dataProduct.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityTaskCountsInto(fqn, setFeedCount);
-    }
-  }, [dataProduct.fullyQualifiedName]);
-
-  const fetchActivityCount = useCallback(() => {
-    const fqn = dataProduct.fullyQualifiedName ?? '';
-    if (fqn) {
-      fetchEntityActivityCountInto(EntityType.DATA_PRODUCT, fqn, setFeedCount);
-    }
-  }, [dataProduct.fullyQualifiedName]);
-
   const openAssetDrawer = useCallback(() => {
     setIsAssetDrawerOpen(true);
   }, []);
@@ -567,40 +543,13 @@ const DataProductsDetailsPage = ({
     setIsAssetDrawerOpen(false);
   }, []);
 
-  const fetchActiveAnnouncement = async () => {
-    try {
-      const announcements = await getActiveAnnouncements(
-        getEntityFeedLink(
-          EntityType.DATA_PRODUCT,
-          dataProduct.fullyQualifiedName ?? ''
-        )
-      );
-      setActiveAnnouncements(announcements.data ?? []);
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    }
-  };
-
-  const fetchDataProductContract = async () => {
-    try {
-      const contract = await getContractByEntityId(
-        dataProduct.id,
-        EntityType.DATA_PRODUCT,
-        [TabSpecificField.OWNERS]
-      );
-      setDataContract(contract);
-    } catch {
-      setDataContract(undefined);
-    }
-  };
-
   const handleOpenAnnouncementDrawer = () => {
     setIsAnnouncementDrawerOpen(true);
   };
 
   const handleCloseAnnouncementDrawer = () => {
     setIsAnnouncementDrawerOpen(false);
-    fetchActiveAnnouncement();
+    void refetchActiveAnnouncements();
   };
 
   const breadcrumbItems = useMemo(() => {
@@ -632,14 +581,10 @@ const DataProductsDetailsPage = ({
       });
     }
 
+    items.push({ label: getEntityName(dataProduct) });
+
     return items;
-  }, [
-    dataProduct.domains,
-    isMarketplace,
-    fromMarketplace,
-    dataProductBasePath,
-    t,
-  ]);
+  }, [dataProduct, isMarketplace, fromMarketplace, dataProductBasePath, t]);
 
   const [name, displayName] = useMemo(() => {
     const defaultName = dataProduct.name;
@@ -674,12 +619,14 @@ const DataProductsDetailsPage = ({
     editDisplayNamePermission,
     editAllPermission,
     deleteDataProductPermission,
+    createTaskPermission,
   } = useMemo(() => {
     if (isVersionsView) {
       return {
         editDisplayNamePermission: false,
         editAllPermission: false,
         deleteDataProductPermission: false,
+        createTaskPermission: false,
       };
     }
 
@@ -687,8 +634,16 @@ const DataProductsDetailsPage = ({
       editDisplayNamePermission: canEditDisplayName,
       editAllPermission: canEditAll,
       deleteDataProductPermission: canDelete,
+      createTaskPermission: can(Operation.CreateTask),
     };
-  }, [isVersionsView, canEditDisplayName, canEditAll, canDelete]);
+  }, [isVersionsView, canEditDisplayName, canEditAll, canDelete, can]);
+
+  const { coverAction, coverModal } = useEditCoverImage({
+    entity: dataProduct,
+    entityType: EntityType.DATA_PRODUCT,
+    canEdit: editAllPermission,
+    onUpdate,
+  });
 
   const { currentUser } = useApplicationStore();
 
@@ -750,20 +705,37 @@ const DataProductsDetailsPage = ({
     }
   }, [dataProduct.fullyQualifiedName]);
 
-  const manageButtonContent: ManageMenuItem[] = getManageButtonContent({
-    editAllPermission,
-    editDisplayNamePermission,
-    deleteDataProductPermission,
-    dataProduct,
-    t,
-    handleOpenAnnouncementDrawer,
-    setShowActions,
-    setIsNameEditing,
-    setIsStyleEditing,
-    setIsMetadataEditing,
-    setIsDelete,
-    setIsOdpsImportOpen,
+  const lifecycleRequests = useLifecycleRequests({
+    entityType: EntityType.DATA_PRODUCT,
+    entityId: dataProduct.id,
+    entityFqn: dataProduct.fullyQualifiedName,
+    entityStatus: dataProduct.entityStatus,
+    canRequest: createTaskPermission,
   });
+  const lifecycleMenu = useLifecycleManageMenu(
+    dataProduct.entityStatus,
+    lifecycleRequests,
+    () => setShowActions(false),
+    getEntityName(dataProduct)
+  );
+
+  const manageButtonContent: ManageMenuItem[] = [
+    ...getManageButtonContent({
+      editAllPermission,
+      editDisplayNamePermission,
+      deleteDataProductPermission,
+      dataProduct,
+      t,
+      handleOpenAnnouncementDrawer,
+      setShowActions,
+      setIsNameEditing,
+      setIsStyleEditing,
+      setIsMetadataEditing,
+      setIsDelete,
+      setIsOdpsImportOpen,
+    }),
+    ...lifecycleMenu.items,
+  ];
 
   const handleAssetSave = () => {
     fetchDataProductAssets();
@@ -801,6 +773,7 @@ const DataProductsDetailsPage = ({
 
   const onStyleSave = async (data: Style) => {
     const style: Style = {
+      ...dataProduct.style,
       // if color/iconURL is empty or undefined send undefined
       color: data.color ?? undefined,
       iconURL: data.iconURL ?? undefined,
@@ -878,7 +851,9 @@ const DataProductsDetailsPage = ({
       handleAssetSave,
       feedCount,
       getEntityFeedCount,
+      handleFeedCount,
       labelMap: tabLabelMap,
+      onUpdateEntityDetails: onRefresh,
     });
 
     return getDetailsTabWithNewLabel(
@@ -896,8 +871,10 @@ const DataProductsDetailsPage = ({
     assetCount,
     activeTab,
     feedCount,
+    handleFeedCount,
     inputPortsCount,
     outputPortsCount,
+    onRefresh,
   ]);
 
   // `/dataProduct/:fqn` has no tab segment; resolve to the first rendered tab when the
@@ -919,10 +896,6 @@ const DataProductsDetailsPage = ({
 
   useEffect(() => {
     fetchDataProductAssets();
-    fetchTaskCounts();
-    fetchActivityCount();
-    fetchActiveAnnouncement();
-    fetchDataProductContract();
     fetchPortCounts();
   }, [dataProductFqn, fetchPortCounts]);
 
@@ -949,51 +922,50 @@ const DataProductsDetailsPage = ({
         ContractExecutionStatus.Running,
       ].includes(dataContract.latestResult.status)
     ) {
-      const StatusIcon = getDataContractStatusIcon(
-        dataContract.latestResult.status
-      );
-
       return (
-        <Button
-          noTextPadding
-          className={classNames(
-            CONTRACT_RESULT_BUTTON_BASE_CLASS,
-            CONTRACT_RESULT_BUTTON_CLASS[dataContract.latestResult.status],
-            CONTRACT_RESULT_BUTTON_BORDER_CLASS[
-              dataContract.latestResult.status
-            ]
-          )}
-          color="secondary"
-          data-testid="data-contract-latest-result-btn"
-          iconLeading={
-            StatusIcon ? <StatusIcon className="tw:size-6.5" /> : undefined
+        <ContractLatestResultBadge
+          href={
+            isVersionsView
+              ? getVersionPath(
+                  EntityType.DATA_PRODUCT,
+                  dataProductFqn,
+                  toString(dataProduct.version),
+                  EntityTabs.CONTRACT
+                )
+              : getDataProductDetailsPath(dataProductFqn, EntityTabs.CONTRACT)
           }
-          onPress={() => {
-            handleTabChange(EntityTabs.CONTRACT);
-          }}>
-          {t(`label.entity-${toLower(dataContract.latestResult.status)}`, {
-            entity: t('label.contract'),
-          })}
-        </Button>
+          status={dataContract.latestResult.status}
+        />
       );
     }
 
     return null;
-  }, [dataContract]);
+  }, [dataContract, dataProductFqn, dataProduct.version, isVersionsView]);
 
   const statusBadge = useMemo(() => {
-    const shouldShowStatus = entityUtilClassBase.shouldShowEntityStatus(
-      EntityType.DATA_PRODUCT
-    );
+    const shouldShowStatus =
+      entityUtilClassBase.shouldShowEntityStatus(EntityType.DATA_PRODUCT) ||
+      hasLifecycleRequests(lifecycleRequests);
     const entityStatus =
       'entityStatus' in dataProduct
         ? dataProduct.entityStatus
         : EntityStatus.Unprocessed;
 
+    // ml-2 restores the 12px gap after the copy/learning group's 4px.
     return shouldShowStatus && entityStatus ? (
-      <EntityStatusBadge showDivider={false} status={entityStatus} />
+      <Box className="tw:ml-2">
+        <EntityStatusBadge
+          entityId={dataProduct.id}
+          entityType={EntityType.DATA_PRODUCT}
+          fqn={dataProduct.fullyQualifiedName}
+          requestTaskId={lifecycleRequests.pending?.taskId}
+          requestedStage={lifecycleRequests.pending?.stage}
+          showDivider={false}
+          status={entityStatus}
+        />
+      </Box>
     ) : null;
-  }, [dataProduct]);
+  }, [dataProduct, lifecycleRequests]);
 
   if (isCustomPageLoading) {
     return <Loader />;
@@ -1007,6 +979,7 @@ const DataProductsDetailsPage = ({
         className="data-product-details tw:flex tw:flex-col tw:gap-1.5"
         data-testid="data-product-details">
         <CoverImage
+          action={coverAction}
           imageUrl={coverImageProps.imageUrl}
           position={coverImageProps.position}
         />
@@ -1021,6 +994,11 @@ const DataProductsDetailsPage = ({
           permissions={dataProductPermission}
           type={EntityType.DATA_PRODUCT}
           onUpdate={onUpdate}>
+          <DomainMismatchAlert
+            className="tw:mx-5"
+            domains={dataProduct.domains}
+            entityId={dataProduct.id}
+          />
           <div className="tw:flex tw:flex-wrap tw:gap-y-3 tw:mx-5 tw:items-center tw:justify-between">
             <div className="tw:min-w-0 tw:max-w-full tw:lg:max-w-[60%]">
               <EntityHeader
@@ -1034,8 +1012,8 @@ const DataProductsDetailsPage = ({
                 serviceName=""
                 suffix={
                   <>
-                    {statusBadge}
                     <LearningIcon pageId={LEARNING_PAGE_IDS.DATA_PRODUCT} />
+                    {statusBadge}
                   </>
                 }
                 titleColor={dataProduct.style?.color}
@@ -1080,9 +1058,11 @@ const DataProductsDetailsPage = ({
                 <Tabs.List
                   actions={
                     isExpandViewSupported && (
-                      <AlignRightIconButton
-                        className={isTabExpanded ? 'rotate-180' : ''}
-                        title={
+                      <ButtonUtility
+                        data-testid="tab-expand-button"
+                        icon={isTabExpanded ? Collapse : Expand}
+                        size="lg"
+                        tooltip={
                           isTabExpanded
                             ? t('label.collapse')
                             : t('label.expand')
@@ -1163,6 +1143,8 @@ const DataProductsDetailsPage = ({
         onSubmit={onStyleSave}
       />
 
+      {coverModal}
+
       <AnnouncementDrawer
         createPermission={editAllPermission}
         entityFQN={dataProduct.fullyQualifiedName ?? ''}
@@ -1210,6 +1192,7 @@ const DataProductsDetailsPage = ({
 
   return (
     <>
+      {lifecycleMenu.modals}
       <HeaderBreadcrumb items={breadcrumbItems} />
       <div className="domain-page-container">{content}</div>
     </>

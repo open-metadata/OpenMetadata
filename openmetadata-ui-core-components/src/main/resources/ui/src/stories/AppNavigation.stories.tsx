@@ -10,12 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import {
   BarChart01,
   BookOpen01,
-  Database01,
+  Database,
   File06,
   Grid01,
   Home01,
@@ -25,6 +25,7 @@ import {
   Tag01,
   Users01,
 } from '../icons';
+import { ButtonUtility } from '../components/base/buttons/button-utility';
 import { NavAccountCard } from '../components/application/app-navigation/base-components/nav-account-card';
 import { NavItemButton } from '../components/application/app-navigation/base-components/nav-item-button';
 import { NavList } from '../components/application/app-navigation/base-components/nav-list';
@@ -47,7 +48,7 @@ const sampleNavItems = [
   {
     label: 'Data Assets',
     href: '/data-assets',
-    icon: Database01,
+    icon: Database,
     items: [
       { label: 'Tables', href: '/data-assets/tables' },
       { label: 'Topics', href: '/data-assets/topics' },
@@ -68,7 +69,7 @@ const sampleNavItemsCompact = [
   { label: 'Home', href: '/home', icon: Home01 },
   { label: 'Dashboard', href: '/dashboard', icon: BarChart01 },
   { label: 'Explore', href: '/explore', icon: Grid01 },
-  { label: 'Data Assets', href: '/data-assets', icon: Database01 },
+  { label: 'Data Assets', href: '/data-assets', icon: Database },
   { label: 'Governance', href: '/governance', icon: Tag01 },
   { label: 'Quality', href: '/quality', icon: PieChart03 },
   { label: 'Insights', href: '/insights', icon: File06 },
@@ -171,14 +172,12 @@ export const TogglableSidebar: Story = {
               collapsed ? 'tw:justify-center' : 'tw:justify-between'
             }`}>
             <Home01 className="tw:size-8 tw:text-fg-primary" />
-            <button
-              aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-              className={`tw:rounded-md tw:p-1.5 tw:text-fg-quaternary tw:transition tw:hover:bg-primary_hover tw:hover:text-fg-quaternary_hover ${
-                collapsed ? 'tw:mt-0' : ''
-              }`}
-              onClick={() => setCollapsed((c) => !c)}>
-              <Grid01 className="tw:size-4" />
-            </button>
+            <ButtonUtility
+              icon={Grid01}
+              size="lg"
+              tooltip={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              onClick={() => setCollapsed((c) => !c)}
+            />
           </div>
 
           {collapsed ? (
@@ -302,4 +301,31 @@ export const WithBadges: Story = {
       </div>
     );
   },
+};
+
+export const NavItemButtonSizes: Story = {
+  render: () => (
+    <div className="tw:flex tw:flex-col tw:gap-6 tw:bg-secondary tw:p-6">
+      {(['md', 'lg', 'xl'] as const).map((size) => (
+        <div className="tw:flex tw:items-center tw:gap-2" key={size}>
+          <span className="tw:w-8 tw:text-xs tw:text-tertiary">{size}</span>
+          <NavItemButton
+            current
+            href="/home"
+            icon={Home01}
+            label="Home"
+            size={size}
+            variant="solid"
+          />
+          <NavItemButton
+            href="/team"
+            icon={Users01}
+            label="Team"
+            size={size}
+            variant="solid"
+          />
+        </div>
+      ))}
+    </div>
+  ),
 };

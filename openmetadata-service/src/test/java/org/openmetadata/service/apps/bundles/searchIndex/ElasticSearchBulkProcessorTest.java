@@ -19,7 +19,6 @@ import es.co.elastic.clients.elasticsearch.core.bulk.BulkResponseItem;
 import es.co.elastic.clients.util.ObjectBuilder;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -27,7 +26,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
-import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedConstruction;
 import org.openmetadata.service.apps.bundles.searchIndex.stats.StageStatsTracker;
@@ -35,6 +33,21 @@ import org.openmetadata.service.apps.bundles.searchIndex.stats.StatsResult;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 
 class ElasticSearchBulkProcessorTest {
+
+  @Test
+  void transportThatThrowsBeforeSendingReleasesItsPermitsAndRecordsTheBulk() throws Exception {
+    try (ProcessorHarness harness = newHarness(1, 1)) {
+      when(harness.asyncClient.bulk(anyBulkRequestBuilder()))
+          .thenThrow(new IllegalStateException("I/O reactor has been shut down"))
+          .thenReturn(CompletableFuture.completedFuture(successResponse()));
+
+      harness.processor.add(indexOperation("table_search_index", "doc-1"));
+      harness.processor.add(indexOperation("table_search_index", "doc-2"));
+
+      assertEquals(1, harness.totalFailed.get(), "the bulk that never left is recorded as failed");
+      assertEquals(1, harness.totalSuccess.get(), "its send permits came back for the next bulk");
+    }
+  }
 
   @Test
   void addReportsSuccessAndCleansTrackingMaps() throws Exception {
@@ -114,45 +127,32 @@ class ElasticSearchBulkProcessorTest {
   }
 
   @Test
-  void aBatchWaitsOutAnOpenBreakerAndIsWrittenOnceRequestsAreAllowed() throws Exception {
-    try (ProcessorHarness harness = newHarness(1, 1)) {
+  void addRecordsBulksAsFailedWhenTheCircuitStaysOpenPastTheirDeadline() throws Exception {
+    // A zero lifetime puts the deadline in the past, so the first pause already gives up.
+    try (ProcessorHarness harness = newHarness(2, 1, new BulkRetryPolicy(1, 5L, 5L, 0))) {
       StageStatsTracker tableTracker = mock(StageStatsTracker.class);
-      BulkResponse response = successResponse();
-      when(harness.circuitBreaker.allowRequest()).thenReturn(false, false, true);
+      StageStatsTracker mlModelTracker = mock(StageStatsTracker.class);
+      BulkSink.FailureCallback failureCallback = mock(BulkSink.FailureCallback.class);
+
+      when(harness.circuitBreaker.allowRequest()).thenReturn(false);
       when(harness.circuitBreaker.getState()).thenReturn(BulkCircuitBreaker.State.OPEN);
-      when(harness.asyncClient.bulk(anyBulkRequestBuilder()))
-          .thenReturn(CompletableFuture.completedFuture(response));
+      harness.processor.setFailureCallback(failureCallback);
 
       harness.processor.add(
           indexOperation("table_search_index", "doc-1"), "doc-1", "table", tableTracker, 1L);
+      harness.processor.add(
+          deleteOperation("mlmodel_search_index_rebuild_12", "doc-2"),
+          "doc-2",
+          null,
+          mlModelTracker,
+          1L);
 
-      Awaitility.await("the held batch is written once the breaker lets requests through")
-          .atMost(Duration.ofSeconds(10))
-          .until(() -> harness.totalSuccess.get() == 1);
-      assertEquals(0, harness.totalFailed.get());
-      verify(tableTracker).recordSink(StatsResult.SUCCESS);
-    }
-  }
-
-  @Test
-  void aBatchStillBlockedAfterTheOutageBudgetIsReportedAsFailed() throws Exception {
-    try (ProcessorHarness harness = newHarness(1, 1)) {
-      BulkSink.FailureCallback failureCallback = mock(BulkSink.FailureCallback.class);
-      when(harness.circuitBreaker.allowRequest()).thenReturn(false);
-      harness.processor.setFailureCallback(failureCallback);
-      Method executeBulk =
-          ElasticSearchBulkSink.CustomBulkProcessor.class.getDeclaredMethod(
-              "executeBulkWithRetry", List.class, long.class, int.class, int.class);
-      executeBulk.setAccessible(true);
-
-      executeBulk.invoke(
-          harness.processor,
-          List.of(indexOperation("table_search_index", "doc-1")),
-          7L,
-          1,
-          BulkOutageRetry.ATTEMPTS);
-
-      assertEquals(1, harness.totalFailed.get());
+      assertEquals(2, harness.totalSubmitted.get());
+      assertEquals(0, harness.totalSuccess.get());
+      assertEquals(2, harness.totalFailed.get());
+      assertEquals(1, harness.statsUpdates.get());
+      verify(tableTracker).recordSink(StatsResult.FAILED);
+      verify(mlModelTracker).recordSink(StatsResult.FAILED);
       verify(failureCallback)
           .onFailure(
               "table",
@@ -160,7 +160,16 @@ class ElasticSearchBulkProcessorTest {
               null,
               "Circuit breaker OPEN",
               IndexingFailureRecorder.FailureStage.SINK);
+      verify(failureCallback)
+          .onFailure(
+              "mlmodel",
+              "doc-2",
+              null,
+              "Circuit breaker OPEN",
+              IndexingFailureRecorder.FailureStage.SINK);
       verifyNoInteractions(harness.asyncClient);
+      assertTrue(getEntityTypeMap(harness.processor).isEmpty());
+      assertTrue(getTrackerMap(harness.processor).isEmpty());
     }
   }
 
@@ -220,7 +229,7 @@ class ElasticSearchBulkProcessorTest {
 
       Method method =
           ElasticSearchBulkSink.CustomBulkProcessor.class.getDeclaredMethod(
-              "handleBulkFailure", List.class, long.class, int.class, int.class, Throwable.class);
+              "handleBulkFailure", BulkAttempt.class, Throwable.class);
       method.setAccessible(true);
 
       BulkOperation operation =
@@ -229,10 +238,8 @@ class ElasticSearchBulkProcessorTest {
           (boolean)
               method.invoke(
                   harness.processor,
-                  List.of(operation),
-                  99L,
-                  1,
-                  Integer.MAX_VALUE,
+                  new BulkAttempt<>(
+                      List.of(operation), 99L, Integer.MAX_VALUE, Long.MAX_VALUE, false),
                   new IllegalStateException("boom"));
 
       assertFalse(retry);
@@ -243,10 +250,17 @@ class ElasticSearchBulkProcessorTest {
   }
 
   private ProcessorHarness newHarness(int bulkActions, int concurrentRequests) {
+    return newHarness(bulkActions, concurrentRequests, new BulkRetryPolicy(1, 5L, 5L));
+  }
+
+  private ProcessorHarness newHarness(
+      int bulkActions, int concurrentRequests, BulkRetryPolicy retryPolicy) {
     ElasticSearchClient searchClient = mock(ElasticSearchClient.class);
     es.co.elastic.clients.elasticsearch.ElasticsearchClient restClient =
         mock(es.co.elastic.clients.elasticsearch.ElasticsearchClient.class, RETURNS_DEEP_STUBS);
     when(searchClient.getNewClient()).thenReturn(restClient);
+    when(searchClient.getBulkConnectionBudget())
+        .thenReturn(BulkConnectionBudget.forPoolCapacity(1_000));
 
     BulkCircuitBreaker circuitBreaker = mock(BulkCircuitBreaker.class);
     when(circuitBreaker.allowRequest()).thenReturn(true);
@@ -264,17 +278,13 @@ class ElasticSearchBulkProcessorTest {
     ElasticSearchBulkSink.CustomBulkProcessor processor =
         new ElasticSearchBulkSink.CustomBulkProcessor(
             searchClient,
-            bulkActions,
-            4096L,
-            concurrentRequests,
-            60_000L,
-            5L,
-            1,
-            totalSubmitted,
-            totalSuccess,
-            totalFailed,
-            totalWarnings,
-            statsUpdates::incrementAndGet,
+            new BulkProcessorSettings(bulkActions, 4096L, concurrentRequests, 60_000L, retryPolicy),
+            new BulkProcessorCounters(
+                totalSubmitted,
+                totalSuccess,
+                totalFailed,
+                totalWarnings,
+                statsUpdates::incrementAndGet),
             circuitBreaker);
 
     return new ProcessorHarness(

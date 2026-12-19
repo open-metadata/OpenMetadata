@@ -11,14 +11,14 @@
  *  limitations under the License.
  */
 
-import { Typography } from '@openmetadata/ui-core-components';
+import { Task as TaskIcon } from '@openmetadata/ui-core-components/icons';
 import { isEmpty } from 'lodash';
 import { ReactNode, useEffect, useMemo } from 'react';
-import { ReactComponent as FeedEmptyIcon } from '../../../assets/svg/ic-task-empty.svg';
-import { ERROR_PLACEHOLDER_TYPE } from '../../../enums/common.enum';
+import { useLinkedTaskSelection } from '../../../hooks/useLinkedTaskSelection';
 import { Task } from '../../../rest/tasksAPI';
-import ErrorPlaceHolderNew from '../../common/ErrorWithPlaceholder/ErrorPlaceHolderNew';
+import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../common/Loader/Loader';
+import { useLinkedTaskId } from '../../discovery/personal-space/InboxPage/useLinkedTaskId';
 import TaskFeedCardFromTask from '../TaskFeedCard/TaskFeedCardFromTask.component';
 
 interface TaskListV1Props {
@@ -27,6 +27,7 @@ interface TaskListV1Props {
   onTaskClick?: (task: Task) => void;
   activeFeedId?: string;
   emptyPlaceholderText: ReactNode;
+  emptyPlaceholderDescription?: ReactNode;
   selectedTask?: Task;
   onAfterClose?: () => void;
   handlePanelResize?: (isFullWidth: boolean) => void;
@@ -40,17 +41,19 @@ const TaskListV1 = ({
   onTaskClick,
   activeFeedId,
   emptyPlaceholderText,
+  emptyPlaceholderDescription,
   selectedTask,
   onAfterClose,
   handlePanelResize,
 }: TaskListV1Props) => {
-  useEffect(() => {
-    const task = taskList.find((t) => t.id === selectedTask?.id);
-
-    if (onTaskClick && (!selectedTask || !task) && taskList.length > 0) {
-      onTaskClick(taskList[0]);
-    }
-  }, [taskList, selectedTask, onTaskClick]);
+  const linkedTaskId = useLinkedTaskId();
+  const { pickTask, isLinkedTaskShown } = useLinkedTaskSelection({
+    linkedTaskId,
+    taskList,
+    selectedTask,
+    isLoading,
+    onTaskClick,
+  });
 
   useEffect(() => {
     // While a fetch is in flight the list is intentionally empty; collapsing the
@@ -58,12 +61,12 @@ const TaskListV1 = ({
     if (isLoading) {
       return;
     }
-    if (isEmpty(taskList) && handlePanelResize) {
+    if (isEmpty(taskList) && handlePanelResize && !isLinkedTaskShown()) {
       handlePanelResize?.(true);
     } else {
       handlePanelResize?.(false);
     }
-  }, [taskList, isLoading, handlePanelResize]);
+  }, [taskList, isLoading, handlePanelResize, isLinkedTaskShown]);
 
   const tasks = useMemo(
     () =>
@@ -73,10 +76,10 @@ const TaskListV1 = ({
           key={task.id}
           task={task}
           onAfterClose={onAfterClose}
-          onTaskClick={onTaskClick}
+          onTaskClick={pickTask}
         />
       )),
-    [taskList, activeFeedId, onAfterClose, onTaskClick]
+    [taskList, activeFeedId, onAfterClose, pickTask]
   );
 
   if (isLoading) {
@@ -89,13 +92,14 @@ const TaskListV1 = ({
         className="p-x-md no-data-placeholder-container h-full"
         data-testid="no-data-placeholder-container"
         id="taskData">
-        <ErrorPlaceHolderNew
-          icon={<FeedEmptyIcon height={140} width={140} />}
-          type={ERROR_PLACEHOLDER_TYPE.CUSTOM}>
-          <Typography as="div" className="placeholder-text tw:break-words">
-            {emptyPlaceholderText}
-          </Typography>
-        </ErrorPlaceHolderNew>
+        <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+          <NoDataPlaceholder
+            data-testid="no-data-placeholder"
+            description={emptyPlaceholderDescription}
+            icon={<TaskIcon />}
+            title={emptyPlaceholderText}
+          />
+        </div>
       </div>
     );
   }

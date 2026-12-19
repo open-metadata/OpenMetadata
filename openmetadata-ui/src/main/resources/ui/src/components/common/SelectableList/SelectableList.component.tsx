@@ -14,15 +14,15 @@
 import {
   Avatar,
   Button,
+  ButtonUtility,
   CheckboxBase,
-  Tooltip,
-  TooltipTrigger,
 } from '@openmetadata/ui-core-components';
 import { XCircle } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { cloneDeep, isEmpty } from 'lodash';
 import VirtualList from 'rc-virtual-list';
 import {
+  MouseEvent,
   UIEventHandler,
   useCallback,
   useEffect,
@@ -53,26 +53,21 @@ const RemoveIcon = ({
   const { t } = useTranslation();
 
   return (
-    <Tooltip
-      title={
+    <ButtonUtility
+      data-testid="remove-owner"
+      icon={XCircle}
+      size="xs"
+      tooltip={
         removeIconTooltipLabel ??
         t('label.remove-entity', {
           entity: t('label.owner-lowercase'),
         })
-      }>
-      <TooltipTrigger>
-        <button
-          className="tw:flex tw:items-center tw:justify-center tw:bg-transparent tw:border-0 tw:p-0 tw:cursor-pointer tw:text-tertiary hover:tw:text-primary"
-          data-testid="remove-owner"
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            removeOwner?.();
-          }}>
-          <XCircle aria-hidden className="tw:size-4" />
-        </button>
-      </TooltipTrigger>
-    </Tooltip>
+      }
+      onClick={(e: MouseEvent) => {
+        e.stopPropagation();
+        removeOwner?.();
+      }}
+    />
   );
 };
 
@@ -115,6 +110,15 @@ export const SelectableList = ({
     return selectedItemMap;
   });
 
+  // Latest selection for selectionHandler, so toggles batched before a re-render each
+  // build on the previous one. Written wherever the selection is set, never in render,
+  // so a render that has not applied a queued toggle cannot reset it.
+  const selectedItemsRef = useRef(selectedItemsInternal);
+  const updateSelectedItems = (items: Map<string, EntityReference>) => {
+    selectedItemsRef.current = items;
+    setSelectedItemsInternal(items);
+  };
+
   const [fetching, setFetching] = useState(false);
   const [fetchOptionFailed, setFetchOptionFailed] = useState(false);
   const [updating, setUpdating] = useState(false);
@@ -127,13 +131,10 @@ export const SelectableList = ({
   };
 
   useEffect(() => {
-    setSelectedItemsInternal(() => {
-      const selectedItemMap = new Map();
+    const selectedItemMap = new Map<string, EntityReference>();
 
-      selectedItems.forEach((item) => selectedItemMap.set(item.id, item));
-
-      return selectedItemMap;
-    });
+    selectedItems.forEach((item) => selectedItemMap.set(item.id, item));
+    updateSelectedItems(selectedItemMap);
   }, [selectedItems]);
 
   const sortUniqueListFromSelectedList = useCallback(
@@ -250,20 +251,17 @@ export const SelectableList = ({
 
   const selectionHandler = (item: EntityReference) => {
     if (multiSelect) {
-      setSelectedItemsInternal((itemsMap) => {
-        const id = item.id;
-        const newItemsMap = cloneDeep(itemsMap);
-        if (newItemsMap.has(id)) {
-          newItemsMap?.delete(id);
-        } else {
-          newItemsMap?.set(id, item);
-        }
+      const newItemsMap = cloneDeep(selectedItemsRef.current);
+      if (newItemsMap.has(item.id)) {
+        newItemsMap.delete(item.id);
+      } else {
+        newItemsMap.set(item.id, item);
+      }
 
-        const newSelectedItems = [...newItemsMap.values()];
-        onChange?.(newSelectedItems);
-
-        return newItemsMap;
-      });
+      // Notify the parent here, not inside a state updater: updaters run during
+      // render, so a parent setState there updates another component mid-render.
+      updateSelectedItems(newItemsMap);
+      onChange?.([...newItemsMap.values()]);
     } else {
       handleUpdate(selectedItemsInternal.has(item.id) ? [] : [item]);
     }
@@ -283,7 +281,7 @@ export const SelectableList = ({
   }, [handleUpdate]);
 
   const handleClearAllClick = () => {
-    setSelectedItemsInternal(new Map());
+    updateSelectedItems(new Map());
     onChange?.([]);
   };
 
@@ -301,7 +299,10 @@ export const SelectableList = ({
       </div>
 
       {/* List body */}
-      <div className="tw:relative">
+      <div
+        className="tw:relative"
+        data-testid="selectable-list-body"
+        style={{ minHeight: height }}>
         {(fetching || updating) && (
           <div className="tw:flex tw:items-center tw:justify-center tw:py-4">
             <Loader size="small" />
@@ -313,7 +314,11 @@ export const SelectableList = ({
           </div>
         )}
         {uniqueOptions.length > 0 && (
-          <ul className="tw:p-0 tw:m-0 tw:list-none" ref={containerRef}>
+          <ul
+            className="tw:p-0 tw:m-0 tw:list-none"
+            ref={(element) => {
+              containerRef.current = element;
+            }}>
             <VirtualList
               className="selectable-list-virtual-list tw:px-2 tw:pb-2"
               data={uniqueOptions}

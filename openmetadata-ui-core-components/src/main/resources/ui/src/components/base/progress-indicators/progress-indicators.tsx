@@ -1,10 +1,23 @@
+import type { HTMLAttributes } from 'react';
 import { cx } from '@/utils/cx';
 
-export interface ProgressBarProps {
+export interface ProgressBarProps
+  extends Pick<
+    HTMLAttributes<HTMLDivElement>,
+    'aria-label' | 'aria-labelledby' | 'aria-valuetext'
+  > {
   /**
    * The current value of the progress bar.
    */
   value: number;
+  /**
+   * Optional value the bar is expected to reach, drawn as a lighter segment
+   * from `value` up to it. Ignored when it is not above `value`. Describe both
+   * values for assistive technology with `aria-valuetext`.
+   */
+  projectedValue?: number;
+  /** Chart-series color; omitted bars use the semantic brand color. */
+  color?: string;
   /**
    * The minimum value of the progress bar.
    * @default 0
@@ -38,30 +51,56 @@ export interface ProgressBarProps {
  */
 export const ProgressBarBase = ({
   value,
+  projectedValue,
+  color,
   min = 0,
   max = 100,
   className,
   progressClassName,
+  'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
+  'aria-valuetext': ariaValueText,
 }: ProgressBarProps) => {
-  const percentage = ((value - min) * 100) / (max - min);
+  const toPercentage = (v: number) => ((v - min) * 100) / (max - min);
+  const percentage = toPercentage(value);
+  const hasProjection = projectedValue !== undefined && projectedValue > value;
 
   return (
     <div
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
       aria-valuemax={max}
       aria-valuemin={min}
       aria-valuenow={value}
+      aria-valuetext={ariaValueText}
       className={cx(
-        'tw:h-2 tw:w-full tw:overflow-hidden tw:rounded-md tw:bg-quaternary',
+        'tw:relative tw:h-2 tw:w-full tw:overflow-hidden tw:rounded-md tw:bg-quaternary',
         className
       )}
       role="progressbar">
+      {hasProjection && (
+        <div
+          className={cx(
+            'tw:absolute tw:inset-0 tw:rounded-md tw:bg-fg-brand-primary tw:opacity-30 tw:transition tw:duration-75 tw:ease-linear',
+            progressClassName
+          )}
+          data-testid="progress-bar-projection"
+          style={{
+            backgroundColor: color,
+            transform: `translateX(-${100 - toPercentage(projectedValue)}%)`,
+          }}
+        />
+      )}
       <div
         // Use transform instead of width to avoid layout thrashing (and for smoother animation)
         className={cx(
-          'tw:size-full tw:rounded-md tw:bg-fg-brand-primary tw:transition tw:duration-75 tw:ease-linear',
+          'tw:relative tw:size-full tw:rounded-md tw:bg-fg-brand-primary tw:transition tw:duration-75 tw:ease-linear',
           progressClassName
         )}
-        style={{ transform: `translateX(-${100 - percentage}%)` }}
+        style={{
+          backgroundColor: color,
+          transform: `translateX(-${100 - percentage}%)`,
+        }}
       />
     </div>
   );
@@ -89,12 +128,17 @@ export interface ProgressIndicatorWithTextProps extends ProgressBarProps {
  */
 export const ProgressBar = ({
   value,
+  projectedValue,
+  color,
   min = 0,
   max = 100,
   valueFormatter,
   labelPosition,
   className,
   progressClassName,
+  'aria-label': ariaLabel,
+  'aria-labelledby': ariaLabelledBy,
+  'aria-valuetext': ariaValueText,
 }: ProgressIndicatorWithTextProps) => {
   const percentage = ((value - min) * 100) / (max - min);
   const formattedValue = valueFormatter
@@ -103,10 +147,15 @@ export const ProgressBar = ({
 
   const baseProgressBar = (
     <ProgressBarBase
+      aria-label={ariaLabel}
+      aria-labelledby={ariaLabelledBy}
+      aria-valuetext={ariaValueText}
       className={className}
+      color={color}
       max={max}
       min={min}
       progressClassName={progressClassName}
+      projectedValue={projectedValue}
       value={value}
     />
   );

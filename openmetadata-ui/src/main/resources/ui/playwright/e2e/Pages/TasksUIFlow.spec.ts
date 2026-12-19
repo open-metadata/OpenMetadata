@@ -195,6 +195,8 @@ test.describe('Tasks UI Flow - Multi Entity Tests', () => {
   entityClasses.forEach((EntityClass) => {
     const entityName = new EntityClass().getType();
 
+    // Stays in Playwright: needs the real task workflow engine end to end: files the task on the request page, then approves or rejects it on the asset page and the engine applies it
+
     test(`Create and resolve description task for ${entityName} via UI`, async ({
       page,
     }) => {
@@ -232,6 +234,8 @@ test.describe('Tasks UI Flow - Multi Entity Tests', () => {
         await resolveTaskWithApproval(page);
       });
     });
+
+    // Stays in Playwright: needs the real task workflow engine end to end: files the task on the request page, then approves or rejects it on the asset page and the engine applies it
 
     test(`Create and reject tag task for ${entityName} via UI`, async ({
       page,
@@ -304,6 +308,8 @@ test.describe('Task Workflow - Table Column Tasks', () => {
     await redirectToHomePage(page);
   });
 
+  // Stays in Playwright: needs the real task workflow engine end to end: files the task on the request page, then approves or rejects it on the asset page and the engine applies it
+
   test('Create description task for table column via UI', async ({ page }) => {
     const userName = user.responseData?.name ?? '';
     const columnName = table.columnsName[0];
@@ -351,6 +357,8 @@ test.describe('Task Workflow - Table Column Tasks', () => {
       await resolveTaskWithApproval(page);
     });
   });
+
+  // Stays in Playwright: needs the real task workflow engine end to end: files the task on the request page, then approves or rejects it on the asset page and the engine applies it
 
   test('Create tag task for table column via UI', async ({ page }) => {
     const userName = user.responseData?.name ?? '';
@@ -438,6 +446,8 @@ test.describe('Task Activity Feed Integration', () => {
     await redirectToHomePage(page);
   });
 
+  // Stays in Playwright: needs the real task workflow engine end to end: files the task on the request page, then approves or rejects it on the asset page and the engine applies it
+
   test('Verify task lifecycle in activity feed', async ({ page }) => {
     const userName = user.responseData?.name ?? '';
 
@@ -479,6 +489,8 @@ test.describe('Task Activity Feed Integration', () => {
       await expect(closedTaskCard).toBeVisible({ timeout: ACTION_TIMEOUT });
     });
   });
+
+  // Stays in Playwright: needs the real task workflow engine end to end: files the task on the request page, then approves or rejects it on the asset page and the engine applies it
 
   test('Verify task shows correct metadata', async ({ page }) => {
     const userName = user.responseData?.name ?? '';

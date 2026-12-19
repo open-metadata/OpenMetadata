@@ -12,7 +12,6 @@
  */
 import { act, render, screen } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
-import { userPermissions } from '../../utils/PermissionsUtils';
 import ServicesPage from './ServicesPage';
 
 jest.mock(
@@ -33,35 +32,14 @@ jest.mock('../../components/PageLayoutV1/PageLayoutV1', () => {
 });
 
 jest.mock(
-  '../../components/common/ErrorWithPlaceholder/ErrorPlaceHolder',
-  () => {
-    return jest.fn().mockReturnValue(<>mockErrorPlaceHolder</>);
-  }
-);
-
-jest.mock(
   '../../components/common/TitleBreadcrumb/TitleBreadcrumb.component',
   () => {
     return jest.fn().mockReturnValue(<>mockTitleBreadcrumb</>);
   }
 );
 
-const mockEntityPermissions = {
-  Create: true,
-  Delete: true,
-  ViewAll: true,
-  ViewBasic: true,
-  EditAll: true,
-  EditTags: true,
-  EditDescription: true,
-  EditDisplayName: true,
-  EditCustomFields: true,
-};
-
 jest.mock('../../context/PermissionProvider/PermissionProvider', () => ({
-  usePermissionProvider: jest
-    .fn()
-    .mockImplementation(() => ({ permissions: mockEntityPermissions })),
+  usePermissionProvider: jest.fn().mockReturnValue({ permissions: {} }),
 }));
 
 jest.mock('../../hooks/authHooks', () => ({
@@ -74,12 +52,6 @@ jest.mock('../../utils/GlobalSettingsUtils', () => ({
   getSettingPageEntityBreadCrumb: jest.fn().mockReturnValue({
     getSettingPageEntityBreadCrumb: jest.fn().mockReturnValue([]),
   }),
-}));
-
-jest.mock('../../utils/PermissionsUtils', () => ({
-  userPermissions: {
-    hasViewPermissions: jest.fn().mockReturnValue(true),
-  },
 }));
 
 describe('ServicesPage', () => {
@@ -129,11 +101,7 @@ describe('ServicesPage', () => {
     expect(screen.queryByText('mockServices')).not.toBeInTheDocument();
   });
 
-  it('should render ErrorPlaceholder when user does not have permission', async () => {
-    (userPermissions.hasViewPermissions as jest.Mock).mockImplementationOnce(
-      jest.fn().mockReturnValue(false)
-    );
-
+  it('renders the services list without a resource-level view grant, leaving rows to the list API', async () => {
     await act(async () => {
       render(
         <MemoryRouter initialEntries={['/services/databases']}>
@@ -144,6 +112,9 @@ describe('ServicesPage', () => {
       );
     });
 
-    expect(await screen.findByText('mockErrorPlaceHolder')).toBeInTheDocument();
+    expect(await screen.findByText('mockServices')).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('permission-error-placeholder')
+    ).not.toBeInTheDocument();
   });
 });

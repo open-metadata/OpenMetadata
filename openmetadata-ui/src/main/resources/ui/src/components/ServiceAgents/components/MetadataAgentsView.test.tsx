@@ -14,9 +14,14 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { ServiceCategory } from '../../../enums/service.enum';
 import { PipelineType } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
+import { UsePagingInterface } from '../../../hooks/paging/usePaging';
 import { ServicesType } from '../../../interface/service.interface';
-import { getErrorPlaceHolder } from '../../../utils/IngestionUtils';
-import { Agent } from '../AgentsPage.interface';
+import {
+  getErrorPlaceHolder,
+  getLogViewerStatusFromRunStatus,
+} from '../../../utils/IngestionUtils';
+import LogViewerModal from '../../common/LogViewerModal/LogViewerModal.component';
+import { Agent, AgentRun } from '../AgentsPage.interface';
 import MetadataAgentsView from './MetadataAgentsView.component';
 
 const mockRunAgent = jest.fn();
@@ -26,6 +31,19 @@ const mockToggleAgent = jest.fn();
 const mockNavigate = jest.fn();
 const mockDeleteIngestionPipelineById = jest.fn();
 const mockOnRefresh = jest.fn();
+const mockHandlePageChange = jest.fn();
+const mockHandlePageSizeChange = jest.fn();
+
+const pagingAt = (currentPage = 1, pageSize = 15): UsePagingInterface => ({
+  paging: { total: 0 },
+  handlePagingChange: jest.fn(),
+  currentPage,
+  handlePageChange: mockHandlePageChange,
+  pageSize,
+  handlePageSizeChange: mockHandlePageSizeChange,
+  showPagination: false,
+  pagingCursor: {},
+});
 
 const baseAgent: Agent = {
   id: 'agent-1',
@@ -143,8 +161,10 @@ jest.mock('../hooks/useAgentActions', () => ({
   }),
 }));
 
+const mockUseAgentLogs = jest.fn();
+
 jest.mock('../hooks/useAgentLogs', () => ({
-  useAgentLogs: () => ({ rawText: '', isLoading: false }),
+  useAgentLogs: (...args: unknown[]) => mockUseAgentLogs(...args),
 }));
 
 jest.mock('../hooks/useAgentPermissions', () => ({
@@ -186,14 +206,27 @@ jest.mock('../../../utils/ServiceUtilClassBase', () => ({
 jest.mock('../../../utils/IngestionUtils', () => ({
   getErrorPlaceHolder: jest.fn(),
   getLogViewerStatusFromAgentStatus: jest.fn(),
+  getLogViewerStatusFromRunStatus: jest.fn(),
 }));
 
-const viewWithAgents = (agents: Agent[], isLoading?: boolean) => (
+const makeAgents = (count: number): Agent[] =>
+  Array.from({ length: count }, (_, i) => ({
+    ...baseAgent,
+    id: `agent-${i}`,
+    fqn: `service.agent-${i}`,
+  }));
+
+const viewWithAgents = (
+  agents: Agent[],
+  isLoading?: boolean,
+  pagingInfo: UsePagingInterface = pagingAt()
+) => (
   <MetadataAgentsView
     showAddAgent
     agents={agents}
     ingestionPipelineList={[]}
     isLoading={isLoading}
+    pagingInfo={pagingInfo}
     serviceCategory={ServiceCategory.DATABASE_SERVICES}
     serviceDetails={{ name: 'service' } as ServicesType}
     serviceName="service"
@@ -207,6 +240,7 @@ const viewRefreshing = (
     showAddAgent
     agents={[baseAgent]}
     ingestionPipelineList={[]}
+    pagingInfo={pagingAt()}
     serviceCategory={ServiceCategory.DATABASE_SERVICES}
     serviceDetails={{ name: 'service' } as ServicesType}
     serviceName="service"
@@ -220,11 +254,71 @@ const renderView = (agents: Agent[] = [baseAgent]) =>
 describe('MetadataAgentsView', () => {
   beforeEach(() => {
     jest.clearAllMocks();
+    mockUseAgentLogs.mockReturnValue({ rawText: '', isLoading: false });
     mockDeleteIngestionPipelineById.mockResolvedValue({});
     mockAirflowStatus.mockReturnValue({
       isAirflowAvailable: true,
       isFetchingStatus: false,
       platform: 'Airflow',
+    });
+  });
+
+  describe('paging', () => {
+    const groupAgentIds = () =>
+      (mockAgentGroup.mock.calls.at(-1)?.[0].agents as Agent[]).map(
+        (agent) => agent.id
+      );
+
+    it('should hand the group only the agents of the current page', () => {
+      render(viewWithAgents(makeAgents(20), false, pagingAt(2)));
+
+      expect(groupAgentIds()).toEqual([
+        'agent-15',
+        'agent-16',
+        'agent-17',
+        'agent-18',
+        'agent-19',
+      ]);
+      expect(screen.getByTestId('page-indicator')).toHaveTextContent(
+        'label.page 2 label.of 2'
+      );
+    });
+
+    it('should stay on the last page when the list shrinks below the current page', () => {
+      render(viewWithAgents(makeAgents(3), false, pagingAt(3)));
+
+      expect(groupAgentIds()).toEqual(['agent-0', 'agent-1', 'agent-2']);
+      expect(screen.getByTestId('page-indicator')).toHaveTextContent(
+        'label.page 1 label.of 1'
+      );
+      // Written back, so the URL cannot jump the view to page 3 once the list grows again.
+      expect(mockHandlePageChange).toHaveBeenCalledWith(1);
+    });
+
+    it('should keep a deep-linked page while the list has not loaded', () => {
+      render(viewWithAgents([], false, pagingAt(3)));
+
+      expect(mockHandlePageChange).not.toHaveBeenCalled();
+    });
+
+    it('should leave the page alone when it is within the list', () => {
+      render(viewWithAgents(makeAgents(20), false, pagingAt(2)));
+
+      expect(mockHandlePageChange).not.toHaveBeenCalled();
+    });
+
+    it('should ask for the next page from the pager', () => {
+      render(viewWithAgents(makeAgents(20), false, pagingAt(1)));
+
+      fireEvent.click(screen.getByTestId('next'));
+
+      expect(mockHandlePageChange).toHaveBeenCalledWith(2);
+    });
+
+    it('should show no pager when there is no agent', () => {
+      render(viewWithAgents([], false, pagingAt(1)));
+
+      expect(screen.queryByTestId('pagination')).not.toBeInTheDocument();
     });
   });
 
@@ -234,7 +328,7 @@ describe('MetadataAgentsView', () => {
     const lastCall = (getErrorPlaceHolder as jest.Mock).mock.calls.at(-1);
 
     expect(lastCall?.[4]).toBe(
-      'tw:bg-primary tw:border tw:border-secondary tw:rounded-xl'
+      'tw:bg-surface tw:border tw:border-secondary tw:rounded-xl'
     );
   });
 
@@ -356,6 +450,61 @@ describe('MetadataAgentsView', () => {
         agent: expect.objectContaining({ status: 'queued' }),
       })
     );
+  });
+
+  describe('logs of a selected older run', () => {
+    const olderRun: AgentRun = {
+      id: 'run-old',
+      runId: 'run-old',
+      status: 'failed',
+      startedAt: 'Nov 1 · 10:00',
+      durationMs: 60_000,
+      totals: { records: 0, filtered: 0, updated: 0, warnings: 0, errors: 1 },
+      steps: [],
+    };
+
+    const openOlderRunLogs = (agent: Agent) => {
+      renderView([agent]);
+      fireEvent.click(screen.getByTestId('dispatch-run-details'));
+      act(() => {
+        mockRunHistoryDrawer.mock.calls.at(-1)[0].onOpenLogs(agent, olderRun);
+      });
+    };
+
+    it('should describe the selected run in the modal, not the latest one', () => {
+      (getLogViewerStatusFromRunStatus as jest.Mock).mockReturnValue({
+        label: 'Failed',
+        tone: 'error',
+      });
+
+      openOlderRunLogs({ ...baseAgent, finishedAt: '2 minutes ago' });
+
+      expect(getLogViewerStatusFromRunStatus).toHaveBeenCalledWith('failed');
+      expect(LogViewerModal).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          lastRun: 'Nov 1 · 10:00',
+          status: { label: 'Failed', tone: 'error' },
+        }),
+        expect.anything()
+      );
+    });
+
+    it('should never treat a pinned run as live, even while the agent is running', () => {
+      openOlderRunLogs({
+        ...baseAgent,
+        status: 'running',
+        currentRunId: 'run-now',
+      });
+
+      expect(mockUseAgentLogs).toHaveBeenLastCalledWith(
+        'service.agent-1',
+        PipelineType.Metadata,
+        true,
+        false,
+        'run-now',
+        'run-old'
+      );
+    });
   });
 
   it('should forward the loading flag to the agent group', () => {

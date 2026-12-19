@@ -22,6 +22,8 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.ListFilter;
+import org.openmetadata.service.jdbi3.MigrationDAO;
+import org.openmetadata.service.migration.utils.DataMigrationStep;
 
 /**
  * Search and the RDF graph stay in step through live writes and their scheduled repairs, so the
@@ -31,6 +33,8 @@ import org.openmetadata.service.jdbi3.ListFilter;
  */
 @Slf4j
 public final class ReindexScheduleMigration {
+  static final String STEP_NAME = "retireShippedWeeklyReindexes";
+
   /** Each reindex application and the weekly cron it shipped with. */
   static final Map<String, String> SHIPPED_WEEKLY_CRONS =
       Map.of(
@@ -39,17 +43,24 @@ public final class ReindexScheduleMigration {
 
   private ReindexScheduleMigration() {}
 
-  public static void retireShippedWeeklyReindexes(final CollectionDAO collectionDAO) {
+  /** A failure leaves the schedules for the next run of this version and continues the upgrade. */
+  public static void retireOnce(
+      final MigrationDAO migrationDAO, final String version, final CollectionDAO collectionDAO) {
     try {
-      final List<String> applications =
-          collectionDAO
-              .applicationDAO()
-              .listAfter(new ListFilter(Include.ALL), Integer.MAX_VALUE, "", "");
-      for (final String applicationJson : applications) {
-        retireIfShipped(collectionDAO, JsonUtils.readValue(applicationJson, App.class));
-      }
+      DataMigrationStep.runOnce(
+          migrationDAO, version, STEP_NAME, () -> retireShippedWeeklyReindexes(collectionDAO));
     } catch (RuntimeException e) {
       LOG.error("Could not retire the weekly reindex schedules; continuing the upgrade", e);
+    }
+  }
+
+  static void retireShippedWeeklyReindexes(final CollectionDAO collectionDAO) {
+    final List<String> applications =
+        collectionDAO
+            .applicationDAO()
+            .listAfter(new ListFilter(Include.ALL), Integer.MAX_VALUE, "", "");
+    for (final String applicationJson : applications) {
+      retireIfShipped(collectionDAO, JsonUtils.readValue(applicationJson, App.class));
     }
   }
 

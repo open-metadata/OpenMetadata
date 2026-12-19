@@ -10,11 +10,11 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Box, Card, Typography } from '@openmetadata/ui-core-components';
 import {
-  Card,
-  EmptyPlaceholder,
-  Typography,
-} from '@openmetadata/ui-core-components';
+  CheckCircle02,
+  ClockRewind,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { isEmpty } from 'lodash';
 import {
@@ -27,31 +27,31 @@ import {
 } from 'react';
 import { Button as AriaButton } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as CompletedIcon } from '../../../../../assets/svg/ic-check-circle-new.svg';
-import { ReactComponent as PendingIcon } from '../../../../../assets/svg/pending-badge-1.svg';
-import { GLOSSARY_TERM_APPROVAL_WORKFLOW_DEFINITION_NAME } from '../../../../../constants/Glossary.contant';
 import {
   EntityStatus,
   GlossaryTerm,
 } from '../../../../../generated/entity/data/glossaryTerm';
+import { ApprovalOutcome } from '../../../../../generated/governance/workflows/approvalOutcome';
 import {
   WorkflowInstanceState,
   WorkflowStatus,
 } from '../../../../../generated/governance/workflows/workflowInstanceState';
 import {
-  getWorkflowInstancesForApplication,
-  getWorkflowInstanceStateById,
-} from '../../../../../rest/workflowAPI';
-import {
   getCurrentMillis,
   getEpochMillisForPastDays,
   getShortRelativeTime,
 } from '../../../../../utils/date-time/DateTimeUtils';
+import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import { createGlossaryTermEntityLink } from '../../../../../utils/GlossaryTerm/GlossaryTermReferenceUtils';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
+import {
+  getApprovalOutcomeMessage,
+  getLatestApprovalOutcome,
+} from '../../../../../utils/WorkflowApprovalOutcomeUtils';
+import NoDataPlaceholder from '../../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../../../common/Loader/Loader';
 import { useGenericContext } from '../../../../Customization/GenericProvider/GenericContext';
-import './workflow-history.less';
+import { getLatestWorkflowRun } from './WorkflowHistory.utils';
 
 interface WorkflowHistoryProps {
   glossaryTerm?: GlossaryTerm;
@@ -80,7 +80,9 @@ const WorkflowHistoryContainer = ({
       {children}
     </Card>
   ) : (
-    <div className={className} data-testid={dataTestId}>
+    <div
+      className={classNames('tw:flex tw:min-h-0 tw:flex-col', className)}
+      data-testid={dataTestId}>
       {children}
     </div>
   );
@@ -96,6 +98,8 @@ const WorkflowHistory = memo(
     const [workflowHistory, setWorkflowHistory] = useState<
       WorkflowInstanceState[]
     >([]);
+    const [workflowName, setWorkflowName] = useState('');
+    const [approvals, setApprovals] = useState<ApprovalOutcome[]>([]);
     const [isLoading, setIsLoading] = useState(false);
 
     // Collapse only when status is approved
@@ -118,43 +122,24 @@ const WorkflowHistory = memo(
 
       setIsLoading(true);
       try {
-        const startTs = getEpochMillisForPastDays(180);
-        const endTs = getCurrentMillis();
+        const timeRange = {
+          startTs: getEpochMillisForPastDays(180),
+          endTs: getCurrentMillis(),
+        };
         const entityLink = createGlossaryTermEntityLink(
           glossaryTerm.fullyQualifiedName
         );
 
-        // First, get workflow instances
-        const instancesResponse = await getWorkflowInstancesForApplication({
-          startTs,
-          endTs,
-          entityLink,
-          workflowDefinitionName:
-            GLOSSARY_TERM_APPROVAL_WORKFLOW_DEFINITION_NAME,
-        });
+        const latestRun = await getLatestWorkflowRun(entityLink, timeRange);
 
-        const instances = instancesResponse.data || [];
-
-        if (instances.length === 0) {
-          setWorkflowHistory([]);
-
-          return;
-        }
-
-        // Then fetch detailed states for each instance
-        const statesPromises = await getWorkflowInstanceStateById(
-          GLOSSARY_TERM_APPROVAL_WORKFLOW_DEFINITION_NAME,
-          instances[0]?.id ?? '',
-          {
-            startTs,
-            endTs,
-          }
-        );
-        const reverseStates = statesPromises.data.reverse();
-        setWorkflowHistory(reverseStates);
+        setWorkflowName(getEntityName(latestRun?.definition));
+        setWorkflowHistory(latestRun?.states ?? []);
+        setApprovals(latestRun?.approvals ?? []);
       } catch (error) {
         showErrorToast(error as string);
+        setWorkflowName('');
         setWorkflowHistory([]);
+        setApprovals([]);
       } finally {
         setIsLoading(false);
       }
@@ -185,8 +170,8 @@ const WorkflowHistory = memo(
       switch (status) {
         case WorkflowStatus.Finished:
           return (
-            <div className="completed-icon bedge-icon flex-center">
-              <CompletedIcon data-testid="completed-icon" width={10} />
+            <div className="completed-icon bedge-icon flex-center tw:rounded-full tw:bg-utility-brand-100 tw:p-1 tw:text-fg-brand-primary">
+              <CheckCircle02 data-testid="completed-icon" size={10} />
             </div>
           );
         case WorkflowStatus.Running:
@@ -194,42 +179,63 @@ const WorkflowHistory = memo(
         case WorkflowStatus.Failure:
         default:
           return (
-            <div className="pending-icon bedge-icon flex-center">
-              <PendingIcon data-testid="pending-icon" width={12} />
+            <div className="pending-icon bedge-icon flex-center tw:rounded-full tw:bg-utility-orange-100 tw:p-1 tw:text-utility-error-600">
+              <ClockRewind data-testid="pending-icon" size={12} />
             </div>
           );
       }
     }, []);
 
     const renderTimelineItem = useCallback(
-      (item: WorkflowInstanceState) => (
-        <div
-          className="timeline-container flex gap-2 w-full relative"
-          key={item.id}>
-          <div className="relative z-10">
-            {getStatusIcon(item.status || 'RUNNING')}
-          </div>
-          <div className="horizontal-line" />
-          <div className="d-flex flex-col w-full">
-            <div className="stage-name font-medium">
-              {item.stage?.displayName ?? item.stage?.name}
+      (item: WorkflowInstanceState) => {
+        const approvalOutcome = getLatestApprovalOutcome(
+          approvals,
+          item.stage?.name
+        );
+        const message =
+          approvalOutcome && getApprovalOutcomeMessage(approvalOutcome);
+
+        return (
+          <div
+            className="timeline-container flex gap-2 w-full relative tw:group"
+            key={item.id}>
+            <div className="relative z-10">
+              {getStatusIcon(item.status || 'RUNNING')}
             </div>
-            <div className="stage-time">
-              {getShortRelativeTime(item.timestamp)}
+            <div className="horizontal-line tw:absolute tw:top-3 tw:-bottom-4.25 tw:left-2.25 tw:w-px tw:bg-utility-brand-100 tw:group-last:hidden" />
+            <div className="d-flex flex-col w-full">
+              <div className="stage-name font-medium tw:text-xs tw:text-secondary">
+                {item.stage?.displayName ?? item.stage?.name}
+              </div>
+              {message && (
+                <Typography
+                  as="span"
+                  color="secondary"
+                  data-testid="workflow-history-approval-outcome"
+                  size="text-xs">
+                  {t(message.key, { user: message.users })}
+                </Typography>
+              )}
+              <div className="stage-time tw:text-[10px] tw:text-quaternary">
+                {getShortRelativeTime(item.timestamp)}
+              </div>
             </div>
           </div>
-        </div>
-      ),
-      [getStatusIcon]
+        );
+      },
+      [approvals, getStatusIcon, t]
     );
 
     const workflowSteps = useMemo(
       () =>
         Array.from({ length: totalSteps }, (_, index) => (
           <div
-            className={`workflow-step ${
-              index < completedSteps ? 'completed' : 'pending'
-            }`}
+            className={classNames(
+              'workflow-step tw:h-2 tw:min-w-2 tw:flex-1 tw:rounded-sm tw:transition-colors tw:duration-200',
+              index < completedSteps
+                ? 'completed tw:bg-brand-solid'
+                : 'pending tw:bg-utility-gray-200'
+            )}
             key={index}
           />
         )),
@@ -253,17 +259,23 @@ const WorkflowHistory = memo(
       if (isEmpty(workflowHistory)) {
         return (
           <WorkflowHistoryContainer
-            className="workflow-history-widget"
+            data-testid="workflow-history-empty"
             isWidget={isWidget}>
-            <div className="tw:relative tw:min-h-24">
-              <EmptyPlaceholder
-                title={t('label.no-entity-available', {
+            <Box direction="col" gap={1}>
+              <Typography
+                as="span"
+                color="quaternary"
+                size="text-sm"
+                weight="semibold">
+                {workflowHistoryLabel}
+              </Typography>
+              <NoDataPlaceholder
+                size="sm"
+                title={t('label.no-entity-found', {
                   entity: workflowHistoryLabel,
                 })}
-                variant="blank"
-                width="100%"
               />
-            </div>
+            </Box>
           </WorkflowHistoryContainer>
         );
       }
@@ -278,24 +290,51 @@ const WorkflowHistory = memo(
             aria-label={workflowHistoryLabel}
             className="tw:flex tw:w-full tw:cursor-pointer tw:flex-col tw:gap-2 tw:rounded-md tw:text-left tw:outline-focus-ring tw:focus-visible:outline-2"
             onPress={toggleCollapse}>
-            <div className="workflow-header tw:flex tw:w-full tw:items-center tw:justify-between">
+            <Box
+              align="center"
+              className="workflow-header tw:mb-4 tw:flex tw:w-full tw:items-center tw:justify-between"
+              gap={2}
+              justify="between">
+              <Box className="tw:min-w-0" direction="col">
+                <Typography
+                  as="span"
+                  className="tw:text-primary"
+                  size="text-sm"
+                  weight="medium">
+                  {workflowHistoryLabel}
+                </Typography>
+                {workflowName && (
+                  <Typography
+                    as="span"
+                    className="tw:truncate tw:text-tertiary"
+                    data-testid="workflow-history-workflow-name"
+                    size="text-xs"
+                    title={workflowName}>
+                    {workflowName}
+                  </Typography>
+                )}
+              </Box>
               <Typography
                 as="span"
-                className="tw:text-primary"
-                size="text-sm"
-                weight="medium">
-                {workflowHistoryLabel}
-              </Typography>
-              <Typography as="span" className="tw:text-tertiary" size="text-sm">
+                className="tw:shrink-0 tw:text-tertiary"
+                size="text-sm">
                 {completedSteps}/{totalSteps}
               </Typography>
-            </div>
-            <div className="workflow-progress tw:w-full">
-              <div className="workflow-steps">{workflowSteps}</div>
+            </Box>
+            <div className="workflow-progress tw:mb-5 tw:w-full">
+              <div className="workflow-steps tw:flex tw:items-center tw:gap-1">
+                {workflowSteps}
+              </div>
             </div>
           </AriaButton>
           {!isCollapsed && (
-            <div className="workflow-timeline flex flex-col">
+            <div
+              className={classNames(
+                'workflow-timeline flex flex-col tw:gap-3',
+                {
+                  'tw:min-h-0 tw:overflow-y-auto': !isWidget,
+                }
+              )}>
               {workflowHistory.map(renderTimelineItem)}
             </div>
           )}
@@ -304,6 +343,7 @@ const WorkflowHistory = memo(
     }, [
       isLoading,
       workflowHistory,
+      workflowName,
       completedSteps,
       totalSteps,
       workflowSteps,

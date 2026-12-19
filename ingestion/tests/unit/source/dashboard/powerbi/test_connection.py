@@ -43,7 +43,7 @@ def _api_error(status_code: int, message: str = "boom") -> PowerBiApiError:
     Previously this built an ometa APIError from {"code": ..., "message": ...} - a
     TOP-LEVEL code, which is the OM server's own error contract, not Power BI's wire
     format. Power BI nests code under "error", so ometa never builds an APIError for
-    it; the shape was unreachable. PowerBiApiError is what _test_get raises, and it
+    it; the shape was unreachable. PowerBiApiError is what the API client raises, and it
     carries the status on .status_code where the http_status matcher reads it.
     """
     return PowerBiApiError(status_code, "/myorg/admin/dashboards", message)
@@ -428,9 +428,10 @@ def test_a_rate_limited_call_is_bounded_in_time(real_api_client):
 
     with (
         patch.object(requests.Session, "request", return_value=_powerbi_error_response(429, "TooManyRequests", "slow")),
-        patch("metadata.ingestion.ometa.client.time.sleep", side_effect=slept.append),
+        patch("metadata.ingestion.ometa.client.time") as client_time,
         pytest.raises(CheckError),
     ):
+        client_time.sleep.side_effect = slept.append
         provider.get_dashboards()
 
     assert sum(slept) <= STEP_TIMEOUT_SECONDS, f"a rate-limited step slept {sum(slept)}s"
@@ -444,7 +445,7 @@ def test_a_rate_limited_call_reports_a_diagnosis_and_a_readable_error(real_api_c
 
     with (
         patch.object(requests.Session, "request", return_value=_powerbi_error_response(429, "TooManyRequests", "slow")),
-        patch("metadata.ingestion.ometa.client.time.sleep"),
+        patch("metadata.ingestion.ometa.client.time"),
         pytest.raises(CheckError) as failure,
     ):
         provider.get_dashboards()

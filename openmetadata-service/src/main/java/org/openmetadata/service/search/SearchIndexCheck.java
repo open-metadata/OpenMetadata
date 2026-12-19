@@ -73,13 +73,14 @@ public class SearchIndexCheck {
   /** Rebuilds the indexes that are missing or were not created by OpenMetadata. */
   public void repairUnusableIndexes() throws IOException, InterruptedException {
     final Set<String> unusable = confirmedUnusableTypes();
-    if (unusable.isEmpty()) {
-      return;
-    }
-    if (reindexRunning.getAsBoolean()) {
+    if (!unusable.isEmpty() && reindexRunning.getAsBoolean()) {
       LOG.info("Search indexes of {} need a rebuild; waiting for the running reindex", unusable);
-      return;
+    } else if (!unusable.isEmpty()) {
+      rebuild(unusable);
     }
+  }
+
+  private void rebuild(final Set<String> unusable) throws IOException {
     LOG.warn("Search indexes of {} are missing or lack their aliases; rebuilding them", unusable);
     searchRepository.createOrUpdateIndexTemplates();
     forcedReindex.accept(withTablesForColumns(unusable));

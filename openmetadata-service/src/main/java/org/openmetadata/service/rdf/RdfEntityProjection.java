@@ -45,11 +45,13 @@ final class RdfEntityProjection {
   /** Failed translations are omitted so batch callers can attribute failures by entity ID. */
   List<EntityWriteRequest> translate(final List<? extends EntityInterface<?>> entities) {
     final List<EntityWriteRequest> requests = new ArrayList<>(entities.size());
+    // One label lookup per label type for the whole batch, not per entity.
+    final JsonLdTranslator.Page page = translator.page(entities);
     for (EntityInterface<?> entity : entities) {
       try {
         requests.add(
             new EntityWriteRequest(
-                entity.getEntityReference().getType(), entity.getId(), translator.toRdf(entity)));
+                entity.getEntityReference().getType(), entity.getId(), page.toRdf(entity)));
       } catch (RuntimeException failure) {
         LOG.warn("RDF translation failed for entity {}", entity.getId(), failure);
       }

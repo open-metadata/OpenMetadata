@@ -18,6 +18,7 @@ import {
   type EventSubscription,
 } from '../generated/events/eventSubscription';
 import type { SearchSourceAlias } from '../interface/search.interface';
+import contextCenterClassBase from './ContextCenterClassBase';
 import { getKnowledgePagePath } from './KnowledgePagePureUtils';
 import { getOwnHandler } from './RecordUtils';
 import {
@@ -39,8 +40,9 @@ import {
   getTeamsWithFqnPath,
   getTestCaseDetailPagePath,
 } from './RouterUtils';
+import { getSettingsLink } from './SettingsModalLinkUtils';
 
-const DIRECT_DETAILS_PATH_ENTITY_TYPES: ReadonlyArray<EntityType> = [
+const DIRECT_DETAILS_PATH_ENTITY_TYPES: ReadonlySet<EntityType> = new Set([
   EntityType.TABLE,
   EntityType.TOPIC,
   EntityType.DASHBOARD,
@@ -60,7 +62,7 @@ const DIRECT_DETAILS_PATH_ENTITY_TYPES: ReadonlyArray<EntityType> = [
   EntityType.SPREADSHEET,
   EntityType.WORKSHEET,
   EntityType.METRIC,
-];
+]);
 
 const SERVICE_CATEGORY_BY_ENTITY_TYPE: Partial<
   Record<EntityType, ServiceCategory>
@@ -83,7 +85,7 @@ const getEventSubscriptionLink = (
 ) =>
   (entity as EventSubscription)?.alertType === AlertType.Observability
     ? getObservabilityAlertDetailsPath(fullyQualifiedName)
-    : getNotificationAlertDetailsPath(fullyQualifiedName);
+    : getSettingsLink(getNotificationAlertDetailsPath(fullyQualifiedName));
 
 const SIMPLE_ENTITY_LINK_BUILDERS: Partial<
   Record<EntityType, (fullyQualifiedName: string) => string>
@@ -93,9 +95,10 @@ const SIMPLE_ENTITY_LINK_BUILDERS: Partial<
   [EntityType.GLOSSARY_TERM]: getGlossaryTermDetailsPath,
   [EntityType.TAG]: getClassificationTagPath,
   [EntityType.CLASSIFICATION]: getTagsDetailsPath,
-  [EntityType.BOT]: getBotsPath,
-  [EntityType.TEAM]: getTeamsWithFqnPath,
-  [EntityType.APPLICATION]: getApplicationDetailsPath,
+  [EntityType.BOT]: (fqn) => getSettingsLink(getBotsPath(fqn)),
+  [EntityType.TEAM]: (fqn) => getSettingsLink(getTeamsWithFqnPath(fqn)),
+  [EntityType.APPLICATION]: (fqn) =>
+    getSettingsLink(getApplicationDetailsPath(fqn)),
   [EntityType.TEST_CASE]: getTestCaseDetailPagePath,
   [EntityType.TEST_SUITE]: (fullyQualifiedName: string) =>
     getEntityDetailsPath(
@@ -104,9 +107,9 @@ const SIMPLE_ENTITY_LINK_BUILDERS: Partial<
       EntityTabs.PROFILER
     ),
   [EntityType.DOMAIN]: getDomainDetailsPath,
-  [EntityType.ROLE]: getRoleWithFqnPath,
-  [EntityType.POLICY]: getPolicyWithFqnPath,
-  [EntityType.PERSONA]: getPersonaDetailsPath,
+  [EntityType.ROLE]: (fqn) => getSettingsLink(getRoleWithFqnPath(fqn)),
+  [EntityType.POLICY]: (fqn) => getSettingsLink(getPolicyWithFqnPath(fqn)),
+  [EntityType.PERSONA]: (fqn) => getSettingsLink(getPersonaDetailsPath(fqn)),
   [EntityType.KPI]: getKpiPath,
   [EntityType.KNOWLEDGE_PAGE]: getKnowledgePagePath,
 };
@@ -116,7 +119,7 @@ export const getEntityLinkFromType = (
   entityType: EntityType,
   entity?: SearchSourceAlias
 ) => {
-  if (DIRECT_DETAILS_PATH_ENTITY_TYPES.includes(entityType)) {
+  if (DIRECT_DETAILS_PATH_ENTITY_TYPES.has(entityType)) {
     return getEntityDetailsPath(entityType, fullyQualifiedName);
   }
 
@@ -127,6 +130,12 @@ export const getEntityLinkFromType = (
 
   if (entityType === EntityType.EVENT_SUBSCRIPTION) {
     return getEventSubscriptionLink(fullyQualifiedName, entity);
+  }
+
+  if (entityType === EntityType.CONTEXT_FILE) {
+    return entity?.id
+      ? contextCenterClassBase.getDocumentPath(entity.id)
+      : contextCenterClassBase.getDocumentsListPath();
   }
 
   const simpleBuilder = getOwnHandler(SIMPLE_ENTITY_LINK_BUILDERS, entityType);
