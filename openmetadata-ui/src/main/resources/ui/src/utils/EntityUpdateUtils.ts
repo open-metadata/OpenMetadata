@@ -11,9 +11,10 @@
  *  limitations under the License.
  */
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
+import { compare, Operation } from 'fast-json-patch';
 import { TFunction } from 'i18next';
 import { EntityType } from '../enums/entity.enum';
+import { TagLabel } from '../generated/type/tagLabel';
 import entityUtilClassBase from './EntityUtilClassBase';
 import { validateEntityId } from './EntityValidationUtils';
 import { showErrorToast, showSuccessToast } from './ToastUtils';
@@ -33,6 +34,84 @@ interface UpdateEntityFieldResult<T> {
   success: boolean;
   data?: T;
 }
+
+// A JSON patch op on the entity's tag list or a column's, nested columns included: `/tags`,
+// `/columns/3/tags/2/style`, `/columns/1/children/0/tags/1`. Other members named `tags`, such as a
+// custom property, are not tag lists.
+const TAG_LIST = '(?:/columns/\\d+(?:/children/\\d+)*)?/tags';
+const TAG_LIST_PATH = new RegExp(`^(${TAG_LIST})(?:/(\\d+))?(?:/|$)`);
+const WHOLE_TAG_LIST_PATH = new RegExp(`^${TAG_LIST}$`);
+
+const valueAt = (document: unknown, pointer: string): unknown =>
+  pointer
+    .split('/')
+    .slice(1)
+    .reduce<unknown>(
+      (node, key) =>
+        (node as Record<string, unknown> | undefined)?.[
+          key.replace(/~1/g, '/').replace(/~0/g, '~')
+        ],
+      document
+    );
+
+const asTagList = (value: unknown): TagLabel[] | undefined =>
+  Array.isArray(value) ? (value as TagLabel[]) : undefined;
+
+/**
+ * The JSON patch from `original` to `updated`, led by a `test` op for every tag label the patch
+ * addresses by position, on the entity and on its columns. Tag ops name labels by index, so a
+ * patch built from a copy read before another writer (an ingestion bot, another user) changed the
+ * tags lands on the wrong labels: it fails, or worse, succeeds and drops the other writer's tags.
+ * The tests make the server refuse such a patch instead, and the refusal reads as "changed
+ * elsewhere, refresh and retry" (#40290).
+ */
+export const compareGuardingTags = <T extends object>(
+  original: T,
+  updated: T
+): Operation[] => {
+  // Removing a whole list would also drop labels another writer appended, which no test on the
+  // labels this copy holds can catch: remove the labels this copy holds, one by one, instead.
+  const patch = compare(original, updated).flatMap((operation): Operation[] => {
+    const list =
+      operation.op === 'remove' && WHOLE_TAG_LIST_PATH.test(operation.path)
+        ? asTagList(valueAt(original, operation.path))
+        : undefined;
+
+    return list
+      ? list
+          .map((_, index) => ({
+            op: 'remove' as const,
+            path: `${operation.path}/${index}`,
+          }))
+          .reverse()
+      : [operation];
+  });
+
+  // An add at the end of a list needs no test: it can't land on another label. Nor can an add of
+  // a whole list the copy lacks: the page reads `tags`, which the server always returns.
+  const tests = new Map<string, Operation>();
+  patch.forEach(({ path }) => {
+    const match = TAG_LIST_PATH.exec(path);
+    const label =
+      match?.[2] === undefined
+        ? undefined
+        : asTagList(valueAt(original, match[1]))?.[Number(match[2])];
+    if (match && typeof label?.tagFQN === 'string') {
+      const labelPath = `${match[1]}/${match[2]}/tagFQN`;
+      tests.set(labelPath, {
+        op: 'test',
+        path: labelPath,
+        value: label.tagFQN,
+      });
+    }
+  });
+
+  const ordered = [...tests.values()].sort((a, b) =>
+    a.path.localeCompare(b.path, undefined, { numeric: true })
+  );
+
+  return [...ordered, ...patch];
+};
 
 export const mergeEntityStateUpdate = <T extends object>(
   previous: T,

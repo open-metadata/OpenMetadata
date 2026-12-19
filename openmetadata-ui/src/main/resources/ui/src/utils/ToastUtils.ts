@@ -18,9 +18,10 @@ import { ClientErrors, ErrorTypes } from '../enums/Axios.enum';
 import i18n from './i18next/LocalUtil';
 import { getErrorText } from './StringUtils';
 
-// A JSON patch built from a stale copy targets a member the server no longer has.
+// A JSON patch built from a stale copy targets a member the server no longer has, or fails a
+// `test` op that checks the copy is still current.
 const STALE_PATCH_ERROR =
-  /^JSON Patch operation \d+ \(.+\) does not apply to the current version of the entity(: .+)?$/;
+  /^(JSON Patch operation \d+ \(.+\) does not apply to the current version of the entity(: .+)?|The JSON Patch operation 'test' failed for path '.+')$/;
 
 interface AxiosErrorResolution {
   errorMessage: string | JSX.Element;
