@@ -112,6 +112,22 @@
       "default": 43200,
       "title": "Timeout (in sec.)"
     },
+    "systemMetricsJobProjectIds": {
+      "title": "System Metrics Jobs Project IDs",
+      "description": "Only the system metric uses this list of additional BigQuery projects that run jobs against these tables. The billing project (or the table project if unset) is always included. The profiler needs bigquery.jobs.listAll in each project.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "systemMetricsLookbackDays": {
+      "title": "System Metrics Lookback Days",
+      "description": "Number of UTC calendar days of activity to collect for the system metric (1–30), including the day the run starts. The default of 2 covers today and yesterday in UTC. Available history depends on database retention.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 30,
+      "default": 2
+    },
     "metrics": {
       "description": "List of metrics to compute. If empty, then all metrics will be computed",
       "type": "array",

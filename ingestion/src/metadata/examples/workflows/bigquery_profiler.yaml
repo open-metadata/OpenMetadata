@@ -5,11 +5,6 @@ source:
     config:
       type: BigQuery
       usageLocation: us
-      # Optional. Include only projects that run DML in usageLocation.
-      # systemMetricsJobProjectIds:
-      #   - orchestration-project
-      # UTC calendar dates to scan. The default of 2 includes today and yesterday.
-      # systemMetricsLookbackDays: 7
       credentials:
         gcpConfig:
           type: service_account
@@ -25,6 +20,13 @@ source:
   sourceConfig:
     config:
       type: Profiler
+      # Include system in metrics to collect table modification history.
+      # metrics: [rowCount, system]
+      # Optional. Include only projects that run DML in usageLocation.
+      # systemMetricsJobProjectIds:
+      #   - orchestration-project
+      # UTC calendar dates to scan. The default of 2 includes today and yesterday.
+      # systemMetricsLookbackDays: 7
       databaseFilterPattern:
         includes: 
           - hello-world-1234

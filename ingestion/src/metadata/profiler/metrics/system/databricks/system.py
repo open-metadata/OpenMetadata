@@ -8,6 +8,7 @@ from metadata.profiler.metrics.system.dml_operation import DatabaseDMLOperations
 from metadata.profiler.metrics.system.system import (
     CacheProvider,
     SystemMetricsComputer,
+    SystemMetricsWindow,
     register_system_metrics,
 )
 from metadata.profiler.orm.registry import PythonDialects
@@ -24,7 +25,7 @@ SYSTEM_QUERY = textwrap.dedent(
         '{schema}' AS schema,
         '{table}' AS table
     FROM (DESCRIBE HISTORY `{database}`.`{schema}`.`{table}`)
-    WHERE operation IN ({operations}) AND timestamp > DATEADD(day, -1, CURRENT_TIMESTAMP())
+    WHERE operation IN ({operations}) AND {history_filter}
     """
 )
 
@@ -33,10 +34,14 @@ SYSTEM_QUERY = textwrap.dedent(
 class DatabricksSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
     """Databricks system metrics computer"""
 
-    def __init__(self, session: Session, runner: QueryRunner, catalog: str):
+    def __init__(self, session: Session, runner: QueryRunner, catalog: str, window: SystemMetricsWindow):
         self.session = session
         self.table = runner.table_name
         self.database = catalog
+        self.history_filter = (
+            f"timestamp >= timestamp_seconds({int(window.start.timestamp())}) "
+            f"AND timestamp < timestamp_seconds({int(window.end.timestamp())})"
+        )
         self.schema = runner.schema_name
 
     def _get_metrics_from_queries(self, ddls: list[QueryResult], operation: str) -> list[SystemProfile]:
@@ -69,6 +74,7 @@ class DatabricksSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
                 schema=self.schema,
                 table=self.table,
                 operations=operations,
+                history_filter=self.history_filter,
             ),
             DatabaseDMLOperations.INSERT.value,
         )
@@ -92,6 +98,7 @@ class DatabricksSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
                 schema=self.schema,
                 table=self.table,
                 operations=operations,
+                history_filter=self.history_filter,
             ),
             DatabaseDMLOperations.DELETE.value,
         )
@@ -115,6 +122,7 @@ class DatabricksSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
                 schema=self.schema,
                 table=self.table,
                 operations=operations,
+                history_filter=self.history_filter,
             ),
             DatabaseDMLOperations.UPDATE.value,
         )
