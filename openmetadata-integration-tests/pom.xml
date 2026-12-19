@@ -386,6 +386,19 @@
       </properties>
     </profile>
     <profile>
+      <id>integration-lane-isolated</id>
+      <activation>
+        <property>
+          <name>integrationTests.lane</name>
+          <value>isolated</value>
+        </property>
+      </activation>
+      <properties>
+        <integrationTests.skipIsolated>false</integrationTests.skipIsolated>
+        <integrationTests.skipParallel>true</integrationTests.skipParallel>
+      </properties>
+    </profile>
+    <profile>
       <id>integration-lane-global-state</id>
       <activation>
         <property>
@@ -528,6 +541,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>mysql</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -740,6 +754,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
@@ -952,6 +967,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
@@ -1165,6 +1181,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -1376,6 +1393,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>mysql</databaseType>
                     <searchType>opensearch</searchType>
@@ -1586,6 +1604,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>mysql</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -1814,6 +1833,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -2034,6 +2054,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>true</enableRdf>
                     <databaseType>postgres</databaseType>
