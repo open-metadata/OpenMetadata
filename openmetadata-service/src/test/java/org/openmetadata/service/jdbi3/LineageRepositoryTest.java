@@ -211,6 +211,9 @@ class LineageRepositoryTest {
         () -> new LineageRepository().exportColumnImpactCsvAsync(args, rootId, null));
     assertEquals(Entity.TABLE, request.getValue().getEntityType());
     assertEquals(rootId, request.getValue().getRootId());
+    assertEquals(AbstractLineageGraphBuilder.MAX_SEARCH_HITS, request.getValue().getLayerSize());
+    assertEquals(1, request.getValue().getDownstreamDepth());
+    assertEquals(0, request.getValue().getUpstreamDepth());
   }
 
   @Test

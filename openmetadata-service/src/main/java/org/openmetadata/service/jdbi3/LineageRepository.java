@@ -102,7 +102,6 @@ import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchUtils;
-import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.ImpersonationContext;
@@ -1170,24 +1169,21 @@ public class LineageRepository {
 
   public final String exportColumnImpactCsvAsync(
       ColumnImpactExportArgs args, UUID rootId, SubjectContext subjectContext) {
-    String fqn = args.getFqn();
     LineageDirection direction = args.getDirection();
     SearchLineageRequest request =
-        new SearchLineageRequest()
-            .withFqn(fqn)
-            .withEntityType(args.getEntityType())
-            .withRootId(rootId)
-            .withUpstreamDepth(direction == LineageDirection.UPSTREAM ? args.getDepth() : 0)
-            .withDownstreamDepth(direction == LineageDirection.DOWNSTREAM ? args.getDepth() : 0)
-            .withQueryFilter(args.getQueryFilter())
-            .withIncludeDeleted(false)
-            .withIsConnectedVia(isConnectedVia(args.getEntityType()))
+        SearchRepository.exportRequest(
+                args.getFqn(),
+                direction == LineageDirection.UPSTREAM ? args.getDepth() : 0,
+                direction == LineageDirection.DOWNSTREAM ? args.getDepth() : 0,
+                args.getQueryFilter(),
+                false,
+                args.getEntityType(),
+                rootId)
             .withStartTime(args.getStartTime())
             .withEndTime(args.getEndTime())
             .withDirection(direction)
             .withColumnFilter(args.getColumnFilter())
-            .withPreservePaths(true)
-            .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS);
+            .withPreservePaths(true);
     try {
       SearchLineageResult response =
           Entity.getSearchRepository().searchLineageWithDirection(request, subjectContext);

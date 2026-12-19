@@ -138,11 +138,15 @@ public class SearchLineagePermissionFilter {
     return view;
   }
 
-  /** {@link #filterPage} for an entity-count page read after its request, such as an export job. */
+  /**
+   * {@link #filterPage} for an entity-count page read after its request, such as an export job.
+   * An export asks for a whole depth at once, so the graph it is cut from is read and checked up to
+   * the whole-lineage ceiling.
+   */
   public static SearchLineageResult filterPageFor(
       SubjectContext subjectContext, SearchLineageResult page, EntityCountLineageRequest request) {
     return needsFiltering(subjectContext)
-        ? new SearchLineagePermissionFilter(Entity.getAuthorizer())
+        ? forWholeLineage(Entity.getAuthorizer())
             .filterPage(securityContextOf(subjectContext), subjectContext, page, request)
         : page;
   }
@@ -191,7 +195,7 @@ public class SearchLineagePermissionFilter {
     if (!needsFiltering(subjectContext) || isEmpty(page)) {
       return page;
     }
-    SearchLineageResult wholeGraph = wholeGraphOf(request, subjectContext);
+    SearchLineageResult wholeGraph = wholeGraphOf(request, maxReferences, subjectContext);
     Set<String> keep =
         isEmpty(wholeGraph)
             ? new HashSet<>()
@@ -274,8 +278,11 @@ public class SearchLineagePermissionFilter {
     }
   }
 
-  /** The depth-based request for the graph an entity-count page is cut from. */
-  static SearchLineageRequest wholeGraphRequest(EntityCountLineageRequest page) {
+  /**
+   * The depth-based request for the graph an entity-count page is cut from. Each layer is read up
+   * to {@code layerSize} nodes: a filter reads no more of a layer than it will check.
+   */
+  static SearchLineageRequest wholeGraphRequest(EntityCountLineageRequest page, int layerSize) {
     int depth = AbstractLineageGraphBuilder.traversalDepth(page.getNodeDepth(), page.getMaxDepth());
     boolean upstream = page.getDirection() == LineageDirection.UPSTREAM;
     return new SearchLineageRequest()
@@ -292,13 +299,15 @@ public class SearchLineagePermissionFilter {
         .withIncludeDeleted(page.getIncludeDeleted())
         .withIsConnectedVia(page.getIsConnectedVia())
         .withStartTime(page.getStartTime())
-        .withEndTime(page.getEndTime());
+        .withEndTime(page.getEndTime())
+        .withLayerSize(layerSize);
   }
 
   private static SearchLineageResult wholeGraphOf(
-      EntityCountLineageRequest page, SubjectContext subjectContext) {
+      EntityCountLineageRequest page, int layerSize, SubjectContext subjectContext) {
     try {
-      return Entity.getSearchRepository().searchLineage(wholeGraphRequest(page), subjectContext);
+      return Entity.getSearchRepository()
+          .searchLineage(wholeGraphRequest(page, layerSize), subjectContext);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
