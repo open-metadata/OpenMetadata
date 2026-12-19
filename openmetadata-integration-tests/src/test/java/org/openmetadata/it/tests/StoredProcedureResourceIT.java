@@ -58,7 +58,7 @@ public class StoredProcedureResourceIT
 
   @BeforeAll
   static void createSharedSchema() {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
     sharedSchema = DatabaseSchemaTestFactory.createSimple(CLASS_NAMESPACE, service);
   }
 

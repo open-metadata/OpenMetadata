@@ -526,6 +526,17 @@ public interface JobDAO {
   // is not serialized across users, so concurrent users can pass it by one job each.
   @Transaction
   default CsvJobEnqueue enqueueCsvJob(final CsvJobInsert job, final CsvJobLimits limits) {
+    return enqueueCsvJobWithRunAt(job, limits, null);
+  }
+
+  @Transaction
+  default CsvJobEnqueue enqueueCsvJob(
+      final CsvJobInsert job, final CsvJobLimits limits, final Long runAt) {
+    return enqueueCsvJobWithRunAt(job, limits, runAt);
+  }
+
+  private CsvJobEnqueue enqueueCsvJobWithRunAt(
+      final CsvJobInsert job, final CsvJobLimits limits, final Long runAt) {
     lockUserForCsvJob(job.createdByNameHash());
     final CsvJobEnqueue enqueued;
     if (countActiveCsvJobsByUser(job.createdBy(), limits.jobTypes()) >= limits.activePerUser()) {
@@ -540,7 +551,7 @@ public interface JobDAO {
                   job.methodName(),
                   job.jobArgs(),
                   job.createdBy(),
-                  null,
+                  runAt,
                   0,
                   job.total(),
                   job.message()),

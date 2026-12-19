@@ -67,8 +67,8 @@ public class APIEndpointResourceIT extends BaseEntityIT<APIEndpoint, CreateAPIEn
 
   @BeforeAll
   static void createSharedCollection() {
-    ApiService service = APIServiceTestFactory.createRest(CLASS_NAMESPACE);
-    CreateAPICollection collectionRequest =
+    final ApiService service = APIServiceTestFactory.createRest(CLASS_NAMESPACE);
+    final CreateAPICollection collectionRequest =
         new CreateAPICollection()
             .withName("apicol_" + CLASS_NAMESPACE.shortPrefix())
             .withDescription("Test API collection for endpoints")

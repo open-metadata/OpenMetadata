@@ -26,6 +26,9 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -109,39 +112,31 @@ public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
   @BeforeAll
   static void createSharedTable() {
     SdkClients.adminClient();
-    String shortId = CLASS_NAMESPACE.shortPrefix();
-    PostgresConnection conn =
-        DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
+    final String shortId = CLASS_NAMESPACE.shortPrefix();
     sharedService =
-        CLASS_NAMESPACE.trackRoot(
-            Entity.DATABASE_SERVICE,
-            DatabaseServices.builder()
-                .name("pg_q_" + shortId)
-                .connection(conn)
-                .description("Test Postgres service for Query tests")
-                .create());
+        DatabaseServiceTestFactory.createPostgresWithName("pg_q_" + shortId, CLASS_NAMESPACE);
+    final Database database =
+        DatabaseTestFactory.createWithName(
+            sharedService.getFullyQualifiedName(), "db_q_" + shortId);
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.create(database.getFullyQualifiedName(), "s_q_" + shortId);
+    sharedTable = createSharedTableInSchema(schema, shortId);
+  }
 
-    CreateDatabase dbReq = new CreateDatabase();
-    dbReq.setName("db_q_" + shortId);
-    dbReq.setService(sharedService.getFullyQualifiedName());
-    Database database = SdkClients.adminClient().databases().create(dbReq);
-
-    CreateDatabaseSchema schemaReq = new CreateDatabaseSchema();
-    schemaReq.setName("s_q_" + shortId);
-    schemaReq.setDatabase(database.getFullyQualifiedName());
-    DatabaseSchema schema = SdkClients.adminClient().databaseSchemas().create(schemaReq);
-
-    CreateTable tableRequest = new CreateTable();
-    tableRequest.setName("t_q_" + shortId);
-    tableRequest.setDatabaseSchema(schema.getFullyQualifiedName());
-    tableRequest.setColumns(
-        List.of(
-            new Column().withName("id").withDataType(ColumnDataType.INT),
-            new Column()
-                .withName("name")
-                .withDataType(ColumnDataType.VARCHAR)
-                .withDataLength(255)));
-    sharedTable = SdkClients.adminClient().tables().create(tableRequest);
+  private static Table createSharedTableInSchema(
+      final DatabaseSchema schema, final String shortId) {
+    final CreateTable tableRequest =
+        new CreateTable()
+            .withName("t_q_" + shortId)
+            .withDatabaseSchema(schema.getFullyQualifiedName())
+            .withColumns(
+                List.of(
+                    new Column().withName("id").withDataType(ColumnDataType.INT),
+                    new Column()
+                        .withName("name")
+                        .withDataType(ColumnDataType.VARCHAR)
+                        .withDataLength(255)));
+    return SdkClients.adminClient().tables().create(tableRequest);
   }
 
   @AfterAll

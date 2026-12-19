@@ -92,7 +92,7 @@ public class DatabaseSchemaResourceIT extends BaseEntityIT<DatabaseSchema, Creat
 
   @BeforeAll
   static void createSharedDatabase() {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
     sharedDatabase =
         Databases.create()
             .name(CLASS_NAMESPACE.prefix("database"))

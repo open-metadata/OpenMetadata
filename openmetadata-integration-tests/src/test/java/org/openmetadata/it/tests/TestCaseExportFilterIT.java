@@ -81,8 +81,8 @@ public class TestCaseExportFilterIT {
 
   @BeforeAll
   static void createSharedSchema() {
-    String shortId = CLASS_NAMESPACE.uniqueShortId();
-    DatabaseService service =
+    final String shortId = CLASS_NAMESPACE.uniqueShortId();
+    final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName("svc_" + shortId, CLASS_NAMESPACE);
     sharedSchema =
         DatabaseSchemaTestFactory.createSimpleWithName("s_" + shortId, CLASS_NAMESPACE, service);

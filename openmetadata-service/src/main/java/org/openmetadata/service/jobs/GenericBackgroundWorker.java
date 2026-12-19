@@ -76,7 +76,8 @@ public class GenericBackgroundWorker implements Managed {
   }
 
   // Wakes idle pollers on this node so newly enqueued jobs run without waiting for the 10s poll
-  // timeout. Cross-node jobs are still picked up by the periodic poll.
+  // timeout. Cross-node jobs are still picked up by the periodic poll
+  // (ADR:2026-12-19-background-workers-wake-on-enqueue-after-commit-and-initial-reads).
   public static void notifyJobEnqueued() {
     for (final GenericBackgroundWorker worker : ACTIVE_WORKERS) {
       worker.wake();

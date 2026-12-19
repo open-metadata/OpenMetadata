@@ -691,9 +691,11 @@ public class CsvAsyncJobResourceIT {
             BackgroundJobRows.insertRunning(
                 BackgroundJobTypes.CSV_EXPORT, "{}", userName, System.currentTimeMillis()));
       }
-      // Exercise the user-row FOR UPDATE serialization directly through JobDAO.enqueueCsvJob so
-      // immediate worker wake-up cannot complete the winning job mid-burst and make the test race.
-      JobDAO.CsvJobInsert insert =
+      // Exercise the user-row FOR UPDATE serialization directly through JobDAO.enqueueCsvJob with a
+      // future runAt so neither periodic polling nor wake-ups from concurrent tests can claim and
+      // finish the winning job before the burst and follow-up HTTP 429 check complete.
+      final long futureRunAt = System.currentTimeMillis() + Duration.ofHours(1).toMillis();
+      final JobDAO.CsvJobInsert insert =
           new JobDAO.CsvJobInsert(
               BackgroundJobTypes.CSV_EXPORT,
               CsvAsyncJobManager.CSV_JOB_HANDLER_NAME,
@@ -702,22 +704,22 @@ public class CsvAsyncJobResourceIT {
               FullyQualifiedName.buildHash(EntityInterfaceUtil.quoteName(userName)),
               0,
               "Export queued.");
-      JobDAO.CsvJobLimits limits =
+      final JobDAO.CsvJobLimits limits =
           CsvAsyncJobManager.jobLimits(
               List.of(
                   BackgroundJobTypes.CSV_IMPORT,
                   BackgroundJobTypes.CSV_EXPORT,
                   BackgroundJobTypes.AUDIT_EXPORT));
-      List<JobDAO.CsvJobEnqueue> results = new ArrayList<>();
-      CyclicBarrier startTogether = new CyclicBarrier(4);
+      final List<JobDAO.CsvJobEnqueue> results = new ArrayList<>();
+      final CyclicBarrier startTogether = new CyclicBarrier(4);
       try (ExecutorService tabs = Executors.newVirtualThreadPerTaskExecutor()) {
-        List<Future<JobDAO.CsvJobEnqueue>> sent = new ArrayList<>();
+        final List<Future<JobDAO.CsvJobEnqueue>> sent = new ArrayList<>();
         for (int i = 0; i < 4; i++) {
           sent.add(
               tabs.submit(
                   () -> {
                     startTogether.await();
-                    return Entity.getJobDAO().enqueueCsvJob(insert, limits);
+                    return Entity.getJobDAO().enqueueCsvJob(insert, limits, futureRunAt);
                   }));
         }
         for (Future<JobDAO.CsvJobEnqueue> result : sent) {
@@ -725,16 +727,16 @@ public class CsvAsyncJobResourceIT {
         }
       }
 
-      List<JobDAO.CsvJobEnqueue> accepted =
+      final List<JobDAO.CsvJobEnqueue> accepted =
           results.stream().filter(r -> r.refusal() == null).toList();
       accepted.forEach(r -> inFlight.add(r.jobId()));
-      long refused =
+      final long refused =
           results.stream().filter(r -> r.refusal() == JobDAO.CsvJobRefusal.USER_LIMIT).count();
       assertEquals(1, accepted.size(), "One job fits: " + results);
       assertEquals(3, refused, "The rest are refused by the user cap: " + results);
 
       // Now that the user sits at maxActiveJobsPerUser, verify the HTTP endpoint returns 429.
-      HttpResponse<String> httpRefusal = request("GET", path, null, token);
+      final HttpResponse<String> httpRefusal = request("GET", path, null, token);
       assertEquals(429, httpRefusal.statusCode(), "HTTP export past the cap must return 429");
       assertTrue(
           httpRefusal.body().contains("already have"),

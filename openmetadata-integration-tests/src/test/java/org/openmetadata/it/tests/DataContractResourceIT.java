@@ -44,6 +44,9 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.NamespaceCleanup;
@@ -52,7 +55,6 @@ import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.ContractSLA;
 import org.openmetadata.schema.api.data.CreateContainer;
 import org.openmetadata.schema.api.data.CreateDataContract;
-import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.CreateTableProfile;
@@ -98,7 +100,6 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
-import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestCaseParameterValue;
 import org.openmetadata.schema.tests.TestDefinition;
@@ -126,7 +127,6 @@ import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.DataContracts;
 import org.openmetadata.sdk.fluent.DataContracts.FluentDataContract;
-import org.openmetadata.sdk.fluent.DatabaseServices;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
@@ -226,26 +226,14 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   @BeforeAll
   static void createSharedSchema() {
     SdkClients.adminClient();
-    String shortId = CLASS_NAMESPACE.uniqueShortId();
-    PostgresConnection conn =
-        DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
-    DatabaseService service =
-        CLASS_NAMESPACE.trackRoot(
-            Entity.DATABASE_SERVICE,
-            DatabaseServices.builder()
-                .name("dc_svc_" + shortId)
-                .connection(conn)
-                .description("Test Postgres service for data contract")
-                .create());
-    CreateDatabase dbReq = new CreateDatabase();
-    dbReq.setName("dc_db_" + shortId);
-    dbReq.setService(service.getFullyQualifiedName());
-    sharedDatabase = SdkClients.adminClient().databases().create(dbReq);
-
-    CreateDatabaseSchema schemaReq = new CreateDatabaseSchema();
-    schemaReq.setName("dc_schema_" + shortId);
-    schemaReq.setDatabase(sharedDatabase.getFullyQualifiedName());
-    sharedSchema = SdkClients.adminClient().databaseSchemas().create(schemaReq);
+    final String shortId = CLASS_NAMESPACE.uniqueShortId();
+    final DatabaseService service =
+        DatabaseServiceTestFactory.createPostgresWithName("dc_svc_" + shortId, CLASS_NAMESPACE);
+    sharedDatabase =
+        DatabaseTestFactory.createWithName(service.getFullyQualifiedName(), "dc_db_" + shortId);
+    sharedSchema =
+        DatabaseSchemaTestFactory.create(
+            sharedDatabase.getFullyQualifiedName(), "dc_schema_" + shortId);
   }
 
   @AfterAll
