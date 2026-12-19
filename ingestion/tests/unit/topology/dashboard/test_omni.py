@@ -1382,8 +1382,6 @@ def test_get_models_requests_each_semantic_kind_as_a_single_valued_param():
     assert kinds == ["SHARED", "SHARED_EXTENSION"]
     # The param is single-valued for each call -- no CSV-joined value on the wire.
     assert all("," not in kind for kind in kinds)
-    # Both per-kind requests succeeded: the listing is not flagged as failed.
-    assert client.models_listing_failed is False
 
 
 def test_get_models_paginates_each_kind_to_completion():
@@ -1442,31 +1440,6 @@ def test_get_models_failure_for_one_kind_preserves_models_already_fetched(caplog
     assert [m.id for m in models] == ["m-shared"]
     errors = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
     assert any("SHARED_EXTENSION" in msg and "boom" in msg for msg in errors)
-    # The per-kind failure is surfaced so the source can skip stale data-model
-    # deletion (the SHARED models already fetched would otherwise leave the
-    # unseen SHARED_EXTENSION models in scope to be soft-deleted).
-    assert client.models_listing_failed is True
-
-
-def test_get_models_resets_listing_failed_on_each_call():
-    """A previous failure must not stay flagged forever: a retry that succeeds
-    clears the flag so the source can safely run stale deletion again."""
-    client = _omni_api_client()
-    # First call: SHARED succeeds, SHARED_EXTENSION raises.
-    client.client.get.side_effect = [
-        _models_page({"id": "m-shared", "name": "shared", "modelKind": "SHARED"}),
-        RuntimeError("boom"),
-    ]
-    client.get_models()
-    assert client.models_listing_failed is True
-    # Second call: both kinds succeed. Reset ``side_effect`` so the previous
-    # exhausted iterator is not reused.
-    client.client.get.side_effect = [
-        _models_page({"id": "m-shared", "name": "shared", "modelKind": "SHARED"}),
-        _models_page({"id": "m-ext", "name": "ext", "modelKind": "SHARED_EXTENSION"}),
-    ]
-    client.get_models()
-    assert client.models_listing_failed is False
 
 
 def test_get_models_dedupes_models_returned_twice_when_server_ignores_modellkind():
@@ -1751,38 +1724,9 @@ def test_tile_with_workbook_model_id_resolves_to_base_model(omni_source):
 # ---------------------------------------------------------------------------
 
 
-def test_prepare_ingests_topics_when_client_signals_failure(omni_source):
-    """When ``OmniApiClient.models_listing_failed`` is set (a per-kind request
-    failed), ``prepare()`` still ingests the models already fetched. The
-    ``models_listing_failed`` flag is tracked on the client for a follow-up that
-    wires it into ``datamodel_listing``; in this PR the listing stays
-    unconfirmed and the base class's ``allow_empty_seen=False`` guard keeps
-    an empty seen-set safe."""
-    shared_model = OmniModel(id="m-shared", name="sales", modelKind="SHARED")
-    shared_topic = OmniTopic(
-        model_id="m-shared",
-        model_name="sales",
-        name="orders",
-        base_view="orders",
-        base_schema="ANALYTICS",
-        base_table="ORDERS",
-    )
-    omni_source.client.get_models = lambda *_: [shared_model]
-    omni_source.client.get_model_topics = lambda *_: [shared_topic]
-    # Simulate the SHARED_EXTENSION request having failed inside the client.
-    omni_source.client.models_listing_failed = True
-    assert omni_source.datamodel_listing.has_failed is False
-
-    omni_source.prepare()
-
-    # The SHARED model's topic is still ingested.
-    assert [t.name for t in omni_source.topics] == ["orders"]
-
-
 def test_prepare_leaves_datamodel_listing_clean_when_client_listing_succeeded(omni_source):
-    """When the client listing succeeded (``models_listing_failed`` is False,
-    including when the stub client simply does not set it), ``prepare()`` does
-    not mark the listing failed -- stale deletion proceeds normally."""
+    """``prepare()`` does not mark the listing failed -- stale deletion proceeds
+    normally."""
     omni_source.client.get_models = lambda *_: [OmniModel(id="m1", name="sales")]
     omni_source.client.get_model_topics = lambda *_: [MOCK_TOPIC]
     omni_source.prepare()
@@ -1808,32 +1752,13 @@ def test_mark_datamodels_as_deleted_runs_when_listing_succeeded(omni_source):
 
 
 def test_listing_stays_unconfirmed_after_successful_run(omni_source):
-    """Listing confirmation (``mark_complete``) is deferred to a follow-up per
-    review feedback, so a successful run leaves the listing unconfirmed. The
-    base class's ``allow_empty_seen=False`` guard keeps an empty seen-set safe
-    until the follow-up wires the confirmation."""
+    """A successful run does not confirm the listing -- confirming is left to
+    the base class's own machinery, and the unconfirmed listing keeps an empty
+    seen-set safe (``confirms_nothing_to_ingest`` stays False)."""
     from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
 
     omni_source.client.get_models = lambda *_: [OmniModel(id="m1", name="sales")]
     omni_source.client.get_model_topics = lambda *_: [MOCK_TOPIC]
-    omni_source._yield_datamodel_table_lineage = lambda *_: []
-    omni_source.prepare()
-    list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
-    # Listing confirmation is deferred -- it stays unconfirmed and not failed.
-    assert omni_source.datamodel_listing.is_complete is False
-    assert omni_source.datamodel_listing.has_failed is False
-
-
-def test_prepare_leaves_listing_unconfirmed_when_client_failed_and_no_topics(omni_source):
-    """When every per-kind request failed (``models_listing_failed`` is True) but
-    no topics were indexed, the listing is neither confirmed nor failed: the base
-    class's ``allow_empty_seen=False`` guard already keeps the empty run
-    ambiguous, and marking it failed would skip the base-class delete call."""
-    from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
-
-    omni_source.client.get_models = lambda *_: []
-    omni_source.client.get_model_topics = lambda *_: []
-    omni_source.client.models_listing_failed = True
     omni_source._yield_datamodel_table_lineage = lambda *_: []
     omni_source.prepare()
     list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
@@ -1843,10 +1768,9 @@ def test_prepare_leaves_listing_unconfirmed_when_client_failed_and_no_topics(omn
 
 def test_mark_datamodels_as_deleted_marks_empty_run_authoritative_when_listing_complete(omni_source):
     """A confirmed-empty listing (listing complete, nothing indexed) is passed
-    through to the server as authoritative so it soft-deletes what earlier runs
-    ingested -- ``confirms_nothing_to_ingest`` is True. Listing confirmation is
-    deferred to a follow-up, so the test marks it complete manually to exercise
-    the wire-body path the follow-up will drive."""
+    through to the base class and sent to the server as authoritative so it
+    soft-deletes what earlier runs ingested -- ``confirms_nothing_to_ingest`` is
+    True."""
     omni_source.source_config.markDeletedDataModels = True
     omni_source.source_config.includeDataModels = True
     omni_source.client.get_models = lambda *_: []
@@ -1854,7 +1778,6 @@ def test_mark_datamodels_as_deleted_marks_empty_run_authoritative_when_listing_c
     omni_source.datamodel_source_state = set()
     omni_source._yield_datamodel_table_lineage = lambda *_: []
     omni_source.prepare()
-    # Simulate the follow-up confirming the listing was complete.
     omni_source.datamodel_listing.mark_complete()
 
     with patch("metadata.ingestion.source.dashboard.dashboard_service.delete_entity_from_source") as patched:
@@ -1865,37 +1788,6 @@ def test_mark_datamodels_as_deleted_marks_empty_run_authoritative_when_listing_c
     _, kwargs = patched.call_args
     assert kwargs["source_listing"] is omni_source.datamodel_listing
     assert kwargs["source_listing"].confirms_nothing_to_ingest is True
-
-
-def test_failed_model_yaml_reads_do_not_confirm_an_empty_listing(omni_source):
-    """Regression: when ``/models`` succeeds (``models_listing_failed`` is False)
-    but every model's YAML request fails -- caught inside ``get_model_topics``,
-    which returns ``[]`` -- the listing must not be confirmed. Marking it complete
-    would send an empty seen-set as authoritative and let the server soft-delete
-    every previously ingested data model. The client surfaces the YAML failure via
-    ``models_listing_failed`` so the listing stays ambiguous, mirroring a
-    per-kind listing failure."""
-    from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
-
-    client = _omni_api_client()
-
-    def get(path, **kw):
-        if path == "/models":
-            return _models_page({"id": "m1", "name": "sales", "modelKind": "SHARED"})
-        raise RuntimeError("yaml boom")
-
-    client.client.get.side_effect = get
-    omni_source.client = client
-    omni_source._yield_datamodel_table_lineage = lambda *_: []
-
-    omni_source.prepare()
-    # The YAML read failed -> the listing is incomplete.
-    assert omni_source.client.models_listing_failed is True
-    list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
-    # The listing must not be confirmed authoritative (an empty seen-set would
-    # otherwise soft-delete every saved data model).
-    assert omni_source.datamodel_listing.is_complete is False
-    assert omni_source.datamodel_listing.confirms_nothing_to_ingest is False
 
 
 def test_base_model_id_cache_is_bounded():

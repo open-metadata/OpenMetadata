@@ -104,12 +104,6 @@ class OmniApiClient:
         base_url = f"{base_url}/api"
         self.client = TrackedREST(self._client_config(base_url, "v1", verify_ssl), source_name="omni")
         self.scim_client = TrackedREST(self._client_config(base_url, SCIM_API_VERSION, verify_ssl), source_name="omni")
-        # True after ``get_models``/``get_model_topics`` if any fetch behind the
-        # model listing failed (a per-kind ``modelKind`` request, or a model's
-        # YAML read). The source reads this to mark ``datamodel_listing`` failed,
-        # which skips stale data-model deletion: a partial seen-set would
-        # otherwise soft-delete extension models that still exist on the server.
-        self.models_listing_failed: bool = False
         # Cache of model_id -> resolved base semantic-model id, so a workbook
         # model id seen on a tile is resolved through ``baseModelId`` at most
         # once (the Omni API is rate-limited at 60 req/min). Bounded with an
@@ -182,25 +176,19 @@ class OmniApiClient:
         reported and skipped. A duplicate model returned when a server ignores
         the ``modelKind`` filter is de-duped by id so topics are not indexed
         twice and dashboard lineage is not dropped as ambiguous.
-
-        A per-kind failure is surfaced via ``self.models_listing_failed`` so the
-        source can mark ``datamodel_listing`` failed and skip stale data-model
-        deletion (a partial seen-set would otherwise soft-delete previously
-        ingested extension models that still exist on the server).
         """
         # Keep the server-side param and the client-side guard in sync by deriving
         # both from SEMANTIC_MODEL_KINDS.
         requested_kinds = sorted(SEMANTIC_MODEL_KINDS)
         models: list[OmniModel] = []
-        # Reset on every call so a retry that succeeds does not stay "failed".
-        self.models_listing_failed = False
+        failed_kinds: list[str] = []
         for kind in requested_kinds:
             try:
                 models.extend(self._paginate("/models", ModelsResponse, params={"modelKind": kind}))
             except Exception as exc:  # pylint: disable=broad-except
                 logger.debug(traceback.format_exc())
                 logger.error("Error fetching Omni models of kind %s: %s", kind, exc)
-                self.models_listing_failed = True
+                failed_kinds.append(kind)
         # If a server ignores the ``modelKind`` filter, the same model can come
         # back for more than one request. Indexing the same model twice in
         # ``prepare()`` would fetch its YAML twice and trip
@@ -265,11 +253,6 @@ class OmniApiClient:
 
         One ``/models/{id}/yaml`` call returns every view + topic for the model,
         which keeps us well within the API rate limit.
-
-        A failed YAML read is surfaced via ``self.models_listing_failed`` so the
-        source marks ``datamodel_listing`` failed/incomplete -- otherwise the
-        empty seen-set this produces would be sent as authoritative and the
-        server would soft-delete every previously ingested data model.
         """
         try:
             payload = cast(
@@ -281,11 +264,6 @@ class OmniApiClient:
         except Exception as exc:  # pylint: disable=broad-except
             logger.debug(traceback.format_exc())
             logger.warning("Error fetching topics for model %s: %s", model.id, exc)
-            # The model was listed but its topics could not be read, so the
-            # seen-set is partial. Mirrors a per-kind listing failure: the source
-            # reads this to skip stale data-model deletion and to leave the
-            # listing unconfirmed (an empty run must not soft-delete saved models).
-            self.models_listing_failed = True
             return []
 
     @staticmethod
