@@ -130,6 +130,10 @@ def convert_numpy_to_list(data):
     return data
 
 
+# Dialects whose get_table_names lists names SQLAlchemy has not normalized (Oracle's CUSTOMERS).
+UNNORMALIZED_TABLE_NAME_DIALECTS: set[str] = set()
+
+
 @reflection.cache
 def get_all_table_ddls(self, connection, query, schema_name, **kw):  # pylint: disable=unused-argument
     """
@@ -140,7 +144,7 @@ def get_all_table_ddls(self, connection, query, schema_name, **kw):  # pylint: d
         self.current_db: str = schema_name
         meta = MetaData()
         reflection_options = {name: kw[name] for name in self.dialect.reflection_options if name in kw}
-        if getattr(self.dialect, "lists_unnormalized_table_names", False):
+        if self.dialect.name in UNNORMALIZED_TABLE_NAME_DIALECTS:
             # MetaData.reflect needs normalized names from get_table_names. A dialect that lists
             # dictionary names instead (Oracle's CUSTOMERS, not customers) reflects each table by
             # its normalized name, and keeps its DDL under the listed name the source looks it up by.

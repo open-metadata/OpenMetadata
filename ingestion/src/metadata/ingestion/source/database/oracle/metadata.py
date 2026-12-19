@@ -77,6 +77,7 @@ from metadata.ingestion.source.database.oracle.utils import (
 from metadata.utils import fqn
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.sqlalchemy_utils import (
+    UNNORMALIZED_TABLE_NAME_DIALECTS,
     get_all_table_comments,
     get_all_table_ddls,
     get_table_ddl,
@@ -100,7 +101,7 @@ OracleDialect.get_view_definition = get_view_definition
 OracleDialect.get_all_table_comments = get_all_table_comments
 OracleDialect.get_table_names = get_table_names
 # get_table_names keeps dictionary names (entity names depend on it); table DDL reflects around that.
-OracleDialect.lists_unnormalized_table_names = True
+UNNORMALIZED_TABLE_NAME_DIALECTS.add(OracleDialect.name)
 Inspector.get_mview_names = get_mview_names
 OracleDialect.get_mview_names = get_mview_names_dialect
 Inspector.get_view_names = get_view_names

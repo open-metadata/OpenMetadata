@@ -62,8 +62,10 @@ def test_table_ddl_survives_a_dialect_that_lists_unnormalized_names():
     dialect = engine.dialect
     dialect.get_table_names = lambda connection, schema=None, **kw: ["CUSTOMERS"]
     dialect.normalize_name = str.lower
-    dialect.lists_unnormalized_table_names = True
-    with engine.connect() as connection:
+    with (
+        patch("metadata.utils.sqlalchemy_utils.UNNORMALIZED_TABLE_NAME_DIALECTS", {dialect.name}),
+        engine.connect() as connection,
+    ):
         inspector = inspect(connection)
         get_all_table_ddls(inspector, connection, None, "main")
     assert "CREATE TABLE main.customers" in inspector.all_table_ddls[("main", "CUSTOMERS")]
