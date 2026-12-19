@@ -534,3 +534,41 @@ def test_server_stored_empty_service_list_means_discovery(http):
     replies.append(catalog({"TechnicalServiceName": "API_ORDER"}))
     assert [s.name for s in SapClient(connection).services()] == ["API_ORDER"]
     assert transport.call_args.args[0].url.startswith(CATALOG + "?")
+
+
+def test_colliding_services_block_schema_deletion(http, monkeypatch):
+    replies, _ = http
+    deletions = []
+    monkeypatch.setattr(
+        "metadata.ingestion.source.database.database_service.delete_entity_from_source",
+        lambda **kwargs: deletions.append(kwargs) or iter(()),
+    )
+    source = discovery_source(replies)
+    try:
+        source.source_config.markDeletedSchemas = True
+        replies.append(
+            catalog(
+                {"TechnicalServiceName": "ZFOO", "ServiceUrl": HOST + "/sap/opu/odata/sap/ZFOO/"},
+                {"TechnicalServiceName": "ZFOO", "ServiceUrl": HOST + "/sap/opu/odata/MYNS/ZFOO/"},
+                {"TechnicalServiceName": "API_ORDER"},
+            )
+        )
+        assert list(source.get_database_schema_names()) == ["API_ORDER"]
+        assert not list(source.mark_schemas_as_deleted())
+        assert not deletions
+    finally:
+        source.close()
+
+
+def test_duplicate_navigation_constraints_yield_one_foreign_key():
+    document = V4.replace(
+        b'<NavigationProperty Name="_Missing"',
+        b"""<NavigationProperty Name="_HeaderAgain" Type="SAP.HeaderType">
+<ReferentialConstraint Property="OrderID" ReferencedProperty="OrderID"/></NavigationProperty>
+<NavigationProperty Name="_Missing\"""",
+    ).replace(
+        b'<NavigationPropertyBinding Path="_Missing"',
+        b'<NavigationPropertyBinding Path="_HeaderAgain" Target="Header"/>\n<NavigationPropertyBinding Path="_Missing"',
+    )
+    _, item = parse_metadata(document)
+    assert item.references == [Reference(["OrderID"], "Header", ["OrderID"])]

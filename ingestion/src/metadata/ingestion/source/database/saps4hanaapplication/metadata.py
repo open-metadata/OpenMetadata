@@ -113,7 +113,7 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
             else:
                 candidates.setdefault(service.name, set()).add(service)
         # A schema name shared by different paths has no stable owner, so neither service is ingested.
-        # Skipped schemas are absent from the inventory, which also keeps their tables out of deletion.
+        # The recorded failure blocks schema and table deletion, so a skipped service keeps its existing assets.
         for name, services in candidates.items():
             if len(services) > 1:
                 paths = ", ".join(sorted(service.path for service in services))
@@ -262,6 +262,11 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
         # An inaccessible service must never look like an empty schema.
         if self.source_config.includeTables and not self.status.failures:
             yield from super().mark_tables_as_deleted()
+
+    def mark_schemas_as_deleted(self):
+        # A skipped or unreadable service must never look like a removed schema.
+        if not self.status.failures:
+            yield from super().mark_schemas_as_deleted()
 
     def get_stored_procedures(self):
         return iter(())

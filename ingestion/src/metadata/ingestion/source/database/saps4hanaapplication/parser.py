@@ -104,8 +104,10 @@ def _link(
         return
     owned = {column.name.root for column in tables[source].columns}
     available = {column.name.root for column in tables[target].columns}
-    if owned.issuperset(columns) and available.issuperset(referred):
-        tables[source].references.append(Reference(columns, target, referred))
+    reference = Reference(columns, target, referred)
+    # Two navigation properties or association sets can declare the same key.
+    if owned.issuperset(columns) and available.issuperset(referred) and reference not in tables[source].references:
+        tables[source].references.append(reference)
 
 
 def _add_navigation_constraints(
