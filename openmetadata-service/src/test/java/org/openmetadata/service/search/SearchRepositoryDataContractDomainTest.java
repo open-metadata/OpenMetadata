@@ -234,7 +234,7 @@ class SearchRepositoryDataContractDomainTest {
 
     verify(searchClient)
         .updateChildren(
-            SearchClient.GLOBAL_SEARCH_ALIAS,
+            List.of("cluster_all", "cluster_data_contract_search_index_staged"),
             new ImmutablePair<>("domains.id", domainId.toString()),
             new ImmutablePair<>(
                 SearchClient.REMOVE_DOMAINS_CHILDREN_SCRIPT, Map.of("id", domainId.toString())));
