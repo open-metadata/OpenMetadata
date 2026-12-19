@@ -8,6 +8,7 @@
     "source": "BuiltIn",
     "enabled": false,
     "assessmentCadence": "Annual",
+    "complianceFramework": "SOC_2_AI",
     "autoApply": {
       "assetTypes": ["aiApplication", "llmModel", "mcpServer"],
       "regions": [],

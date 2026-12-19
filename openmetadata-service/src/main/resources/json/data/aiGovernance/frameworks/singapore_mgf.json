@@ -8,6 +8,7 @@
     "source": "BuiltIn",
     "enabled": false,
     "assessmentCadence": "Annual",
+    "complianceFramework": "Singapore_Model_AI_Governance",
     "autoApply": {
       "assetTypes": ["aiApplication", "llmModel", "mcpServer"],
       "regions": ["Singapore"],

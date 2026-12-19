@@ -8,6 +8,7 @@
     "source": "BuiltIn",
     "enabled": false,
     "assessmentCadence": "Annual",
+    "complianceFramework": "ISO_IEC_42001",
     "autoApply": {
       "assetTypes": ["aiApplication", "llmModel", "mcpServer"],
       "regions": [],

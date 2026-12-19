@@ -23,6 +23,17 @@ export interface AIGovernanceFramework {
      */
     changeDescription?: ChangeDescription;
     /**
+     * Links this framework entity to the closed ComplianceFramework enum stored on each
+     * aiCompliance.complianceRecords[] entry of an AI asset. The coverage / readiness joins
+     * match asset records back to this framework by this enum rather than by the free-form
+     * entity name, so frameworks whose name does not equal an enum value (e.g. seeded
+     * singapore_mgf, china_ai, us_bill_of_rights, soc2_ai, or any fork) still attribute their
+     * records correctly. When unset, built-in seed frameworks are resolved from their name via
+     * a known alias map, and any other name is matched case-insensitively against the enum
+     * values for backward compatibility.
+     */
+    complianceFramework?: ComplianceFramework;
+    /**
      * When true, indicates the entity has been soft deleted
      */
     deleted?: boolean;
@@ -210,6 +221,31 @@ export interface FieldChange {
      * field type to deserialize it.
      */
     oldValue?: any;
+}
+
+/**
+ * Links this framework entity to the closed ComplianceFramework enum stored on each
+ * aiCompliance.complianceRecords[] entry of an AI asset. The coverage / readiness joins
+ * match asset records back to this framework by this enum rather than by the free-form
+ * entity name, so frameworks whose name does not equal an enum value (e.g. seeded
+ * singapore_mgf, china_ai, us_bill_of_rights, soc2_ai, or any fork) still attribute their
+ * records correctly. When unset, built-in seed frameworks are resolved from their name via
+ * a known alias map, and any other name is matched case-insensitively against the enum
+ * values for backward compatibility.
+ *
+ * Type of AI compliance framework
+ */
+export enum ComplianceFramework {
+    CanadaAIDA = "Canada_AIDA",
+    ChinaAIRegulations = "China_AI_Regulations",
+    Custom = "Custom",
+    EUAIAct = "EU_AI_Act",
+    ISOIEC42001 = "ISO_IEC_42001",
+    NISTAIRmf = "NIST_AI_RMF",
+    SingaporeModelAIGovernance = "Singapore_Model_AI_Governance",
+    Soc2_AI = "SOC_2_AI",
+    UKAIRegulation = "UK_AI_Regulation",
+    USAIBillOfRights = "US_AI_Bill_of_Rights",
 }
 
 /**
