@@ -31,7 +31,9 @@ nor recorded what they missed.
   the current database state with a doubling wait from 10 seconds up to an hour, for 32 attempts
   (about a day), before it is marked `FAILED`; an abandoned claim is reclaimed after 10 minutes.
 - Writes do not force a refresh. Writes by query refresh their targets first, wait for their task
-  and retry version conflicts up to three attempts; what is still undone is recorded as a repair
+  and retry up to three attempts what version conflicts, or an index a rebuild had just replaced,
+  made them miss; a rename whose lookup of the tagged indexes fails is sent to the whole alias
+  rather than given up. What is still undone is recorded as a repair
   scope that the retry worker rebuilds from the database. A rewrite that gives a different answer
   when applied twice (columns that swap names, a prefix nested under itself) is attempted once, and
   what it missed goes straight to that repair. They run as fan-outs, never on a write

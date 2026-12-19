@@ -245,7 +245,9 @@ public class ByQueryAwareElasticsearchClient extends ShardFailureAwareElasticsea
       final Boolean timedOut) {
     return new ByQueryOutcome(
         versionConflicts == null ? 0 : versionConflicts,
-        listOrEmpty(failures).stream().map(f -> String.valueOf(f.cause().reason())).toList(),
+        listOrEmpty(failures).stream()
+            .map(f -> ByQueryOutcome.failureReason(f.cause().type(), f.cause().reason()))
+            .toList(),
         Boolean.TRUE.equals(timedOut));
   }
 }
