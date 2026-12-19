@@ -52,7 +52,7 @@ test.describe('Activity Feed - Real-time Updates', () => {
     'updating entity should create activity in feed',
     migratedTo.split(
       'src/test/browser/activity-feed/EntityActivityFeed.browser.test.tsx',
-      'ActivityResourceIT#test_updatingADescriptionRecordsADescriptionUpdatedActivity'
+      'ActivityFeedPipelineIT#updatingADescriptionRecordsADescriptionUpdatedActivity'
     ),
     async ({ browser }) => {
       const { apiContext, afterAction } = await getDefaultAdminAPIContext(

@@ -133,42 +133,6 @@ const entitySupportsSchema = (entityType: string): boolean => {
   );
 };
 
-/**
- * The editor half of `Create Data Contract and validate for <type>`, per entity
- * type (keyed by `getType()`). Table keeps running here for its data quality
- * run, so it is left out; its lifecycle file still covers the persona test.
- */
-const DATA_CONTRACT_LIFECYCLE_BROWSER_TESTS: Record<string, string> =
-  Object.fromEntries(
-    [
-      ['Topic', 'Topic'],
-      ['Dashboard', 'Dashboard'],
-      ['DashboardDataModel', 'DashboardDataModel'],
-      ['Pipeline', 'Pipeline'],
-      ['MlModel', 'MlModel'],
-      ['Container', 'Container'],
-      ['SearchIndex', 'SearchIndex'],
-      ['Store Procedure', 'StoredProcedure'],
-      ['ApiEndpoint', 'ApiEndpoint'],
-      ['Chart', 'Chart'],
-      ['Directory', 'Directory'],
-      ['File', 'File'],
-      ['Spreadsheet', 'Spreadsheet'],
-      ['Worksheet', 'Worksheet'],
-    ].map(([type, file]) => [
-      type,
-      `src/test/browser/data-contracts/DataContractLifecycle.${file}.browser.test.tsx`,
-    ])
-  );
-
-// The whole contract lifecycle for these types runs only in their
-// DataContractLifecycle.<type> browser tests (Governance wave 2c, #39985).
-const LIFECYCLE_ONLY_IN_BROWSER_TESTS = new Set([
-  'Api Collection',
-  'Database',
-  'Database Schema',
-]);
-
 const entitySupportsQuality = (entityType: string): boolean => {
   // Currently only Table entity has full quality test support
   return entityType === 'Table';
@@ -189,19 +153,10 @@ test.describe('Data Contracts', () => {
   dataContractEntities.forEach((EntityClass) => {
     const entity = new EntityClass();
     const entityType = entity.getType();
-    if (LIFECYCLE_ONLY_IN_BROWSER_TESTS.has(entityType)) {
-      return;
-    }
-    const lifecycleTest = DATA_CONTRACT_LIFECYCLE_BROWSER_TESTS[entityType];
     // Table stays in Playwright: its contract's quality tests run through a
     // real ingestion pipeline, which waitForDataContractExecution waits out.
     const testDetails = entitySupportsQuality(entityType)
       ? { tag: [PLAYWRIGHT_INGESTION_TAG_OBJ.tag] }
-      : lifecycleTest
-      ? migratedTo.split(
-          lifecycleTest,
-          'DataContractSemanticsRuleIT#ownersIsAndDescriptionIsSetFollowTheAsset'
-        )
       : {};
     const testTitle = `Create Data Contract and validate for ${entityType}`;
 
@@ -789,661 +744,639 @@ test.describe('Data Contracts', () => {
     });
   });
 
-  test(
-    'Pagination in Schema Tab with Selection Persistent',
-    migratedTo.browser(
-      'src/test/browser/data-contracts/DataContractSchema.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      test.slow();
+  test('Pagination in Schema Tab with Selection Persistent', async ({
+    page,
+  }) => {
+    test.slow();
 
-      const entityFQN =
-        'sample_data.ecommerce_db.shopify.performance_test_table';
+    const entityFQN = 'sample_data.ecommerce_db.shopify.performance_test_table';
 
-      try {
-        await test.step('Redirect to Home Page and visit entity', async () => {
-          await redirectToHomePage(page);
-          await page.goto(`/table/${entityFQN}`);
+    try {
+      await test.step('Redirect to Home Page and visit entity', async () => {
+        await redirectToHomePage(page);
+        await page.goto(`/table/${entityFQN}`);
 
-          await waitForAllLoadersToDisappear(page);
-        });
-
-        await test.step('Open contract section and start adding contract', async () => {
-          await navigateToContractTab(page);
-          await clickAddContractButton(page);
-        });
-
-        await test.step('Fill Contract Details form', async () => {
-          await fillContractName(page, DATA_CONTRACT_DETAILS.name);
-        });
-
-        await test.step('Fill Contract Schema form', async () => {
-          const columnResponse = page.waitForResponse(
-            '/api/v1/tables/name/sample_data.ecommerce_db.shopify.performance_test_table/columns?**'
-          );
-
-          await page
-            .getByTestId('add-contract-card')
-            .getByRole('tab', { name: 'Schema' })
-            .click();
-
-          await columnResponse;
-          await waitForAllLoadersToDisappear(page);
-
-          await page
-            .getByRole('checkbox', { name: 'Select all' })
-            .locator('xpath=ancestor::label[1]')
-            .click();
-
-          await expect(
-            page.getByRole('checkbox', { name: 'Select all' })
-          ).toBeChecked();
-
-          // Move to 2nd Page and Select columns
-
-          const columnResponse2 = page.waitForResponse(
-            '/api/v1/tables/name/sample_data.ecommerce_db.shopify.performance_test_table/columns?**'
-          );
-
-          await page.getByTestId('next').click();
-
-          await columnResponse2;
-          await waitForAllLoadersToDisappear(page);
-
-          await page
-            .getByRole('checkbox', { name: 'Select all' })
-            .locator('xpath=ancestor::label[1]')
-            .click();
-
-          await expect(
-            page.getByRole('checkbox', { name: 'Select all' })
-          ).toBeChecked();
-
-          // Move to 3nd Page and Select columns
-
-          const columnResponse3 = page.waitForResponse(
-            'api/v1/tables/name/sample_data.ecommerce_db.shopify.performance_test_table/columns?**'
-          );
-
-          await page.getByTestId('next').click();
-
-          await columnResponse3;
-          await waitForAllLoadersToDisappear(page);
-
-          await page
-            .getByRole('checkbox', { name: 'Select all' })
-            .locator('xpath=ancestor::label[1]')
-            .click();
-
-          await expect(
-            page.getByRole('checkbox', { name: 'Select all' })
-          ).toBeChecked();
-
-          // Now UnSelect the Selected Columns of 3rd Page
-
-          await page
-            .getByRole('checkbox', { name: 'Select all' })
-            .locator('xpath=ancestor::label[1]')
-            .click();
-
-          await expect(
-            page.getByRole('checkbox', { name: 'Select all' })
-          ).not.toBeChecked();
-        });
-
-        await test.step('Save contract and validate for schema', async () => {
-          // The paginated schema selection table lives in the edit form; the
-          // saved read view does not render it. Assert the pager here, before
-          // saving, rather than after the save navigates away from it.
-          await expect(page.getByTestId('pagination')).toBeVisible();
-
-          const saveResponsePromise = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/dataContracts') &&
-              response.request().method() === 'POST'
-          );
-          const getResponsePromise = page.waitForResponse(
-            (response) =>
-              response.url().includes('/api/v1/dataContracts/entity') &&
-              response.request().method() === 'GET'
-          );
-
-          await page.getByTestId('save-contract-btn').click();
-
-          await saveResponsePromise;
-          await getResponsePromise;
-        });
-
-        await test.step('Update the Schema and Validate', async () => {
-          await clickEditContractButton(page);
-
-          const columnResponse = page.waitForResponse(
-            'api/v1/tables/name/sample_data.ecommerce_db.shopify.performance_test_table/columns?**'
-          );
-
-          await page
-            .getByTestId('add-contract-card')
-            .getByRole('tab', { name: 'Schema' })
-            .click();
-
-          await columnResponse;
-          await waitForAllLoadersToDisappear(page);
-
-          const selectAllCheckbox = page.getByRole('checkbox', {
-            name: 'Select all',
-          });
-
-          // Persistence: the columns saved in step 1 are restored as selected on
-          // reopen. That restore is async and not gated by the column loader, so
-          // wait for the header select-all to reflect the full page selection
-          // before toggling -- otherwise the deselect click races the restore and
-          // nets back to checked. Asserting the checked state here also verifies
-          // the saved selection persisted.
-          await expect(selectAllCheckbox).toBeChecked();
-
-          // Now deselect every page-1 row from a stable fully-checked state.
-          await selectAllCheckbox.locator('xpath=ancestor::label[1]').click();
-
-          await expect(selectAllCheckbox).not.toBeChecked();
-
-          // Pager is part of the edit form; assert it before saving. Persistence
-          // of the deselection is covered on the next reopen.
-          await expect(page.getByTestId('pagination')).toBeVisible();
-
-          await saveContractAndWait(page);
-        });
-
-        await test.step('Re-select some columns on page 1, save and validate', async () => {
-          await page.getByTestId('manage-contract-actions').click();
-
-          await page.getByTestId('contract-action-dropdown').waitFor({
-            state: 'visible',
-          });
-          await page.getByTestId('contract-edit-button').click();
-
-          const columnResponse = page.waitForResponse(
-            'api/v1/tables/name/sample_data.ecommerce_db.shopify.performance_test_table/columns?**'
-          );
-
-          await page
-            .getByTestId('add-contract-card')
-            .getByRole('tab', { name: 'Schema' })
-            .click();
-
-          await columnResponse;
-          await waitForAllLoadersToDisappear(page);
-
-          for (let i = 1; i <= 5; i++) {
-            await page
-              .locator(
-                `[data-row-key="${entityFQN}.test_col_000${i}"] label[slot="selection"]`
-              )
-              .click();
-          }
-
-          // Pager is part of the edit form; assert it before saving.
-          await expect(page.getByTestId('pagination')).toBeVisible();
-
-          await saveContractAndWait(page);
-
-          // Verify the re-selection persisted: reopen the edit form and confirm
-          // the page-1 rows (cols 1-5) stay selected.
-          await page.getByTestId('manage-contract-actions').click();
-
-          await page.getByTestId('contract-action-dropdown').waitFor({
-            state: 'visible',
-          });
-          await page.getByTestId('contract-edit-button').click();
-
-          const reopenColumnResponse = page.waitForResponse(
-            'api/v1/tables/name/sample_data.ecommerce_db.shopify.performance_test_table/columns?**'
-          );
-
-          await page
-            .getByTestId('add-contract-card')
-            .getByRole('tab', { name: 'Schema' })
-            .click();
-
-          await reopenColumnResponse;
-          await waitForAllLoadersToDisappear(page);
-
-          for (let i = 1; i <= 5; i++) {
-            await expect(
-              page.locator(
-                `[data-row-key="${entityFQN}.test_col_000${i}"][aria-selected="true"]`
-              )
-            ).toBeVisible();
-          }
-        });
-      } finally {
-        await test.step('Delete contract', async () => {
-          await redirectToHomePage(page);
-          await page.goto(`/table/${entityFQN}`);
-
-          await waitForAllLoadersToDisappear(page);
-
-          await navigateToContractTab(page);
-
-          await deleteContract(page);
-
-          await toastNotification(page, '"Contract" deleted successfully!');
-
-          // Wait for loaders to disappear and verify page is ready
-          await waitForAllLoadersToDisappear(page);
-
-          await expect(page.getByTestId('no-data-placeholder')).toBeVisible({
-            timeout: 10000,
-          });
-          await expect(page.getByTestId('add-contract-button')).toBeVisible();
-        });
-      }
-    }
-  );
-
-  test(
-    'Semantic with Contains Operator should work for Tier, Tag and Glossary',
-    migratedTo.split(
-      'src/test/browser/data-contracts/DataContractSemanticsEditor.browser.test.tsx',
-      'DataContractSemanticsRuleIT#tierTagAndGlossaryTermContains'
-    ),
-    async ({ page }) => {
-      test.slow(true);
-
-      const table = new TableClass();
-      const testClassification = new ClassificationClass();
-      const testTag = new TagClass({
-        classification: testClassification.data.name,
+        await waitForAllLoadersToDisappear(page);
       });
-      const testGlossary = new Glossary();
-      const testGlossaryTerm = new GlossaryTerm(testGlossary);
 
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
-      await testClassification.create(apiContext);
-      await testTag.create(apiContext);
-      await testGlossary.create(apiContext);
-      await testGlossaryTerm.create(apiContext);
-
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await navigateToContractTab(page);
-
-      await page.getByTestId('add-contract-button').click();
-
-      await expect(page.getByTestId('add-contract-menu')).toBeVisible();
-      await page.getByTestId('create-contract-button').click();
-
-      await expect(page.getByTestId('add-contract-card')).toBeVisible();
-
-      await expect(page.getByTestId('add-contract-card')).toBeVisible();
-
-      await fillContractName(page, DATA_CONTRACT_DETAILS.name);
-
-      await page.getByRole('tab', { name: 'Semantics' }).click();
-
-      await expect(page.getByTestId('add-semantic-button')).toBeDisabled();
-
-      await page.fill(
-        '#semantics_0_name',
-        DATA_CONTRACT_CONTAIN_SEMANTICS.name
-      );
-      await page.fill(
-        '#semantics_0_description',
-        DATA_CONTRACT_CONTAIN_SEMANTICS.description
-      );
-      const ruleLocator = page.getByTestId('query-builder-rule-0');
-      await selectOption(
-        page,
-        ruleLocator.getByTestId('advanced-search-field-select'),
-        DATA_CONTRACT_CONTAIN_SEMANTICS.rules[0].field,
-        true
-      );
-      await selectOption(
-        page,
-        ruleLocator.getByTestId('advanced-search-operator-select'),
-        DATA_CONTRACT_CONTAIN_SEMANTICS.rules[0].operator
-      );
-      await selectOption(
-        page,
-        ruleLocator.getByTestId('advanced-search-value'),
-        'Tier.Tier1',
-        true
-      );
-      await page.getByRole('button', { name: 'Add New Rule' }).click();
-
-      await expect(
-        page.getByTestId('advanced-search-conjunction')
-      ).not.toHaveCount(0);
-
-      const ruleLocator2 = page.getByTestId('query-builder-rule-1');
-      await selectOption(
-        page,
-        ruleLocator2.getByTestId('advanced-search-field-select'),
-        DATA_CONTRACT_CONTAIN_SEMANTICS.rules[1].field,
-        true
-      );
-      await selectOption(
-        page,
-        ruleLocator2.getByTestId('advanced-search-operator-select'),
-        DATA_CONTRACT_CONTAIN_SEMANTICS.rules[1].operator
-      );
-
-      await selectOption(
-        page,
-        ruleLocator2.getByTestId('advanced-search-value'),
-        testTag.responseData.name,
-        true
-      );
-
-      await clickOutside(page);
-
-      await page.getByRole('button', { name: 'Add New Rule' }).click();
-
-      await expect(
-        page.getByTestId('advanced-search-conjunction')
-      ).not.toHaveCount(0);
-
-      const ruleLocator3 = page.getByTestId('query-builder-rule-2');
-      await selectOption(
-        page,
-        ruleLocator3.getByTestId('advanced-search-field-select'),
-        DATA_CONTRACT_CONTAIN_SEMANTICS.rules[2].field,
-        true
-      );
-      await selectOption(
-        page,
-        ruleLocator3.getByTestId('advanced-search-operator-select'),
-        DATA_CONTRACT_CONTAIN_SEMANTICS.rules[2].operator
-      );
-
-      await selectOption(
-        page,
-        ruleLocator3.getByTestId('advanced-search-value'),
-        testGlossaryTerm.responseData.name,
-        true
-      );
-
-      await clickOutside(page);
-
-      await page.getByTestId('save-semantic-button').click();
-
-      await expect(
-        page
-          .getByTestId('contract-semantics-card-0')
-          .locator('.semantic-form-item-title')
-      ).toContainText(DATA_CONTRACT_CONTAIN_SEMANTICS.name);
-      await expect(
-        page
-          .getByTestId('contract-semantics-card-0')
-          .locator('.semantic-form-item-description')
-      ).toContainText(DATA_CONTRACT_CONTAIN_SEMANTICS.description);
-
-      await page.locator('.expand-collapse-icon').click();
-
-      await expect(
-        page.locator('.semantic-rule-editor-view-only')
-      ).toBeVisible();
-
-      // save and trigger contract validation; the utility now polls the API
-      // until the result is terminal before reloading, so the status check
-      // below is reliable even when the backend is slow.
-      const contractData1104 = await saveAndTriggerDataContractValidation(
-        page,
-        true
-      );
-      const contractId1104 = (contractData1104 as { id?: string })?.id;
-
-      await expect(
-        page.getByTestId('contract-status-card-item-semantics-status')
-      ).toContainText('Failed');
-      await expect(
-        page.getByTestId('data-contract-latest-result-btn')
-      ).toContainText('Contract Failed');
-
-      await page.getByTestId('schema').click();
-
-      // Add the data in the Table Entity which Semantic Required
-      await assignTier(page, 'Tier1', EntityTypeEndpoint.Table);
-      await assignTag(
-        page,
-        testTag.responseData.displayName,
-        'Add',
-        EntityTypeEndpoint.Table,
-        'KnowledgePanel.Tags',
-        testTag.responseData.fullyQualifiedName
-      );
-      await assignGlossaryTerm(
-        page,
-        testGlossaryTerm.responseData,
-        'Add',
-        EntityTypeEndpoint.Table
-      );
-
-      await navigateToContractTab(page);
-
-      // Register before clicking so the observer is already attached when
-      // the toast appears — avoids a race where the page reloads after the
-      // API response and closes the page context before waitFor is called.
-      const toastPromise = page
-        .getByTestId('alert-bar')
-        .getByText('Contract validation trigger successfully.')
-        .waitFor({ state: 'visible' });
-
-      // Pass contractId so the utility polls for the terminal state before
-      // returning, making the 'Passed' assertion below reliable.
-      await triggerContractValidation(page, contractId1104);
-      await toastPromise;
-
-      await reloadContractPage(page);
-
-      await expect(
-        page.getByTestId('contract-status-card-item-semantics-status')
-      ).toContainText('Passed');
-    }
-  );
-
-  test(
-    'Semantic with Not_Contains Operator should work for Tier, Tag and Glossary',
-    migratedTo.split(
-      'src/test/browser/data-contracts/DataContractSemanticsEditor.browser.test.tsx',
-      'DataContractSemanticsRuleIT#tierTagAndGlossaryTermNotContains'
-    ),
-    async ({ page }) => {
-      test.slow(true);
-
-      const table = new TableClass();
-      const testClassification = new ClassificationClass();
-      const testTag = new TagClass({
-        classification: testClassification.data.name,
+      await test.step('Open contract section and start adding contract', async () => {
+        await navigateToContractTab(page);
+        await clickAddContractButton(page);
       });
-      const testGlossary = new Glossary();
-      const testGlossaryTerm = new GlossaryTerm(testGlossary);
 
-      const { apiContext } = await getApiContext(page);
-      await table.create(apiContext);
-      await testClassification.create(apiContext);
-      await testTag.create(apiContext);
-      await testGlossary.create(apiContext);
-      await testGlossaryTerm.create(apiContext);
+      await test.step('Fill Contract Details form', async () => {
+        await fillContractName(page, DATA_CONTRACT_DETAILS.name);
+      });
 
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
-      await navigateToContractTab(page);
+      await test.step('Fill Contract Schema form', async () => {
+        const columnResponse = page.waitForResponse(
+          '/api/v1/tables/name/sample_data.ecommerce_db.shopify.performance_test_table/columns?**'
+        );
 
-      await page.getByTestId('add-contract-button').click();
+        await page
+          .getByTestId('add-contract-card')
+          .getByRole('tab', { name: 'Schema' })
+          .click();
 
-      await expect(page.getByTestId('add-contract-menu')).toBeVisible();
-      await page.getByTestId('create-contract-button').click();
+        await columnResponse;
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(page.getByTestId('add-contract-card')).toBeVisible();
+        await page
+          .getByRole('checkbox', { name: 'Select all' })
+          .locator('xpath=ancestor::label[1]')
+          .click();
 
-      await expect(page.getByTestId('add-contract-card')).toBeVisible();
+        await expect(
+          page.getByRole('checkbox', { name: 'Select all' })
+        ).toBeChecked();
 
-      await fillContractName(page, DATA_CONTRACT_DETAILS.name);
+        // Move to 2nd Page and Select columns
 
-      await page.getByRole('tab', { name: 'Semantics' }).click();
+        const columnResponse2 = page.waitForResponse(
+          '/api/v1/tables/name/sample_data.ecommerce_db.shopify.performance_test_table/columns?**'
+        );
 
-      await expect(page.getByTestId('add-semantic-button')).toBeDisabled();
+        await page.getByTestId('next').click();
 
-      await page.fill(
-        '#semantics_0_name',
-        DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.name
-      );
-      await page.fill(
-        '#semantics_0_description',
-        DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.description
-      );
-      const ruleLocator = page.getByTestId('query-builder-rule-0');
-      await selectOption(
-        page,
-        ruleLocator.getByTestId('advanced-search-field-select'),
-        DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.rules[0].field,
-        true
-      );
-      await selectOption(
-        page,
-        ruleLocator.getByTestId('advanced-search-operator-select'),
-        DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.rules[0].operator
-      );
-      await selectOption(
-        page,
-        ruleLocator.getByTestId('advanced-search-value'),
-        'Tier.Tier1',
-        true
-      );
-      await page.getByRole('button', { name: 'Add New Rule' }).click();
+        await columnResponse2;
+        await waitForAllLoadersToDisappear(page);
 
-      await expect(
-        page.getByTestId('advanced-search-conjunction')
-      ).not.toHaveCount(0);
+        await page
+          .getByRole('checkbox', { name: 'Select all' })
+          .locator('xpath=ancestor::label[1]')
+          .click();
 
-      const ruleLocator2 = page.getByTestId('query-builder-rule-1');
-      await selectOption(
-        page,
-        ruleLocator2.getByTestId('advanced-search-field-select'),
-        DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.rules[1].field,
-        true
-      );
-      await selectOption(
-        page,
-        ruleLocator2.getByTestId('advanced-search-operator-select'),
-        DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.rules[1].operator
-      );
+        await expect(
+          page.getByRole('checkbox', { name: 'Select all' })
+        ).toBeChecked();
 
-      await selectOption(
-        page,
-        ruleLocator2.getByTestId('advanced-search-value'),
-        testTag.responseData.name,
-        true
-      );
+        // Move to 3nd Page and Select columns
 
-      await clickOutside(page);
+        const columnResponse3 = page.waitForResponse(
+          'api/v1/tables/name/sample_data.ecommerce_db.shopify.performance_test_table/columns?**'
+        );
 
-      await page.getByRole('button', { name: 'Add New Rule' }).click();
+        await page.getByTestId('next').click();
 
-      await expect(
-        page.getByTestId('advanced-search-conjunction')
-      ).not.toHaveCount(0);
+        await columnResponse3;
+        await waitForAllLoadersToDisappear(page);
 
-      const ruleLocator3 = page.getByTestId('query-builder-rule-2');
-      await selectOption(
-        page,
-        ruleLocator3.getByTestId('advanced-search-field-select'),
-        DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.rules[2].field,
-        true
-      );
-      await selectOption(
-        page,
-        ruleLocator3.getByTestId('advanced-search-operator-select'),
-        DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.rules[2].operator
-      );
+        await page
+          .getByRole('checkbox', { name: 'Select all' })
+          .locator('xpath=ancestor::label[1]')
+          .click();
 
-      await selectOption(
-        page,
-        ruleLocator3.getByTestId('advanced-search-value'),
-        testGlossaryTerm.responseData.name,
-        true
-      );
+        await expect(
+          page.getByRole('checkbox', { name: 'Select all' })
+        ).toBeChecked();
 
-      await clickOutside(page);
+        // Now UnSelect the Selected Columns of 3rd Page
 
-      await page.getByTestId('save-semantic-button').click();
+        await page
+          .getByRole('checkbox', { name: 'Select all' })
+          .locator('xpath=ancestor::label[1]')
+          .click();
 
-      await expect(
-        page
-          .getByTestId('contract-semantics-card-0')
-          .locator('.semantic-form-item-title')
-      ).toContainText(DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.name);
-      await expect(
-        page
-          .getByTestId('contract-semantics-card-0')
-          .locator('.semantic-form-item-description')
-      ).toContainText(DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.description);
+        await expect(
+          page.getByRole('checkbox', { name: 'Select all' })
+        ).not.toBeChecked();
+      });
 
-      await page.locator('.expand-collapse-icon').click();
+      await test.step('Save contract and validate for schema', async () => {
+        // The paginated schema selection table lives in the edit form; the
+        // saved read view does not render it. Assert the pager here, before
+        // saving, rather than after the save navigates away from it.
+        await expect(page.getByTestId('pagination')).toBeVisible();
 
-      await expect(
-        page.locator('.semantic-rule-editor-view-only')
-      ).toBeVisible();
+        const saveResponsePromise = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataContracts') &&
+            response.request().method() === 'POST'
+        );
+        const getResponsePromise = page.waitForResponse(
+          (response) =>
+            response.url().includes('/api/v1/dataContracts/entity') &&
+            response.request().method() === 'GET'
+        );
 
-      // save and trigger contract validation; the utility now polls the API
-      // until the result is terminal before reloading, so the status check
-      // below is reliable even when the backend is slow.
-      const contractData1289 = await saveAndTriggerDataContractValidation(
-        page,
-        true
-      );
-      const contractId1289 = (contractData1289 as { id?: string })?.id;
+        await page.getByTestId('save-contract-btn').click();
 
-      await expect(
-        page.getByTestId('contract-status-card-item-semantics-status')
-      ).toContainText('Passed');
+        await saveResponsePromise;
+        await getResponsePromise;
+      });
 
-      await page.getByTestId('schema').click();
+      await test.step('Update the Schema and Validate', async () => {
+        await clickEditContractButton(page);
 
-      // Add the data in the Table Entity which Semantic Required
-      await assignTier(page, 'Tier1', EntityTypeEndpoint.Table);
-      await assignTag(
-        page,
-        testTag.responseData.displayName,
-        'Add',
-        EntityTypeEndpoint.Table,
-        'KnowledgePanel.Tags',
-        testTag.responseData.fullyQualifiedName
-      );
-      await assignGlossaryTerm(
-        page,
-        testGlossaryTerm.responseData,
-        'Add',
-        EntityTypeEndpoint.Table
-      );
+        const columnResponse = page.waitForResponse(
+          'api/v1/tables/name/sample_data.ecommerce_db.shopify.performance_test_table/columns?**'
+        );
 
-      await navigateToContractTab(page);
+        await page
+          .getByTestId('add-contract-card')
+          .getByRole('tab', { name: 'Schema' })
+          .click();
 
-      // Register before clicking so the observer is already attached when
-      // the toast appears — avoids a race where the page reloads after the
-      // API response and closes the page context before waitFor is called.
-      const toastPromise = page
-        .getByTestId('alert-bar')
-        .getByText('Contract validation trigger successfully.')
-        .waitFor({ state: 'visible' });
+        await columnResponse;
+        await waitForAllLoadersToDisappear(page);
 
-      // Pass contractId so the utility polls for the terminal state before
-      // returning, making the 'Failed' assertion below reliable.
-      await triggerContractValidation(page, contractId1289);
-      await toastPromise;
+        const selectAllCheckbox = page.getByRole('checkbox', {
+          name: 'Select all',
+        });
 
-      await reloadContractPage(page);
+        // Persistence: the columns saved in step 1 are restored as selected on
+        // reopen. That restore is async and not gated by the column loader, so
+        // wait for the header select-all to reflect the full page selection
+        // before toggling -- otherwise the deselect click races the restore and
+        // nets back to checked. Asserting the checked state here also verifies
+        // the saved selection persisted.
+        await expect(selectAllCheckbox).toBeChecked();
 
-      await expect(
-        page.getByTestId('contract-status-card-item-semantics-status')
-      ).toContainText('Failed');
+        // Now deselect every page-1 row from a stable fully-checked state.
+        await selectAllCheckbox.locator('xpath=ancestor::label[1]').click();
 
-      await expect(
-        page.getByTestId('data-contract-latest-result-btn')
-      ).toContainText('Contract Failed');
+        await expect(selectAllCheckbox).not.toBeChecked();
+
+        // Pager is part of the edit form; assert it before saving. Persistence
+        // of the deselection is covered on the next reopen.
+        await expect(page.getByTestId('pagination')).toBeVisible();
+
+        await saveContractAndWait(page);
+      });
+
+      await test.step('Re-select some columns on page 1, save and validate', async () => {
+        await page.getByTestId('manage-contract-actions').click();
+
+        await page.getByTestId('contract-action-dropdown').waitFor({
+          state: 'visible',
+        });
+        await page.getByTestId('contract-edit-button').click();
+
+        const columnResponse = page.waitForResponse(
+          'api/v1/tables/name/sample_data.ecommerce_db.shopify.performance_test_table/columns?**'
+        );
+
+        await page
+          .getByTestId('add-contract-card')
+          .getByRole('tab', { name: 'Schema' })
+          .click();
+
+        await columnResponse;
+        await waitForAllLoadersToDisappear(page);
+
+        for (let i = 1; i <= 5; i++) {
+          await page
+            .locator(
+              `[data-row-key="${entityFQN}.test_col_000${i}"] label[slot="selection"]`
+            )
+            .click();
+        }
+
+        // Pager is part of the edit form; assert it before saving.
+        await expect(page.getByTestId('pagination')).toBeVisible();
+
+        await saveContractAndWait(page);
+
+        // Verify the re-selection persisted: reopen the edit form and confirm
+        // the page-1 rows (cols 1-5) stay selected.
+        await page.getByTestId('manage-contract-actions').click();
+
+        await page.getByTestId('contract-action-dropdown').waitFor({
+          state: 'visible',
+        });
+        await page.getByTestId('contract-edit-button').click();
+
+        const reopenColumnResponse = page.waitForResponse(
+          'api/v1/tables/name/sample_data.ecommerce_db.shopify.performance_test_table/columns?**'
+        );
+
+        await page
+          .getByTestId('add-contract-card')
+          .getByRole('tab', { name: 'Schema' })
+          .click();
+
+        await reopenColumnResponse;
+        await waitForAllLoadersToDisappear(page);
+
+        for (let i = 1; i <= 5; i++) {
+          await expect(
+            page.locator(
+              `[data-row-key="${entityFQN}.test_col_000${i}"][aria-selected="true"]`
+            )
+          ).toBeVisible();
+        }
+      });
+    } finally {
+      await test.step('Delete contract', async () => {
+        await redirectToHomePage(page);
+        await page.goto(`/table/${entityFQN}`);
+
+        await waitForAllLoadersToDisappear(page);
+
+        await navigateToContractTab(page);
+
+        await deleteContract(page);
+
+        await toastNotification(page, '"Contract" deleted successfully!');
+
+        // Wait for loaders to disappear and verify page is ready
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(page.getByTestId('no-data-placeholder')).toBeVisible({
+          timeout: 10000,
+        });
+        await expect(page.getByTestId('add-contract-button')).toBeVisible();
+      });
     }
-  );
+  });
+
+  test('Semantic with Contains Operator should work for Tier, Tag and Glossary', async ({
+    page,
+  }) => {
+    test.slow(true);
+
+    const table = new TableClass();
+    const testClassification = new ClassificationClass();
+    const testTag = new TagClass({
+      classification: testClassification.data.name,
+    });
+    const testGlossary = new Glossary();
+    const testGlossaryTerm = new GlossaryTerm(testGlossary);
+
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
+    await testClassification.create(apiContext);
+    await testTag.create(apiContext);
+    await testGlossary.create(apiContext);
+    await testGlossaryTerm.create(apiContext);
+
+    await redirectToHomePage(page);
+    await table.visitEntityPage(page);
+    await navigateToContractTab(page);
+
+    await page.getByTestId('add-contract-button').click();
+
+    await expect(page.getByTestId('add-contract-menu')).toBeVisible();
+    await page.getByTestId('create-contract-button').click();
+
+    await expect(page.getByTestId('add-contract-card')).toBeVisible();
+
+    await expect(page.getByTestId('add-contract-card')).toBeVisible();
+
+    await fillContractName(page, DATA_CONTRACT_DETAILS.name);
+
+    await page.getByRole('tab', { name: 'Semantics' }).click();
+
+    await expect(page.getByTestId('add-semantic-button')).toBeDisabled();
+
+    await page.fill('#semantics_0_name', DATA_CONTRACT_CONTAIN_SEMANTICS.name);
+    await page.fill(
+      '#semantics_0_description',
+      DATA_CONTRACT_CONTAIN_SEMANTICS.description
+    );
+    const ruleLocator = page.getByTestId('query-builder-rule-0');
+    await selectOption(
+      page,
+      ruleLocator.getByTestId('advanced-search-field-select'),
+      DATA_CONTRACT_CONTAIN_SEMANTICS.rules[0].field,
+      true
+    );
+    await selectOption(
+      page,
+      ruleLocator.getByTestId('advanced-search-operator-select'),
+      DATA_CONTRACT_CONTAIN_SEMANTICS.rules[0].operator
+    );
+    await selectOption(
+      page,
+      ruleLocator.getByTestId('advanced-search-value'),
+      'Tier.Tier1',
+      true
+    );
+    await page.getByRole('button', { name: 'Add New Rule' }).click();
+
+    await expect(
+      page.getByTestId('advanced-search-conjunction')
+    ).not.toHaveCount(0);
+
+    const ruleLocator2 = page.getByTestId('query-builder-rule-1');
+    await selectOption(
+      page,
+      ruleLocator2.getByTestId('advanced-search-field-select'),
+      DATA_CONTRACT_CONTAIN_SEMANTICS.rules[1].field,
+      true
+    );
+    await selectOption(
+      page,
+      ruleLocator2.getByTestId('advanced-search-operator-select'),
+      DATA_CONTRACT_CONTAIN_SEMANTICS.rules[1].operator
+    );
+
+    await selectOption(
+      page,
+      ruleLocator2.getByTestId('advanced-search-value'),
+      testTag.responseData.name,
+      true
+    );
+
+    await clickOutside(page);
+
+    await page.getByRole('button', { name: 'Add New Rule' }).click();
+
+    await expect(
+      page.getByTestId('advanced-search-conjunction')
+    ).not.toHaveCount(0);
+
+    const ruleLocator3 = page.getByTestId('query-builder-rule-2');
+    await selectOption(
+      page,
+      ruleLocator3.getByTestId('advanced-search-field-select'),
+      DATA_CONTRACT_CONTAIN_SEMANTICS.rules[2].field,
+      true
+    );
+    await selectOption(
+      page,
+      ruleLocator3.getByTestId('advanced-search-operator-select'),
+      DATA_CONTRACT_CONTAIN_SEMANTICS.rules[2].operator
+    );
+
+    await selectOption(
+      page,
+      ruleLocator3.getByTestId('advanced-search-value'),
+      testGlossaryTerm.responseData.name,
+      true
+    );
+
+    await clickOutside(page);
+
+    await page.getByTestId('save-semantic-button').click();
+
+    await expect(
+      page
+        .getByTestId('contract-semantics-card-0')
+        .locator('.semantic-form-item-title')
+    ).toContainText(DATA_CONTRACT_CONTAIN_SEMANTICS.name);
+    await expect(
+      page
+        .getByTestId('contract-semantics-card-0')
+        .locator('.semantic-form-item-description')
+    ).toContainText(DATA_CONTRACT_CONTAIN_SEMANTICS.description);
+
+    await page.locator('.expand-collapse-icon').click();
+
+    await expect(page.locator('.semantic-rule-editor-view-only')).toBeVisible();
+
+    // save and trigger contract validation; the utility now polls the API
+    // until the result is terminal before reloading, so the status check
+    // below is reliable even when the backend is slow.
+    const contractData1104 = await saveAndTriggerDataContractValidation(
+      page,
+      true
+    );
+    const contractId1104 = (contractData1104 as { id?: string })?.id;
+
+    await expect(
+      page.getByTestId('contract-status-card-item-semantics-status')
+    ).toContainText('Failed');
+    await expect(
+      page.getByTestId('data-contract-latest-result-btn')
+    ).toContainText('Contract Failed');
+
+    await page.getByTestId('schema').click();
+
+    // Add the data in the Table Entity which Semantic Required
+    await assignTier(page, 'Tier1', EntityTypeEndpoint.Table);
+    await assignTag(
+      page,
+      testTag.responseData.displayName,
+      'Add',
+      EntityTypeEndpoint.Table,
+      'KnowledgePanel.Tags',
+      testTag.responseData.fullyQualifiedName
+    );
+    await assignGlossaryTerm(
+      page,
+      testGlossaryTerm.responseData,
+      'Add',
+      EntityTypeEndpoint.Table
+    );
+
+    await navigateToContractTab(page);
+
+    // Register before clicking so the observer is already attached when
+    // the toast appears — avoids a race where the page reloads after the
+    // API response and closes the page context before waitFor is called.
+    const toastPromise = page
+      .getByTestId('alert-bar')
+      .getByText('Contract validation trigger successfully.')
+      .waitFor({ state: 'visible' });
+
+    // Pass contractId so the utility polls for the terminal state before
+    // returning, making the 'Passed' assertion below reliable.
+    await triggerContractValidation(page, contractId1104);
+    await toastPromise;
+
+    await reloadContractPage(page);
+
+    await expect(
+      page.getByTestId('contract-status-card-item-semantics-status')
+    ).toContainText('Passed');
+  });
+
+  test('Semantic with Not_Contains Operator should work for Tier, Tag and Glossary', async ({
+    page,
+  }) => {
+    test.slow(true);
+
+    const table = new TableClass();
+    const testClassification = new ClassificationClass();
+    const testTag = new TagClass({
+      classification: testClassification.data.name,
+    });
+    const testGlossary = new Glossary();
+    const testGlossaryTerm = new GlossaryTerm(testGlossary);
+
+    const { apiContext } = await getApiContext(page);
+    await table.create(apiContext);
+    await testClassification.create(apiContext);
+    await testTag.create(apiContext);
+    await testGlossary.create(apiContext);
+    await testGlossaryTerm.create(apiContext);
+
+    await redirectToHomePage(page);
+    await table.visitEntityPage(page);
+    await navigateToContractTab(page);
+
+    await page.getByTestId('add-contract-button').click();
+
+    await expect(page.getByTestId('add-contract-menu')).toBeVisible();
+    await page.getByTestId('create-contract-button').click();
+
+    await expect(page.getByTestId('add-contract-card')).toBeVisible();
+
+    await expect(page.getByTestId('add-contract-card')).toBeVisible();
+
+    await fillContractName(page, DATA_CONTRACT_DETAILS.name);
+
+    await page.getByRole('tab', { name: 'Semantics' }).click();
+
+    await expect(page.getByTestId('add-semantic-button')).toBeDisabled();
+
+    await page.fill(
+      '#semantics_0_name',
+      DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.name
+    );
+    await page.fill(
+      '#semantics_0_description',
+      DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.description
+    );
+    const ruleLocator = page.getByTestId('query-builder-rule-0');
+    await selectOption(
+      page,
+      ruleLocator.getByTestId('advanced-search-field-select'),
+      DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.rules[0].field,
+      true
+    );
+    await selectOption(
+      page,
+      ruleLocator.getByTestId('advanced-search-operator-select'),
+      DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.rules[0].operator
+    );
+    await selectOption(
+      page,
+      ruleLocator.getByTestId('advanced-search-value'),
+      'Tier.Tier1',
+      true
+    );
+    await page.getByRole('button', { name: 'Add New Rule' }).click();
+
+    await expect(
+      page.getByTestId('advanced-search-conjunction')
+    ).not.toHaveCount(0);
+
+    const ruleLocator2 = page.getByTestId('query-builder-rule-1');
+    await selectOption(
+      page,
+      ruleLocator2.getByTestId('advanced-search-field-select'),
+      DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.rules[1].field,
+      true
+    );
+    await selectOption(
+      page,
+      ruleLocator2.getByTestId('advanced-search-operator-select'),
+      DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.rules[1].operator
+    );
+
+    await selectOption(
+      page,
+      ruleLocator2.getByTestId('advanced-search-value'),
+      testTag.responseData.name,
+      true
+    );
+
+    await clickOutside(page);
+
+    await page.getByRole('button', { name: 'Add New Rule' }).click();
+
+    await expect(
+      page.getByTestId('advanced-search-conjunction')
+    ).not.toHaveCount(0);
+
+    const ruleLocator3 = page.getByTestId('query-builder-rule-2');
+    await selectOption(
+      page,
+      ruleLocator3.getByTestId('advanced-search-field-select'),
+      DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.rules[2].field,
+      true
+    );
+    await selectOption(
+      page,
+      ruleLocator3.getByTestId('advanced-search-operator-select'),
+      DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.rules[2].operator
+    );
+
+    await selectOption(
+      page,
+      ruleLocator3.getByTestId('advanced-search-value'),
+      testGlossaryTerm.responseData.name,
+      true
+    );
+
+    await clickOutside(page);
+
+    await page.getByTestId('save-semantic-button').click();
+
+    await expect(
+      page
+        .getByTestId('contract-semantics-card-0')
+        .locator('.semantic-form-item-title')
+    ).toContainText(DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.name);
+    await expect(
+      page
+        .getByTestId('contract-semantics-card-0')
+        .locator('.semantic-form-item-description')
+    ).toContainText(DATA_CONTRACT_NOT_CONTAIN_SEMANTICS.description);
+
+    await page.locator('.expand-collapse-icon').click();
+
+    await expect(page.locator('.semantic-rule-editor-view-only')).toBeVisible();
+
+    // save and trigger contract validation; the utility now polls the API
+    // until the result is terminal before reloading, so the status check
+    // below is reliable even when the backend is slow.
+    const contractData1289 = await saveAndTriggerDataContractValidation(
+      page,
+      true
+    );
+    const contractId1289 = (contractData1289 as { id?: string })?.id;
+
+    await expect(
+      page.getByTestId('contract-status-card-item-semantics-status')
+    ).toContainText('Passed');
+
+    await page.getByTestId('schema').click();
+
+    // Add the data in the Table Entity which Semantic Required
+    await assignTier(page, 'Tier1', EntityTypeEndpoint.Table);
+    await assignTag(
+      page,
+      testTag.responseData.displayName,
+      'Add',
+      EntityTypeEndpoint.Table,
+      'KnowledgePanel.Tags',
+      testTag.responseData.fullyQualifiedName
+    );
+    await assignGlossaryTerm(
+      page,
+      testGlossaryTerm.responseData,
+      'Add',
+      EntityTypeEndpoint.Table
+    );
+
+    await navigateToContractTab(page);
+
+    // Register before clicking so the observer is already attached when
+    // the toast appears — avoids a race where the page reloads after the
+    // API response and closes the page context before waitFor is called.
+    const toastPromise = page
+      .getByTestId('alert-bar')
+      .getByText('Contract validation trigger successfully.')
+      .waitFor({ state: 'visible' });
+
+    // Pass contractId so the utility polls for the terminal state before
+    // returning, making the 'Failed' assertion below reliable.
+    await triggerContractValidation(page, contractId1289);
+    await toastPromise;
+
+    await reloadContractPage(page);
+
+    await expect(
+      page.getByTestId('contract-status-card-item-semantics-status')
+    ).toContainText('Failed');
+
+    await expect(
+      page.getByTestId('data-contract-latest-result-btn')
+    ).toContainText('Contract Failed');
+  });
 
   test(
     'Nested Column should not be selectable',
@@ -1525,160 +1458,149 @@ test.describe('Data Contracts', () => {
     }
   );
 
-  test(
-    'Operation on Old Schema Columns Contract',
-    migratedTo.split(
-      'src/test/browser/data-contracts/DataContractSchema.browser.test.tsx',
-      'DataContractSemanticsRuleIT#schemaFailsForRenamedColumnsUntilTheContractFollowsThem'
-    ),
-    async ({ page }) => {
-      test.slow(true);
+  test('Operation on Old Schema Columns Contract', async ({ page }) => {
+    test.slow(true);
 
-      const { apiContext } = await getApiContext(page);
-      const table = new TableClass();
-      await table.create(apiContext);
+    const { apiContext } = await getApiContext(page);
+    const table = new TableClass();
+    await table.create(apiContext);
 
-      await redirectToHomePage(page);
-      await table.visitEntityPage(page);
+    await redirectToHomePage(page);
+    await table.visitEntityPage(page);
 
-      const entityFQN = table.entityResponseData.fullyQualifiedName;
+    const entityFQN = table.entityResponseData.fullyQualifiedName;
 
-      await navigateToContractTab(page);
+    await navigateToContractTab(page);
 
-      await page.getByTestId('add-contract-button').click();
+    await page.getByTestId('add-contract-button').click();
 
-      await expect(page.getByTestId('add-contract-menu')).toBeVisible();
-      await page.getByTestId('create-contract-button').click();
+    await expect(page.getByTestId('add-contract-menu')).toBeVisible();
+    await page.getByTestId('create-contract-button').click();
 
-      await expect(page.getByTestId('add-contract-card')).toBeVisible();
+    await expect(page.getByTestId('add-contract-card')).toBeVisible();
 
-      await fillContractName(page, DATA_CONTRACT_DETAILS.name);
+    await fillContractName(page, DATA_CONTRACT_DETAILS.name);
 
-      await page.getByRole('tab', { name: 'Schema' }).click();
+    await page.getByRole('tab', { name: 'Schema' }).click();
 
-      await page
-        .getByRole('checkbox', { name: 'Select all' })
-        .locator('xpath=ancestor::label[1]')
-        .click();
+    await page
+      .getByRole('checkbox', { name: 'Select all' })
+      .locator('xpath=ancestor::label[1]')
+      .click();
 
-      await expect(
-        page.getByRole('checkbox', { name: 'Select all' })
-      ).toBeChecked();
+    await expect(
+      page.getByRole('checkbox', { name: 'Select all' })
+    ).toBeChecked();
 
-      // save and trigger contract validation
-      await saveAndTriggerDataContractValidation(page, true);
+    // save and trigger contract validation
+    await saveAndTriggerDataContractValidation(page, true);
 
-      await expect(
-        page.getByTestId('contract-status-card-item-schema-status')
-      ).toContainText('Passed');
+    await expect(
+      page.getByTestId('contract-status-card-item-schema-status')
+    ).toContainText('Passed');
 
-      // Modify the first 2 columns with PATCH API
-      await table.patch({
-        apiContext,
-        patchData: [
-          {
-            op: 'replace',
-            path: '/columns/0/name',
-            value: 'new_column_0',
-          },
-          {
-            op: 'replace',
-            path: '/columns/0/fullyQualifiedName',
-            value: `${table.entityResponseData.fullyQualifiedName}.new_column_0`,
-          },
-          {
-            op: 'replace',
-            path: '/columns/1/name',
-            value: 'new_column_1',
-          },
-          {
-            op: 'replace',
-            path: '/columns/1/fullyQualifiedName',
-            value: `${table.entityResponseData.fullyQualifiedName}.new_column_1`,
-          },
-        ],
-      });
+    // Modify the first 2 columns with PATCH API
+    await table.patch({
+      apiContext,
+      patchData: [
+        {
+          op: 'replace',
+          path: '/columns/0/name',
+          value: 'new_column_0',
+        },
+        {
+          op: 'replace',
+          path: '/columns/0/fullyQualifiedName',
+          value: `${table.entityResponseData.fullyQualifiedName}.new_column_0`,
+        },
+        {
+          op: 'replace',
+          path: '/columns/1/name',
+          value: 'new_column_1',
+        },
+        {
+          op: 'replace',
+          path: '/columns/1/fullyQualifiedName',
+          value: `${table.entityResponseData.fullyQualifiedName}.new_column_1`,
+        },
+      ],
+    });
 
-      // Run Contract After Schema Change should Fail
-      await page.getByTestId('manage-contract-actions').click();
+    // Run Contract After Schema Change should Fail
+    await page.getByTestId('manage-contract-actions').click();
 
-      await page.getByTestId('contract-action-dropdown').waitFor({
-        state: 'visible',
-      });
+    await page.getByTestId('contract-action-dropdown').waitFor({
+      state: 'visible',
+    });
 
-      // The run stores a Running result before its outcome; reloading before the validate call
-      // returns can show Running for good.
-      await clickAndWaitFor(
-        page,
-        page.getByTestId('contract-run-now-button'),
-        '/api/v1/dataContracts/*/validate'
-      );
+    // The run stores a Running result before its outcome; reloading before the validate call
+    // returns can show Running for good.
+    await clickAndWaitFor(
+      page,
+      page.getByTestId('contract-run-now-button'),
+      '/api/v1/dataContracts/*/validate'
+    );
 
-      await reloadContractPage(page);
+    await reloadContractPage(page);
 
-      await expect(
-        page.getByTestId('contract-status-card-item-schema-status')
-      ).toContainText('Failed');
-      await expect(
-        page.getByTestId('data-contract-latest-result-btn')
-      ).toContainText('Contract Failed');
+    await expect(
+      page.getByTestId('contract-status-card-item-schema-status')
+    ).toContainText('Failed');
+    await expect(
+      page.getByTestId('data-contract-latest-result-btn')
+    ).toContainText('Contract Failed');
 
-      await expect(
-        page.getByTestId(
-          `schema-column-${table.entityLinkColumnsName[0]}-failed`
-        )
-      ).toBeVisible();
+    await expect(
+      page.getByTestId(`schema-column-${table.entityLinkColumnsName[0]}-failed`)
+    ).toBeVisible();
 
-      await expect(
-        page.getByTestId(
-          `schema-column-${table.entityLinkColumnsName[1]}-failed`
-        )
-      ).toBeVisible();
+    await expect(
+      page.getByTestId(`schema-column-${table.entityLinkColumnsName[1]}-failed`)
+    ).toBeVisible();
 
-      // Check the Columns Present in Contract Schema Form Component
+    // Check the Columns Present in Contract Schema Form Component
 
-      await page.getByTestId('manage-contract-actions').click();
+    await page.getByTestId('manage-contract-actions').click();
 
-      await page.getByTestId('contract-action-dropdown').waitFor({
-        state: 'visible',
-      });
-      await page.getByTestId('contract-edit-button').click();
+    await page.getByTestId('contract-action-dropdown').waitFor({
+      state: 'visible',
+    });
+    await page.getByTestId('contract-edit-button').click();
 
-      await page.getByRole('tab', { name: 'Schema' }).click();
+    await page.getByRole('tab', { name: 'Schema' }).click();
 
-      // Old column should be visible and we should un-check them
-      await page
-        .locator(
-          `[data-row-key="${entityFQN}.${table.entityLinkColumnsName[0]}"] label[slot="selection"]`
-        )
-        .click();
+    // Old column should be visible and we should un-check them
+    await page
+      .locator(
+        `[data-row-key="${entityFQN}.${table.entityLinkColumnsName[0]}"] label[slot="selection"]`
+      )
+      .click();
 
-      await page
-        .locator(
-          `[data-row-key="${entityFQN}.${table.entityLinkColumnsName[1]}"] label[slot="selection"]`
-        )
-        .click();
+    await page
+      .locator(
+        `[data-row-key="${entityFQN}.${table.entityLinkColumnsName[1]}"] label[slot="selection"]`
+      )
+      .click();
 
-      // Select newly added column
-      await page
-        .locator(
-          `[data-row-key="${entityFQN}.new_column_0"] label[slot="selection"]`
-        )
-        .click();
-      await page
-        .locator(
-          `[data-row-key="${entityFQN}.new_column_1"] label[slot="selection"]`
-        )
-        .click();
+    // Select newly added column
+    await page
+      .locator(
+        `[data-row-key="${entityFQN}.new_column_0"] label[slot="selection"]`
+      )
+      .click();
+    await page
+      .locator(
+        `[data-row-key="${entityFQN}.new_column_1"] label[slot="selection"]`
+      )
+      .click();
 
-      // save and trigger contract validation
-      await saveAndTriggerDataContractValidation(page, true);
+    // save and trigger contract validation
+    await saveAndTriggerDataContractValidation(page, true);
 
-      await expect(
-        page.getByTestId('contract-status-card-item-schema-status')
-      ).toContainText('Passed');
-    }
-  );
+    await expect(
+      page.getByTestId('contract-status-card-item-schema-status')
+    ).toContainText('Passed');
+  });
 
   test(
     'should allow adding a semantic with multiple rules',
@@ -2016,369 +1938,348 @@ test.describe('Data Contracts', () => {
     }
   );
 
-  test(
-    'creates, edits, and reloads a minute refresh frequency',
-    migratedTo.split(
-      'src/test/browser/data-contracts/DataContractSlaSecurity.browser.test.tsx',
-      'DataContractResourceIT#{testMinuteRefreshFrequencyCreateReadAndPatch,testInvalidRefreshIntervalIsRejectedByNativeRequests}'
-    ),
-    async ({ page }) => {
-      test.slow();
+  test('creates, edits, and reloads a minute refresh frequency', async ({
+    page,
+  }) => {
+    test.slow();
 
-      const { apiContext } = await getApiContext(page);
-      const table = new TableClass();
+    const { apiContext } = await getApiContext(page);
+    const table = new TableClass();
 
-      try {
-        await table.create(apiContext);
-        await table.visitEntityPage(page);
-        await navigateToContractTab(page);
-        await clickAddContractButton(page);
-        await fillContractName(page, 'Minute freshness');
-        const editor = page.getByTestId('add-contract-card');
-        const slaTab = editor.getByRole('tab', { name: 'SLA', exact: true });
-        await slaTab.click();
-        const interval = editor.getByRole('textbox', { name: 'Interval' });
-        const saveButton = editor.getByTestId('save-contract-btn');
-        await interval.fill('15');
-        await selectDropdownOption({
-          page,
-          testId: 'refresh-frequency-unit-select',
-          optionName: 'Minute',
-        });
-        await saveButton.click();
-        const slaCard = page.getByTestId('contract-sla-card');
-        await expect(slaCard).toContainText(/15 minutes/i);
-
-        await clickEditContractButton(page);
-        await slaTab.click();
-        await expect(interval).toHaveValue('15');
-        await interval.fill('0');
-        await expect(
-          editor.getByText(/enter a whole number between 1 and/i)
-        ).toBeVisible();
-        await expect(saveButton).toBeDisabled();
-
-        await selectDropdownOption({
-          page,
-          testId: 'refresh-frequency-unit-select',
-          optionName: 'Hour',
-        });
-        await interval.fill('0.25');
-        await expect(
-          editor.getByText(/enter a whole number between 1 and/i)
-        ).toBeVisible();
-        await expect(saveButton).toBeDisabled();
-
-        await selectDropdownOption({
-          page,
-          testId: 'refresh-frequency-unit-select',
-          optionName: 'Minute',
-        });
-        await interval.fill('15e');
-        await expect(interval).toHaveValue('15e');
-        await expect(
-          editor.getByText(/enter a whole number between 1 and/i)
-        ).toBeVisible();
-        await editor.getByRole('tab', { name: 'Contract Details' }).click();
-        await fillContractName(page, 'Updated minute freshness');
-        await expect(saveButton).toBeDisabled();
-
-        await slaTab.click();
-        await interval.fill('1');
-        await expect(saveButton).toBeEnabled();
-        await saveButton.click();
-        await expect(slaCard).toContainText(/1 minute\b/i);
-
-        const [reloadedContract] = await Promise.all([
-          page.waitForResponse((response) => {
-            const url = new URL(response.url());
-
-            return (
-              response.request().method() === 'GET' &&
-              url.pathname === '/api/v1/dataContracts/entity' &&
-              url.searchParams.get('entityId') === table.entityResponseData.id
-            );
-          }),
-          page.reload(),
-        ]);
-        expect(reloadedContract.status()).toBe(200);
-        await expect(slaCard).toContainText(/1 minute\b/i);
-      } finally {
-        await table.delete(apiContext);
-      }
-    }
-  );
-
-  test(
-    'Add and update Security and SLA tabs',
-    migratedTo.browser(
-      'src/test/browser/data-contracts/DataContractSlaSecurity.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      test.slow(true);
-
-      const { apiContext } = await getApiContext(page);
-      const table = new TableClass();
+    try {
       await table.create(apiContext);
-
-      await test.step('Add Security and SLA Details', async () => {
-        await redirectToHomePage(page);
-        await table.visitEntityPage(page);
-
-        await navigateToContractTab(page);
-
-        await page.getByTestId('add-contract-button').click();
-
-        await expect(page.getByTestId('add-contract-menu')).toBeVisible();
-        await page.getByTestId('create-contract-button').click();
-
-        await expect(page.getByTestId('add-contract-card')).toBeVisible();
-
-        await fillContractName(page, DATA_CONTRACT_DETAILS.name);
-
-        await saveSecurityAndSLADetails(
-          page,
-          DATA_CONTRACT_SECURITY_DETAILS_1,
-          table,
-          true
-        );
-
-        await expect(page.getByTestId('contract-title')).toContainText(
-          DATA_CONTRACT_DETAILS.name
-        );
+      await table.visitEntityPage(page);
+      await navigateToContractTab(page);
+      await clickAddContractButton(page);
+      await fillContractName(page, 'Minute freshness');
+      const editor = page.getByTestId('add-contract-card');
+      const slaTab = editor.getByRole('tab', { name: 'SLA', exact: true });
+      await slaTab.click();
+      const interval = editor.getByRole('textbox', { name: 'Interval' });
+      const saveButton = editor.getByTestId('save-contract-btn');
+      await interval.fill('15');
+      await selectDropdownOption({
+        page,
+        testId: 'refresh-frequency-unit-select',
+        optionName: 'Minute',
       });
+      await saveButton.click();
+      const slaCard = page.getByTestId('contract-sla-card');
+      await expect(slaCard).toContainText(/15 minutes/i);
 
-      await test.step('Validate Security and SLA Details', async () => {
-        // Validate on Contract Detail Page For Security
-        await expect(page.getByTestId('security-card')).toBeVisible();
+      await clickEditContractButton(page);
+      await slaTab.click();
+      await expect(interval).toHaveValue('15');
+      await interval.fill('0');
+      await expect(
+        editor.getByText(/enter a whole number between 1 and/i)
+      ).toBeVisible();
+      await expect(saveButton).toBeDisabled();
 
-        await expect(
-          page.getByTestId('contract-security-classification')
-        ).toContainText(
-          DATA_CONTRACT_SECURITY_DETAILS_1.dataClassificationName
-        );
+      await selectDropdownOption({
+        page,
+        testId: 'refresh-frequency-unit-select',
+        optionName: 'Hour',
+      });
+      await interval.fill('0.25');
+      await expect(
+        editor.getByText(/enter a whole number between 1 and/i)
+      ).toBeVisible();
+      await expect(saveButton).toBeDisabled();
 
-        await expect(
-          page.getByTestId('contract-security-access-policy-0')
-        ).toContainText(
-          DATA_CONTRACT_SECURITY_DETAILS_1.consumers.accessPolicyName
-        );
+      await selectDropdownOption({
+        page,
+        testId: 'refresh-frequency-unit-select',
+        optionName: 'Minute',
+      });
+      await interval.fill('15e');
+      await expect(interval).toHaveValue('15e');
+      await expect(
+        editor.getByText(/enter a whole number between 1 and/i)
+      ).toBeVisible();
+      await editor.getByRole('tab', { name: 'Contract Details' }).click();
+      await fillContractName(page, 'Updated minute freshness');
+      await expect(saveButton).toBeDisabled();
 
-        for (const identity of DATA_CONTRACT_SECURITY_DETAILS_1.consumers
-          .identities) {
-          await expect(
-            page.getByTestId(`contract-security-identities-0-${identity}`)
-          ).toBeVisible();
-        }
+      await slaTab.click();
+      await interval.fill('1');
+      await expect(saveButton).toBeEnabled();
+      await saveButton.click();
+      await expect(slaCard).toContainText(/1 minute\b/i);
 
-        for (const filter of DATA_CONTRACT_SECURITY_DETAILS_1.consumers
-          .row_filters) {
-          await expect(
-            page.getByTestId(`contract-security-rowFilter-0-${filter.index}`)
-          ).toContainText(
-            `${table.columnsName[filter.index]} = ${filter.values[0]},${
-              filter.values[1]
-            }`,
-            { timeout: ACTION_TIMEOUT }
+      const [reloadedContract] = await Promise.all([
+        page.waitForResponse((response) => {
+          const url = new URL(response.url());
+
+          return (
+            response.request().method() === 'GET' &&
+            url.pathname === '/api/v1/dataContracts/entity' &&
+            url.searchParams.get('entityId') === table.entityResponseData.id
           );
-        }
+        }),
+        page.reload(),
+      ]);
+      expect(reloadedContract.status()).toBe(200);
+      await expect(slaCard).toContainText(/1 minute\b/i);
+    } finally {
+      await table.delete(apiContext);
+    }
+  });
 
-        // Validate on Contract Detail Page
-        await expect(page.getByTestId('contract-sla-card')).toBeVisible();
-        await expect(
-          page.getByText(
-            'Freshness: Data must be updated within the last 10 day'
-          )
-        ).toBeVisible();
-        await expect(
-          page.getByText(
-            'Completeness: Data availability is scheduled for 12:15 each day'
-          )
-        ).toBeVisible();
-        await expect(
-          page.getByText('Latency: Query response must be under 20 hour')
-        ).toBeVisible();
-        await expect(
-          page.getByText('Retention: Data should be retained for 30 week')
-        ).toBeVisible();
+  test('Add and update Security and SLA tabs', async ({ page }) => {
+    test.slow(true);
 
-        await expect(
-          page.getByText(
-            `Column: Represents data refresh time corresponding to ${table.columnsName[0]}`
-          )
-        ).toBeVisible({ timeout: ACTION_TIMEOUT });
+    const { apiContext } = await getApiContext(page);
+    const table = new TableClass();
+    await table.create(apiContext);
 
-        await openContractActionsDropdown(page);
-        await page.getByTestId('contract-edit-button').click();
-        await validateSecurityAndSLADetails(
-          page,
-          DATA_CONTRACT_SECURITY_DETAILS_1,
-          table
+    await test.step('Add Security and SLA Details', async () => {
+      await redirectToHomePage(page);
+      await table.visitEntityPage(page);
+
+      await navigateToContractTab(page);
+
+      await page.getByTestId('add-contract-button').click();
+
+      await expect(page.getByTestId('add-contract-menu')).toBeVisible();
+      await page.getByTestId('create-contract-button').click();
+
+      await expect(page.getByTestId('add-contract-card')).toBeVisible();
+
+      await fillContractName(page, DATA_CONTRACT_DETAILS.name);
+
+      await saveSecurityAndSLADetails(
+        page,
+        DATA_CONTRACT_SECURITY_DETAILS_1,
+        table,
+        true
+      );
+
+      await expect(page.getByTestId('contract-title')).toContainText(
+        DATA_CONTRACT_DETAILS.name
+      );
+    });
+
+    await test.step('Validate Security and SLA Details', async () => {
+      // Validate on Contract Detail Page For Security
+      await expect(page.getByTestId('security-card')).toBeVisible();
+
+      await expect(
+        page.getByTestId('contract-security-classification')
+      ).toContainText(DATA_CONTRACT_SECURITY_DETAILS_1.dataClassificationName);
+
+      await expect(
+        page.getByTestId('contract-security-access-policy-0')
+      ).toContainText(
+        DATA_CONTRACT_SECURITY_DETAILS_1.consumers.accessPolicyName
+      );
+
+      for (const identity of DATA_CONTRACT_SECURITY_DETAILS_1.consumers
+        .identities) {
+        await expect(
+          page.getByTestId(`contract-security-identities-0-${identity}`)
+        ).toBeVisible();
+      }
+
+      for (const filter of DATA_CONTRACT_SECURITY_DETAILS_1.consumers
+        .row_filters) {
+        await expect(
+          page.getByTestId(`contract-security-rowFilter-0-${filter.index}`)
+        ).toContainText(
+          `${table.columnsName[filter.index]} = ${filter.values[0]},${
+            filter.values[1]
+          }`,
+          { timeout: ACTION_TIMEOUT }
         );
-      });
+      }
 
-      await test.step('Update Security and SLA Details', async () => {
-        await saveSecurityAndSLADetails(
-          page,
-          DATA_CONTRACT_SECURITY_DETAILS_2,
-          table,
-          false,
-          true
+      // Validate on Contract Detail Page
+      await expect(page.getByTestId('contract-sla-card')).toBeVisible();
+      await expect(
+        page.getByText('Freshness: Data must be updated within the last 10 day')
+      ).toBeVisible();
+      await expect(
+        page.getByText(
+          'Completeness: Data availability is scheduled for 12:15 each day'
+        )
+      ).toBeVisible();
+      await expect(
+        page.getByText('Latency: Query response must be under 20 hour')
+      ).toBeVisible();
+      await expect(
+        page.getByText('Retention: Data should be retained for 30 week')
+      ).toBeVisible();
+
+      await expect(
+        page.getByText(
+          `Column: Represents data refresh time corresponding to ${table.columnsName[0]}`
+        )
+      ).toBeVisible({ timeout: ACTION_TIMEOUT });
+
+      await openContractActionsDropdown(page);
+      await page.getByTestId('contract-edit-button').click();
+      await validateSecurityAndSLADetails(
+        page,
+        DATA_CONTRACT_SECURITY_DETAILS_1,
+        table
+      );
+    });
+
+    await test.step('Update Security and SLA Details', async () => {
+      await saveSecurityAndSLADetails(
+        page,
+        DATA_CONTRACT_SECURITY_DETAILS_2,
+        table,
+        false,
+        true
+      );
+    });
+
+    await test.step('Validate the updated values Security and SLA Details', async () => {
+      const updatedContractSecurityData = {
+        ...DATA_CONTRACT_SECURITY_DETAILS_2,
+        ...DATA_CONTRACT_SECURITY_DETAILS_2_VERIFIED_DETAILS,
+      };
+
+      // Validate on Contract Detail Page For Security
+      await expect(page.getByTestId('security-card')).toBeVisible();
+
+      await expect(
+        page.getByTestId('contract-security-classification')
+      ).toContainText(updatedContractSecurityData.dataClassificationName);
+
+      await expect(
+        page.getByTestId('contract-security-access-policy-0')
+      ).toContainText(updatedContractSecurityData.consumers.accessPolicyName);
+
+      for (const identity of updatedContractSecurityData.consumers.identities) {
+        await expect(
+          page.getByTestId(`contract-security-identities-0-${identity}`)
+        ).toBeVisible();
+      }
+
+      for (const filter of updatedContractSecurityData.consumers.row_filters) {
+        await expect(
+          page.getByTestId(`contract-security-rowFilter-0-${filter.index}`)
+        ).toContainText(
+          `${table.columnsName[filter.index]} = ${filter.values[0]},${
+            filter.values[1]
+          },${filter.values[2]},${filter.values[3]}`,
+          { timeout: ACTION_TIMEOUT }
         );
-      });
+      }
 
-      await test.step('Validate the updated values Security and SLA Details', async () => {
-        const updatedContractSecurityData = {
+      // Validate the updated data on Contract Detail Page
+      await expect(page.getByTestId('contract-sla-card')).toBeVisible();
+      await expect(
+        page.getByText(
+          'Freshness: Data must be updated within the last 50 hour'
+        )
+      ).toBeVisible();
+      await expect(
+        page.getByText(
+          'Completeness: Data availability is scheduled for 05:34 each day'
+        )
+      ).toBeVisible();
+      await expect(
+        page.getByText('Latency: Query response must be under 60 minute')
+      ).toBeVisible();
+      await expect(
+        page.getByText('Retention: Data should be retained for 70 year')
+      ).toBeVisible();
+
+      await expect(
+        page.getByText(
+          `Column: Represents data refresh time corresponding to ${table.columnsName[1]}`
+        )
+      ).toBeVisible({ timeout: ACTION_TIMEOUT });
+
+      await clickEditContractButton(page);
+      await validateSecurityAndSLADetails(
+        page,
+        {
           ...DATA_CONTRACT_SECURITY_DETAILS_2,
           ...DATA_CONTRACT_SECURITY_DETAILS_2_VERIFIED_DETAILS,
-        };
+        },
+        table,
+        true
+      );
+    });
 
-        // Validate on Contract Detail Page For Security
-        await expect(page.getByTestId('security-card')).toBeVisible();
+    await test.step('Validate after removing security policies', async () => {
+      await page.getByRole('tab', { name: 'Security' }).click();
 
-        await expect(
-          page.getByTestId('contract-security-classification')
-        ).toContainText(updatedContractSecurityData.dataClassificationName);
+      await page.getByTestId('cancel-policy-button').click();
+      await page.getByTestId('delete-policy-0').click();
 
-        await expect(
-          page.getByTestId('contract-security-access-policy-0')
-        ).toContainText(updatedContractSecurityData.consumers.accessPolicyName);
+      const saveContractResponse = page.waitForResponse(
+        '/api/v1/dataContracts/*'
+      );
+      await page.getByTestId('save-contract-btn').click();
+      await saveContractResponse;
 
-        for (const identity of updatedContractSecurityData.consumers
-          .identities) {
-          await expect(
-            page.getByTestId(`contract-security-identities-0-${identity}`)
-          ).toBeVisible();
-        }
+      await waitForAllLoadersToDisappear(page);
 
-        for (const filter of updatedContractSecurityData.consumers
-          .row_filters) {
-          await expect(
-            page.getByTestId(`contract-security-rowFilter-0-${filter.index}`)
-          ).toContainText(
-            `${table.columnsName[filter.index]} = ${filter.values[0]},${
-              filter.values[1]
-            },${filter.values[2]},${filter.values[3]}`,
-            { timeout: ACTION_TIMEOUT }
-          );
-        }
+      await expect(
+        page.getByTestId('contract-security-policy-container')
+      ).not.toBeVisible();
 
-        // Validate the updated data on Contract Detail Page
+      await openContractActionsDropdown(page);
+
+      await page.getByTestId('contract-edit-button').click();
+
+      await page.getByRole('tab', { name: 'Security' }).click();
+
+      await expect(page.getByTestId('add-policy-button')).not.toBeDisabled();
+
+      await page.getByTestId('add-policy-button').click();
+
+      await expect(page.getByTestId('access-policy-input-0')).toBeVisible();
+      await expect(page.getByTestId('columnName-input-0-0')).toBeVisible();
+    });
+  });
+
+  test('ODCS Import Modal with Merge Mode should preserve existing contract ID', async ({
+    page,
+  }) => {
+    test.slow(true);
+
+    const { apiContext } = await getApiContext(page);
+    const table = new TableClass();
+    await table.create(apiContext);
+
+    try {
+      await test.step('Create initial contract via ODCS import', async () => {
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await navigateToContractTab(page);
+        await importOdcsViaDropdown(page, ODCS_WITH_SLA_YAML, 'initial.yaml');
+
+        await toastNotification(page, 'ODCS Contract imported successfully');
+
+        await expect(page.getByTestId('contract-title')).toBeVisible();
         await expect(page.getByTestId('contract-sla-card')).toBeVisible();
-        await expect(
-          page.getByText(
-            'Freshness: Data must be updated within the last 50 hour'
-          )
-        ).toBeVisible();
-        await expect(
-          page.getByText(
-            'Completeness: Data availability is scheduled for 05:34 each day'
-          )
-        ).toBeVisible();
-        await expect(
-          page.getByText('Latency: Query response must be under 60 minute')
-        ).toBeVisible();
-        await expect(
-          page.getByText('Retention: Data should be retained for 70 year')
-        ).toBeVisible();
-
-        await expect(
-          page.getByText(
-            `Column: Represents data refresh time corresponding to ${table.columnsName[1]}`
-          )
-        ).toBeVisible({ timeout: ACTION_TIMEOUT });
-
-        await clickEditContractButton(page);
-        await validateSecurityAndSLADetails(
-          page,
-          {
-            ...DATA_CONTRACT_SECURITY_DETAILS_2,
-            ...DATA_CONTRACT_SECURITY_DETAILS_2_VERIFIED_DETAILS,
-          },
-          table,
-          true
-        );
       });
 
-      await test.step('Validate after removing security policies', async () => {
-        await page.getByRole('tab', { name: 'Security' }).click();
+      await test.step('Import again via modal with merge mode (default)', async () => {
+        // Click to import via the modal
+        await page.getByTestId('manage-contract-actions').click();
 
-        await page.getByTestId('cancel-policy-button').click();
-        await page.getByTestId('delete-policy-0').click();
-
-        const saveContractResponse = page.waitForResponse(
-          '/api/v1/dataContracts/*'
-        );
-        await page.getByTestId('save-contract-btn').click();
-        await saveContractResponse;
-
-        await waitForAllLoadersToDisappear(page);
-
-        await expect(
-          page.getByTestId('contract-security-policy-container')
-        ).not.toBeVisible();
-
-        await openContractActionsDropdown(page);
-
-        await page.getByTestId('contract-edit-button').click();
-
-        await page.getByRole('tab', { name: 'Security' }).click();
-
-        await expect(page.getByTestId('add-policy-button')).not.toBeDisabled();
-
-        await page.getByTestId('add-policy-button').click();
-
-        await expect(page.getByTestId('access-policy-input-0')).toBeVisible();
-        await expect(page.getByTestId('columnName-input-0-0')).toBeVisible();
-      });
-    }
-  );
-
-  test(
-    'ODCS Import Modal with Merge Mode should preserve existing contract ID',
-    migratedTo.split(
-      'src/test/browser/data-contracts/DataContractOdcsImport.browser.test.tsx',
-      'DataContractResourceIT#testODCSYamlMergeMode'
-    ),
-    async ({ page }) => {
-      test.slow(true);
-
-      const { apiContext } = await getApiContext(page);
-      const table = new TableClass();
-      await table.create(apiContext);
-
-      try {
-        await test.step('Create initial contract via ODCS import', async () => {
-          await redirectToHomePage(page);
-          await table.visitEntityPage(page);
-          await navigateToContractTab(page);
-          await importOdcsViaDropdown(page, ODCS_WITH_SLA_YAML, 'initial.yaml');
-
-          await toastNotification(page, 'ODCS Contract imported successfully');
-
-          await expect(page.getByTestId('contract-title')).toBeVisible();
-          await expect(page.getByTestId('contract-sla-card')).toBeVisible();
+        await page.getByTestId('contract-action-dropdown').waitFor({
+          state: 'visible',
         });
 
-        await test.step('Import again via modal with merge mode (default)', async () => {
-          // Click to import via the modal
-          await page.getByTestId('manage-contract-actions').click();
+        await page.getByTestId('import-odcs-contract-button').click();
 
-          await page.getByTestId('contract-action-dropdown').waitFor({
-            state: 'visible',
-          });
+        // Modal should be visible
+        await page.getByTestId('import-contract-modal').waitFor();
 
-          await page.getByTestId('import-odcs-contract-button').click();
-
-          // Modal should be visible
-          await page.getByTestId('import-contract-modal').waitFor();
-
-          // Upload a new ODCS file with different content
-          const fileInput = page.getByTestId('file-upload-input');
-          await fileInput.setInputFiles({
-            name: 'update.yaml',
-            mimeType: 'application/yaml',
-            buffer: Buffer.from(`apiVersion: v3.1.0
+        // Upload a new ODCS file with different content
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'update.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(`apiVersion: v3.1.0
 kind: DataContract
 id: merge-update
 name: Updated via Merge
@@ -2387,84 +2288,79 @@ status: active
 description:
   purpose: Updated description via merge mode
 `),
-          });
-
-          // Modal should show "existing contract detected" warning and merge/replace options
-          await expect(
-            page.getByTestId('existing-contract-warning')
-          ).toBeVisible();
-
-          // Verify merge is default selected
-          await expect(page.getByTestId('import-mode-merge')).toBeVisible();
-          await expect(
-            page.locator('input[type="radio"][value="merge"]')
-          ).toBeChecked();
-
-          // Import with merge mode
-          const importResponse = page.waitForResponse(
-            '/api/v1/dataContracts/odcs/yaml**mode=merge**'
-          );
-
-          await page.getByTestId('import-button').click();
-          await importResponse;
-
-          await toastNotification(page, 'ODCS Contract imported successfully');
-
-          // SLA should still be preserved from original import (merge mode preserves fields)
-          await expect(page.getByTestId('contract-sla-card')).toBeVisible();
         });
-      } finally {
-        await test.step('Cleanup: Delete contract', async () => {
-          await deleteContract(page);
-        });
-      }
+
+        // Modal should show "existing contract detected" warning and merge/replace options
+        await expect(
+          page.getByTestId('existing-contract-warning')
+        ).toBeVisible();
+
+        // Verify merge is default selected
+        await expect(page.getByTestId('import-mode-merge')).toBeVisible();
+        await expect(
+          page.locator('input[type="radio"][value="merge"]')
+        ).toBeChecked();
+
+        // Import with merge mode
+        const importResponse = page.waitForResponse(
+          '/api/v1/dataContracts/odcs/yaml**mode=merge**'
+        );
+
+        await page.getByTestId('import-button').click();
+        await importResponse;
+
+        await toastNotification(page, 'ODCS Contract imported successfully');
+
+        // SLA should still be preserved from original import (merge mode preserves fields)
+        await expect(page.getByTestId('contract-sla-card')).toBeVisible();
+      });
+    } finally {
+      await test.step('Cleanup: Delete contract', async () => {
+        await deleteContract(page);
+      });
     }
-  );
+  });
 
-  test(
-    'ODCS Import Modal with Replace Mode should overwrite all fields',
-    migratedTo.split(
-      'src/test/browser/data-contracts/DataContractOdcsImport.browser.test.tsx',
-      'DataContractResourceIT#testODCSYamlReplaceModeDropsTheSla'
-    ),
-    async ({ page }) => {
-      test.slow(true);
+  test('ODCS Import Modal with Replace Mode should overwrite all fields', async ({
+    page,
+  }) => {
+    test.slow(true);
 
-      const { apiContext } = await getApiContext(page);
-      const table = new TableClass();
-      await table.create(apiContext);
+    const { apiContext } = await getApiContext(page);
+    const table = new TableClass();
+    await table.create(apiContext);
 
-      try {
-        await test.step('Create initial contract with SLA via ODCS import', async () => {
-          await redirectToHomePage(page);
-          await table.visitEntityPage(page);
-          await navigateToContractTab(page);
-          await importOdcsViaDropdown(page, ODCS_WITH_SLA_YAML, 'initial.yaml');
+    try {
+      await test.step('Create initial contract with SLA via ODCS import', async () => {
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await navigateToContractTab(page);
+        await importOdcsViaDropdown(page, ODCS_WITH_SLA_YAML, 'initial.yaml');
 
-          await toastNotification(page, 'ODCS Contract imported successfully');
+        await toastNotification(page, 'ODCS Contract imported successfully');
 
-          // Verify SLA is present
-          await expect(page.getByTestId('contract-sla-card')).toBeVisible();
+        // Verify SLA is present
+        await expect(page.getByTestId('contract-sla-card')).toBeVisible();
+      });
+
+      await test.step('Import again via modal with replace mode', async () => {
+        await page.getByTestId('manage-contract-actions').click();
+
+        await page.getByTestId('contract-action-dropdown').waitFor({
+          state: 'visible',
         });
 
-        await test.step('Import again via modal with replace mode', async () => {
-          await page.getByTestId('manage-contract-actions').click();
+        await page.getByTestId('import-odcs-contract-button').click();
 
-          await page.getByTestId('contract-action-dropdown').waitFor({
-            state: 'visible',
-          });
+        // Modal should be visible
+        await page.getByTestId('import-contract-modal').waitFor();
 
-          await page.getByTestId('import-odcs-contract-button').click();
-
-          // Modal should be visible
-          await page.getByTestId('import-contract-modal').waitFor();
-
-          // Upload a new ODCS file with different content
-          const fileInput = page.getByTestId('file-upload-input');
-          await fileInput.setInputFiles({
-            name: 'replace.yaml',
-            mimeType: 'application/yaml',
-            buffer: Buffer.from(`apiVersion: v3.1.0
+        // Upload a new ODCS file with different content
+        const fileInput = page.getByTestId('file-upload-input');
+        await fileInput.setInputFiles({
+          name: 'replace.yaml',
+          mimeType: 'application/yaml',
+          buffer: Buffer.from(`apiVersion: v3.1.0
 kind: DataContract
 id: replace-contract
 name: Replaced Contract
@@ -2473,35 +2369,34 @@ status: active
 description:
   purpose: Completely replaced via replace mode
 `),
-          });
-
-          await expect(
-            page.getByTestId('existing-contract-warning')
-          ).toBeVisible();
-
-          // Select replace mode
-          await expect(page.getByTestId('import-mode-replace')).toBeVisible();
-          await page.getByTestId('import-mode-replace').click();
-
-          const importResponse = page.waitForResponse(
-            '/api/v1/dataContracts/odcs/yaml**mode=replace**'
-          );
-
-          await page.getByTestId('import-button').click();
-          await importResponse;
-
-          await toastNotification(page, 'ODCS Contract imported successfully');
-
-          await waitForAllLoadersToDisappear(page);
-
-          // SLA should NOT be visible (replace mode clears fields not in import)
-          await expect(page.getByTestId('contract-sla-card')).not.toBeVisible();
         });
-      } finally {
-        await test.step('Cleanup: Delete contract', async () => {
-          await deleteContract(page);
-        });
-      }
+
+        await expect(
+          page.getByTestId('existing-contract-warning')
+        ).toBeVisible();
+
+        // Select replace mode
+        await expect(page.getByTestId('import-mode-replace')).toBeVisible();
+        await page.getByTestId('import-mode-replace').click();
+
+        const importResponse = page.waitForResponse(
+          '/api/v1/dataContracts/odcs/yaml**mode=replace**'
+        );
+
+        await page.getByTestId('import-button').click();
+        await importResponse;
+
+        await toastNotification(page, 'ODCS Contract imported successfully');
+
+        await waitForAllLoadersToDisappear(page);
+
+        // SLA should NOT be visible (replace mode clears fields not in import)
+        await expect(page.getByTestId('contract-sla-card')).not.toBeVisible();
+      });
+    } finally {
+      await test.step('Cleanup: Delete contract', async () => {
+        await deleteContract(page);
+      });
     }
-  );
+  });
 });
