@@ -371,4 +371,76 @@ describe('AgentCard', () => {
 
     expect(screen.queryByTestId('run-agent-button')).not.toBeInTheDocument();
   });
+
+  describe('configuration state', () => {
+    const EDIT_AND_TRIGGER = { trigger: true, edit: true, delete: false };
+
+    it('should mark an agent that was never deployed and offer Deploy in place of Run', () => {
+      renderCard({ ...baseAgent, deployed: false }, EDIT_AND_TRIGGER);
+
+      expect(
+        screen.getByTestId('agent-not-deployed-badge')
+      ).toBeInTheDocument();
+      expect(screen.queryByTestId('run-agent-button')).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('deploy-agent-button'));
+
+      expect(mockOnAction).toHaveBeenCalledWith(
+        'deploy',
+        expect.objectContaining({ id: baseAgent.id })
+      );
+    });
+
+    it('should not offer Deploy to a user who cannot edit the agent', () => {
+      renderCard(
+        { ...baseAgent, deployed: false },
+        { trigger: true, edit: false, delete: false }
+      );
+
+      expect(
+        screen.queryByTestId('deploy-agent-button')
+      ).not.toBeInTheDocument();
+      expect(screen.queryByTestId('run-agent-button')).not.toBeInTheDocument();
+    });
+
+    it('should treat an absent deployed flag as deployed', () => {
+      renderCard(baseAgent, EDIT_AND_TRIGGER);
+
+      expect(
+        screen.queryByTestId('agent-not-deployed-badge')
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId('deploy-agent-button')
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('run-agent-button')).toBeInTheDocument();
+    });
+
+    it('should mark an agent whose filters differ from the connection', () => {
+      renderCard({ ...baseAgent, filtersDifferFromConnection: true });
+
+      expect(
+        screen.getByTestId('agent-filters-differ-badge')
+      ).toBeInTheDocument();
+      expect(mockAgentOverflowMenu).toHaveBeenCalledWith(
+        expect.objectContaining({ filtersDifferFromConnection: true })
+      );
+    });
+
+    it('should keep the configuration badges on a paused agent', () => {
+      renderCard({
+        ...baseAgent,
+        enabled: false,
+        deployed: false,
+        filtersDifferFromConnection: true,
+      });
+
+      expect(screen.getByTestId('paused-pipeline-badge')).toBeInTheDocument();
+      expect(
+        screen.getByTestId('agent-not-deployed-badge')
+      ).toBeInTheDocument();
+      expect(
+        screen.getByTestId('agent-filters-differ-badge')
+      ).toBeInTheDocument();
+    });
+  });
 });

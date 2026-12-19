@@ -38,6 +38,10 @@ import connectionsRouterClassBase from '../../../utils/ConnectionsRouterClassBas
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { downloadFile } from '../../../utils/Export/ExportUtils';
 import {
+  getConnectionFilterDriftFields,
+  getPipelineFilterPatternPatch,
+} from '../../../utils/IngestionConfigUtils';
+import {
   getErrorPlaceHolder,
   getLogViewerStatusFromAgentStatus,
   getLogViewerStatusFromRunStatus,
@@ -109,8 +113,13 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
   const navigate = useNavigate();
   const { platform } = useAirflowStatus();
   const { theme } = useApplicationStore();
-  const { runAgent, redeployAgent, killAgent, toggleAgent } =
-    useAgentActions(onRefresh);
+  const {
+    runAgent,
+    redeployAgent,
+    killAgent,
+    toggleAgent,
+    applyConnectionFilters,
+  } = useAgentActions(onRefresh);
   const agentFqns = useMemo(() => agents.map((agent) => agent.fqn), [agents]);
   const { agentPermissions } = useAgentPermissions(agentFqns);
   const [runsFor, setRunsFor] = useState<{
@@ -129,11 +138,45 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
   // refresh or delete that shortens the list must not leave the view past its last page.
   const { currentPage, pageSize, handlePageChange, handlePageSizeChange } =
     pagingInfo;
+  const connectionConfig = useMemo(() => {
+    const config = serviceDetails?.connection?.config;
+
+    return typeof config === 'object' && config !== null
+      ? (config as Record<string, unknown>)
+      : undefined;
+  }, [serviceDetails]);
+  // An agent copies the connection's filters only when it is created, so a
+  // later connection edit leaves existing agents behind until they are applied.
+  const driftFieldsById = useMemo(() => {
+    const driftFields = new Map<string, string[]>();
+    if (!connectionConfig) {
+      return driftFields;
+    }
+    ingestionPipelineList.forEach((pipeline) => {
+      const fields = getConnectionFilterDriftFields({
+        pipeline,
+        connectionConfig,
+        serviceCategory,
+      });
+      if (pipeline.id && fields.length > 0) {
+        driftFields.set(pipeline.id, fields);
+      }
+    });
+
+    return driftFields;
+  }, [connectionConfig, ingestionPipelineList, serviceCategory]);
   const lastPage = Math.max(1, Math.ceil(agents.length / pageSize));
   const page = Math.min(currentPage, lastPage);
   const pageAgents = useMemo(
-    () => agents.slice((page - 1) * pageSize, page * pageSize),
-    [agents, page, pageSize]
+    () =>
+      agents
+        .slice((page - 1) * pageSize, page * pageSize)
+        .map((agent) =>
+          driftFieldsById.has(agent.id)
+            ? { ...agent, filtersDifferFromConnection: true }
+            : agent
+        ),
+    [agents, driftFieldsById, page, pageSize]
   );
   // Write the clamped page back, so the URL does not keep a page past the end that the view would
   // jump back to once the list grows again. An empty list is skipped: before the first response it
@@ -216,13 +259,43 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
     }
   }, [deleteTarget, onRefresh]);
 
+  const applyAgentConnectionFilters = useCallback(
+    (agent: Agent) => {
+      const pipeline = ingestionPipelineList.find(({ id }) => id === agent.id);
+      const driftFields = driftFieldsById.get(agent.id);
+      if (!pipeline || !driftFields || !connectionConfig) {
+        return;
+      }
+
+      return applyConnectionFilters(
+        agent,
+        getPipelineFilterPatternPatch({
+          pipeline,
+          connectionConfig,
+          connectionFilterFields: driftFields,
+          serviceCategory,
+        })
+      );
+    },
+    [
+      applyConnectionFilters,
+      connectionConfig,
+      driftFieldsById,
+      ingestionPipelineList,
+      serviceCategory,
+    ]
+  );
+
   const onAction = useCallback(
     (action: string, agent: Agent): void | Promise<void> => {
       switch (action) {
         case 'run':
           return runAgent(agent);
+        case 'deploy':
         case 'redeploy':
           return redeployAgent(agent);
+        case 'apply-connection-filters':
+          return applyAgentConnectionFilters(agent);
         case 'kill':
           return killAgent(agent);
         case 'pause':
@@ -250,6 +323,7 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
     [
       runAgent,
       redeployAgent,
+      applyAgentConnectionFilters,
       killAgent,
       toggleAgent,
       navigate,

@@ -75,6 +75,10 @@ export interface Agent {
    */
   lastRunAt?: number;
   enabled?: boolean;
+  /** False when the saved configuration has never reached the pipeline service. */
+  deployed?: boolean;
+  /** True when the service connection sets filters this agent holds differently. */
+  filtersDifferFromConnection?: boolean;
 }
 
 export interface AgentsState {
