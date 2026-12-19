@@ -25,7 +25,6 @@ from typing import Any
 
 from dateutil.relativedelta import relativedelta
 
-from metadata.data_quality.processor.test_case_runner import resolve_column_path
 from metadata.domain.table_reference import TableReference
 from metadata.entity_resolution.table_binding import TableLookup
 from metadata.entity_resolution.table_search import get_database_service_type, get_table_binding_resolution
@@ -157,6 +156,7 @@ from metadata.ingestion.source.database.dbt.dbt_utils import (
     validate_custom_property_value,
 )
 from metadata.ingestion.source.database.dbt.models import DbtMeta
+from metadata.profiler.orm.converter.base import resolve_column_path
 from metadata.utils import fqn
 from metadata.utils.elasticsearch import get_entity_from_es_result
 from metadata.utils.entity_link import get_table_fqn

@@ -28,7 +28,6 @@ from metadata.generated.schema.entity.data.table import TableData
 from metadata.ingestion.source.database.informix.queries import (
     INFORMIX_GET_DRIVER_UNFRIENDLY_COLUMNS,
 )
-from metadata.profiler.processor.handle_partition import RANDOM_LABEL
 from metadata.sampler.sqlalchemy.sampler import SQASampler
 from metadata.utils.logger import profiler_interface_registry_logger
 
@@ -114,10 +113,12 @@ class InformixSampler(SQASampler):
 
         dataset = self.get_dataset()
         wanted = None if not columns else {column.name for column in columns}
+        physical_columns = inspect(self.raw_dataset, raiseerr=True).c
         sqa_columns = [
             column
-            for column in inspect(dataset).c  # pyright: ignore[reportOptionalMemberAccess]
-            if column.name != RANDOM_LABEL and (wanted is None or column.name in wanted)
+            for column in inspect(dataset, raiseerr=True).c
+            if any(column.shares_lineage(source) for source in physical_columns)
+            and (wanted is None or column.name in wanted)
         ]
         selected = [
             cast(column, LVarchar()).label(column.name) if column.name in castable else column for column in sqa_columns

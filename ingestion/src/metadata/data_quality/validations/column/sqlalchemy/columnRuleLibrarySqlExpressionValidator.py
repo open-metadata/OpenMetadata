@@ -19,6 +19,9 @@ from sqlalchemy import func, select, text
 from metadata.data_quality.validations.column.base.columnRuleLibrarySqlExpressionValidator import (
     ColumnRuleLibrarySqlExpressionValidator as BaseValidator,
 )
+from metadata.data_quality.validations.column.base.columnRuleLibrarySqlExpressionValidator import (
+    unwrap_quoted_column_placeholder,
+)
 from metadata.data_quality.validations.mixins.sqa_validator_mixin import (
     SQAValidatorMixin,
 )
@@ -26,6 +29,7 @@ from metadata.data_quality.validations.utils import (
     build_typed_text_clause,
     coerce_test_case_param_value,
 )
+from metadata.utils.fqn import split_raw_name, unquote_name
 from metadata.utils.helpers import is_safe_sql_query
 from metadata.utils.logger import test_suite_logger
 from metadata.utils.sqa_utils import escape_identifier_for_text_clause
@@ -60,17 +64,35 @@ class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, SQAValidatorMixin):
         if not sql_template:
             raise ValueError("Test definition does not have sqlExpression defined")
 
+        template_source = sql_template.root
         raw_params = self._get_raw_user_params()
 
+        column_reference = column_name
+        runner = cast("QueryRunner", getattr(self, "runner", None))
+        resolved_path = getattr(runner, "test_column_path", None)
+        link_path = tuple(unquote_name(part) for part in split_raw_name(column_name))
+        segments = resolved_path if isinstance(resolved_path, tuple) else link_path
+        if len(link_path) > 1 or segments != link_path or (segments and "." in segments[0]):
+            dialect = runner.session.connection().dialect
+            preparer = dialect.identifier_preparer
+            template_source = unwrap_quoted_column_placeholder(
+                template_source, preparer.initial_quote, preparer.final_quote
+            )
+            column_reference = ".".join(preparer.quote_identifier(segment) for segment in segments)
+            # TextClause applies DBAPI percent escaping when it compiles the final query.
+            if dialect.paramstyle in {"format", "pyformat"}:
+                column_reference = column_reference.replace("%%", "%")
+            column_reference = escape_identifier_for_text_clause(column_reference)
+
         bind_params_template = {
-            "column_name": column_name,
+            "column_name": column_reference,
             "table_name": escape_identifier_for_text_clause(table_name),
         }
         for param_name in raw_params:
             bind_params_template[param_name] = f":{param_name}"
 
         # User-authored template: sandboxed so it cannot reach Python internals.
-        template = SandboxedEnvironment().from_string(sql_template.root)
+        template = SandboxedEnvironment().from_string(template_source)
         compiled_sql = template.render(**bind_params_template)
 
         bound_names = set(text(compiled_sql)._bindparams)

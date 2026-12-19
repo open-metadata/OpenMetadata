@@ -14,8 +14,8 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
-from metadata.data_quality.interface.sqlalchemy.sqa_test_suite_interface import (
-    SQATestSuiteInterface,
+from metadata.data_quality.interface.sqlalchemy.databricks.test_suite_interface import (
+    DatabricksTestSuiteInterface,
 )
 from metadata.ingestion.connections.session import create_and_bind_session
 from metadata.ingestion.source.database.databricks.connection import (
@@ -23,7 +23,7 @@ from metadata.ingestion.source.database.databricks.connection import (
 )
 
 
-class UnityCatalogTestSuiteInterface(SQATestSuiteInterface):
+class UnityCatalogTestSuiteInterface(DatabricksTestSuiteInterface):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
 

@@ -11,14 +11,26 @@
 
 """Pandas validator for rule library SQL expression tests"""
 
+from keyword import iskeyword
+from typing import TYPE_CHECKING, cast
+
 from metadata.data_quality.validations.column.base.columnRuleLibrarySqlExpressionValidator import (
     ColumnRuleLibrarySqlExpressionValidator as BaseValidator,
+)
+from metadata.data_quality.validations.column.base.columnRuleLibrarySqlExpressionValidator import (
+    unwrap_quoted_column_placeholder,
 )
 from metadata.data_quality.validations.mixins.pandas_validator_mixin import (
     PandasValidatorMixin,
 )
+from metadata.ingestion.ometa.utils import model_str
+from metadata.profiler.orm.converter.base import resolve_om_column
+from metadata.utils.fqn import split_raw_name, unquote_name
 from metadata.utils.helpers import is_safe_pandas_query
 from metadata.utils.logger import test_suite_logger
+
+if TYPE_CHECKING:
+    from metadata.profiler.processor.runner import PandasRunner
 
 logger = test_suite_logger()
 
@@ -38,6 +50,24 @@ class ColumnRuleLibrarySqlExpressionValidator(BaseValidator, PandasValidatorMixi
     # Rows read while evaluating the expression, so the denominator does not cost a second pass
     # over the dataset.
     _evaluated_rows: int = 0
+
+    def _prepare_column_expression(self, template: str, column_name: str) -> tuple[str, str]:
+        table = cast("PandasRunner", self.runner).table_entity
+        resolved = resolve_om_column(table, column_name) if table is not None else None
+        if resolved is not None:
+            if resolved.depth:
+                raise ValueError("Nested column tests not supported for pandas")
+            column_name = model_str(resolved.column.name)
+        else:
+            parts = split_raw_name(column_name)
+            if len(parts) == 1:
+                column_name = unquote_name(parts[0])
+
+        if column_name.isidentifier() and not iskeyword(column_name):
+            return template, column_name
+        if "`" in column_name:
+            raise ValueError("Pandas query cannot reference a column name containing a backtick")
+        return unwrap_quoted_column_placeholder(template, "`", "`"), f"`{column_name}`"
 
     def _run_results(self, sql_expression: str) -> int:
         """Execute the pandas query expression and return matching row count.

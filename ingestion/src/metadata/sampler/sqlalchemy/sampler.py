@@ -261,17 +261,21 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
     def get_sample_query(self, static: StaticSamplingConfig | None, *, column=None) -> Query:
         """get query for sample data"""
         selectable = self.set_tablesample(static, self.raw_dataset.__table__)  # type: ignore
+        random_label = RANDOM_LABEL
+        physical_names = {name.casefold() for col in selectable.c for name in (col.name, col.key)}
+        while random_label in physical_names:
+            random_label += "_"
         with self.session_factory() as client:
             if static and static.profileSampleType == ProfileSampleType.PERCENTAGE:
                 rnd = self._base_sample_query(
                     selectable,
                     column,
-                    (ModuloFn(RandomNumFn(), 100)).label(RANDOM_LABEL),
+                    (ModuloFn(RandomNumFn(), 100)).label(random_label),
                 ).cte(f"{self.get_sampler_table_name()}_rnd")
                 session_query = client.query(rnd)
-                session_query = session_query.where(rnd.c.random <= static.profileSample)
+                session_query = session_query.where(rnd.c[random_label] <= static.profileSample)
                 if static.profileSample == 100 and self.sample_config.randomizedSample is True:
-                    session_query = session_query.order_by(rnd.c.random)
+                    session_query = session_query.order_by(rnd.c[random_label])
                 return session_query.cte(f"{self.get_sampler_table_name()}_sample")
 
             table_query = client.query(self.raw_dataset)
@@ -280,12 +284,12 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
             session_query = self._base_sample_query(
                 selectable,
                 column,
-                (ModuloFn(RandomNumFn(), table_query.count())).label(RANDOM_LABEL)
+                (ModuloFn(RandomNumFn(), table_query.count())).label(random_label)
                 if self.sample_config.randomizedSample is True
                 else None,
             )
             query = (
-                session_query.order_by(RANDOM_LABEL) if self.sample_config.randomizedSample is True else session_query
+                session_query.order_by(random_label) if self.sample_config.randomizedSample is True else session_query
             )
             return query.limit(static.profileSample if static else None).cte(f"{self.get_sampler_table_name()}_rnd")
 
@@ -318,16 +322,18 @@ class SQASampler(SamplerInterface, SQAInterfaceMixin):
             return self._fetch_sample_data_from_user_query()
 
         ds = self.get_dataset()
-        if not columns:
-            sqa_columns = [col for col in inspect(ds).c if col.name != RANDOM_LABEL]
-        else:
+        physical_columns = inspect(self.raw_dataset, raiseerr=True).c
+        sqa_columns = [
+            col
+            for col in inspect(ds, raiseerr=True).c
+            if any(col.shares_lineage(source) for source in physical_columns)
+        ]
+        if columns:
             # we can't directly use columns as it is bound to self.raw_dataset and not the rnd table.
             # If we use it, it will result in a cross join between self.raw_dataset and rnd table
             requested_names = {col.name for col in columns}
             sqa_columns = [
-                col
-                for col in inspect(ds, raiseerr=True).c
-                if col.name != RANDOM_LABEL and col.info.get(ORIGINAL_COLUMN_NAME, col.name) in requested_names
+                col for col in sqa_columns if col.info.get(ORIGINAL_COLUMN_NAME, col.name) in requested_names
             ]
 
         with self.session_factory() as client:
