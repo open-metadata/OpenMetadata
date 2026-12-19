@@ -29,6 +29,14 @@
             "asciifolding",
             "flatten_graph"
           ]
+        },
+        "om_ngram": {
+          "type": "custom",
+          "tokenizer": "n_gram_tokenizer",
+          "filter": [
+            "lowercase",
+            "asciifolding"
+          ]
         }
       },
       "filter": {
@@ -52,9 +60,22 @@
           "type": "stemmer",
           "name": "minimal_english"
         }
+      },
+      "tokenizer": {
+        "n_gram_tokenizer": {
+          "type": "ngram",
+          "min_gram": 2,
+          "max_gram": 3,
+          "token_chars": [
+            "letter",
+            "digit"
+          ]
+        }
       }
     },
-    "index": {}
+    "index": {
+      "max_ngram_diff": 1
+    }
   },
   "mappings": {
     "properties": {

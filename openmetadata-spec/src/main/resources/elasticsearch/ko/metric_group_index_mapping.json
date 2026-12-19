@@ -31,9 +31,9 @@
         "om_compound_analyzer": {
           "tokenizer": "standard",
           "filter": [
+            "compound_word_delimiter_graph",
             "lowercase",
             "asciifolding",
-            "compound_word_delimiter_graph",
             "flatten_graph"
           ]
         }
