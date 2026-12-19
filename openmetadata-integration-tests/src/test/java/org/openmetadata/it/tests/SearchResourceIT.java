@@ -874,6 +874,7 @@ public class SearchResourceIT {
     Domain domain = createDomain(ns);
     Table table = createOwnedTable(ns, owner, domain);
     SdkClients.adminClient().tables().delete(table.getId());
+    QueuedSearchWrites.await();
     String ownerKey = owner.getName().toLowerCase(Locale.ROOT);
     String domainKey = domain.getDisplayName().toLowerCase(Locale.ROOT);
 

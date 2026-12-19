@@ -1017,7 +1017,7 @@ public class ContainerRepository extends EntityRepository<Container> {
    * update-by-query. Only the container index is touched, because services of different types may
    * share a name, so another entity type can hold the very same FQN.
    */
-  private void updateAssetIndexes(String oldFqn, String newFqn) {
+  private void updateAssetIndexes(UUID containerId, String oldFqn, String newFqn) {
     searchRepository.queueFanOut(
         () -> {
           for (String indexName :
@@ -1028,7 +1028,7 @@ public class ContainerRepository extends EntityRepository<Container> {
           }
         },
         "containerUpdateAssetIndexes",
-        null,
+        containerId.toString(),
         newFqn,
         CONTAINER);
   }
@@ -1340,7 +1340,7 @@ public class ContainerRepository extends EntityRepository<Container> {
       recordChange(
           FIELD_PARENT, original.getParent(), updated.getParent(), true, entityReferenceMatch);
 
-      updateAssetIndexes(oldFqn, newFqn);
+      updateAssetIndexes(updated.getId(), oldFqn, newFqn);
       EntityRepository.finishInvalidateCacheForRenameCascade(CONTAINER, renamedContainers);
     }
 

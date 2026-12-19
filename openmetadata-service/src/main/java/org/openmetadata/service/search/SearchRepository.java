@@ -390,6 +390,10 @@ public class SearchRepository {
    * by a prefix or a query — to run after the request, once every search write queued before it has
    * been applied; inside a transaction, once it commits. A queued fan-out that issues another runs
    * it directly, since it already follows those writes. The locator is retried if the write fails.
+   *
+   * <p>Fan-outs run one at a time, in order, only when they name the same entity id. One that
+   * replaces an old value by a new one must therefore name the entity that changed by its id: two
+   * renames of an entity have no name in common, and the later one applied first is undone.
    */
   public void queueFanOut(
       Runnable esWrite, String operation, String entityId, String entityFqn, String entityType) {
@@ -2618,7 +2622,8 @@ public class SearchRepository {
     return true;
   }
 
-  void sweepOntologyChunks(String entityType) throws IOException {
+  /** Deletes the embedding chunks of terms that are gone or whose active release moved on. */
+  public void sweepOntologyChunks(String entityType) throws IOException {
     OntologyChunkIndex.sweep(searchClient, clusterAlias, entityType);
   }
 
@@ -3540,15 +3545,17 @@ public class SearchRepository {
     }
   }
 
+  /** Moves {@code assetIds} from the old domains to the new ones {@code dataProduct} moved to. */
   public void updateAssetDomainsByIds(
-      List<UUID> assetIds, List<String> oldDomainFqns, List<EntityReference> newDomains) {
+      EntityReference dataProduct,
+      List<UUID> assetIds,
+      List<String> oldDomainFqns,
+      List<EntityReference> newDomains) {
     if (queuedAsFanOut(
-        new OrderedLaneTask(
-            () -> updateAssetDomainsByIds(assetIds, oldDomainFqns, newDomains),
+        rewriteFor(
+            dataProduct,
             "updateAssetDomainsByIds",
-            null,
-            null,
-            null))) {
+            () -> updateAssetDomainsByIds(dataProduct, assetIds, oldDomainFqns, newDomains)))) {
       return;
     }
     Timer.Sample s = RequestLatencyContext.startSearchOperation();
@@ -3559,14 +3566,22 @@ public class SearchRepository {
     }
   }
 
-  public void updateDomainFqnByPrefix(String oldFqn, String newFqn) {
+  private static OrderedLaneTask rewriteFor(
+      EntityReference changed, String operation, Runnable rewrite) {
+    return new OrderedLaneTask(
+        rewrite,
+        operation,
+        changed.getId().toString(),
+        changed.getFullyQualifiedName(),
+        changed.getType());
+  }
+
+  public void updateDomainFqnByPrefix(EntityReference domain, String oldFqn, String newFqn) {
     if (queuedAsFanOut(
-        new OrderedLaneTask(
-            () -> updateDomainFqnByPrefix(oldFqn, newFqn),
+        rewriteFor(
+            domain,
             "updateDomainFqnByPrefix",
-            null,
-            newFqn,
-            null))) {
+            () -> updateDomainFqnByPrefix(domain, oldFqn, newFqn)))) {
       return;
     }
     Timer.Sample s = RequestLatencyContext.startSearchOperation();
@@ -3577,14 +3592,12 @@ public class SearchRepository {
     }
   }
 
-  public void updateAssetDomainFqnByPrefix(String oldFqn, String newFqn) {
+  public void updateAssetDomainFqnByPrefix(EntityReference domain, String oldFqn, String newFqn) {
     if (queuedAsFanOut(
-        new OrderedLaneTask(
-            () -> updateAssetDomainFqnByPrefix(oldFqn, newFqn),
+        rewriteFor(
+            domain,
             "updateAssetDomainFqnByPrefix",
-            null,
-            newFqn,
-            null))) {
+            () -> updateAssetDomainFqnByPrefix(domain, oldFqn, newFqn)))) {
       return;
     }
     Timer.Sample s = RequestLatencyContext.startSearchOperation();
@@ -4077,19 +4090,29 @@ public class SearchRepository {
    * domains.
    */
   public void propagateInheritedDomainsToChildren(
-      List<EntityReference> assets, List<EntityReference> newDomains) {
+      EntityReference dataProduct, List<EntityReference> assets, List<EntityReference> newDomains) {
     if (!nullOrEmpty(assets)) {
-      Map<String, List<UUID>> assetIdsByType =
-          assets.stream()
-              .collect(
-                  Collectors.groupingBy(
-                      EntityReference::getType,
-                      Collectors.mapping(EntityReference::getId, Collectors.toList())));
-      assetIdsByType.forEach(
-          (entityType, assetIds) ->
-              propagateInheritedDomainsForType(entityType, assetIds, newDomains));
-      refreshMovedAssetsChunkAccess(assets);
+      queueFanOut(
+          () -> propagateMovedDomains(assets, newDomains),
+          "propagateInheritedDomainsToChildren",
+          dataProduct.getId().toString(),
+          dataProduct.getFullyQualifiedName(),
+          dataProduct.getType());
     }
+  }
+
+  private void propagateMovedDomains(
+      List<EntityReference> assets, List<EntityReference> newDomains) {
+    Map<String, List<UUID>> assetIdsByType =
+        assets.stream()
+            .collect(
+                Collectors.groupingBy(
+                    EntityReference::getType,
+                    Collectors.mapping(EntityReference::getId, Collectors.toList())));
+    assetIdsByType.forEach(
+        (entityType, assetIds) ->
+            propagateInheritedDomainsForType(entityType, assetIds, newDomains));
+    refreshMovedAssetsChunkAccess(assets);
   }
 
   /**

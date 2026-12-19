@@ -181,6 +181,8 @@ public class ReindexClusterBlockIT {
     Map<String, Object> config = new HashMap<>();
     config.put("entities", List.of("table"));
     config.put("batchSize", 100);
+    // Only a forced run builds a staged index; a plain one rewrites the live index in place.
+    config.put("force", true);
 
     Awaitility.await("Trigger table-only " + APP_NAME)
         .atMost(Duration.ofMinutes(2))

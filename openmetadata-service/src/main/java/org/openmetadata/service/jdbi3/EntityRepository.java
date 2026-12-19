@@ -3846,7 +3846,19 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
               endpoints.add(edge.getToEntity(), edge.getToId());
             }
             endpoints.lockForWrite();
-            daoCollection.relationshipDAO().bulkInsertTo(orderedRelationships);
+            final var writable =
+                orderedRelationships.stream()
+                    .filter(
+                        edge ->
+                            endpoints.bothExist(
+                                edge.getFromEntity(),
+                                edge.getFromId(),
+                                edge.getToEntity(),
+                                edge.getToId()))
+                    .toList();
+            if (!writable.isEmpty()) {
+              daoCollection.relationshipDAO().bulkInsertTo(writable);
+            }
           });
     }
   }
@@ -9716,8 +9728,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           endpoints.add(fromEntity, fromId.toString());
           endpoints.add(toEntity, toId.toString());
           endpoints.lockForWrite();
-          insertLockedRelationship(
-              fromId, toId, fromEntity, toEntity, relationship, relationType, json, bidirectional);
+          if (endpoints.bothExist(fromEntity, fromId.toString(), toEntity, toId.toString())) {
+            insertLockedRelationship(
+                fromId,
+                toId,
+                fromEntity,
+                toEntity,
+                relationship,
+                relationType,
+                json,
+                bidirectional);
+          }
         });
   }
 
@@ -9787,12 +9808,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             endpoints.add(fromEntity, fromId.toString());
             toId.forEach(id -> endpoints.add(toEntity, id.toString()));
             endpoints.lockForWrite();
-            daoCollection
-                .relationshipDAO()
-                .bulkInsertToRelationship(
-                    fromId, toId, fromEntity, toEntity, relationship.ordinal());
-            RdfUpdater.addRelationships(edgesTo(fromId, fromEntity, toId, toEntity, relationship));
-            invalidateForBulkRelationship(fromId, toId, fromEntity, toEntity);
+            final List<UUID> writable =
+                toId.stream()
+                    .filter(
+                        id ->
+                            endpoints.bothExist(
+                                fromEntity, fromId.toString(), toEntity, id.toString()))
+                    .toList();
+            if (!writable.isEmpty()) {
+              daoCollection
+                  .relationshipDAO()
+                  .bulkInsertToRelationship(
+                      fromId, writable, fromEntity, toEntity, relationship.ordinal());
+              RdfUpdater.addRelationships(
+                  edgesTo(fromId, fromEntity, writable, toEntity, relationship));
+              invalidateForBulkRelationship(fromId, writable, fromEntity, toEntity);
+            }
           });
     }
   }
@@ -12373,7 +12404,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             previous.getVersion());
         changeDescription = new ChangeDescription();
         updated = previous;
-        updateInternal(true);
+        EntityRelationshipLocks.whileRestoringPrevious(() -> updateInternal(true));
         LOG.info(
             "In session change consolidation. Reverting to previous version {} completed",
             previous.getVersion());
@@ -12412,7 +12443,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             previous.getVersion());
         changeDescription = new ChangeDescription();
         updated = previous;
-        updateInternalForImport(true);
+        EntityRelationshipLocks.whileRestoringPrevious(() -> updateInternalForImport(true));
         LOG.info(
             "In session change consolidation. Reverting to previous version {} completed",
             previous.getVersion());

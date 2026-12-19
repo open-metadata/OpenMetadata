@@ -30,6 +30,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.ImpersonatingClients;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
@@ -186,8 +187,7 @@ public class LineageCountVisibilityIT {
     Table leaf = table(ns, schema, "chain_c_leaf", inOwnDomain);
     edge(root, mid);
     edge(mid, leaf);
-    SearchDocs.awaitDoc(TABLE_INDEX, mid.getId(), doc -> upstreamCount(doc) == 1);
-    SearchDocs.awaitDoc(TABLE_INDEX, leaf.getId(), doc -> upstreamCount(doc) == 1);
+    QueuedSearchWrites.await();
     OpenMetadataClient domainUser = domainOnlyUser(ns, own);
 
     for (String depth : List.of("&nodeDepth=2&maxDepth=2", "&maxDepth=2")) {
