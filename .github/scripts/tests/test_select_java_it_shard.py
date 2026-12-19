@@ -13,9 +13,12 @@
 
 from __future__ import annotations
 
+import fnmatch
 import importlib.util
 import json
+import re
 import sys
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -38,11 +41,108 @@ def load_selector():
 SELECTOR = load_selector()
 
 
+def _independent_expected_fqcns() -> tuple[set[str], set[str]]:
+    """Independently inventory every *IT.java and *Test.java file against pom.xml rules.
+
+    Does not reuse select_java_it_shard's scanner so a regression in discovery cannot
+    hide missing test classes behind a self-referential expected set.
+    """
+    src_root = REPO_ROOT / "openmetadata-integration-tests/src/test/java"
+    pom_path = REPO_ROOT / "openmetadata-integration-tests/pom.xml"
+    ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+    pom_root = ET.parse(pom_path).getroot()
+
+    props: dict[str, list[str]] = {}
+    for prop_name in (
+        "integrationTests.globalStateTests",
+        "integrationTests.multiNodeTests",
+        "integrationTests.retryQueueTests",
+        "integrationTests.rdfTests",
+    ):
+        raw = pom_root.findtext(f"m:properties/m:{prop_name}", namespaces=ns) or ""
+        props[prop_name] = [p.strip() for p in raw.split(",") if p.strip()]
+
+    explicit_isolated_and_multi = (
+        props["integrationTests.globalStateTests"]
+        + props["integrationTests.multiNodeTests"]
+        + props["integrationTests.retryQueueTests"]
+    )
+    # Also read <includes> from postgres-os-redis isolated-tests directly from XML.
+    xml_isolated_includes: list[str] = []
+    for profile in pom_root.findall("m:profiles/m:profile", ns):
+        if profile.findtext("m:id", namespaces=ns) == "postgres-os-redis":
+            for execution in profile.findall(".//m:execution", ns):
+                if execution.findtext("m:id", namespaces=ns) == "isolated-tests":
+                    xml_isolated_includes = [
+                        el.text.strip().removeprefix("**/")
+                        for el in execution.findall(".//m:includes/m:include", ns)
+                        if el.text
+                    ]
+
+    expected_runnable: set[str] = set()
+    explicitly_excluded: set[str] = set()
+
+    for java_file in sorted(
+        [*src_root.rglob("*IT.java"), *src_root.rglob("*Test.java")]
+    ):
+        rel = java_file.relative_to(src_root).as_posix()
+        stem = java_file.stem
+        fqcn = rel.removesuffix(".java").replace("/", ".")
+        text = java_file.read_text(encoding="utf-8", errors="ignore")
+
+        # Concrete top-level class check (abstract classes / interfaces / helpers do not execute).
+        if re.search(rf"\babstract\s+class\s+{re.escape(stem)}\b", text) or not re.search(
+            rf"\bclass\s+{re.escape(stem)}\b", text
+        ):
+            explicitly_excluded.add(fqcn)
+            continue
+
+        # Suites executed by dedicated profiles (ui-it, scale-it).
+        if stem.endswith("UIIT") or rel.startswith(
+            (
+                "org/openmetadata/it/tests/search/scale/",
+                "org/openmetadata/it/tests/security/scale/",
+            )
+        ):
+            explicitly_excluded.add(fqcn)
+            continue
+
+        class_pos = text.find(f"class {stem}")
+        header = text[:class_pos] if class_pos != -1 else ""
+        if '@Tag("scale")' in header or '@Tag("benchmark")' in header:
+            explicitly_excluded.add(fqcn)
+            continue
+
+        is_explicit_lane_member = any(
+            fnmatch.fnmatch(stem, pat) or fnmatch.fnmatch(f"{stem}.java", pat)
+            for pat in [*explicit_isolated_and_multi, *xml_isolated_includes]
+        )
+        # Direct children of tests/search/*IT.java run in search-it unless explicitly in isolated/global-state.
+        if (
+            not is_explicit_lane_member
+            and rel.startswith("org/openmetadata/it/tests/search/")
+            and "/" not in rel.removeprefix("org/openmetadata/it/tests/search/")
+            and stem.endswith("IT")
+        ):
+            explicitly_excluded.add(fqcn)
+            continue
+
+        expected_runnable.add(fqcn)
+
+    return expected_runnable, explicitly_excluded
+
+
 def test_repo_partition_covers_every_runnable_class_without_overlap() -> None:
     classes = SELECTOR.discover_test_classes()
     shards = SELECTOR.build_all_shards(classes)
+    expected_fqcns, excluded_fqcns = _independent_expected_fqcns()
+    sharded_fqcns = {c.fqcn for shard in shards.values() for c in shard.classes}
 
-    assert len(classes) > 700
+    assert sharded_fqcns == expected_fqcns, (
+        f"missing={sorted(expected_fqcns - sharded_fqcns)}, "
+        f"unexpected={sorted(sharded_fqcns - expected_fqcns)}"
+    )
+    assert sharded_fqcns.isdisjoint(excluded_fqcns)
     assert list(shards.keys()) == SELECTOR.expected_shard_lanes()
 
     # Concurrent shards must never include @Isolated or global-state classes.

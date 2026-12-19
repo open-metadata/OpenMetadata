@@ -35,6 +35,8 @@ its 65-minute timeout on nightly runs, `global-state` took 35–42 minutes seria
   - `multi-node`: `@Tag("multi-node")` classes in their own dedicated JVM fork.
 - Lower the per-shard step timeout from 65 minutes (90-minute job timeout) to 40 minutes
   (50-minute job timeout), targeting under 20 minutes wall-clock per shard.
+- Each shard's `-Dit.test` argument must stay below 64 KiB (half of Linux `MAX_ARG_STRLEN`);
+  shard generation fails closed otherwise, and the shard count is raised before this cap.
 - Keep all legacy Maven lane properties and profiles (`parallel`, `global-state`,
   `multi-node`, `retry-queue`, `rdf`, `cache-tests`) intact in
   `openmetadata-integration-tests/pom.xml` for local development and `plan_local_java_tests.py`.

@@ -55,7 +55,8 @@ LEGACY_UNSHARDED_LANES = frozenset(
     {"parallel", "global-state", "isolated", "multi-node", "retry-queue", "rdf"}
 )
 
-# Linux MAX_ARG_STRLEN for a single argv element is 128 KiB; fail closed well below it.
+# Each shard's -Dit.test argument must stay below 64 KiB (half of Linux MAX_ARG_STRLEN);
+# raise SHARD_COUNTS before this cap (ADR:2026-12-19-java-it-consolidates-to-two-profiles-with-measured-time-sharding).
 MAX_IT_TEST_ARG_BYTES = 65_536
 
 _TOKEN_RE = re.compile(
