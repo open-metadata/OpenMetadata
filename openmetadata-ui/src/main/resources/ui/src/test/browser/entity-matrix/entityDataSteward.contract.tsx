@@ -24,6 +24,7 @@
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DATA_STEWARD } from '../fixtures/personas';
+import { PERSONAL_DATA_PERSONAL, PII_NONE } from '../fixtures/tags';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
   addReplaceRemoveTeamOwner,
@@ -40,8 +41,11 @@ import {
   followThenUnfollow,
   mountEntityPage,
   openChildrenTab,
+  openPicker,
   setReplaceClearTier,
+  setTagInPicker,
   tagFqns,
+  toggleTag,
   updateDescription,
   updateDisplayName,
   upVoteThenDownVote,
@@ -76,6 +80,37 @@ export const describeDataStewardFlows = (label: EntityLabel) => {
       );
 
       expect(server().patches).toHaveLength(4);
+    });
+
+    // #40290 on every data asset page: another writer adds a tag that sorts first after the page
+    // loaded, so the page's `remove /tags/0` would remove that tag instead of the one picked.
+    test("tags: a save from a stale copy is refused and keeps the other writer's tag", async () => {
+      const panel = () => page.getByTestId('KnowledgePanel.Tags');
+      const picked = PERSONAL_DATA_PERSONAL.fullyQualifiedName ?? '';
+      const theirs = PII_NONE.fullyQualifiedName ?? '';
+      await toggleTag(panel(), picked, true);
+
+      await expect.poll(() => tagFqns(server().current())).toEqual([picked]);
+
+      const [label] = server().current().tags ?? [];
+      server().replace({
+        ...server().current(),
+        tags: [{ ...label, tagFQN: theirs, name: PII_NONE.name }, label],
+      });
+      await openPicker(
+        panel()
+          .getByTestId('tags-container')
+          .getByTestId('add-tag')
+          .or(panel().getByTestId('tags-container').getByTestId('edit-button'))
+          .first(),
+        page.getByTestId('classification-tag-picker-search')
+      );
+      await setTagInPicker(picked, false);
+      await userEvent.click(page.getByTestId('update-btn'));
+
+      await expect.poll(() => server().patches).toHaveLength(2);
+
+      expect(tagFqns(server().current())).toEqual([theirs, picked]);
     });
 
     test('glossary terms: add, update, remove', async () => {

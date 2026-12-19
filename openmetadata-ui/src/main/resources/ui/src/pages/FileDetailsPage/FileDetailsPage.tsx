@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { AxiosError } from 'axios';
-import { compare } from 'fast-json-patch';
 import { isUndefined, omitBy, toString } from 'lodash';
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -41,6 +40,7 @@ import {
 } from '../../rest/driveAPI';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
+import { compareGuardingTags } from '../../utils/EntityUpdateUtils';
 import { fileDefaultFields } from '../../utils/FileDetailsUtils';
 import { addToRecentViewed } from '../../utils/RecentActivityUtils';
 import { getVersionPath } from '../../utils/RouterUtils';
@@ -78,7 +78,10 @@ function FileDetailsPage() {
   const { id: fileId, version: currentVersion } = fileDetails;
 
   const saveUpdatedFileData = (updatedData: File) => {
-    const jsonPatch = compare(omitBy(fileDetails, isUndefined), updatedData);
+    const jsonPatch = compareGuardingTags(
+      omitBy(fileDetails, isUndefined),
+      updatedData
+    );
 
     return patchDriveAssetDetails<File>(fileId, jsonPatch, EntityType.FILE);
   };

@@ -20,7 +20,7 @@ import {
 import { Collapse, Expand } from '@openmetadata/ui-core-components/icons';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
-import { compare, Operation } from 'fast-json-patch';
+import { Operation } from 'fast-json-patch';
 import { isUndefined } from 'lodash';
 import {
   FunctionComponent,
@@ -78,6 +78,7 @@ import {
 } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getEntityMissingError } from '../../utils/EntityDisplayPureUtils';
 import { getEntityName } from '../../utils/EntityNameUtils';
+import { compareGuardingTags } from '../../utils/EntityUpdateUtils';
 import entityUtilClassBase from '../../utils/EntityUtilClassBase';
 import { getPartialNameFromTableFQN } from '../../utils/FqnUtils';
 import { getEntityDetailsPath, getVersionPath } from '../../utils/RouterUtils';
@@ -289,7 +290,7 @@ const APICollectionPage: FunctionComponent = () => {
     (updatedData: APICollection) => {
       let jsonPatch: Operation[] = [];
       if (apiCollection) {
-        jsonPatch = compare(apiCollection, updatedData);
+        jsonPatch = compareGuardingTags(apiCollection, updatedData);
       }
 
       return patchApiCollection(apiCollectionId, jsonPatch);
