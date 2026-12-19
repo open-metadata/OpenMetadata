@@ -99,7 +99,7 @@ def iter_schema_sample_keys(
     source: "StorageServiceSource",
     bucket_name: str,
     prefix: str,
-    structure_format: str,
+    structure_format: str | None,
     fetch_batch: Callable[[str | None], tuple[Iterable[tuple[str | None, int | None]], str | None]],
     max_batches: int,
 ) -> Iterable[str]:

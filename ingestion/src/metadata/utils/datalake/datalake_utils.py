@@ -43,6 +43,8 @@ from metadata.utils.schema_inference import (
 if TYPE_CHECKING:
     from pandas import DataFrame as PandasDataFrame
 
+    from metadata.readers.models import ConfigSource
+
 logger = utils_logger()
 
 # Explicit type precedence so mixed-type object columns are not mis-typed by lexicographic max().
@@ -213,10 +215,10 @@ def fetch_dataframe_first_chunk(
 
 
 def infer_file_columns(
-    config_source,
-    client,
+    config_source: "ConfigSource",
+    client: Any,
     file_fqn: DatalakeTableSchemaWrapper,
-    session=None,
+    session: Any = None,
     *,
     limits: InferenceLimits = NO_LIMITS,
     report: InferenceReport | None = None,
