@@ -1827,10 +1827,18 @@ def test_mark_datamodels_as_deleted_runs_when_listing_succeeded(omni_source):
 
 def test_prepare_marks_datamodel_listing_complete_on_successful_listing(omni_source):
     """A successful model listing marks ``datamodel_listing`` complete so the
-    server can treat an empty seen-set as authoritative (rather than ambiguous)."""
+    server can treat an empty seen-set as authoritative (rather than ambiguous).
+    The listing is confirmed at the end of the data-model stage (the sentinel
+    handler), not in ``prepare()``, mirroring PowerBI."""
+    from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
+
     omni_source.client.get_models = lambda *_: [OmniModel(id="m1", name="sales")]
     omni_source.client.get_model_topics = lambda *_: [MOCK_TOPIC]
+    omni_source._yield_datamodel_table_lineage = lambda *_: []
     omni_source.prepare()
+    # Not yet confirmed -- the sentinel handler marks the listing complete.
+    assert omni_source.datamodel_listing.is_complete is False
+    list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
     assert omni_source.datamodel_listing.is_complete is True
     assert omni_source.datamodel_listing.has_failed is False
 
@@ -1840,27 +1848,33 @@ def test_prepare_leaves_listing_unconfirmed_when_client_failed_and_no_topics(omn
     no topics were indexed, the listing is neither confirmed nor failed: the base
     class's ``allow_empty_seen=False`` guard already keeps the empty run
     ambiguous, and marking it failed would skip the base-class delete call."""
+    from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
+
     omni_source.client.get_models = lambda *_: []
     omni_source.client.get_model_topics = lambda *_: []
     omni_source.client.models_listing_failed = True
+    omni_source._yield_datamodel_table_lineage = lambda *_: []
     omni_source.prepare()
+    list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
     assert omni_source.datamodel_listing.is_complete is False
     assert omni_source.datamodel_listing.has_failed is False
 
 
-def test_prepare_marks_listing_complete_even_when_client_is_a_mock(omni_source):
+def test_listing_marked_complete_even_when_client_is_a_mock(omni_source):
     """A test that stubs the client with a ``MagicMock`` (which auto-attributes
     every access, including ``models_listing_failed``) must still mark the listing
-    complete after a successful prepare: the ``is True`` guard collapses the
-    truthy ``MagicMock`` to False so the else branch fires."""
+    complete at the end of the data-model stage: the ``is True`` guard collapses
+    the truthy ``MagicMock`` to False so the sentinel handler fires."""
     from unittest.mock import MagicMock
+
+    from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
 
     omni_source.client = MagicMock()
     omni_source.client.get_models = lambda *_: [OmniModel(id="m1", name="sales")]
     omni_source.client.get_model_topics = lambda *_: [MOCK_TOPIC]
+    omni_source._yield_datamodel_table_lineage = lambda *_: []
     omni_source.prepare()
-    # The truthy MagicMock models_listing_failed is not ``True`` -- mark_failed
-    # must not fire, and mark_complete must fire so the listing is confirmed.
+    list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
     assert omni_source.datamodel_listing.has_failed is False
     assert omni_source.datamodel_listing.is_complete is True
 
@@ -1869,12 +1883,16 @@ def test_mark_datamodels_as_deleted_marks_empty_run_authoritative_when_listing_c
     """A confirmed-empty listing (listing complete, nothing indexed) is passed
     through to the server as authoritative so it soft-deletes what earlier runs
     ingested -- ``confirms_nothing_to_ingest`` is True."""
+    from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
+
     omni_source.source_config.markDeletedDataModels = True
     omni_source.source_config.includeDataModels = True
     omni_source.client.get_models = lambda *_: []
     omni_source.client.get_model_topics = lambda *_: []
     omni_source.datamodel_source_state = set()
+    omni_source._yield_datamodel_table_lineage = lambda *_: []
     omni_source.prepare()
+    list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
     assert omni_source.datamodel_listing.is_complete is True
 
     with patch("metadata.ingestion.source.dashboard.dashboard_service.delete_entity_from_source") as patched:
