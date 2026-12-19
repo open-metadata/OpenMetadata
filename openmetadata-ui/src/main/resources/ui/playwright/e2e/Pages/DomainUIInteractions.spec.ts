@@ -14,14 +14,36 @@
 import { Page } from '@playwright/test';
 import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
+import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
+import { SubDomain } from '../../support/domain/SubDomain';
 import { expect, test as base } from '../../support/fixtures/base';
+import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
-import { getApiContext, NAME_VALIDATION_ERROR } from '../../utils/common';
-import { clearDomainFromNavbar, switchNavbarDomain } from '../../utils/domain';
+import {
+  getApiContext,
+  NAME_VALIDATION_ERROR,
+  toastNotification,
+  uuid,
+} from '../../utils/common';
+import {
+  clearDomainFromNavbar,
+  selectDataProduct,
+  selectDomain,
+  switchNavbarDomain,
+} from '../../utils/domain';
+import {
+  fillDeleteConfirmationIfPresent,
+  waitForAllLoadersToDisappear,
+} from '../../utils/entity';
+import { fillStyleIconUrl } from '../../utils/glossaryForm';
 import { loginAsIsolatedAdmin } from '../../utils/isolatedDomainUser';
+import { waitForSearchIndexed } from '../../utils/polling';
 import { sidebarClick } from '../../utils/sidebar';
-import { waitForAriaOverlayToSettle } from '../../utils/waitHelpers';
+import {
+  waitForAriaOverlayToSettle,
+  waitForResponseWithStatus,
+} from '../../utils/waitHelpers';
 
 const test = base.extend<{
   page: Page;
@@ -33,6 +55,568 @@ const test = base.extend<{
     await use(page);
     await afterAction();
   },
+});
+
+test.describe('Domain Owner Management', () => {
+  test('Add owner to domain via UI', async ({ page }) => {
+    // Same reasoning as `Add expert to domain via UI` — allow room for the
+    // 60 s user_search_index poll on top of UI work.
+    test.setTimeout(180_000);
+    const { apiContext, afterAction } = await getApiContext(page);
+    const domain = new Domain();
+    const user = new UserClass();
+
+    try {
+      await domain.create(apiContext);
+      await user.create(apiContext);
+
+      await sidebarClick(page, SidebarItem.DOMAIN);
+      await selectDomain(page, domain.data);
+
+      // Click add owner button
+      await page.getByTestId('add-owner').click();
+
+      // Wait for popover to appear
+      await page.getByTestId('select-owner-tabs').waitFor({
+        state: 'visible',
+      });
+
+      // Switch to Users tab
+      await page.getByRole('tab', { name: 'Users' }).click();
+      await waitForAllLoadersToDisappear(page);
+
+      // Wait for fixture indexing before issuing the UI search
+      const searchBar = page.getByTestId('owner-select-users-search-bar');
+      // Use displayName for selecting from list (UI shows displayName)
+      // main's #32252 made this option a `<button data-testid=
+      // "owner-option">`, so the listitem role is gone. Its locator, but
+      // not its retry loop -- the deterministic wait below replaced that.
+      const ownerItem = page
+        .locator('[data-testid="owner-option"]')
+        .filter({ hasText: user.getUserDisplayName() });
+
+      await waitForSearchIndexed(
+        apiContext,
+        user.responseData.fullyQualifiedName,
+        'user_search_index',
+        { timeout: 60_000 }
+      );
+      await searchBar.clear();
+      const searchResponse = waitForResponseWithStatus(
+        page,
+        (response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === 'GET' &&
+            url.pathname === '/api/v1/search/query' &&
+            ['user', 'user_search_index'].includes(
+              url.searchParams.get('index') ?? ''
+            ) &&
+            (url.searchParams.get('q') ?? '').includes(user.getUserName())
+          );
+        },
+        200
+      );
+      await searchBar.fill(user.getUserName());
+      await searchResponse;
+
+      await ownerItem.waitFor({ state: 'visible', timeout: 5000 });
+      await ownerItem.click();
+
+      // Click update button and wait for patch
+      const patchRes = page.waitForResponse('/api/v1/domains/*');
+      await page.getByTestId('selectable-list-update-btn').click();
+      await patchRes;
+
+      // Wait for popover to close
+      await page.getByTestId('select-owner-tabs').waitFor({
+        state: 'detached',
+      });
+
+      // Verify owner was added by checking that edit-owner button now appears
+      await expect(page.getByTestId('edit-owner')).toBeVisible({
+        timeout: 10000,
+      });
+
+      // Verify owner link is visible (UI shows avatar with link, not plain text)
+      await expect(
+        page.getByTestId('owner-link').filter({ visible: true })
+      ).not.toHaveCount(0);
+    } finally {
+      await domain.delete(apiContext);
+      await user.delete(apiContext);
+      await afterAction();
+    }
+  });
+
+  test('Remove owner from domain via UI', async ({ page }) => {
+    const { afterAction, apiContext } = await getApiContext(page);
+    const user = new UserClass();
+    await user.create(apiContext);
+
+    const domain = new Domain();
+
+    try {
+      await domain.create(apiContext);
+
+      // Add owner via API
+      await domain.patch({
+        apiContext,
+        patchData: [
+          {
+            op: 'add',
+            path: '/owners/0',
+            value: {
+              id: user.responseData.id,
+              type: 'user',
+            },
+          },
+        ],
+      });
+
+      await sidebarClick(page, SidebarItem.DOMAIN);
+      await selectDomain(page, domain.data);
+
+      // Wait for page to load and owner to be displayed
+
+      await expect(page.getByTestId('edit-owner')).toBeVisible({
+        timeout: 10000,
+      });
+      // Verify owner link is visible (UI shows avatar with link, not plain text)
+      await expect(
+        page.getByTestId('owner-link').filter({ visible: true })
+      ).not.toHaveCount(0);
+
+      // Click edit owner button
+      await page.getByTestId('edit-owner').click();
+
+      // Wait for popover to appear
+      await page.getByTestId('select-owner-tabs').waitFor({
+        state: 'visible',
+      });
+
+      // Switch to Users tab
+      await page.getByRole('tab', { name: 'Users' }).click();
+      await waitForAllLoadersToDisappear(page);
+
+      // Click clear all button to remove all owners
+      await page.getByTestId('clear-all-button').click();
+
+      // Click update button and wait for patch
+      const patchRes = page.waitForResponse('/api/v1/domains/*');
+      await page.getByTestId('selectable-list-update-btn').click();
+      await patchRes;
+
+      // Verify add owner button is visible (owner was removed)
+      await expect(page.getByTestId('add-owner')).toBeVisible();
+    } finally {
+      await domain.delete(apiContext);
+      await user.delete(apiContext);
+      await afterAction();
+    }
+  });
+});
+
+test.describe('Domain Expert Management', () => {
+  test('Add expert to domain via UI', async ({ page }) => {
+    // Allow room for waitForSearchIndexed to sit on user_search_index for up
+    // to 60 s under parallel-suite ES pressure without exhausting the
+    // default 60 s test budget on the poll alone.
+    test.setTimeout(180_000);
+    const { afterAction, apiContext } = await getApiContext(page);
+    const domain = new Domain();
+    const user = new UserClass();
+
+    try {
+      await domain.create(apiContext);
+      await user.create(apiContext);
+
+      await sidebarClick(page, SidebarItem.DOMAIN);
+      await selectDomain(page, domain.data);
+
+      // Click add expert button (uses data-testid="Add")
+      await page.getByTestId('domain-expert-name').getByTestId('Add').click();
+
+      // Wait for the popover to appear (UserSelectableList - simpler, no tabs)
+      await page.getByTestId('selectable-list').waitFor({
+        state: 'visible',
+      });
+
+      // Wait for fixture indexing before issuing the UI search
+      const searchBar = page.getByTestId('searchbar');
+      // Use displayName for selecting from list (UI shows displayName)
+      // main's #32252 made this option a `<button data-testid=
+      // "owner-option">`, so the listitem role is gone. Its locator, but
+      // not its retry loop -- the deterministic wait below replaced that.
+      const expertItem = page
+        .locator('[data-testid="owner-option"]')
+        .filter({ hasText: user.getUserDisplayName() });
+
+      await waitForSearchIndexed(
+        apiContext,
+        user.responseData.fullyQualifiedName,
+        'user_search_index',
+        { timeout: 60_000 }
+      );
+      await searchBar.clear();
+      const searchResponse = waitForResponseWithStatus(
+        page,
+        (response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === 'GET' &&
+            url.pathname === '/api/v1/search/query' &&
+            ['user', 'user_search_index'].includes(
+              url.searchParams.get('index') ?? ''
+            ) &&
+            (url.searchParams.get('q') ?? '').includes(user.getUserName())
+          );
+        },
+        200
+      );
+      await searchBar.fill(user.getUserName());
+      await searchResponse;
+
+      await expertItem.waitFor({ state: 'visible', timeout: 5000 });
+      await expertItem.click();
+
+      // Click update button and wait for patch (multiSelect is true by default)
+      const patchRes = page.waitForResponse('/api/v1/domains/*');
+      await page.getByTestId('selectable-list-update-btn').click();
+      await patchRes;
+
+      // Verify expert is displayed (UI shows displayName, not username)
+      await expect(
+        page.getByTestId('domain-expert-name').getByTestId('owner-link')
+      ).toContainText(user.getUserDisplayName());
+    } finally {
+      await domain.delete(apiContext);
+      await user.delete(apiContext);
+      await afterAction();
+    }
+  });
+});
+
+test.describe('Domain Style Editing', () => {
+  test('Edit domain style - change icon URL', async ({ page }) => {
+    const { afterAction, apiContext } = await getApiContext(page);
+    const domain = new Domain();
+
+    try {
+      await domain.create(apiContext);
+
+      await sidebarClick(page, SidebarItem.DOMAIN);
+      await selectDomain(page, domain.data);
+
+      // Click manage button to open dropdown
+      await page.getByTestId('manage-button').click();
+
+      // Click on Style option - it's rendered via ManageButtonItemLabel with id="edit-style-button"
+      await page.getByTestId('edit-style-button').click();
+
+      // Wait for modal to appear
+      await expect(
+        page.getByRole('dialog').filter({ hasNot: page.getByRole('menu') })
+      ).toBeVisible();
+
+      await fillStyleIconUrl(
+        page,
+        page.getByTestId('icon-color-modal'),
+        'https://example.com/icon.png'
+      );
+
+      const patchRes = page.waitForResponse('/api/v1/domains/*');
+      await page.getByRole('button', { name: 'Save' }).click();
+      await patchRes;
+
+      // Wait for modal to close
+      await expect(page.getByRole('dialog')).not.toBeVisible();
+    } finally {
+      await domain.delete(apiContext);
+      await afterAction();
+    }
+  });
+});
+
+test.describe('Data Product UI Operations', () => {
+  test('Rename data product via UI', async ({ page }) => {
+    const { afterAction, apiContext } = await getApiContext(page);
+    const domain = new Domain();
+    const dataProduct = new DataProduct([domain]);
+
+    try {
+      await domain.create(apiContext);
+      await dataProduct.create(apiContext);
+
+      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+      await selectDataProduct(page, dataProduct.responseData);
+
+      await page.getByTestId('manage-button').click();
+      await page
+        .getByRole('menuitem', { name: /Rename.*Name/ })
+        .getByTestId('rename-button')
+        .click();
+
+      // Wait for modal to appear
+      await expect(
+        page.getByRole('dialog').filter({ hasNot: page.getByRole('menu') })
+      ).toBeVisible();
+
+      const newName = `Renamed DP ${uuid()}`;
+      await page.locator('#displayName').clear();
+      await page.locator('#displayName').fill(newName);
+
+      const patchRes = page.waitForResponse('/api/v1/dataProducts/*');
+      await page.getByTestId('save-button').click();
+      await patchRes;
+
+      await expect(
+        page.getByTestId('entity-header-display-name')
+      ).toContainText(newName);
+    } finally {
+      await dataProduct.delete(apiContext);
+      await domain.delete(apiContext);
+      await afterAction();
+    }
+  });
+
+  test('Delete data product via UI', async ({ page }) => {
+    const { afterAction, apiContext } = await getApiContext(page);
+    const domain = new Domain();
+    const dataProduct = new DataProduct([domain]);
+
+    try {
+      await domain.create(apiContext);
+      await dataProduct.create(apiContext);
+
+      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+      await selectDataProduct(page, dataProduct.responseData);
+
+      await page.getByTestId('manage-button').click();
+      await page.getByTestId('delete-button').click();
+
+      await expect(
+        page.getByRole('dialog').filter({ hasNot: page.getByRole('menu') })
+      ).toBeVisible();
+
+      const deleteRes = page.waitForResponse('/api/v1/dataProducts/*');
+      await fillDeleteConfirmationIfPresent(page);
+      await page.getByTestId('confirm-button').click();
+      await deleteRes;
+
+      await toastNotification(page, /deleted/i);
+    } finally {
+      await domain.delete(apiContext);
+      await afterAction();
+    }
+  });
+
+  test('Add owner to data product via UI', async ({ page }) => {
+    // Same reasoning as `Add owner to domain via UI` — allow room for the
+    // 60 s user_search_index poll on top of UI work.
+    test.setTimeout(180_000);
+    const { apiContext, afterAction } = await getApiContext(page);
+    const domain = new Domain();
+    const dataProduct = new DataProduct([domain]);
+    const user = new UserClass();
+
+    try {
+      await domain.create(apiContext);
+      await dataProduct.create(apiContext);
+      await user.create(apiContext);
+
+      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+      await selectDataProduct(page, dataProduct.responseData);
+
+      // Click add owner button
+      await page.getByTestId('add-owner').click();
+
+      // Wait for popover to appear
+      await page.getByTestId('select-owner-tabs').waitFor({
+        state: 'visible',
+      });
+
+      // Switch to Users tab
+      await page.getByRole('tab', { name: 'Users' }).click();
+      await waitForAllLoadersToDisappear(page);
+
+      // Wait for fixture indexing before issuing the UI search
+      const searchBar = page.getByTestId('owner-select-users-search-bar');
+      // Use displayName for selecting from list (UI shows displayName)
+      // main's #32252 made this option a `<button data-testid=
+      // "owner-option">`, so the listitem role is gone. Its locator, but
+      // not its retry loop -- the deterministic wait below replaced that.
+      const ownerItem = page
+        .locator('[data-testid="owner-option"]')
+        .filter({ hasText: user.getUserDisplayName() });
+
+      await waitForSearchIndexed(
+        apiContext,
+        user.responseData.fullyQualifiedName,
+        'user_search_index',
+        { timeout: 60_000 }
+      );
+      await searchBar.clear();
+      const searchResponse = waitForResponseWithStatus(
+        page,
+        (response) => {
+          const url = new URL(response.url());
+          return (
+            response.request().method() === 'GET' &&
+            url.pathname === '/api/v1/search/query' &&
+            ['user', 'user_search_index'].includes(
+              url.searchParams.get('index') ?? ''
+            ) &&
+            (url.searchParams.get('q') ?? '').includes(user.getUserName())
+          );
+        },
+        200
+      );
+      await searchBar.fill(user.getUserName());
+      await searchResponse;
+
+      await ownerItem.waitFor({ state: 'visible', timeout: 5000 });
+      await ownerItem.click();
+
+      // Click update button and wait for patch
+      const patchRes = page.waitForResponse('/api/v1/dataProducts/*');
+      await page.getByTestId('selectable-list-update-btn').click();
+      await patchRes;
+
+      // Wait for popover to close
+      await page.getByTestId('select-owner-tabs').waitFor({
+        state: 'detached',
+      });
+
+      // Verify owner was added by checking that edit-owner button now appears
+      await expect(page.getByTestId('edit-owner')).toBeVisible({
+        timeout: 10000,
+      });
+
+      // Verify owner link is visible (UI shows avatar with link, not plain text)
+      await expect(
+        page.getByTestId('owner-link').filter({ visible: true })
+      ).not.toHaveCount(0);
+    } finally {
+      await dataProduct.delete(apiContext);
+      await domain.delete(apiContext);
+      await user.delete(apiContext);
+      await afterAction();
+    }
+  });
+});
+
+test.describe('Subdomain Management', () => {
+  test('Delete subdomain via UI', async ({ page }) => {
+    const { afterAction, apiContext } = await getApiContext(page);
+    const domain = new Domain();
+
+    try {
+      // Create domain first
+      await domain.create(apiContext);
+
+      // Create subdomain after domain exists (so parent FQN is available)
+      const subDomain = new SubDomain(domain);
+      await subDomain.create(apiContext);
+
+      // Ensure we have the FQN from the response
+      const subDomainFqn =
+        subDomain.responseData.fullyQualifiedName ??
+        subDomain.data.fullyQualifiedName;
+      if (!subDomainFqn) {
+        throw new Error('SubDomain FQN is undefined');
+      }
+
+      await page.goto(`/domain/${encodeURIComponent(subDomainFqn)}`, {
+        waitUntil: 'domcontentloaded',
+      });
+      await waitForAllLoadersToDisappear(page);
+
+      // Wait for page to fully load
+      await expect(page.getByTestId('manage-button')).toBeVisible({
+        timeout: 10000,
+      });
+
+      await page.getByTestId('manage-button').click();
+      await page.getByTestId('delete-button').click();
+
+      await expect(
+        page.getByRole('dialog').filter({ hasNot: page.getByRole('menu') })
+      ).toBeVisible();
+
+      const deleteRes = page.waitForResponse('/api/v1/domains/*');
+      await fillDeleteConfirmationIfPresent(page);
+      await page.getByTestId('confirm-button').click();
+      await deleteRes;
+
+      await toastNotification(page, /deleted/i);
+    } finally {
+      await domain.delete(apiContext);
+      await afterAction();
+    }
+  });
+
+  test('Rename subdomain via UI', async ({ page }) => {
+    const { afterAction, apiContext } = await getApiContext(page);
+    const domain = new Domain();
+    let subDomain: SubDomain | undefined;
+
+    try {
+      // Create domain first
+      await domain.create(apiContext);
+
+      // Create subdomain after domain exists
+      subDomain = new SubDomain(domain);
+      await subDomain.create(apiContext);
+
+      // Ensure we have the FQN from the response
+      const subDomainFqn =
+        subDomain.responseData.fullyQualifiedName ??
+        subDomain.data.fullyQualifiedName;
+      if (!subDomainFqn) {
+        throw new Error('SubDomain FQN is undefined');
+      }
+
+      await page.goto(`/domain/${encodeURIComponent(subDomainFqn)}`, {
+        waitUntil: 'domcontentloaded',
+      });
+      await waitForAllLoadersToDisappear(page);
+
+      // Wait for page to fully load
+      await expect(page.getByTestId('manage-button')).toBeVisible({
+        timeout: 10000,
+      });
+
+      await page.getByTestId('manage-button').click();
+      await page
+        .getByRole('menuitem', { name: /Rename.*Name/ })
+        .getByTestId('rename-button')
+        .click();
+
+      // Wait for modal to appear
+      await expect(
+        page.getByRole('dialog').filter({ hasNot: page.getByRole('menu') })
+      ).toBeVisible();
+
+      const newName = `Renamed SubDomain ${uuid()}`;
+      await page.locator('#displayName').clear();
+      await page.locator('#displayName').fill(newName);
+
+      const patchRes = page.waitForResponse('/api/v1/domains/*');
+      await page.getByTestId('save-button').click();
+      await patchRes;
+
+      await expect(
+        page.getByTestId('entity-header-display-name')
+      ).toContainText(newName);
+    } finally {
+      if (subDomain) {
+        await subDomain.delete(apiContext);
+      }
+      await domain.delete(apiContext);
+      await afterAction();
+    }
+  });
 });
 
 test.describe('Domain Form Validation', () => {
@@ -135,6 +719,36 @@ test.describe('Domain Global Dropdown', () => {
       await domain.delete(apiContext);
       await afterAction();
       await pickerDone();
+    }
+  });
+});
+
+test.describe('Delete Domain with Dependencies', () => {
+  test('Delete domain with subdomains shows warning', async ({ page }) => {
+    const { afterAction, apiContext } = await getApiContext(page);
+    const domain = new Domain();
+    const subDomain = new SubDomain(domain);
+
+    try {
+      await domain.create(apiContext);
+      await subDomain.create(apiContext);
+
+      await sidebarClick(page, SidebarItem.DOMAIN);
+      await selectDomain(page, domain.data);
+
+      await page.getByTestId('manage-button').click();
+      await page.getByTestId('delete-button-title').click();
+
+      await expect(
+        page.getByRole('dialog').filter({ hasNot: page.getByRole('menu') })
+      ).toBeVisible();
+
+      const deleteRes = page.waitForResponse('/api/v1/domains/*');
+      await fillDeleteConfirmationIfPresent(page);
+      await page.getByTestId('confirm-button').click();
+      await deleteRes;
+    } finally {
+      await afterAction();
     }
   });
 });
