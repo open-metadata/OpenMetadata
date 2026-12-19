@@ -45,6 +45,7 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
+import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.type.*;
 import org.openmetadata.schema.type.lineage.NodeInformation;
@@ -53,6 +54,7 @@ import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.slf4j.LoggerFactory;
 
 /**
@@ -177,6 +179,25 @@ class LineageRepositoryTest {
     indexed.set(true);
     backgroundTasks.forEach(Runnable::run);
     assertTrue(indexed.get(), "A completed delete must not later erase the replacement");
+  }
+
+  @Test
+  void graphExportsAskForEveryNodeOfALayerThatOneSearchCanReturn() throws Exception {
+    ArgumentCaptor<SearchLineageRequest> request =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    when(searchRepository.searchLineage(request.capture(), any()))
+        .thenReturn(edgeBetweenNamedEntities());
+    LineageRepository repository = new LineageRepository();
+
+    repository.exportCsvAsync("db.schema.from", 1, 2, null, Entity.TABLE, false);
+    repository.exportCsv("db.schema.from", 1, 2, null, false, Entity.TABLE, null);
+
+    assertEquals(2, request.getAllValues().size());
+    request
+        .getAllValues()
+        .forEach(
+            exported ->
+                assertEquals(AbstractLineageGraphBuilder.MAX_SEARCH_HITS, exported.getLayerSize()));
   }
 
   private static SearchClient lineageSearchClient() {
