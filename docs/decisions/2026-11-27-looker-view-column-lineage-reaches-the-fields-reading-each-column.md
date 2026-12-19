@@ -1,7 +1,7 @@
 # A Looker view's SQL output column reaches the data model only through the LookML fields that read it
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-27 (initial)
+- **Revisions:** v1 2026-11-27 (initial); v2 2026-12-01 (clarify time dimension group column identities)
 - **Deciders:** Looker connector maintainers (PR #38659)
 - **Guard:** `ingestion/tests/unit/topology/dashboard/test_looker_issue_regressions.py`
   (`test_derived_view_column_lineage_lands_on_the_fields_reading_each_column`,
@@ -39,3 +39,10 @@ different output column, it linked the wrong column.
   Clearing them needs view lineage to go through `yield_lineage_request` so `overrideLineage` applies.
 - The deferred-view path (`build_lineage_for_unparsed_views`, #38325) still matches by name; reviving it should pass
   the view so this rule applies there too.
+
+## Amendment: 2026-12-01 - time dimension group column identities
+
+Time groups now use generated timeframe fields rather than one bare group column; non-time groups
+are unchanged. The SQL-to-field lineage Decision remains Accepted. Naming, defaults, and reingestion
+consequences are defined in
+ADR:2026-12-01-looker-time-dimension-groups-use-generated-field-identities.

@@ -12,6 +12,7 @@
 
 import uuid
 
+import lkml
 import pytest
 
 from metadata.generated.schema.entity.data.dashboardDataModel import (
@@ -21,8 +22,10 @@ from metadata.generated.schema.entity.data.dashboardDataModel import (
 from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.type.entityLineage import ColumnLineage
 from metadata.generated.schema.type.entityReference import EntityReference
+from metadata.ingestion.ometa.utils import model_str
+from metadata.ingestion.source.dashboard.looker.columns import get_columns_from_model
 from metadata.ingestion.source.dashboard.looker.metadata import LookerSource
-from metadata.ingestion.source.dashboard.looker.models import LookMlField, LookMlView
+from metadata.ingestion.source.dashboard.looker.models import LkmlFile, LookMlField, LookMlView
 
 
 @pytest.fixture
@@ -108,4 +111,137 @@ def test_maps_source_column_to_looker_field(looker_source: LookerSource) -> None
             fromColumns=[source_column_fqn],
             toColumn=target_column_fqn,
         )
+    ]
+
+
+def test_time_group_and_dimension_with_the_same_name_have_distinct_columns(
+    looker_source: LookerSource,
+) -> None:
+    view = LkmlFile.model_validate(
+        lkml.load(
+            """
+view: orders {
+  dimension: published { type: date sql: ${published_date} ;; }
+  dimension_group: published {
+    type: time
+    timeframes: [date, month]
+    sql: ${TABLE}.published_at ;;
+  }
+}
+"""
+        )
+    ).views[0]
+
+    columns = get_columns_from_model(view)
+
+    assert [model_str(column.name) for column in columns] == [
+        "published",
+        "published_date",
+        "published_month",
+    ]
+    assert set(looker_source._extract_column_lineage(view)) == {
+        ("published_at", "published"),
+        ("published_at", "published_date"),
+        ("published_at", "published_month"),
+    }
+
+
+@pytest.mark.parametrize("timeframes", [None, []])
+def test_time_group_defaults_do_not_create_a_bare_group_column(timeframes) -> None:
+    view = LookMlView(
+        name="orders",
+        dimension_groups=[LookMlField(name="created", type="time", timeframes=timeframes)],
+    )
+
+    names = {model_str(column.name) for column in get_columns_from_model(view)}
+
+    assert "created" not in names
+    assert {"created_date", "created_month", "created_day_of_week", "created_year"} <= names
+    assert "created_raw" not in names
+    assert "created_fiscal_year" not in names
+
+
+def test_time_group_implicit_sql_reaches_the_source_column(looker_source: LookerSource) -> None:
+    view = LookMlView(
+        name="orders",
+        dimension_groups=[LookMlField(name="created", type="time", timeframes=["date", "month"])],
+    )
+
+    assert set(looker_source._extract_column_lineage(view)) == {
+        ("created", "created_date"),
+        ("created", "created_month"),
+    }
+
+
+def test_time_group_special_timeframes_keep_looker_names_and_types() -> None:
+    view = LookMlView(
+        name="orders",
+        dimension_groups=[
+            LookMlField(
+                name="created",
+                type="time",
+                timeframes=[
+                    "raw",
+                    "yesno",
+                    "month_name",
+                    "year",
+                    "hour6",
+                    "minute15",
+                    "millisecond250",
+                    "date",
+                    "date",
+                ],
+            )
+        ],
+    )
+
+    columns = get_columns_from_model(view)
+
+    assert [(model_str(column.name), column.dataType) for column in columns] == [
+        ("created_raw", DataType.TIMESTAMP),
+        ("created", DataType.BOOLEAN),
+        ("created_month_name", DataType.STRING),
+        ("created_year", DataType.NUMBER),
+        ("created_hour6", DataType.TIMESTAMP),
+        ("created_minute15", DataType.TIMESTAMP),
+        ("created_millisecond250", DataType.TIMESTAMP),
+        ("created_date", DataType.DATE),
+    ]
+
+
+def test_expanding_a_time_group_does_not_change_its_definition() -> None:
+    group = LookMlField(
+        name="created",
+        type="time",
+        label="Created",
+        timeframes=["date", "month"],
+        description="When the order was created.",
+        sql="${TABLE}.created_at",
+    )
+    view = LookMlView(name="orders", dimension_groups=[group])
+
+    columns = get_columns_from_model(view)
+
+    assert group.name == "created"
+    assert group.type == "time"
+    assert [column.displayName for column in columns] == ["Created Date", "Created Month"]
+    assert all(column.description.root == group.description for column in columns)
+
+
+def test_time_expansion_preserves_other_fields_and_their_order() -> None:
+    view = LookMlView(
+        name="orders",
+        dimensions=[LookMlField(name="customer", type="string")],
+        dimension_groups=[
+            LookMlField(name="created", type="time", timeframes=["date"]),
+            LookMlField(name="elapsed", type="duration"),
+        ],
+        measures=[LookMlField(name="orders", type="count")],
+    )
+
+    assert [(column.name.root, column.dataType) for column in get_columns_from_model(view)] == [
+        ("customer", DataType.STRING),
+        ("created_date", DataType.DATE),
+        ("elapsed", DataType.NUMBER),
+        ("orders", DataType.NUMBER),
     ]
