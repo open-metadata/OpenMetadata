@@ -70,7 +70,7 @@ test = [
     "pytest-timeout~=2.4",
     "dirty-equals",
     "freezegun",
-    "faker==37.1.0",
+    "faker==40.69.0",
     "factory-boy~=3.3.3",
     "testcontainers~=4.8.0",
     "skops",
