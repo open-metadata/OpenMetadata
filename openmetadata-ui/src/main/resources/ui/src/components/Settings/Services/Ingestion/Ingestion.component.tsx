@@ -12,6 +12,7 @@
  */
 
 import { Tabs } from '@openmetadata/ui-core-components';
+import { Code01, Suggestions } from '@openmetadata/ui-core-components/icons';
 import { isUndefined } from 'lodash';
 import {
   ComponentType,
@@ -23,8 +24,6 @@ import {
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { ReactComponent as MetadataAgentIcon } from '../../../../assets/svg/ic-collapse.svg';
-import { ReactComponent as CollateAI } from '../../../../assets/svg/ic-suggestions.svg';
 import { DISABLED } from '../../../../constants/constants';
 import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
 import {
@@ -40,12 +39,12 @@ import AirflowMessageBanner from '../../../common/AirflowMessageBanner/AirflowMe
 import DeploymentSummaryCard from '../../../ServiceAgents/components/DeploymentSummaryCard.component';
 import MetadataAgentsView from '../../../ServiceAgents/components/MetadataAgentsView.component';
 import { IngestionProps } from './ingestion.interface';
-import './ingestion.less';
 
 const Ingestion: React.FC<IngestionProps> = ({
   agents,
   serviceDetails,
   ingestionPipelineList,
+  ingestionPagingInfo,
   airflowInformation,
   isLoading,
   isCollateAgentLoading,
@@ -66,11 +65,6 @@ const Ingestion: React.FC<IngestionProps> = ({
   }>();
   const { permissions } = usePermissionProvider();
 
-  const isDBService = useMemo(
-    () => serviceCategory === ServiceCategory.DATABASE_SERVICES,
-    [serviceCategory]
-  );
-
   const { CollateAIAgentsWidget } = useMemo(
     () => ({
       ...getDefaultAgentsTabWidgets(),
@@ -86,9 +80,11 @@ const Ingestion: React.FC<IngestionProps> = ({
     Record<string, unknown>
   >;
 
+  // AutoPilot creates AI Automations for services of every type, so the Collate AI sub-tab is
+  // not limited to database services.
   const isCollateAIWidgetSupported = useMemo(
-    () => !isUndefined(CollateAIAgentsWidget) && isDBService,
-    [CollateAIAgentsWidget, isDBService]
+    () => !isUndefined(CollateAIAgentsWidget),
+    [CollateAIAgentsWidget]
   );
 
   const isCollateSubTabSelected = subTab === ServiceAgentSubTabs.COLLATE_AI;
@@ -158,9 +154,7 @@ const Ingestion: React.FC<IngestionProps> = ({
   const subTabItems = useMemo(() => {
     return Object.values(ServiceAgentSubTabs).map((tabName) => {
       const Icon =
-        tabName === ServiceAgentSubTabs.COLLATE_AI
-          ? CollateAI
-          : MetadataAgentIcon;
+        tabName === ServiceAgentSubTabs.COLLATE_AI ? Suggestions : Code01;
       const label =
         tabName === ServiceAgentSubTabs.COLLATE_AI
           ? t('label.collate-ai')
@@ -180,7 +174,9 @@ const Ingestion: React.FC<IngestionProps> = ({
   }, [agentCounts, t]);
 
   return (
-    <div className="agents-tab" data-testid="ingestion-details-container">
+    <div
+      className="agents-tab tw:flex tw:flex-col tw:gap-4 tw:rounded-xl tw:border tw:border-utility-gray-blue-100 tw:bg-surface tw:p-5"
+      data-testid="ingestion-details-container">
       {/* Carries the reason the pipeline service cannot be reached, or that there is no pipeline
           service at all. It is the one place that explains why the agent controls below are
           disabled — and, when the client is switched off, why the ones that are still offered do
@@ -196,7 +192,7 @@ const Ingestion: React.FC<IngestionProps> = ({
         )}
       />
 
-      {/* `agents` is one page of the list; the Metadata badge count is the service's real total.
+      {/* `agents` is the service's whole list, read across every page, plus stream-discovered agents.
           Held back until that list is real — its counts read as "0 agents" otherwise. */}
       {!isAgentsLoading && (
         <DeploymentSummaryCard
@@ -209,7 +205,7 @@ const Ingestion: React.FC<IngestionProps> = ({
         <Tabs
           className="tw:w-full"
           data-testid="agents-sub-tabs-switch"
-          selectedKey={subTab}
+          selectedKey={subTab ?? ServiceAgentSubTabs.METADATA}
           onSelectionChange={handleSubTabChange}>
           <Tabs.List type="underline">{subTabItems}</Tabs.List>
         </Tabs>
@@ -232,6 +228,7 @@ const Ingestion: React.FC<IngestionProps> = ({
           ingestionPipelineList={ingestionPipelineList}
           isLoading={isAgentsLoading}
           isRefreshing={isLoading}
+          pagingInfo={ingestionPagingInfo}
           serviceCategory={serviceCategory}
           serviceDetails={serviceDetails}
           serviceName={decodedServiceFQN}

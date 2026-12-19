@@ -10,22 +10,38 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 import React from 'react';
 import RichTextEditor from './RichTextEditor';
 import { EditorContentRef } from './RichTextEditor.interface';
 
-// Mock the BlockEditorUtils
-jest.mock('../../../utils/BlockEditorUtils', () => ({
-  ...jest.requireActual('../../../utils/BlockEditorUtils'),
-  setEditorContent: jest.fn((editor, content) => {
-    if (editor && editor.commands) {
-      editor.commands.setContent(content);
-    }
-  }),
-}));
+// Mock the BlockEditorUtils. BlockEditorUtils is part of an import cycle
+// (via BlockEditorExtensionsClassBase), so delegate to the actual module lazily
+// instead of spreading it while it is still initializing.
+jest.mock('../../../utils/BlockEditorUtils', () => {
+  const actual = jest.requireActual('../../../utils/BlockEditorUtils');
+
+  return {
+    formatServerContent: (...args: unknown[]) =>
+      actual.formatServerContent(...args),
+    formatValueBasedOnContent: (...args: unknown[]) =>
+      actual.formatValueBasedOnContent(...args),
+    setEditorContent: jest.fn((editor, content) => {
+      if (editor && editor.commands) {
+        editor.commands.setContent(content);
+      }
+    }),
+  };
+});
 
 interface BlockEditorMockProps {
+  menuType?: string;
   content?: string;
   onChange?: (content: string) => void;
   autoFocus?: boolean;
@@ -89,7 +105,28 @@ jest.mock('../../BlockEditor/BlockEditor', () => {
 
 const onTextChangeMock = jest.fn();
 
+// Runs first, before anything has loaded the lazy editor engine.
+describe('RichTextEditor before the editor engine has loaded', () => {
+  it('renders a placeholder and reports the initial value through its ref', () => {
+    const ref = React.createRef<EditorContentRef>();
+    render(<RichTextEditor initialValue="Initial" ref={ref} />);
+
+    expect(screen.getByTestId('editor-loading')).toBeInTheDocument();
+    expect(ref.current?.getEditorContent()).toBe('Initial');
+    expect(() => ref.current?.clearEditorContent()).not.toThrow();
+    expect(() => ref.current?.setEditorContent('Other')).not.toThrow();
+  });
+});
+
 describe('RichTextEditor', () => {
+  // React.lazy caches the engine once it resolves; load it once here so every
+  // test below renders the editor synchronously.
+  beforeAll(async () => {
+    render(<RichTextEditor />);
+    await screen.findByTestId('editor');
+    cleanup();
+  });
+
   it('renders without crashing', () => {
     render(<RichTextEditor onTextChange={onTextChangeMock} />);
     const editorElement = screen.getByTestId('editor');

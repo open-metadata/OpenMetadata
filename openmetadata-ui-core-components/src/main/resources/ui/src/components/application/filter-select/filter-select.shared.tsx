@@ -26,13 +26,13 @@ export const SearchInputIcon = (props: HTMLAttributes<HTMLOrSVGElement>) => (
 );
 
 /**
- * Brand label, icons and (bordered) outline a button trigger takes once a value
- * is picked. The outline matches the selected tab underline in dark, whose
- * brand is lighter than `outline-brand` there.
+ * Brand label and (bordered) outline a button trigger takes once a value is
+ * picked; icons such as the chevron stay neutral. The outline matches the
+ * selected tab underline in dark, whose brand is lighter than `outline-brand` there.
  */
 export const selectedTriggerClassName = (bordered?: boolean) =>
   cx(
-    'tw:text-fg-brand-primary tw:hover:text-fg-brand-primary tw:*:data-icon:text-fg-brand-primary tw:hover:*:data-icon:text-fg-brand-primary',
+    'tw:text-fg-brand-primary tw:hover:text-fg-brand-primary',
     bordered &&
       'tw:after:outline-brand tw:dark:after:outline-fg-brand-primary_alt'
   );
@@ -68,6 +68,7 @@ export const DropdownSearchField = ({
 }: DropdownSearchFieldProps) => (
   <div className="tw:px-3 tw:pt-3 tw:pb-2" ref={wrapperRef}>
     <Input
+      autoComplete="off"
       autoFocus={autoFocus}
       icon={SearchInputIcon}
       inputDataTestId={inputDataTestId}
@@ -82,6 +83,7 @@ export const DropdownSearchField = ({
 
 interface DropdownStagedFooterProps {
   count: number;
+  isApplyDisabled?: boolean;
   isClearDisabled?: boolean;
   onClear: () => void;
   onCancel: () => void;
@@ -90,6 +92,7 @@ interface DropdownStagedFooterProps {
 
 export const DropdownStagedFooter = ({
   count,
+  isApplyDisabled,
   isClearDisabled,
   onClear,
   onCancel,
@@ -121,6 +124,7 @@ export const DropdownStagedFooter = ({
           className="tw:py-1.5"
           color="primary"
           data-testid="update-btn"
+          isDisabled={isApplyDisabled}
           size="sm"
           onPress={onApply}>
           {count > 0 ? t('label.apply-count', { count }) : t('label.apply')}

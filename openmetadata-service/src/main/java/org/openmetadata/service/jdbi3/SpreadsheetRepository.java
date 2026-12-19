@@ -191,7 +191,9 @@ public class SpreadsheetRepository extends EntityRepository<Spreadsheet> {
   @Override
   public void setFields(
       Spreadsheet spreadsheet, EntityUtil.Fields fields, RelationIncludes relationIncludes) {
-    spreadsheet.withService(getContainer(spreadsheet.getId()));
+    // A spreadsheet in a folder is CONTAINed by both the service and the folder, so the service
+    // lookup must name its type, as the bulk path's fetchAndSetService does.
+    spreadsheet.withService(getContainer(spreadsheet.getId(), Entity.DRIVE_SERVICE));
     spreadsheet.withDirectory(getDirectory(spreadsheet));
     spreadsheet.withWorksheets(
         fields.contains(WORKSHEETS_FIELD) ? getWorksheets(spreadsheet) : null);
@@ -385,7 +387,11 @@ public class SpreadsheetRepository extends EntityRepository<Spreadsheet> {
       Spreadsheet newSpreadsheet;
       try {
         newSpreadsheet =
-            Entity.getEntityByName(SPREADSHEET, spreadsheetFqn, "*", Include.NON_DELETED);
+            Entity.getEntityByName(
+                SPREADSHEET,
+                spreadsheetFqn,
+                fieldsForWriteBack(SPREADSHEET, "service", "directory"),
+                Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         LOG.warn("Spreadsheet not found: {}, it will be created with Import.", spreadsheetFqn);
 

@@ -1,0 +1,3 @@
+from sqlalchemy.types import UserDefinedType
+
+class DatabricksVariant(UserDefinedType): ...

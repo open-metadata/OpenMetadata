@@ -10,7 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Tooltip } from '@openmetadata/ui-core-components';
+import {
+  Box,
+  ClassificationTag,
+  GlossaryTag,
+  Tooltip,
+} from '@openmetadata/ui-core-components';
+import classNames from 'classnames';
 import { startCase } from 'lodash';
 import type { CSSProperties } from 'react';
 import { SEMICOLON_SPLITTER } from '../../../../constants/regex.constants';
@@ -19,11 +25,18 @@ import Fqn from '../../../../utils/Fqn';
 import { removeOuterEscapes } from '../../../../utils/StringUtils';
 import './csv-cell-preview.less';
 
+// The same chips tags and glossary terms use everywhere else in the app.
+const TAG_CHIP_BY_COLUMN: Record<
+  string,
+  typeof ClassificationTag | typeof GlossaryTag
+> = {
+  tags: ClassificationTag,
+  glossaryTerms: GlossaryTag,
+  relatedTerms: GlossaryTag,
+};
+
 const CHIP_VARIANT_BY_COLUMN: Record<string, string> = {
-  tags: 'tag',
-  glossaryTerms: 'glossary',
   tiers: 'tier',
-  relatedTerms: 'glossary',
   domains: 'domain',
   dataProducts: 'product',
   extension: 'prop',
@@ -31,15 +44,16 @@ const CHIP_VARIANT_BY_COLUMN: Record<string, string> = {
 };
 
 const CHIP_FALLBACK_COLORS: Record<string, string> = {
-  tags: '#5925dc',
-  glossaryTerms: '#1570ef',
-  relatedTerms: '#1570ef',
   domains: '#1570ef',
   dataProducts: '#1570ef',
   tiers: '#5925dc',
 };
 
-const AVATAR_COLUMNS = ['owners', 'owner', 'reviewers'];
+// Grey pill; tier and domain chips repaint it through getChipStyle.
+const CHIP_CLASS =
+  'csv-chip tw:max-w-40 tw:shrink-0 tw:truncate tw:rounded-md tw:bg-utility-gray-100 tw:px-2 tw:py-0.5 tw:text-[length:var(--tw-text-xs)] tw:font-medium tw:text-utility-gray-700';
+
+const AVATAR_COLUMNS = new Set(['owners', 'owner', 'reviewers']);
 const HIERARCHY_SEPARATOR = ' / ';
 
 const AVATAR_PALETTE = [
@@ -144,51 +158,91 @@ const CsvCellPreview = ({ column, itemStyles, value }: CsvCellPreviewProps) => {
     .map((item) => removeOuterEscapes(item.trim()))
     .filter(Boolean);
 
-  let content = <span className="csv-cell-empty">—</span>;
+  let content = <span className="tw:text-utility-gray-400">—</span>;
 
   if (column === 'extension') {
     const customPropertyItems = parseCustomPropertyItems(value);
 
     if (customPropertyItems.length) {
       content = (
-        <div className="csv-cell-chips csv-cell-chips-custom-properties">
+        <Box
+          align="center"
+          className="tw:min-w-0 tw:overflow-hidden"
+          gap={2}
+          wrap="wrap">
           {customPropertyItems.map((item) => (
             <Tooltip
               excludeTriggerFromTabOrder
               key={item.key}
               title={`${item.label}: ${item.value}`}>
-              <span className="csv-chip csv-chip-prop">
+              <span className={CHIP_CLASS}>
                 {item.label}:{' '}
-                <span className="csv-chip-value">{item.value}</span>
+                <span className="tw:font-semibold tw:text-utility-gray-900">
+                  {item.value}
+                </span>
               </span>
             </Tooltip>
           ))}
-        </div>
+        </Box>
       );
     }
-  } else if (items.length && AVATAR_COLUMNS.includes(column)) {
+  } else if (items.length && AVATAR_COLUMNS.has(column)) {
     content = (
-      <div className="csv-cell-chips">
+      <Box
+        align="center"
+        className="tw:min-w-0 tw:gap-1.5 tw:overflow-hidden"
+        wrap="wrap">
         {items.map((item) => {
           const { label } = parseEntity(item);
 
           return (
             <Tooltip excludeTriggerFromTabOrder key={item} title={label}>
-              <span className="csv-owner-chip">
-                <span className={`csv-owner-avatar ${getAvatarClass(label)}`}>
+              <span className="tw:inline-flex tw:max-w-45 tw:shrink-0 tw:items-center tw:gap-1.5">
+                <span
+                  className={classNames(
+                    'csv-owner-avatar tw:inline-flex tw:size-6 tw:shrink-0 tw:items-center tw:justify-center tw:rounded-full tw:text-[length:var(--tw-text-xs)] tw:font-semibold tw:text-white',
+                    getAvatarClass(label)
+                  )}>
                   {getInitials(label)}
                 </span>
-                <span className="csv-owner-name">{label}</span>
+                <span className="tw:truncate tw:text-[length:var(--tw-text-sm)] tw:text-utility-gray-800">
+                  {label}
+                </span>
               </span>
             </Tooltip>
           );
         })}
-      </div>
+      </Box>
+    );
+  } else if (items.length && TAG_CHIP_BY_COLUMN[column]) {
+    const TagChip = TAG_CHIP_BY_COLUMN[column];
+    // Some grid columns use a monospace cell font; tag chips are sans everywhere else.
+    content = (
+      <Box
+        align="center"
+        className="tw:min-w-0 tw:gap-1.5 tw:overflow-hidden tw:font-body"
+        wrap="wrap">
+        {items.map((item) => (
+          <TagChip
+            className={`csv-chip-${column === 'tags' ? 'tag' : 'glossary'}`}
+            color={itemStyles?.[item]}
+            key={item}
+            label={
+              column === 'glossaryTerms' ? getGlossaryTermLabel(item) : item
+            }
+            size="sm"
+            tooltip={item}
+          />
+        ))}
+      </Box>
     );
   } else if (items.length) {
     const variant = CHIP_VARIANT_BY_COLUMN[column] ?? 'default';
     content = (
-      <div className="csv-cell-chips">
+      <Box
+        align="center"
+        className="tw:min-w-0 tw:gap-1.5 tw:overflow-hidden"
+        wrap="wrap">
         {items.map((item) => {
           const label =
             column === 'glossaryTerms' ? getGlossaryTermLabel(item) : item;
@@ -196,14 +250,14 @@ const CsvCellPreview = ({ column, itemStyles, value }: CsvCellPreviewProps) => {
           return (
             <Tooltip excludeTriggerFromTabOrder key={item} title={item}>
               <span
-                className={`csv-chip csv-chip-${variant}`}
+                className={classNames(CHIP_CLASS, `csv-chip-${variant}`)}
                 style={getChipStyle(column, item, itemStyles)}>
                 {label}
               </span>
             </Tooltip>
           );
         })}
-      </div>
+      </Box>
     );
   }
 

@@ -299,6 +299,12 @@ and `CAST(… AS CHAR)`, so they do not depend on matching collations.
 
 ## In-place reindex and shared write routes — 2026-10-10
 
+> **2026-12-19:** `main` gained its own cluster-wide staged routing, bulk retry policy and bulk
+> connection budget while this was in review. On merging, the in-place work kept them and dropped
+> its own: `StagedIndexRoutes`, `RebuildAwareEntityManagement`, the `search_index_write_route` table,
+> `SearchWriteRoutesIT` (now `StagedIndexClusterRoutingIT`), `BulkOutageRetry` and the separate bulk
+> transport. The entries below that name them are history.
+
 Two live indexing bugs were fixed ahead of the projection manager. A full reindex erased pipeline
 execution history, because it promoted an empty index for every type it could not refill. On
 several servers, a rebuild promoted an index that missed live writes handled by the other servers.

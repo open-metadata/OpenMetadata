@@ -15,30 +15,22 @@ import { FC, ReactNode } from 'react';
 import { RouterProvider } from 'react-aria-components';
 import { DndProvider } from 'react-dnd';
 import { HTML5Backend } from 'react-dnd-html5-backend';
-import { useHref, useNavigate } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
 import AirflowStatusProvider from '../../context/AirflowStatusProvider/AirflowStatusProvider';
 import AsyncDeleteProvider from '../../context/AsyncDeleteProvider/AsyncDeleteProvider';
 import PermissionProvider from '../../context/PermissionProvider/PermissionProvider';
 import RuleEnforcementProvider from '../../context/RuleEnforcementProvider/RuleEnforcementProvider';
-import TourProvider from '../../context/TourProvider/TourProvider';
 import WebSocketProvider from '../../context/WebSocketProvider/WebSocketProvider';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
+import { useRouterHref } from '../../hooks/useRouterHref';
 import { CsvJobsTrayContainer } from '../common/EntityImport/CsvJobsTray/CsvJobsTrayContainer.component';
 import { EntityExportModalProvider } from '../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
 import { PersonaLandingRedirect } from '../platform/persona/PersonaLandingRedirect/PersonaLandingRedirect';
+import ProductTour from '../ProductTour/ProductTour';
 import ApplicationsProvider from '../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
 import WebAnalyticsProvider from '../WebAnalytics/WebAnalyticsProvider';
 import { ThemeProvider as UntitledUIThemeProvider } from './../../context/UntitledUIThemeProvider/theme-provider';
-
-// react-aria resolves every link href through this hook, including external
-// URLs. Only app paths get the router basename; absolute URLs, mailto: and
-// anchors pass through untouched (useHref would treat them as relative paths).
-const useRouterHref = (href: string) => {
-  const resolvedHref = useHref(href);
-
-  return href.startsWith('/') && !href.startsWith('//') ? resolvedHref : href;
-};
 
 const ReactAriaRouterBridge = ({ children }: { children: ReactNode }) => {
   const navigate = useNavigate();
@@ -64,30 +56,30 @@ const AuthenticatedApp: FC<AuthenticatedAppProps> = ({ children }) => {
   return (
     <UntitledUIThemeProvider brandColors={applicationConfig?.customTheme}>
       <ReactAriaRouterBridge>
-        <TourProvider>
-          <WebAnalyticsProvider>
-            <PermissionProvider>
-              <WebSocketProvider>
-                <ApplicationsProvider>
-                  <AsyncDeleteProvider>
-                    <EntityExportModalProvider>
-                      <AirflowStatusProvider>
-                        <RuleEnforcementProvider>
-                          <DndProvider backend={HTML5Backend}>
-                            <PersonaLandingRedirect>
-                              {children}
-                            </PersonaLandingRedirect>
-                          </DndProvider>
-                        </RuleEnforcementProvider>
-                      </AirflowStatusProvider>
-                      <CsvJobsTrayContainer />
-                    </EntityExportModalProvider>
-                  </AsyncDeleteProvider>
-                </ApplicationsProvider>
-              </WebSocketProvider>
-            </PermissionProvider>
-          </WebAnalyticsProvider>
-        </TourProvider>
+        <WebAnalyticsProvider>
+          <PermissionProvider>
+            <WebSocketProvider>
+              <ApplicationsProvider>
+                <AsyncDeleteProvider>
+                  <EntityExportModalProvider>
+                    <AirflowStatusProvider>
+                      <RuleEnforcementProvider>
+                        <DndProvider backend={HTML5Backend}>
+                          <PersonaLandingRedirect>
+                            {children}
+                          </PersonaLandingRedirect>
+                        </DndProvider>
+                      </RuleEnforcementProvider>
+                    </AirflowStatusProvider>
+                    <CsvJobsTrayContainer />
+                    {/* Above both shells, so Help > Tour opens it in either mode. */}
+                    <ProductTour />
+                  </EntityExportModalProvider>
+                </AsyncDeleteProvider>
+              </ApplicationsProvider>
+            </WebSocketProvider>
+          </PermissionProvider>
+        </WebAnalyticsProvider>
       </ReactAriaRouterBridge>
     </UntitledUIThemeProvider>
   );

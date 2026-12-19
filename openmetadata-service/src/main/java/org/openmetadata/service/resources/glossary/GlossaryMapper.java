@@ -10,6 +10,6 @@ public class GlossaryMapper implements EntityMapper<Glossary, CreateGlossary> {
     return copy(new Glossary(), create, user)
         .withProvider(create.getProvider())
         .withMutuallyExclusive(create.getMutuallyExclusive())
-        .withOntologyConfiguration(create.getOntologyConfiguration());
+        .withPropertyDefinitions(create.getPropertyDefinitions());
   }
 }

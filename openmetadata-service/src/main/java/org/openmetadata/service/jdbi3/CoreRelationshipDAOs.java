@@ -34,6 +34,7 @@ import org.apache.commons.lang3.tuple.Triple;
 import org.jdbi.v3.core.mapper.RowMapper;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.jdbi.v3.sqlobject.CreateSqlObject;
+import org.jdbi.v3.sqlobject.SqlObject;
 import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindBean;
@@ -58,6 +59,7 @@ import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlBatch;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
 import org.openmetadata.service.ontology.RelationshipTypeIds;
+import org.openmetadata.service.util.DomainLineageRecovery;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.JsonStorageUtils;
@@ -79,7 +81,13 @@ public interface CoreRelationshipDAOs {
   @CreateSqlObject
   CustomPropertyReferenceDAO customPropertyReferenceDAO();
 
-  interface EntityExtensionDAO {
+  @CreateSqlObject
+  DomainLineageGuardDAO domainLineageGuardDAO();
+
+  @CreateSqlObject
+  DomainLineageRebuildStateDAO domainLineageRebuildStateDAO();
+
+  interface EntityExtensionDAO extends SqlObject {
     @ConnectionAwareSqlUpdate(
         value =
             "REPLACE INTO entity_extension(id, extension, jsonSchema, json) "
@@ -140,6 +148,15 @@ public interface CoreRelationshipDAOs {
 
     @SqlQuery("SELECT json FROM entity_extension WHERE id = :id AND extension = :extension")
     String getExtension(@BindUUID("id") UUID id, @Bind("extension") String extension);
+
+    @SqlQuery(
+        "SELECT json FROM entity_extension WHERE id = :id AND extension = :extension FOR UPDATE")
+    String getExtensionForUpdate(@BindUUID("id") UUID id, @Bind("extension") String extension);
+
+    @SqlQuery(
+        "SELECT id FROM entity_extension WHERE extension = :extension AND id > :after ORDER BY id LIMIT :limit")
+    List<String> listExtensionIds(
+        @Bind("extension") String extension, @Bind("after") String after, @Bind("limit") int limit);
 
     @SqlQuery(
         "SELECT extension FROM entity_extension WHERE id = :id AND extension "
@@ -507,6 +524,22 @@ public interface CoreRelationshipDAOs {
       return nullOrEmpty(columnKeys)
           ? List.of()
           : EntityDAO.queryInChunks(columnKeys, chunk -> findColumnsInternal(holderId, chunk));
+    }
+
+    @SqlQuery(
+        "SELECT "
+            + COLUMNS
+            + " FROM custom_property_reference WHERE id IN (<ids>) AND columnKey = :columnKey "
+            + "ORDER BY id, propertyName, position")
+    @RegisterRowMapper(ReferenceRowMapper.class)
+    List<ReferenceRow> findByColumnKeyInternal(
+        @BindList("ids") List<String> ids, @Bind("columnKey") String columnKey);
+
+    /** The rows of holders under one column key, such as the marker of glossary term properties. */
+    default List<ReferenceRow> findByColumnKey(List<String> holderIds, String columnKey) {
+      return nullOrEmpty(holderIds)
+          ? List.of()
+          : EntityDAO.queryInChunks(holderIds, chunk -> findByColumnKeyInternal(chunk, columnKey));
     }
 
     @SqlQuery("SELECT " + COLUMNS + " FROM custom_property_reference WHERE targetId IN (<ids>)")
@@ -1368,6 +1401,17 @@ public interface CoreRelationshipDAOs {
         @Bind("toEntity") String toEntity);
 
     @SqlQuery(
+        "SELECT toId FROM entity_relationship "
+            + "WHERE fromId = :fromId AND fromEntity = :fromEntity AND relation = :relation "
+            + "AND toEntity = :toEntity AND deleted = FALSE ORDER BY toId LIMIT :limit")
+    List<String> findToIdsWithLimit(
+        @BindUUID("fromId") UUID fromId,
+        @Bind("fromEntity") String fromEntity,
+        @Bind("relation") int relation,
+        @Bind("toEntity") String toEntity,
+        @Bind("limit") int limit);
+
+    @SqlQuery(
         "SELECT DISTINCT toId FROM entity_relationship "
             + "WHERE fromId = :tableId AND fromEntity = 'table' AND toEntity = 'query' "
             + "AND relation = :relation AND deleted = FALSE AND toId > :afterId "
@@ -1441,6 +1485,32 @@ public interface CoreRelationshipDAOs {
         @Bind("fromEntity") String fromEntity,
         @Bind("toEntity") String toEntity,
         @Bind("relation") int relation);
+
+    /**
+     * Names compare binary on MySQL, as on Postgres, so a type never counts another's rows.
+     * relationType takes the database character set, which can be utf8mb3 or latin1, where
+     * utf8mb4_bin is not a valid collation, so it is converted to utf8mb4 first.
+     */
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT COUNT(*) FROM entity_relationship WHERE fromEntity = :entity "
+                + "AND toEntity = :entity AND relation = :relation "
+                + "AND (relationshipTypeId = :relationshipTypeId "
+                + "OR CONVERT(relationType USING utf8mb4) COLLATE utf8mb4_bin "
+                + "= :relationshipTypeName)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT COUNT(*) FROM entity_relationship WHERE fromEntity = :entity "
+                + "AND toEntity = :entity AND relation = :relation "
+                + "AND (relationshipTypeId = :relationshipTypeId "
+                + "OR relationType = :relationshipTypeName)",
+        connectionType = POSTGRES)
+    int countRelationsOfType(
+        @Bind("entity") String entity,
+        @Bind("relation") int relation,
+        @BindUUID("relationshipTypeId") UUID relationshipTypeId,
+        @Bind("relationshipTypeName") String relationshipTypeName);
 
     @SqlQuery(
         "SELECT COUNT(toId) FROM entity_relationship WHERE fromId = :fromId AND fromEntity = :fromEntity "
@@ -1691,6 +1761,24 @@ public interface CoreRelationshipDAOs {
         @Bind("toEntity") String toEntity,
         @Bind("relation") int relation);
 
+    /**
+     * Locking counterpart of {@link #findFrom(UUID, String, int)}. The {@code FOR UPDATE} read is a
+     * current read that bypasses the transaction's consistent-read snapshot (under MySQL REPEATABLE
+     * READ a plain {@code findFrom} would keep returning the snapshot anchored at the transaction's
+     * first read, even after a {@code FOR UPDATE} row lock on the parent entity), so a locked
+     * read-modify-write sees the latest committed edges and serializes against concurrent edge
+     * writers. Must run inside an enclosing transaction.
+     */
+    @SqlQuery(
+        "SELECT fromId, fromEntity, json FROM entity_relationship "
+            + "WHERE toId = :toId AND toEntity = :toEntity AND relation = :relation "
+            + "AND deleted = FALSE FOR UPDATE")
+    @RegisterRowMapper(FromRelationshipMapper.class)
+    List<EntityRelationshipRecord> findFromForUpdate(
+        @BindUUID("toId") UUID toId,
+        @Bind("toEntity") String toEntity,
+        @Bind("relation") int relation);
+
     // Fetch relationships for specific relation types (TO direction: others -> entity)
     // Used for owners, followers, domains, dataProducts, reviewers
     @SqlQuery(
@@ -1864,6 +1952,37 @@ public interface CoreRelationshipDAOs {
         @Bind("relation") int relation);
 
     @SqlQuery(
+        "SELECT EXISTS (SELECT 1 FROM entity_relationship "
+            + "WHERE fromId = :fromId AND fromEntity = :fromEntity "
+            + "AND toId = :toId AND toEntity = :toEntity "
+            + "AND relation = :relation AND deleted = FALSE)")
+    boolean exists(
+        @BindUUID("fromId") UUID fromId,
+        @Bind("fromEntity") String fromEntity,
+        @BindUUID("toId") UUID toId,
+        @Bind("toEntity") String toEntity,
+        @Bind("relation") int relation);
+
+    @SqlQuery(
+        "SELECT fromId, toId, fromEntity, toEntity, relation, relationType, json, jsonSchema "
+            + "FROM entity_relationship "
+            + "WHERE fromId = :fromId AND toId = :toId "
+            + "AND fromEntity = :entityType AND toEntity = :entityType "
+            + "AND relation = :relation AND deleted = FALSE "
+            + "UNION ALL "
+            + "SELECT fromId, toId, fromEntity, toEntity, relation, relationType, json, jsonSchema "
+            + "FROM entity_relationship "
+            + "WHERE fromId = :toId AND toId = :fromId AND fromId <> toId "
+            + "AND fromEntity = :entityType AND toEntity = :entityType "
+            + "AND relation = :relation AND deleted = FALSE")
+    @RegisterRowMapper(RelationshipWithTypeObjectMapper.class)
+    List<EntityRelationshipObject> findBetween(
+        @BindUUID("fromId") UUID fromId,
+        @BindUUID("toId") UUID toId,
+        @Bind("entityType") String entityType,
+        @Bind("relation") int relation);
+
+    @SqlQuery(
         "SELECT toId, toEntity, fromId, fromEntity, relation, json, jsonSchema FROM entity_relationship where relation = :relation ORDER BY fromId, toId LIMIT :limit OFFSET :offset")
     @RegisterRowMapper(RelationshipObjectMapper.class)
     List<EntityRelationshipObject> getRecordWithOffset(
@@ -1877,20 +1996,29 @@ public interface CoreRelationshipDAOs {
 
     // Keyset (seek) pagination over the FULL primary key (fromId, toId, relation, relationType).
     // The whole PK is required for a strict total order: the same (fromId, toId, relation) tuple
-    // can
-    // carry multiple rows that differ only in relationType (e.g. glossary-term RELATED_TO rows with
-    // relationType 'synonym' and 'seeAlso'), so a shorter cursor would skip rows when a LIMIT
-    // boundary lands inside such a group. Unlike OFFSET pagination this stays correct and O(1) per
-    // page even when rows are deleted mid-scan, letting the relationship cleanup delete orphans
-    // batch-by-batch without skipping rows or paying an ever-growing OFFSET cost. Seed the first
-    // page with fromId='', toId='', relation=-1, relationType=''.
-    @SqlQuery(
-        "SELECT toId, toEntity, fromId, fromEntity, relation, relationType, json, jsonSchema FROM entity_relationship "
-            + "WHERE fromId > :fromId "
-            + "   OR (fromId = :fromId AND toId > :toId) "
-            + "   OR (fromId = :fromId AND toId = :toId AND relation > :relation) "
-            + "   OR (fromId = :fromId AND toId = :toId AND relation = :relation AND relationType > :relationType) "
-            + "ORDER BY fromId, toId, relation, relationType LIMIT :limit")
+    // can carry multiple rows that differ only in relationType (e.g. glossary-term RELATED_TO rows
+    // with relationType 'synonym' and 'seeAlso'), so a shorter cursor would skip rows when a LIMIT
+    // boundary lands inside such a group. Unlike OFFSET pagination this stays correct when rows are
+    // deleted mid-scan, letting the relationship cleanup delete orphans batch-by-batch. Each page
+    // must be a range read of the primary key, or every page re-reads the table up to the cursor:
+    // Postgres makes that range only from a row comparison, MySQL only from the expanded OR form
+    // (ADR:2026-11-11-a-composite-keyset-page-is-a-row-comparison-on-postgres-and-an-or-chain-on-mysql).
+    // Seed the first page with fromId='', toId='', relation=-1, relationType=''.
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT toId, toEntity, fromId, fromEntity, relation, relationType, json, jsonSchema FROM entity_relationship "
+                + "WHERE fromId > :fromId "
+                + "   OR (fromId = :fromId AND toId > :toId) "
+                + "   OR (fromId = :fromId AND toId = :toId AND relation > :relation) "
+                + "   OR (fromId = :fromId AND toId = :toId AND relation = :relation AND relationType > :relationType) "
+                + "ORDER BY fromId, toId, relation, relationType LIMIT :limit",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlQuery(
+        value =
+            "SELECT toId, toEntity, fromId, fromEntity, relation, relationType, json, jsonSchema FROM entity_relationship "
+                + "WHERE (fromId, toId, relation, relationType) > (:fromId, :toId, :relation, :relationType) "
+                + "ORDER BY fromId, toId, relation, relationType LIMIT :limit",
+        connectionType = POSTGRES)
     @RegisterRowMapper(RelationshipWithTypeObjectMapper.class)
     List<EntityRelationshipObject> getAllRelationshipsAfter(
         @Bind("fromId") String fromId,
@@ -1997,10 +2125,18 @@ public interface CoreRelationshipDAOs {
       deleteAllTo(id, entity);
     }
 
-    @SqlUpdate("DELETE FROM entity_relationship WHERE fromId = :id AND fromEntity = :entity")
+    // Pin MySQL to the id-leading indexes (same rationale as EntityDAO.deleteByIds): when stats
+    // are stale or an IN-list covers a large share of the table, MySQL falls back to a full scan
+    // on PRIMARY or idx_er_fromEntity_toEntity and locks unrelated entities' rows, causing AB/BA
+    // deadlocks during concurrent bulk hard deletes. PostgreSQL treats /*+ ... */ as a comment.
+    @SqlUpdate(
+        "DELETE /*+ INDEX(entity_relationship PRIMARY) */ FROM entity_relationship "
+            + "WHERE fromId = :id AND fromEntity = :entity")
     void deleteAllFrom(@BindUUID("id") UUID id, @Bind("entity") String entity);
 
-    @SqlUpdate("DELETE FROM entity_relationship WHERE toId = :id AND toEntity = :entity")
+    @SqlUpdate(
+        "DELETE /*+ INDEX(entity_relationship to_entity_type_index) */ FROM entity_relationship "
+            + "WHERE toId = :id AND toEntity = :entity")
     void deleteAllTo(@BindUUID("id") UUID id, @Bind("entity") String entity);
 
     // Batch deletion methods for improved performance
@@ -2025,10 +2161,13 @@ public interface CoreRelationshipDAOs {
     }
 
     @SqlUpdate(
-        "DELETE FROM entity_relationship WHERE fromId IN (<ids>) AND fromEntity = :entityType")
+        "DELETE /*+ INDEX(entity_relationship PRIMARY) */ FROM entity_relationship "
+            + "WHERE fromId IN (<ids>) AND fromEntity = :entityType")
     void batchDeleteFrom(@BindList("ids") List<String> ids, @Bind("entityType") String entityType);
 
-    @SqlUpdate("DELETE FROM entity_relationship WHERE toId IN (<ids>) AND toEntity = :entityType")
+    @SqlUpdate(
+        "DELETE /*+ INDEX(entity_relationship to_entity_type_index) */ FROM entity_relationship "
+            + "WHERE toId IN (<ids>) AND toEntity = :entityType")
     void batchDeleteTo(@BindList("ids") List<String> ids, @Bind("entityType") String entityType);
 
     @SqlUpdate(
@@ -2288,18 +2427,51 @@ public interface CoreRelationshipDAOs {
         @Bind("otherType") String otherType,
         @Bind("relation") int relation);
 
-    default void deleteAllByPrefix(String fqn) {
-      String prefix = String.format("%s%s%%", FullyQualifiedName.buildHash(fqn), Entity.SEPARATOR);
-      String condition = "WHERE (toFQNHash LIKE :prefix OR fromFQNHash LIKE :prefix)";
-      Map<String, String> bindMap = new HashMap<>();
-      bindMap.put("prefix", prefix);
+    /**
+     * Deletes the rows under {@code fqn}, an FQN of {@code entityType}. Custom property definitions
+     * are rows of type {@code type} under an entity type's name, so only deleting that type removes
+     * them; an entity of another type that shares the name leaves them alone.
+     */
+    default void deleteAllByPrefix(String fqn, String entityType) {
+      Map<String, String> bindMap = prefixBindings(fqn);
+      String condition =
+          "WHERE (toFQNHash LIKE :prefix OR fromFQNHash LIKE :prefix)" + typeCondition(entityType);
       deleteAllByPrefixInternal(condition, bindMap);
     }
 
-    default void deleteAllByPrefixes(List<String> threadIds) {
-      for (String threadId : threadIds) {
-        deleteAllByPrefix(threadId);
-      }
+    /**
+     * {@link #deleteAllByPrefix} except the rows at and under the kept subtrees, which belong to
+     * entities a hard delete leaves in place.
+     */
+    default void deleteAllByPrefixOutside(
+        String fqn, String entityType, List<String> keptSubtreeHashes) {
+      Map<String, String> bindMap = prefixBindings(fqn);
+      String toOutside =
+          FqnKeyedRowCleanup.outsideKeptSubtrees("toFQNHash", keptSubtreeHashes, bindMap);
+      String fromOutside =
+          FqnKeyedRowCleanup.outsideKeptSubtrees("fromFQNHash", keptSubtreeHashes, bindMap);
+      String condition =
+          "WHERE ((toFQNHash LIKE :prefix"
+              + toOutside
+              + ") OR (fromFQNHash LIKE :prefix"
+              + fromOutside
+              + "))"
+              + typeCondition(entityType);
+      deleteAllByPrefixInternal(condition, bindMap);
+    }
+
+    private static Map<String, String> prefixBindings(String fqn) {
+      Map<String, String> bindMap = new HashMap<>();
+      bindMap.put(
+          "prefix", String.format("%s%s%%", FullyQualifiedName.buildHash(fqn), Entity.SEPARATOR));
+      bindMap.put("typeRow", Entity.TYPE);
+      return bindMap;
+    }
+
+    private static String typeCondition(String entityType) {
+      return Entity.TYPE.equals(entityType)
+          ? " AND fromType = :typeRow AND toType = :typeRow"
+          : " AND fromType <> :typeRow AND toType <> :typeRow";
     }
 
     @SqlUpdate("DELETE from field_relationship <cond>")
@@ -2428,5 +2600,80 @@ public interface CoreRelationshipDAOs {
                   "relation"
                 })
             List<FieldRelationship> values);
+  }
+
+  /**
+   * Rows every domain lineage rollup writer locks before it reads or writes one, so writers of a
+   * domain pair serialize even before its rollup row exists. Inside a transaction the lock is held
+   * until it ends. Null means the row is missing.
+   * ADR:2026-11-26-domain-lineage-rollup-writers-lock-guard-rows-in-one-order
+   */
+  interface DomainLineageGuardDAO {
+    @SqlQuery("SELECT id FROM domain_lineage_guard WHERE id = :id FOR UPDATE")
+    String lockExclusive(@Bind("id") String id);
+
+    @SqlQuery("SELECT id FROM domain_lineage_guard WHERE id = :id FOR SHARE")
+    String lockShared(@Bind("id") String id);
+  }
+
+  /** The single row recording which domain lineage repairs are due. */
+  interface DomainLineageRebuildStateDAO {
+    @SqlQuery(
+        "SELECT driftVersion, rebuiltVersion, reindexedVersion, firstDriftedAt, lastDriftedAt, "
+            + "lastRebuiltAt, lastReindexedAt, lastReason FROM domain_lineage_rebuild_state "
+            + "WHERE id = 'active'")
+    @RegisterRowMapper(DomainLineageRebuildStateMapper.class)
+    DomainLineageRecovery.State read();
+
+    /** Counts one domain write whose descendants were left for the rebuild. */
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO domain_lineage_rebuild_state "
+                + "(id, driftVersion, firstDriftedAt, lastDriftedAt, lastReason) "
+                + "VALUES ('active', 1, :now, :now, :reason) ON DUPLICATE KEY UPDATE "
+                + "firstDriftedAt = IF(driftVersion <= rebuiltVersion "
+                + "AND driftVersion <= reindexedVersion, VALUES(firstDriftedAt), firstDriftedAt), "
+                + "driftVersion = driftVersion + 1, lastDriftedAt = VALUES(lastDriftedAt), "
+                + "lastReason = VALUES(lastReason)",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO domain_lineage_rebuild_state AS s "
+                + "(id, driftVersion, firstDriftedAt, lastDriftedAt, lastReason) "
+                + "VALUES ('active', 1, :now, :now, :reason) ON CONFLICT (id) DO UPDATE SET "
+                + "firstDriftedAt = CASE WHEN s.driftVersion <= s.rebuiltVersion "
+                + "AND s.driftVersion <= s.reindexedVersion THEN EXCLUDED.firstDriftedAt "
+                + "ELSE s.firstDriftedAt END, driftVersion = s.driftVersion + 1, "
+                + "lastDriftedAt = EXCLUDED.lastDriftedAt, lastReason = EXCLUDED.lastReason",
+        connectionType = POSTGRES)
+    void recordDrift(@Bind("now") long now, @Bind("reason") String reason);
+
+    @SqlUpdate(
+        "UPDATE domain_lineage_rebuild_state SET "
+            + "rebuiltVersion = GREATEST(rebuiltVersion, :version), lastRebuiltAt = :now "
+            + "WHERE id = 'active'")
+    int markRebuilt(@Bind("version") long version, @Bind("now") long now);
+
+    @SqlUpdate(
+        "UPDATE domain_lineage_rebuild_state SET "
+            + "reindexedVersion = GREATEST(reindexedVersion, :version), lastReindexedAt = :now "
+            + "WHERE id = 'active'")
+    int markReindexed(@Bind("version") long version, @Bind("now") long now);
+
+    class DomainLineageRebuildStateMapper implements RowMapper<DomainLineageRecovery.State> {
+      @Override
+      public DomainLineageRecovery.State map(final ResultSet rs, final StatementContext ctx)
+          throws SQLException {
+        return new DomainLineageRecovery.State(
+            rs.getLong("driftVersion"),
+            rs.getLong("rebuiltVersion"),
+            rs.getLong("reindexedVersion"),
+            rs.getLong("firstDriftedAt"),
+            rs.getLong("lastDriftedAt"),
+            rs.getLong("lastRebuiltAt"),
+            rs.getLong("lastReindexedAt"),
+            rs.getString("lastReason"));
+      }
+    }
   }
 }

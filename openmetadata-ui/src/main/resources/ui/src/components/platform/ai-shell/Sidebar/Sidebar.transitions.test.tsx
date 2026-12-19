@@ -39,7 +39,7 @@ jest.mock('../sharedAppModules', () => ({
 }));
 
 jest.mock('./useCustomizedMainNav', () => ({
-  useCustomizedMainNav: () => ({ nodes: [] }),
+  useCustomizedMainNav: () => ({ nodes: [], hiddenSubNavIds: new Set() }),
 }));
 
 jest.mock('./useContextCenterBadges', () => ({
@@ -185,25 +185,59 @@ describe('Sidebar dual-nav transitions', () => {
     expect(present('ask-sub-rail')).toBe(false);
   });
 
-  it('persists a top-level collapse and restores it across a sub-context round-trip', () => {
-    setModule(null);
-    renderSidebar();
+  it('saves a top-level main-nav collapse so it survives a reload', () => {
+    const { unmount } = renderSidebar();
 
-    expect(hasClass('ask-sidebar--sub')).toBe(false);
     expect(hasClass('ask-sidebar--collapsed')).toBe(false);
-    expect(present('ask-rail')).toBe(false);
 
     fireEvent.click(screen.getByTestId('main-collapse'));
 
     expect(hasClass('ask-sidebar--collapsed')).toBe(true);
     expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true');
 
-    setModule(OBS_ID);
+    unmount();
+    renderSidebar();
 
     expect(hasClass('ask-sidebar--collapsed')).toBe(true);
+  });
+
+  it('opens the submenu expanded with the main nav railed even when the top level is saved collapsed', () => {
+    localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, 'true');
+    setModule(OBS_ID);
+    renderSidebar();
+
+    expect(present('ask-rail')).toBe(true);
+    expect(present('ask-sub-panel')).toBe(true);
+    expect(present('ask-sub-rail')).toBe(false);
+  });
+
+  it('re-opens a collapsed submenu when the sub-context changes, without touching the saved top level', () => {
+    setModule(OBS_ID);
+    renderSidebar();
+
+    fireEvent.click(screen.getByTestId('ask-sub-panel-collapse-btn'));
+
+    expect(present('ask-sub-rail')).toBe(true);
+
+    setModule(SECOND_ID);
+
+    expect(present('ask-sub-panel')).toBe(true);
+    expect(present('ask-sub-rail')).toBe(false);
+    expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBeNull();
+  });
+
+  it('restores the saved top-level state after a sub-context round-trip', () => {
+    renderSidebar();
+    fireEvent.click(screen.getByTestId('main-collapse'));
+
+    setModule(OBS_ID);
+    fireEvent.click(screen.getByTestId('rail-expand'));
+
+    expect(hasClass('ask-sidebar--collapsed')).toBe(false);
 
     setModule(null);
 
     expect(hasClass('ask-sidebar--collapsed')).toBe(true);
+    expect(localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY)).toBe('true');
   });
 });

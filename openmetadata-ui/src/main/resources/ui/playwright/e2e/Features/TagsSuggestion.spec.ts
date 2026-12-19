@@ -105,6 +105,7 @@ const getTagFqns = (tags?: Array<{ tagFQN: string }>) =>
 
 const describeTagTaskWorkflowsInParallel = test.describe;
 
+// Stays in Playwright: two signed-in users drive real tag tasks through the task workflow engine, whose resolution writes the tags.
 describeTagTaskWorkflowsInParallel(
   'Tag Task Workflows',
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,

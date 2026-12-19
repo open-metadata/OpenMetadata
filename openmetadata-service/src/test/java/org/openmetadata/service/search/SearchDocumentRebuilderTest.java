@@ -27,6 +27,7 @@ import static org.mockito.Mockito.when;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -39,6 +40,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkSink;
 import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 
 class SearchDocumentRebuilderTest {
@@ -62,6 +64,24 @@ class SearchDocumentRebuilderTest {
 
     verify(searchClient).deleteEntity("openmetadata_topic_search_index", entityId);
     verify(searchClient).deleteEntity("topic_search_index_staged", entityId);
+  }
+
+  /** A live chunk delete the cluster refused reaches the queue, and the retry replays it. */
+  @Test
+  void removingAnEntitysDocumentRemovesItsChunks() throws Exception {
+    final SearchRepository searchRepository = mock(SearchRepository.class);
+    final VectorIndexService vectorService = mock(VectorIndexService.class);
+    when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
+    when(searchRepository.getSearchEntities()).thenReturn(Set.of());
+    final SearchDocumentRebuilder rebuilder = new SearchDocumentRebuilder(searchRepository);
+    final String table = UUID.randomUUID().toString();
+    final String user = UUID.randomUUID().toString();
+
+    rebuilder.removeDocument(table, Entity.TABLE);
+    rebuilder.removeDocument(user, Entity.USER);
+
+    verify(vectorService).deleteEntityChunks(table);
+    verify(vectorService, never()).deleteEntityChunks(user);
   }
 
   @Test

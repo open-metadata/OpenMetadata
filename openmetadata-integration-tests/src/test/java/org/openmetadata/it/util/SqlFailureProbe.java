@@ -5,9 +5,9 @@ import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
+import java.util.regex.Pattern;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
-import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 
@@ -19,8 +19,7 @@ import org.openmetadata.service.monitoring.RequestLatencyContext;
  * something to undo.
  */
 public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
-  private final Jdbi jdbi;
-  private final SqlLogger delegate;
+  private final JdbiSqlLoggerRegistry.Registration registration;
   private final String fragment;
   private final Supplier<RuntimeException> failure;
   private final Predicate<StatementContext> inScope;
@@ -32,6 +31,9 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
    * statement, and makes the flag visible to the thread that reads {@link #injected()}.
    */
   private final AtomicBoolean injected = new AtomicBoolean();
+
+  private static final Pattern BLOCK_COMMENT = Pattern.compile("/\\*.*?\\*/", Pattern.DOTALL);
+  private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
   /** Fails the first matching statement issued on the calling thread. */
   public SqlFailureProbe(
@@ -78,8 +80,8 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
    * SqlFailureProbe.forRequests(jdbi, "update chart_entity", deadlock(), mine::matches)
    * }</pre>
    *
-   * <p>To both count statements and inject, nest a {@link SqlQueryCounter} around the probe — each
-   * decorator delegates to the logger it replaced, so the two compose.
+   * <p>To both count statements and inject, nest a {@link SqlQueryCounter} around the probe — both
+   * register through {@link JdbiSqlLoggerRegistry}, so they compose safely even concurrently.
    */
   public static Supplier<RuntimeException> deadlock() {
     return () ->
@@ -92,12 +94,10 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
       final String fragment,
       final Supplier<RuntimeException> failure,
       final Predicate<StatementContext> inScope) {
-    this.jdbi = jdbi;
-    this.delegate = jdbi.getConfig(SqlStatements.class).getSqlLogger();
-    this.fragment = fragment.toLowerCase(Locale.ROOT);
+    this.fragment = matchable(fragment);
     this.failure = failure;
     this.inScope = inScope;
-    jdbi.setSqlLogger(this);
+    this.registration = JdbiSqlLoggerRegistry.register(jdbi, this);
   }
 
   /** Whether the failure has already been injected. */
@@ -112,7 +112,7 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
    */
   boolean claimInjection(final StatementContext context, final String renderedSql) {
     return inScope.test(context)
-        && renderedSql.toLowerCase(Locale.ROOT).contains(fragment)
+        && matchable(renderedSql).contains(fragment)
         && injected.compareAndSet(false, true);
   }
 
@@ -124,19 +124,23 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
     return claimInjection(context, renderedSql) ? failure.get() : null;
   }
 
+  /**
+   * Lower-cased SQL with block comments removed and whitespace collapsed, so a fragment such as
+   * {@code "delete from chart_entity"} still matches a statement whose optimizer hint sits between
+   * {@code DELETE} and {@code FROM}, as {@code EntityDAO.deleteByIds} emits.
+   */
+  static String matchable(final String sql) {
+    final String withoutComments = BLOCK_COMMENT.matcher(sql).replaceAll(" ");
+    return WHITESPACE.matcher(withoutComments).replaceAll(" ").trim().toLowerCase(Locale.ROOT);
+  }
+
   private static Predicate<StatementContext> callingThread() {
     final Thread owner = Thread.currentThread();
     return ignored -> Thread.currentThread() == owner;
   }
 
   @Override
-  public void logBeforeExecution(final StatementContext context) {
-    delegate.logBeforeExecution(context);
-  }
-
-  @Override
   public void logAfterExecution(final StatementContext context) {
-    delegate.logAfterExecution(context);
     final RuntimeException injectedFailure = failureFor(context, context.getRenderedSql());
     if (injectedFailure != null) {
       throw injectedFailure;
@@ -144,12 +148,7 @@ public final class SqlFailureProbe implements SqlLogger, AutoCloseable {
   }
 
   @Override
-  public void logException(final StatementContext context, final SQLException exception) {
-    delegate.logException(context, exception);
-  }
-
-  @Override
   public void close() {
-    jdbi.setSqlLogger(delegate);
+    registration.close();
   }
 }

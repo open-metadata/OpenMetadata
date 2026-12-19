@@ -17,6 +17,16 @@
         "INTERNAL",
         "OTHER"
       ]
+    },
+    "tokenKind": {
+      "description": "Kind of credential that made the call. OAuth is an access token from an MCP client's sign-in; Other is any other token, such as a login session or an identity provider's token.",
+      "type": "string",
+      "enum": [
+        "OAuth",
+        "PersonalAccessToken",
+        "Bot",
+        "Other"
+      ]
     }
   },
   "properties": {
@@ -62,6 +72,18 @@
       "description": "Best-effort name of the calling MCP client (Claude Desktop / Cursor / VS Code / CLI / claude-cli). Extracted from the User-Agent header by AuthEnrichedMcpContextExtractor. Empty when the client did not identify itself. Bounded to 64 chars because the source header is attacker-controlled.",
       "type": "string",
       "maxLength": 64
+    },
+    "tokenKind": {
+      "description": "Kind of credential that made the call. Absent on rows written before it was recorded.",
+      "$ref": "#/definitions/tokenKind"
+    },
+    "oauthClientId": {
+      "description": "MCP OAuth client the access token was issued to. Set only when tokenKind is OAuth.",
+      "type": "string"
+    },
+    "actingBotUser": {
+      "description": "User name of the bot that made the call as userName through X-Impersonate-User. Absent when the caller acted as itself.",
+      "type": "string"
     }
   },
   "additionalProperties": false,

@@ -14,6 +14,9 @@
 
 .sso-configuration-form-card {
   border: none;
+  // The core Card clips its content for its rounded border, which this card hides; clipping
+  // only cut off the border of a field that ends on the card's edge (Default OAuth Role).
+  overflow: visible;
   padding: 0 @padding-mlg @padding-lg @padding-mlg;
   box-shadow: none;
 
@@ -28,9 +31,6 @@
     margin-top: 0;
     line-height: @size-mlg;
     margin-right: @size-xs;
-  }
-  .ant-divider-horizontal {
-    margin: @size-md 0 @size-md 0;
   }
   .header-title-wrapper {
     display: none;
@@ -48,52 +48,12 @@
 
     &:focus {
       border-color: @primary-color;
-      box-shadow: @box-shadow-ant-select;
+      box-shadow: @box-shadow-select-focus;
       outline: none;
     }
     .rjsf span {
       font-weight: @font-regular;
     }
-  }
-  .ant-select:not(.ant-select-customize-input) .ant-select-selector {
-    border-radius: @border-rad-xs;
-    border: 1px solid @grey-300;
-    background-color: @background-color;
-    height: auto;
-    padding: @padding-xs @padding-sm + 2px;
-
-    &:hover {
-      border-color: @primary-6;
-    }
-
-    &:focus {
-      border-color: @primary-color;
-      box-shadow: @box-shadow-ant-select;
-      outline: none;
-    }
-    .ant-select-selection-item {
-      font-weight: @font-regular;
-    }
-  }
-
-  .ant-select-focused .ant-select-selector {
-    border-color: @primary-color;
-    box-shadow: @box-shadow-ant-select;
-  }
-
-  .ant-select:hover .ant-select-selector {
-    border-color: @primary-6;
-  }
-
-  // Hide the clear/close button on select dropdowns for non-configured forms
-  .ant-select-clear {
-    display: none !important;
-  }
-
-  .sso-action-buttons {
-    display: flex;
-    align-items: flex-start;
-    flex-shrink: 0;
   }
 
   .provider-icon-container {
@@ -206,7 +166,7 @@
 
     &:focus {
       border-color: @primary-color;
-      box-shadow: @box-shadow-ant-select;
+      box-shadow: @box-shadow-select-focus;
       outline: none;
     }
   }
@@ -221,7 +181,7 @@
     &:focus,
     &:focus-visible {
       border-color: @primary-color !important;
-      box-shadow: @box-shadow-ant-select !important;
+      box-shadow: @box-shadow-select-focus !important;
       outline: none !important;
     }
   }
@@ -231,7 +191,7 @@
     &:focus,
     &:focus-visible {
       border-color: @primary-color;
-      box-shadow: @box-shadow-ant-select;
+      box-shadow: @box-shadow-select-focus;
       outline: none;
     }
   }
@@ -251,8 +211,7 @@
 
   // Boolean field labels (checkboxes, radio buttons) styling for configured SSO
   .rjsf .checkbox label span,
-  .rjsf .radio-inline label span span,
-  .rjsf .ant-radio-wrapper {
+  .rjsf .radio-inline label span span {
     color: @grey-700;
     font-weight: @font-medium;
     font-size: @font-size-base;
@@ -305,7 +264,7 @@
 
         &:focus {
           outline: none;
-          box-shadow: @box-shadow-ant-select;
+          box-shadow: @box-shadow-select-focus;
         }
       }
 
@@ -323,52 +282,14 @@
     }
   }
 
-  // Apply select styling to configure tab form
-  .ant-select:not(.ant-select-customize-input) .ant-select-selector {
-    border-radius: @border-rad-xs;
-    border: 1px solid @grey-300;
-    background-color: @background-color;
-    height: auto;
-    padding: @size-xs @size-sm;
-    box-shadow: @button-box-shadow-disabled;
-
-    &:hover {
-      border-color: @primary-6;
-    }
-
-    &:focus {
-      border-color: @primary-color;
-      box-shadow: @box-shadow-ant-select;
-    }
-    .ant-select-selection-item {
-      font-weight: @font-regular;
-    }
-  }
-
-  // Hide the clear/close button on select dropdowns
-  .ant-select-clear {
-    display: none;
-  }
-
-  .ant-select-focused .ant-select-selector {
-    border-color: @primary-color !important;
-    box-shadow: @box-shadow-ant-select !important;
-  }
-
-  .ant-select:hover .ant-select-selector {
-    border-color: @primary-6;
-  }
-
   // Ensure ALL form inputs in configured SSO have proper focus state
   input.form-control:focus,
   input[type='text']:focus,
   input[type='password']:focus,
   input[type='email']:focus,
-  textarea.form-control:focus,
-  .ant-input:focus,
-  .ant-input-focused {
+  textarea.form-control:focus {
     border-color: @primary-color;
-    box-shadow: @box-shadow-ant-select;
+    box-shadow: @box-shadow-select-focus;
     outline: none;
   }
 }
@@ -384,24 +305,10 @@
   }
 
   .content-resizable-panel-container {
+    // Layout (full-bleed width, padding, top shadow) comes from the shared
+    // .sso-settings-page rule, so the bar spans the panel like on a new configuration;
+    // a narrower box with an all-round shadow sat inside the card with its buttons on the edge.
     .form-actions-bottom {
-      position: sticky;
-      bottom: 0;
-      width: 100%;
-      margin-left: 0;
-      margin-right: 0;
-      z-index: var(--om-z-10);
-      display: flex;
-      justify-content: flex-end;
-      gap: var(--om-space-12);
-      margin-top: @size-lg;
-      margin-bottom: 0;
-      padding: @size-md @size-lg 0 @size-lg;
-      border-top: 1px solid @grey-200;
-      background-color: var(--tw-color-bg-primary);
-      box-shadow: @box-shadow-base;
-      box-sizing: border-box;
-
       .cancel-sso-configuration {
         font-weight: @font-medium;
 
@@ -423,48 +330,6 @@
         font-weight: @font-semibold;
       }
     }
-  }
-}
-
-.sso-configuration-form-card .rjsf .ant-radio-wrapper {
-  color: @grey-700 !important;
-  font-weight: var(--om-font-weight-medium) !important;
-  font-size: @font-size-base !important;
-  display: flex;
-  align-items: center;
-
-  .ant-radio {
-    .ant-radio-inner {
-      background-color: @background-color;
-      border-color: @grey-300;
-      width: @size-md !important;
-      height: @size-md !important;
-    }
-
-    &.ant-radio-checked {
-      .ant-radio-inner {
-        background-color: @primary-color;
-        border-color: @primary-color;
-      }
-
-      &::after {
-        width: @size-md !important;
-        height: @size-md !important;
-      }
-    }
-
-    &:hover .ant-radio-inner {
-      border-color: @primary-6;
-    }
-  }
-}
-
-.sso-configuration-form-card .rjsf .ant-radio-group {
-  display: flex;
-  gap: @size-lg;
-
-  .ant-radio-wrapper {
-    margin-right: 0;
   }
 }
 
@@ -501,7 +366,7 @@
 
   &:focus {
     border-color: @primary-color;
-    box-shadow: @box-shadow-ant-select;
+    box-shadow: @box-shadow-select-focus;
     outline: none;
   }
 }
@@ -511,42 +376,8 @@
 
   &:focus {
     border-color: @primary-color;
-    box-shadow: @box-shadow-ant-select;
+    box-shadow: @box-shadow-select-focus;
     outline: none;
-  }
-}
-
-// SSO-specific select dropdown styles
-.sso-configuration-form-card
-  .ant-select:not(.ant-select-customize-input)
-  .ant-select-selector {
-  border: 1px solid @grey-300;
-  box-shadow: 0px 1px 2px 0px @grey-27;
-
-  &:focus {
-    border-color: @primary-color;
-    box-shadow: @box-shadow-ant-select;
-    outline: none;
-  }
-}
-
-.sso-configuration-form-card .ant-select {
-  .ant-select-arrow {
-    .anticon {
-      display: none;
-    }
-
-    &::after {
-      content: '';
-      display: block;
-      width: @size-sm;
-      height: @size-xs;
-      margin-right: @size-xxs;
-      background-image: url('../../../assets/svg/ic-dropdown-arrow.svg');
-      background-size: @size-sm @size-xs;
-      background-repeat: no-repeat;
-      background-position: center;
-    }
   }
 }
 
@@ -620,7 +451,7 @@
 
       &:focus {
         outline: none;
-        box-shadow: @box-shadow-ant-select;
+        box-shadow: @box-shadow-select-focus;
       }
     }
 
@@ -638,7 +469,10 @@
   }
 }
 
-.sso-configuration-form-card .rjsf span {
+// The Deprecated badge is a core Badge and keeps its own type and colour.
+.sso-configuration-form-card
+  .rjsf
+  span:not(.sso-deprecated-tag, .sso-deprecated-tag *) {
   display: inline-flex;
   align-items: center;
   gap: @size-xs;
@@ -689,7 +523,7 @@
 
   &:focus {
     outline: none;
-    box-shadow: @box-shadow-ant-select;
+    box-shadow: @box-shadow-select-focus;
   }
 }
 
@@ -704,39 +538,6 @@
     margin: 0;
     padding: 0;
     height: 0;
-  }
-}
-
-// Apply same select styling to provider selection card
-.sso-provider-selection {
-  .ant-select:not(.ant-select-customize-input) .ant-select-selector {
-    border-radius: @border-rad-xs;
-    border: 1px solid @grey-300;
-    background-color: @background-color;
-    height: auto;
-    padding: @padding-sm - 2px @padding-sm + 2px @padding-xs @padding-sm + 2px;
-
-    &:hover {
-      border-color: @primary-6;
-    }
-
-    &:focus {
-      border-color: @primary-color;
-      box-shadow: @box-shadow-ant-select;
-      outline: none;
-    }
-    .ant-select-selection-item {
-      font-weight: @font-regular;
-    }
-  }
-
-  .ant-select-focused .ant-select-selector {
-    border-color: @primary-color;
-    box-shadow: @box-shadow-ant-select;
-  }
-
-  .ant-select:hover .ant-select-selector {
-    border-color: @primary-6;
   }
 }
 
@@ -757,29 +558,8 @@
 // Styles for disabled inputs and selects in SSO forms
 .sso-configuration-form-card,
 .sso-settings-page .content-resizable-panel-container.sso-configured {
-  .ant-input[disabled] {
-    background-color: @grey-100;
-    color: @grey-500;
-    border-color: @grey-200;
-    cursor: not-allowed;
-    opacity: 0.7;
-  }
-
-  .ant-select-disabled,
-  .ant-select-disabled.ant-select:not(.ant-select-customize-input) {
-    .ant-select-selection-item,
-    .ant-select-selector {
-      background-color: @grey-100;
-      color: @grey-500;
-      border-color: @grey-200;
-      cursor: not-allowed;
-      opacity: 0.7;
-    }
-  }
-
   // Target the disabled-field class specifically
   .disabled-field {
-    .ant-input,
     .form-control {
       background-color: @grey-100;
       color: @grey-500;
@@ -787,34 +567,6 @@
       cursor: not-allowed;
       opacity: 0.7;
       pointer-events: none;
-    }
-
-    .ant-select .ant-select-selector {
-      background-color: @grey-100;
-      color: @grey-500;
-      border-color: @grey-200;
-      cursor: not-allowed;
-      opacity: 0.7;
-      pointer-events: none;
-    }
-  }
-
-  // Custom dropdown arrow for SSO forms
-  .ant-select .ant-select-arrow {
-    .anticon {
-      display: none;
-    }
-
-    &::after {
-      content: '';
-      display: block;
-      width: @size-sm;
-      height: @size-xs;
-      margin-right: @size-xxs;
-      background-image: url('../../../assets/svg/ic-dropdown-arrow.svg');
-      background-size: @size-sm @size-xs;
-      background-repeat: no-repeat;
-      background-position: center;
     }
   }
 }
@@ -838,26 +590,6 @@
   background-color: @grey-9;
   border: 1px solid @grey-15;
   border-radius: @border-rad-xs;
-}
-
-.metadata-upload-status-icon-success {
-  background-color: @green-7;
-}
-
-.metadata-upload-status-icon-error {
-  background-color: @red-7;
-}
-
-.saml-metadata-upload-drop-zone {
-  &.ant-upload-drag {
-    background-color: @grey-9;
-    border: 1px solid @grey-15;
-    border-radius: @border-rad-xs;
-  }
-
-  &.ant-upload.ant-upload-drag:not(.ant-upload-disabled):hover {
-    border-color: @grey-15;
-  }
 }
 
 .sso-form-sticky-header {

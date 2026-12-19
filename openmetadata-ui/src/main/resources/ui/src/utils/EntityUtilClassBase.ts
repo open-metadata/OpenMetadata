@@ -10,12 +10,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+/* eslint-disable openmetadata-imports/no-lower-layer-page-imports -- a type that still lives in its page module */
 
-import type { ItemType } from 'antd/lib/menu/hooks/useItems';
+import type { ContextCardFamily } from '@openmetadata/ui-core-components';
 import type { Operation } from 'fast-json-patch';
 import { capitalize } from 'lodash';
 import type { FC } from 'react';
 import type { NavigateFunction } from 'react-router-dom';
+import { ManageMenuItem as ItemType } from '../components/common/EntityPageInfos/ManageButton/ManageMenu';
+import type { ExportData } from '../components/Entity/EntityExportModalProvider/EntityExportModalProvider.interface';
 import { GlobalSettingsMenuCategory } from '../constants/GlobalSettings.constants';
 import { type OperationPermission } from '../context/PermissionProvider/PermissionProvider.interface';
 import { EntityTabs, EntityType } from '../enums/entity.enum';
@@ -25,10 +28,12 @@ import type { APICollection } from '../generated/entity/data/apiCollection';
 import type { Database } from '../generated/entity/data/database';
 import type { DatabaseSchema } from '../generated/entity/data/databaseSchema';
 import type { ServicesType } from '../interface/service.interface';
+
 import type { VersionData } from '../pages/EntityVersionPage/EntityVersionPage.component';
 import { patchApiCollection } from '../rest/apiCollectionsAPI';
 import { patchApiEndPoint } from '../rest/apiEndpointsAPI';
 import { patchApplication } from '../rest/applicationAPI';
+import { updateContextFile } from '../rest/assetAPI';
 import { patchChartDetails } from '../rest/chartsAPI';
 import { patchDashboardDetails } from '../rest/dashboardAPI';
 import {
@@ -55,9 +60,15 @@ import { patchTableDetails } from '../rest/tableAPI';
 import { patchClassification, patchTag } from '../rest/tagAPI';
 import { patchTeamDetail } from '../rest/teamsAPI';
 import { patchTopicDetails } from '../rest/topicsAPI';
+import contextCenterClassBase from './ContextCenterClassBase';
 import { ExtraDatabaseDropdownOptions } from './Database/DatabaseDropdownOptions';
 import { ExtraDatabaseSchemaDropdownOptions } from './DatabaseSchemaDropdownOptions';
 import { ExtraDatabaseServiceDropdownOptions } from './DatabaseServiceUtils';
+import {
+  DEFAULT_HOVER_CARD_FAMILY,
+  HOVER_CARD_FAMILY_BY_TYPE,
+} from './entity/hover-card/hoverCard.constants';
+import type { HoverCardConfig } from './entity/hover-card/hoverCard.types';
 import { getEntityByFqnUtil } from './EntityByFqnUtils';
 import { getEntityDetailComponent as getLazyEntityDetailComponent } from './EntityDetailComponentUtils';
 import { EntityTypeName } from './EntityNameUtils';
@@ -98,6 +109,7 @@ import {
   getTestCaseDetailPagePath,
   getUserPath,
 } from './RouterUtils';
+import { getSettingsLink } from './SettingsModalLinkUtils';
 import { ExtraTableDropdownOptions } from './TableDropdownOptions';
 import { getTestSuiteDetailsPath } from './TestSuiteUtils';
 
@@ -135,6 +147,7 @@ const ENTITY_DETAILS_PATH_TYPE_MAP: Record<string, EntityType> = {
   [EntityType.FILE]: EntityType.FILE,
   [EntityType.SPREADSHEET]: EntityType.SPREADSHEET,
   [EntityType.WORKSHEET]: EntityType.WORKSHEET,
+  [EntityType.DATA_CONTRACT]: EntityType.DATA_CONTRACT,
 };
 
 interface EntityLinkParams {
@@ -161,6 +174,23 @@ const serviceLinkHandler = ({
 }: EntityLinkParams) =>
   getServiceDetailsPath(fullyQualifiedName, `${indexType}s`);
 
+// Types with no page in OpenMetadata: getEntityLink would give them its Table
+// fallback, a page that does not exist, so a reference to one keeps its hover
+// card but does not navigate.
+const PAGELESS_ENTITY_TYPES = new Set<string>([
+  EntityType.TEST_DEFINITION,
+  EntityType.INCIDENT,
+  EntityType.DATA_INSIGHT_CUSTOM_CHART,
+  EntityType.LLM_MODEL,
+  EntityType.MCP_SERVER,
+  EntityType.AI_APPLICATION,
+  EntityType.PROMPT_TEMPLATE,
+  EntityType.CONTEXT_MEMORY,
+  EntityType.TASK,
+  EntityType.ANNOUNCEMENT,
+  EntityType.LEARNING_RESOURCE,
+]);
+
 // Index/entity types whose link needs a dedicated builder.
 const ENTITY_LINK_HANDLERS: Record<
   string,
@@ -182,9 +212,11 @@ const ENTITY_LINK_HANDLERS: Record<
   [EntityType.WEBHOOK]: ({ fullyQualifiedName }) =>
     getEditWebhookPath(fullyQualifiedName),
   [EntityType.TYPE]: ({ fullyQualifiedName }) =>
-    getSettingPath(
-      GlobalSettingsMenuCategory.CUSTOM_PROPERTIES,
-      `${fullyQualifiedName}s`
+    getSettingsLink(
+      getSettingPath(
+        GlobalSettingsMenuCategory.CUSTOM_PROPERTIES,
+        `${fullyQualifiedName}s`
+      )
     ),
   [EntityType.TAG]: ({ fullyQualifiedName, tab, subTab }) =>
     getClassificationTagPath(fullyQualifiedName, tab, subTab),
@@ -199,28 +231,31 @@ const ENTITY_LINK_HANDLERS: Record<
   [EntityType.DATA_PRODUCT]: ({ fullyQualifiedName, tab, subTab }) =>
     getDataProductDetailsPath(fullyQualifiedName, tab, subTab),
   [EntityType.APPLICATION]: ({ fullyQualifiedName }) =>
-    getApplicationDetailsPath(fullyQualifiedName),
+    getSettingsLink(getApplicationDetailsPath(fullyQualifiedName)),
   [EntityType.USER]: ({ fullyQualifiedName, tab, subTab }) =>
-    getUserPath(fullyQualifiedName, tab, subTab),
+    getSettingsLink(getUserPath(fullyQualifiedName, tab, subTab)),
   [EntityType.TEAM]: ({ fullyQualifiedName }) =>
-    getTeamsWithFqnPath(fullyQualifiedName),
+    getSettingsLink(getTeamsWithFqnPath(fullyQualifiedName)),
   [EntityType.EVENT_SUBSCRIPTION]: ({
     fullyQualifiedName,
     isObservabilityAlert,
   }) =>
     isObservabilityAlert
       ? getObservabilityAlertDetailsPath(fullyQualifiedName)
-      : getNotificationAlertDetailsPath(fullyQualifiedName),
+      : getSettingsLink(getNotificationAlertDetailsPath(fullyQualifiedName)),
   [EntityType.ROLE]: ({ fullyQualifiedName }) =>
-    getRoleWithFqnPath(fullyQualifiedName),
+    getSettingsLink(getRoleWithFqnPath(fullyQualifiedName)),
   [EntityType.POLICY]: ({ fullyQualifiedName }) =>
-    getPolicyWithFqnPath(fullyQualifiedName),
+    getSettingsLink(getPolicyWithFqnPath(fullyQualifiedName)),
   [EntityType.PERSONA]: ({ fullyQualifiedName }) =>
-    getPersonaDetailsPath(fullyQualifiedName),
-  [EntityType.BOT]: ({ fullyQualifiedName }) => getBotsPath(fullyQualifiedName),
+    getSettingsLink(getPersonaDetailsPath(fullyQualifiedName)),
+  [EntityType.BOT]: ({ fullyQualifiedName }) =>
+    getSettingsLink(getBotsPath(fullyQualifiedName)),
   [EntityType.KPI]: ({ fullyQualifiedName }) => getKpiPath(fullyQualifiedName),
   [EntityType.KNOWLEDGE_PAGE]: ({ fullyQualifiedName, tab, subTab }) =>
     getKnowledgePagePath(fullyQualifiedName, tab, subTab),
+  [EntityType.CONTEXT_FILE]: () =>
+    contextCenterClassBase.getDocumentsListPath(),
   // No standalone detail page for a pipeline: route to the owning service's agents
   // tab. Callers without service context (prepareFeedLink) and unrecognised
   // categories fall back to the table-details default.
@@ -277,7 +312,6 @@ const FQN_PARENT_LEVEL_BY_TYPE: Record<string, number> = {
   [EntityType.TOPIC]: 2,
   [EntityType.SEARCH_INDEX]: 2,
   [EntityType.METRIC]: 2,
-  [EntityType.WORKSHEET]: 2,
   [EntityType.PIPELINE]: 2,
   [EntityType.DASHBOARD]: 2,
   [EntityType.MLMODEL]: 2,
@@ -365,6 +399,7 @@ class EntityUtilClassBase {
     [EntityType.CLASSIFICATION]: patchClassification,
     [EntityType.TEAM]: patchTeamDetail,
     [EntityType.KNOWLEDGE_PAGE]: patchKnowledgePage,
+    [EntityType.CONTEXT_FILE]: updateContextFile,
   };
 
   private createNormalizedLookupMap<T extends Record<string, string>>(
@@ -438,6 +473,30 @@ class EntityUtilClassBase {
     );
   }
 
+  /**
+   * Whether getEntityLink has a route for this type, rather than its Table fallback. An ingestion
+   * pipeline is routed through its service, so without the service it has none.
+   */
+  public hasEntityLink(indexType: string): boolean {
+    return (
+      indexType === EntityType.TABLE ||
+      getOwnHandler(ENTITY_DETAILS_PATH_TYPE_MAP, indexType) !== undefined ||
+      (indexType !== EntityType.INGESTION_PIPELINE &&
+        getOwnHandler(ENTITY_LINK_HANDLERS, indexType) !== undefined)
+    );
+  }
+
+  /**
+   * Whether a reference to this type opens its hover card without navigating. A downstream build
+   * that routes a listed type gives it its page back through hasEntityLink, and one with pageless
+   * types of its own adds them by overriding this.
+   */
+  public isPagelessEntityType(entityType: string): boolean {
+    return (
+      PAGELESS_ENTITY_TYPES.has(entityType) && !this.hasEntityLink(entityType)
+    );
+  }
+
   public getEntityPatchAPI(entityType: EntityType): PatchAPIFunction {
     if (!entityType) {
       throw new Error('Entity type is required');
@@ -453,6 +512,33 @@ class EntityUtilClassBase {
   }
   public getEntityByFqn(entityType: string, fqn: string, fields?: string) {
     return getEntityByFqnUtil(entityType, fqn, fields);
+  }
+
+  /**
+   * The hover-card config for a type: the fields to fetch, how the entity maps
+   * onto the card and which facts load separately. A type with no config gets
+   * the minimal card (name, type, path, then what the entity has). The configs
+   * load on the first card a session opens, so no route carries them.
+   * Collate registers its own types by overriding this in EntityUtilClassCollate
+   * (ADR:2026-12-04-hover-card-types-register-through-get-hover-card-config).
+   */
+  public getHoverCardConfig(
+    entityType: string
+  ): Promise<HoverCardConfig | undefined> {
+    return import('./entity/hover-card/hoverCard.configs').then(
+      ({ HOVER_CARD_CONFIGS }) => getOwnHandler(HOVER_CARD_CONFIGS, entityType)
+    );
+  }
+
+  /**
+   * A type's family colour. Synchronous, unlike the config, because the card's
+   * frame is drawn before anything loads; Collate overrides it for its types.
+   */
+  public getHoverCardFamily(entityType: string): ContextCardFamily {
+    return (
+      getOwnHandler(HOVER_CARD_FAMILY_BY_TYPE, entityType) ??
+      DEFAULT_HOVER_CARD_FAMILY
+    );
   }
 
   public getEntityDetailComponent(entityType: string): FC | null {
@@ -496,6 +582,7 @@ class EntityUtilClassBase {
     return { entityFqn: fqn, columnFqn: undefined };
   }
 
+  // Hook-free; the page passes showModal in. ADR:2026-10-21-class-base-menu-helpers-take-showmodal
   public getManageExtraOptions(
     _entityType: EntityType,
     _fqn: string,
@@ -506,7 +593,9 @@ class EntityUtilClassBase {
       | Database
       | DatabaseSchema
       | APICollection,
-    navigate: NavigateFunction
+    navigate: NavigateFunction,
+    showModal: (data: ExportData) => void,
+    _tab?: string
   ): ItemType[] {
     const isEntityDeleted = _entityDetails?.deleted ?? false;
     switch (_entityType) {
@@ -516,7 +605,8 @@ class EntityUtilClassBase {
             _fqn,
             _permission,
             isEntityDeleted,
-            navigate
+            navigate,
+            showModal
           ),
         ];
       case EntityType.DATABASE:
@@ -525,7 +615,8 @@ class EntityUtilClassBase {
             _fqn,
             _permission,
             isEntityDeleted,
-            navigate
+            navigate,
+            showModal
           ),
         ];
       case EntityType.DATABASE_SCHEMA:
@@ -534,7 +625,8 @@ class EntityUtilClassBase {
             _fqn,
             _permission,
             isEntityDeleted,
-            navigate
+            navigate,
+            showModal
           ),
         ];
       case EntityType.DATABASE_SERVICE:
@@ -543,7 +635,8 @@ class EntityUtilClassBase {
             _fqn,
             _permission,
             isEntityDeleted,
-            navigate
+            navigate,
+            showModal
           ),
         ];
       default:

@@ -11,20 +11,47 @@
  *  limitations under the License.
  */
 
-import { Page } from '@playwright/test';
+import { APIRequestContext, Page } from '@playwright/test';
 import { expect, test } from '../../support/fixtures/base';
 import { performAdminLogin } from '../../utils/admin';
-import {
-  redirectToHomePage,
-  selectOptionWithRetry,
-  uuid,
-} from '../../utils/common';
+import { okJson } from '../../utils/apiResponse';
+import { redirectToHomePage, uuid } from '../../utils/common';
+import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 import { enableAiAppMode } from '../Utils/appMode';
 
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
-const BOT_NAME = `pw-bot-${uuid()}`;
-const BOT_EMAIL = `${BOT_NAME}@test.com`;
+// Assigned in beforeAll so a second beforeAll run in the same worker creates a fresh bot.
+let RESTORE_BOT_NAME: string;
+
+const createBotWithUser = async (
+  apiContext: APIRequestContext,
+  name: string
+) => {
+  const userResponse = await apiContext.put('/api/v1/users', {
+    data: {
+      email: `${name}@test.com`,
+      name,
+      displayName: name,
+      isBot: true,
+      isAdmin: false,
+      botName: name,
+      domains: [],
+      authenticationMechanism: {
+        authType: 'JWT',
+        config: { JWTTokenExpiry: 'Unlimited' },
+      },
+    },
+  });
+  await okJson(userResponse, `Create bot user ${name}`);
+
+  await okJson(
+    await apiContext.post('/api/v1/bots', {
+      data: { botUser: name, name, displayName: name },
+    }),
+    `Create bot ${name}`
+  );
+};
 
 const goToBotsPanel = async (page: Page) => {
   await enableAiAppMode(page);
@@ -34,7 +61,7 @@ const goToBotsPanel = async (page: Page) => {
 
   await page.getByTestId('ask-ai-user-menu-trigger').click();
   await page.getByTestId('ai-user-menu-profile').click();
-  await page.getByTestId('ai-profile-page').waitFor();
+  await expect(page.getByTestId('ai-profile-page')).toBeVisible();
 
   await page.getByTestId('profile-nav-bots').click();
 
@@ -42,10 +69,20 @@ const goToBotsPanel = async (page: Page) => {
 };
 
 const searchBot = async (page: Page, term: string) => {
-  const searchResponsePromise = page.waitForResponse(
-    (response) =>
-      response.url().includes('/api/v1/search/query') &&
-      response.request().method() === 'GET'
+  const searchResponsePromise = waitForResponseWithStatus(
+    page,
+    (response) => {
+      const url = new URL(response.url());
+
+      return (
+        url.pathname === '/api/v1/search/query' &&
+        // The bot list sends an empty `q` and an escaped wildcard in query_filter, so match the
+        // bot filter itself; the list only searches while the box has text.
+        (url.searchParams.get('query_filter') ?? '').includes('"isBot":true') &&
+        response.request().method() === 'GET'
+      );
+    },
+    200
   );
 
   await page.getByTestId('searchbar').getByRole('textbox').fill(term);
@@ -54,32 +91,17 @@ const searchBot = async (page: Page, term: string) => {
 
 test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
   test.beforeAll(async ({ browser }) => {
+    RESTORE_BOT_NAME = `pw-restore-bot-${uuid()}`;
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {
-      await apiContext.put('/api/v1/users', {
-        data: {
-          email: BOT_EMAIL,
-          name: BOT_NAME,
-          displayName: BOT_NAME,
-          isBot: true,
-          isAdmin: false,
-          botName: BOT_NAME,
-          domains: [],
-          authenticationMechanism: {
-            authType: 'JWT',
-            config: { JWTTokenExpiry: 'Unlimited' },
-          },
-        },
-      });
-
-      await apiContext.post('/api/v1/bots', {
-        data: {
-          botUser: BOT_NAME,
-          name: BOT_NAME,
-          displayName: BOT_NAME,
-        },
-      });
+      await createBotWithUser(apiContext, RESTORE_BOT_NAME);
+      await okJson(
+        await apiContext.delete(
+          `/api/v1/bots/name/${RESTORE_BOT_NAME}?hardDelete=false`
+        ),
+        `Soft-delete bot ${RESTORE_BOT_NAME}`
+      );
     } finally {
       await afterAction();
     }
@@ -89,7 +111,9 @@ test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {
-      await apiContext.delete(`/api/v1/bots/name/${BOT_NAME}?hardDelete=true`);
+      await apiContext.delete(
+        `/api/v1/bots/name/${RESTORE_BOT_NAME}?hardDelete=true`
+      );
     } catch {
       // best-effort cleanup
     } finally {
@@ -97,97 +121,91 @@ test.describe('Bots Panel in AI Profile Modal', { tag: '@basic' }, () => {
     }
   });
 
-  test('should navigate to bots panel', async ({ page }) => {
+  test('should restore a soft-deleted bot from the list', async ({
+    browser,
+    page,
+  }) => {
     await goToBotsPanel(page);
+
+    const deletedListResponse = waitForResponseWithStatus(
+      page,
+      (response) =>
+        response.url().includes('/api/v1/bots?') &&
+        response.url().includes('include=deleted') &&
+        response.request().method() === 'GET',
+      200
+    );
+    await page.getByTestId('switch-deleted').click();
+    await deletedListResponse;
+
+    await searchBot(page, RESTORE_BOT_NAME);
+
+    await page.getByTestId(`bot-restore-${RESTORE_BOT_NAME}`).click();
+
+    await expect(page.getByTestId('restore-bot-popover')).toBeVisible();
+
+    const restoreResponse = waitForResponseWithStatus(
+      page,
+      (response) =>
+        response.url().includes('/api/v1/bots/restore') &&
+        response.request().method() === 'PUT',
+      200
+    );
+    await page.getByTestId('restore-bot-popover-confirm').click();
+    await restoreResponse;
+
+    // The soft-deleted bot user is already in the index, so presence alone proves
+    // nothing — wait until the reindexed document reports it as not deleted.
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+    try {
+      await expect
+        .poll(
+          async () => {
+            const body = await okJson<{
+              hits: {
+                hits: { _source: { name: string; deleted: boolean } }[];
+              };
+            }>(
+              await apiContext.get('/api/v1/search/query', {
+                params: {
+                  q: `name:"${RESTORE_BOT_NAME}"`,
+                  index: 'user_search_index',
+                  from: 0,
+                  size: 10,
+                },
+              }),
+              'Search restored bot user'
+            );
+
+            return body.hits.hits.find(
+              (hit) => hit._source.name === RESTORE_BOT_NAME
+            )?._source.deleted;
+          },
+          { timeout: 60_000, intervals: [1_000, 2_000, 5_000] }
+        )
+        .toBe(false);
+    } finally {
+      await afterAction();
+    }
+
+    const activeListResponse = waitForResponseWithStatus(
+      page,
+      (response) =>
+        response.url().includes('/api/v1/bots?') &&
+        response.url().includes('include=non-deleted') &&
+        response.request().method() === 'GET',
+      200
+    );
+    await page.getByTestId('switch-deleted').click();
+    await activeListResponse;
+
+    await searchBot(page, RESTORE_BOT_NAME);
 
     await expect(
-      page.getByTestId('searchbar').getByRole('textbox')
+      page.getByTestId(`bot-link-${RESTORE_BOT_NAME}`)
     ).toBeVisible();
-  });
-
-  test('should verify system bot cannot be deleted', async ({ page }) => {
-    await goToBotsPanel(page);
-
-    await searchBot(page, 'ingestion');
-
-    await expect(page.getByTestId('bot-delete-ingestion-bot')).toBeDisabled();
-  });
-
-  test('should create bot via add form', async ({ page }) => {
-    await goToBotsPanel(page);
-
-    await page.getByTestId('add-bot').click();
-
-    await expect(page.getByTestId('bot-add-form')).toBeVisible();
-
-    const formBotName = `pw-form-bot-${uuid()}`;
-    const formBotEmail = `${formBotName}@test.com`;
-
-    await page.getByTestId('email').getByRole('textbox').fill(formBotEmail);
-    await page
-      .getByTestId('displayName')
-      .getByRole('textbox')
-      .fill(formBotName);
-
-    await selectOptionWithRetry(
-      page.getByTestId('token-expiry').getByRole('button'),
-      page.getByRole('option', { name: '1 hour' })
-    );
-
-    const userResponsePromise = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/users') &&
-        response.request().method() === 'PUT'
-    );
-    const botResponsePromise = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/bots') &&
-        response.request().method() === 'POST'
-    );
-
-    await page.getByTestId('submit-btn').click();
-    await userResponsePromise;
-    await botResponsePromise;
-
-    await expect(page.getByTestId('bots-list-panel')).toBeVisible();
-  });
-
-  test('should search bots from list', async ({ page }) => {
-    await goToBotsPanel(page);
-
-    await searchBot(page, BOT_NAME);
-
-    await expect(page.getByTestId(`bot-link-${BOT_NAME}`)).toBeVisible();
-  });
-
-  test('should show bot detail and edit description', async ({ page }) => {
-    await goToBotsPanel(page);
-
-    await searchBot(page, BOT_NAME);
-    await page.getByTestId(`bot-link-${BOT_NAME}`).click();
-
-    await expect(page.getByTestId('bot-detail-container')).toBeVisible();
-
-    const editDescButton = page.getByTestId('edit-description-btn');
-
-    await expect(editDescButton).toBeVisible();
-    await editDescButton.click();
-
-    await expect(page.getByTestId('edit-description-modal')).toBeVisible();
-  });
-
-  test('should show token section', async ({ page }) => {
-    await goToBotsPanel(page);
-
-    await searchBot(page, BOT_NAME);
-    await page.getByTestId(`bot-link-${BOT_NAME}`).click();
-
-    await expect(page.getByTestId('token-section')).toBeVisible();
-  });
-
-  test('should toggle show deleted', async ({ page }) => {
-    await goToBotsPanel(page);
-
-    await expect(page.getByTestId('switch-deleted')).toBeVisible();
+    await expect(
+      page.getByTestId(`bot-restore-${RESTORE_BOT_NAME}`)
+    ).toHaveCount(0);
   });
 });

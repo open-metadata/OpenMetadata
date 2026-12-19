@@ -21,6 +21,8 @@ import {
   getAuthConfig,
   getUserManagerConfig,
   isRefreshableAuthError,
+  isServerDrivenLogin,
+  validateAuthFieldsDetailed,
 } from './AuthProvider.util';
 
 const baseAuthConfig = (
@@ -139,6 +141,8 @@ describe('isRefreshableAuthError — 401 allow-list semantics (auth-coordinator-
     expect(isRefreshableAuthError(401, 'auth/refresh', {})).toBe(false);
     expect(isRefreshableAuthError(401, '/auth/refresh', {})).toBe(false);
     expect(isRefreshableAuthError(401, '/users/login', {})).toBe(false);
+    // The login servlet: a rejected sign-in must not run the session-expired flow.
+    expect(isRefreshableAuthError(401, '/auth/login', {})).toBe(false);
   });
 
   it('returns false for a /users/loggedInUser 401 whose message is not refreshable', () => {
@@ -187,5 +191,54 @@ describe('isRefreshableAuthError — 401 allow-list semantics (auth-coordinator-
 
   it('returns true for a normal 401 on any other endpoint', () => {
     expect(isRefreshableAuthError(401, '/tables/name/foo', {})).toBe(true);
+  });
+});
+
+describe('validateAuthFieldsDetailed — providerName is required only where the sign-in button shows it', () => {
+  it.each([
+    AuthProvider.Azure,
+    AuthProvider.Google,
+    AuthProvider.Auth0,
+    AuthProvider.Okta,
+  ])(
+    'accepts a %s configuration without providerName, as openmetadata.yaml seeds it',
+    (provider) => {
+      expect(
+        validateAuthFieldsDetailed(withScope({ provider, providerName: '' }))
+      ).toEqual({ valid: true, errors: [] });
+    }
+  );
+
+  it('still requires providerName for Custom OIDC, whose sign-in button shows it', () => {
+    const result = validateAuthFieldsDetailed(
+      withScope({ provider: AuthProvider.CustomOidc, providerName: '' })
+    );
+
+    expect(result.valid).toBe(false);
+    expect(result.errors.map((error) => error.field)).toEqual(['providerName']);
+  });
+});
+
+describe('isServerDrivenLogin', () => {
+  it('is true for a confidential client, whatever the provider', () => {
+    expect(
+      isServerDrivenLogin(ClientType.Confidential, AuthProvider.Google)
+    ).toBe(true);
+  });
+
+  it('is true for SAML, which the server always completes', () => {
+    expect(isServerDrivenLogin(ClientType.Public, AuthProvider.Saml)).toBe(
+      true
+    );
+  });
+
+  it('is false for a public OIDC client, where the browser holds the provider claims', () => {
+    expect(isServerDrivenLogin(ClientType.Public, AuthProvider.Google)).toBe(
+      false
+    );
+  });
+
+  it('treats a missing client type as public', () => {
+    expect(isServerDrivenLogin(undefined, AuthProvider.Okta)).toBe(false);
   });
 });

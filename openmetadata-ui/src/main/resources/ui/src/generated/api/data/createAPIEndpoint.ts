@@ -244,7 +244,11 @@ export interface Field {
     /**
      * Display Name that identifies this field name.
      */
-    displayName?:        string;
+    displayName?: string;
+    /**
+     * Entity extension data with custom attributes added to the field.
+     */
+    extension?:          any;
     fullyQualifiedName?: string;
     name:                string;
     /**

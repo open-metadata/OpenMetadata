@@ -28,9 +28,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.openmetadata.mcp.util.PageCursor;
+import org.openmetadata.schema.entity.data.Metric;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.search.vector.OpenSearchVectorService;
+import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.VectorSearchParameters;
 import org.openmetadata.service.search.vector.utils.DTOs.VectorSearchResponse;
 import org.openmetadata.service.security.Authorizer;
@@ -39,19 +41,34 @@ import org.openmetadata.service.security.auth.CatalogSecurityContext;
 @ExtendWith(MockitoExtension.class)
 class SemanticSearchToolTest {
 
+  private static final SemanticSearchTool.HitVisibility ALL_VIEWABLE =
+      (authorizer, securityContext, hit) -> true;
+
   private SemanticSearchTool semanticSearchTool;
   private Authorizer authorizer;
   private CatalogSecurityContext securityContext;
   private SearchRepository searchRepository;
-  private OpenSearchVectorService vectorService;
+  private VectorIndexService vectorService;
+  private final List<Metric> knownMetrics = new ArrayList<>();
+  private final List<String> requestedMetricNames = new ArrayList<>();
+  private final List<Object> hierarchyCallers = new ArrayList<>();
 
   @BeforeEach
   void setUp() {
-    semanticSearchTool = new SemanticSearchTool(ignored -> Optional.empty());
+    semanticSearchTool =
+        new SemanticSearchTool(
+            ignored -> Optional.empty(),
+            ALL_VIEWABLE,
+            (names, caller, callerContext) -> {
+              requestedMetricNames.addAll(names);
+              hierarchyCallers.add(caller);
+              hierarchyCallers.add(callerContext);
+              return knownMetrics;
+            });
     authorizer = mock(Authorizer.class);
     securityContext = mock(CatalogSecurityContext.class);
     searchRepository = mock(SearchRepository.class);
-    vectorService = mock(OpenSearchVectorService.class);
+    vectorService = mock(VectorIndexService.class);
 
     Entity.setSearchRepository(searchRepository);
     lenient().when(searchRepository.getVectorIndexService()).thenReturn(vectorService);
@@ -73,6 +90,7 @@ class SemanticSearchToolTest {
     assertEquals(0, result.get("returnedCount"));
     assertNotNull(result.get("error"));
     assertTrue(result.get("error").toString().contains("'query' parameter is required"));
+    assertEquals(400, result.get("statusCode"));
   }
 
   @Test
@@ -191,7 +209,7 @@ class SemanticSearchToolTest {
     PersonaSearchScope scope =
         new PersonaSearchScope(
             "{\"query\":{\"term\":{\"service.name.keyword\":\"finance\"}}}", List.of("table"));
-    semanticSearchTool = new SemanticSearchTool(ignored -> Optional.of(scope));
+    semanticSearchTool = new SemanticSearchTool(ignored -> Optional.of(scope), ALL_VIEWABLE);
     when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(true);
     when(vectorService.search(any(VectorSearchParameters.class)))
         .thenReturn(new VectorSearchResponse(10L, Collections.emptyList()));
@@ -216,7 +234,7 @@ class SemanticSearchToolTest {
     PersonaSearchScope scope =
         new PersonaSearchScope(
             "{\"query\":{\"term\":{\"service.name.keyword\":\"finance\"}}}", List.of("table"));
-    semanticSearchTool = new SemanticSearchTool(ignored -> Optional.of(scope));
+    semanticSearchTool = new SemanticSearchTool(ignored -> Optional.of(scope), ALL_VIEWABLE);
     when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(true);
     when(vectorService.search(anyString(), anyMap(), anyInt(), anyInt(), anyInt(), anyDouble()))
         .thenReturn(new VectorSearchResponse(10L, Collections.emptyList()));
@@ -426,6 +444,52 @@ class SemanticSearchToolTest {
     Map<String, Object> cleaned = (Map<String, Object>) ((List<?>) result.get("results")).get(0);
     assertEquals("basis points", cleaned.get("unitOfMeasurement"));
     assertFalse(cleaned.containsKey("customUnitOfMeasurement"));
+  }
+
+  @Test
+  void testMetricHitsShowWhereTheySitInTheHierarchy() throws Exception {
+    when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(true);
+    knownMetrics.add(new Metric().withFullyQualifiedName("Revenue").withChildrenCount(2));
+    knownMetrics.add(
+        new Metric()
+            .withFullyQualifiedName("RevenueEU")
+            .withParent(
+                new EntityReference()
+                    .withType(Entity.METRIC)
+                    .withName("Revenue")
+                    .withFullyQualifiedName("Revenue"))
+            .withChildrenCount(0)
+            .withMetricGroup(
+                new EntityReference().withType("metricGroup").withFullyQualifiedName("Finance")));
+    when(vectorService.search(anyString(), anyMap(), anyInt(), anyInt(), anyInt(), anyDouble()))
+        .thenReturn(
+            new VectorSearchResponse(
+                10L,
+                List.of(
+                    createHit("metric", "Revenue", "Revenue", 0.9),
+                    createHit("metric", "RevenueEU", "RevenueEU", 0.8),
+                    createHit("table", "db.schema.revenue", "revenue", 0.7))));
+
+    Map<String, Object> params = new HashMap<>();
+    params.put("query", "revenue");
+    Map<String, Object> result = semanticSearchTool.execute(authorizer, securityContext, params);
+
+    Map<String, Map<String, Object>> byName = new HashMap<>();
+    for (Object hit : (List<?>) result.get("results")) {
+      @SuppressWarnings("unchecked")
+      Map<String, Object> cleaned = (Map<String, Object>) hit;
+      byName.put((String) cleaned.get("fullyQualifiedName"), cleaned);
+    }
+    assertEquals(2, byName.get("Revenue").get("childrenCount"));
+    assertFalse(byName.get("Revenue").containsKey("parent"));
+    assertEquals("Revenue", byName.get("RevenueEU").get("parent"));
+    assertEquals("Finance", byName.get("RevenueEU").get("metricGroup"));
+    assertFalse(byName.get("db.schema.revenue").containsKey("childrenCount"));
+    assertEquals(List.of("Revenue", "RevenueEU"), requestedMetricNames);
+    assertEquals(
+        List.of(authorizer, securityContext),
+        hierarchyCallers,
+        "the hierarchy is read as the caller may read it");
   }
 
   @Test
@@ -789,6 +853,47 @@ class SemanticSearchToolTest {
     String cursor = (String) result.get("nextCursor");
     assertNotNull(cursor, "a full page with more in the index must advertise a cursor");
     assertEquals(2, PageCursor.decode(cursor).orElseThrow().offset());
+  }
+
+  /**
+   * Vector search applies no access policy, so a hit on an entity the caller cannot view must be
+   * dropped - and dropped before anything is counted, or the totals and the page message would say
+   * how many matches the caller is not allowed to see. Only the cursor moves past it, or the next
+   * page would hand the same hit back.
+   */
+  @Test
+  void hitsTheCallerCannotViewAreDroppedButStillAdvanceTheCursor() throws Exception {
+    semanticSearchTool =
+        new SemanticSearchTool(
+            ignored -> Optional.empty(),
+            (authorizer, securityContext, hit) ->
+                !"db.schema.restricted".equals(hit.get("fullyQualifiedName")));
+    when(searchRepository.isVectorEmbeddingEnabled()).thenReturn(true);
+    List<Map<String, Object>> hits = new ArrayList<>();
+    hits.add(createHit("table", "db.schema.t0", "Table 0", 0.9));
+    hits.add(createHit("table", "db.schema.restricted", "Restricted", 0.8));
+    hits.add(createHit("table", "db.schema.t2", "Table 2", 0.7));
+    when(vectorService.search(anyString(), anyMap(), anyInt(), anyInt(), anyInt(), anyDouble()))
+        .thenReturn(new VectorSearchResponse(10L, hits, null, true));
+    Map<String, Object> params = new HashMap<>();
+    params.put("query", "test");
+    params.put("size", 3);
+
+    Map<String, Object> result = semanticSearchTool.execute(authorizer, securityContext, params);
+
+    List<?> results = (List<?>) result.get("results");
+    assertEquals(2, results.size());
+    assertTrue(
+        results.stream()
+            .noneMatch(
+                r -> "db.schema.restricted".equals(((Map<?, ?>) r).get("fullyQualifiedName"))));
+    assertFalse(result.containsKey("hiddenCount"));
+    assertEquals(2, result.get("returnedCount"));
+    assertEquals(2, result.get("totalFound"));
+    assertTrue(((String) result.get("message")).startsWith("Showing 2 results"));
+    Optional<PageCursor.Cursor> decoded = PageCursor.decode((String) result.get("nextCursor"));
+    assertTrue(decoded.isPresent());
+    assertEquals(3, decoded.get().offset());
   }
 
   private Map<String, Object> createHit(String entityType, String fqn, String name, double score) {

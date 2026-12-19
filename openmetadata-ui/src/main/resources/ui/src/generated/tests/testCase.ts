@@ -88,6 +88,12 @@ export interface TestCase {
      */
     fullyQualifiedName?: string;
     /**
+     * Present when the server generated this test from a shape constraint. A create or a patch
+     * that sends it is refused, and so is a change to the test definition, the entity link or
+     * the parameter values of such a test.
+     */
+    generatedBy?: GeneratedBy;
+    /**
      * Link to the resource corresponding to this entity.
      */
     href?: string;
@@ -257,9 +263,15 @@ export interface FieldChange {
  * defaults to the dimension of the test definition. Any dimension registered in Settings >
  * Preferences > Data Quality can be used, system and custom alike.
  *
+ * The class whose records the test counts violations of.
+ *
+ * The shape whose constraint the test checks.
+ *
  * Test case reference
  *
  * User working on failure resolution.
+ *
+ * Assignee of the incident at resolution.
  *
  * User who resolved the test case failure.
  *
@@ -354,11 +366,84 @@ export interface TableData {
     /**
      * List of local column names (not fully qualified column names) of the table.
      */
-    columns?: string[];
+    columns?:         string[];
+    executionSource?: TableExecutionSource;
     /**
      * Data for multiple rows of the table.
      */
     rows?: Array<any[]>;
+}
+
+/**
+ * Physical execution target.
+ */
+export interface TableExecutionSource {
+    databaseName: string;
+    schemaName:   string;
+    shardDate?:   Date;
+    tableName:    string;
+}
+
+/**
+ * Present when the server generated this test from a shape constraint. A create or a patch
+ * that sends it is refused, and so is a change to the test definition, the entity link or
+ * the parameter values of such a test.
+ *
+ * Where a generated test comes from: the part of a shape constraint it checks on one table.
+ * Only a suggestion that creates the test and the server's own reconcile set it, and the
+ * test definition, the entity link and the parameter values of such a test cannot be edited.
+ */
+export interface GeneratedBy {
+    /**
+     * The class whose records the test counts violations of.
+     */
+    class: EntityReference;
+    /**
+     * Id of the constraint within its shape.
+     */
+    constraintId: string;
+    /**
+     * Lowercase hex SHA-256 of the canonical JSON of the test definition, the entity link and
+     * the parameter values.
+     */
+    contentDigest: string;
+    /**
+     * Lowercase hex SHA-256 that names the check. It holds no test definition and no value of
+     * the constraint, so a changed bound keeps it.
+     */
+    identity: string;
+    /**
+     * The part of the constraint the test checks: minCount, maxCount, class, datatype, range,
+     * in or pattern.
+     */
+    part: string;
+    /**
+     * Every table binding the statement was built from.
+     */
+    readBindings: GeneratedByBinding[];
+    /**
+     * The shape whose constraint the test checks.
+     */
+    shape: EntityReference;
+}
+
+/**
+ * One table binding that the statement of a generated test was built from, with the binding
+ * revision of its class.
+ */
+export interface GeneratedByBinding {
+    /**
+     * Id of the bound table.
+     */
+    assetId: string;
+    /**
+     * Id of the class that binds the table.
+     */
+    conceptId: string;
+    /**
+     * Revision of the bindings of the class when the test was generated.
+     */
+    revision: number;
 }
 
 /**
@@ -451,6 +536,8 @@ export enum Severities {
 export interface Assigned {
     /**
      * User working on failure resolution.
+     *
+     * Assignee of the incident at resolution.
      */
     assignee?: EntityReference;
     /**
@@ -715,6 +802,21 @@ export interface CoverImage {
  */
 export interface TestCaseResult {
     /**
+     * Failure threshold the run was judged by, as configured when it executed. Absent for a run
+     * recorded before the snapshot existed, whose threshold cannot be recovered.
+     */
+    appliedThreshold?: TestCaseAppliedThreshold;
+    /**
+     * Upper bound the test case asked for when the run executed, before the failure threshold
+     * widened it into `maxBound`. Absent for a run that recorded no threshold snapshot.
+     */
+    configuredMaxBound?: number;
+    /**
+     * Lower bound the test case asked for when the run executed, before the failure threshold
+     * widened it into `minBound`. Absent for a run that recorded no threshold snapshot.
+     */
+    configuredMinBound?: number;
+    /**
      * List of dimensional test results. Only populated when the test case has dimensionColumns
      * specified.
      */
@@ -797,10 +899,60 @@ export interface TestCaseResult {
 }
 
 /**
+ * Failure threshold the run was judged by, as configured when it executed. Absent for a run
+ * recorded before the snapshot existed, whose threshold cannot be recovered.
+ *
+ * The failure threshold a test case run was judged by, as the evaluator read it while the
+ * run executed. Recorded by the agent that ran the test and never re-read from the test
+ * case afterwards: an edit between the run and the result being stored would otherwise be
+ * attributed to the run.
+ *
+ * Failure threshold the parent run was judged by, as configured when it executed. Every
+ * dimension of a run shares it.
+ */
+export interface TestCaseAppliedThreshold {
+    /**
+     * Whether this run used a failure tolerance. False when the execution mode did not apply
+     * one, such as columnValuesToBeInSet with matchEnum disabled. When false, value and unit do
+     * not explain the verdict. An absent snapshot means applicability is unknown.
+     */
+    applied?: boolean;
+    unit?:    ThresholdUnit;
+    /**
+     * Deviation the run tolerated before it was reported as failed. `0` tolerated nothing.
+     */
+    value?: number;
+}
+
+/**
+ * How a failure threshold reads: `ABSOLUTE` for a raw deviation, `PERCENTAGE` for a share
+ * of what it applies to.
+ */
+export enum ThresholdUnit {
+    Absolute = "ABSOLUTE",
+    Percentage = "PERCENTAGE",
+}
+
+/**
  * Test case result for dimensional analysis - supports both single and multi-dimensional
  * groupings
  */
 export interface TestCaseDimensionResult {
+    /**
+     * Failure threshold the parent run was judged by, as configured when it executed. Every
+     * dimension of a run shares it.
+     */
+    appliedThreshold?: TestCaseAppliedThreshold;
+    /**
+     * Upper bound the test case asked for when the run executed, before the failure threshold
+     * widened it into `maxBound`.
+     */
+    configuredMaxBound?: number;
+    /**
+     * Lower bound the test case asked for when the run executed, before the failure threshold
+     * widened it into `minBound`.
+     */
+    configuredMinBound?: number;
     /**
      * Composite key for API filtering: 'region=mumbai' or 'region=mumbai,product=laptop'
      */
@@ -905,6 +1057,7 @@ export interface DimensionValue {
  * Which rows the run was measured on. Absent for a run that recorded no scope.
  */
 export interface TestCaseEvaluationScope {
+    executionSource?: TableExecutionSource;
     /**
      * Column the partition filter was applied on.
      */

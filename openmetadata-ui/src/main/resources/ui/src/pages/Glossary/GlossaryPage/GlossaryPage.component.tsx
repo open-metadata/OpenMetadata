@@ -11,10 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  Button as CoreButton,
-  EmptyPlaceholder,
-} from '@openmetadata/ui-core-components';
+import { Button as CoreButton } from '@openmetadata/ui-core-components';
 import {
   BookOpen01,
   Data,
@@ -24,13 +21,13 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
-import { isEmpty } from 'lodash';
+import { isEmpty, noop } from 'lodash';
 import { RefObject, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { DeleteType } from '../../../components/common/DeleteWidget/DeleteWidget.interface';
+import FeaturesPlaceholder from '../../../components/common/EmptyPlaceholder/FeaturesPlaceholder';
 import NoDataPlaceholder from '../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
-import ErrorPlaceHolder from '../../../components/common/ErrorWithPlaceholder/ErrorPlaceHolder';
 import Loader from '../../../components/common/Loader/Loader';
 import ResizableLeftPanels from '../../../components/common/ResizablePanels/ResizableLeftPanels';
 import { EntityDetailsObjectInterface } from '../../../components/Explore/ExplorePage.interface';
@@ -40,18 +37,17 @@ import {
   ModifiedGlossary,
   useGlossaryStore,
 } from '../../../components/Glossary/useGlossary.store';
+import SuggestionsProvider from '../../../components/Suggestions/SuggestionsProvider/SuggestionsProvider';
 import { FQN_SEPARATOR_CHAR } from '../../../constants/char.constants';
-import {
-  PAGE_SIZE_LARGE,
-  pagingObject,
-  ROUTES,
-} from '../../../constants/constants';
+import { PAGE_SIZE_LARGE, pagingObject } from '../../../constants/constants';
 import { LEARNING_PAGE_IDS } from '../../../constants/Learning.constants';
 import { observerOptions } from '../../../constants/Mydata.constants';
-import { useAsyncDeleteProvider } from '../../../context/AsyncDeleteProvider/AsyncDeleteProvider';
+import {
+  useAsyncDeleteProvider,
+  useOnAsyncDeleteCompleted,
+} from '../../../context/AsyncDeleteProvider/AsyncDeleteProvider';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { ClientErrors } from '../../../enums/Axios.enum';
-import { ERROR_PLACEHOLDER_TYPE } from '../../../enums/common.enum';
 import {
   EntityAction,
   EntityType,
@@ -96,10 +92,11 @@ const GLOSSARY_LIST_FIELDS = [
   TabSpecificField.VOTES,
   TabSpecificField.DOMAINS,
   TabSpecificField.TERM_COUNT,
+  TabSpecificField.PROPERTY_DEFINITIONS,
 ];
 
 const GlossaryPage = () => {
-  const { permissions } = usePermissionProvider();
+  const { permissions, getEntityPermissionByFqn } = usePermissionProvider();
   const { fqn: glossaryFqn } = useFqn();
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -143,33 +140,17 @@ const GlossaryPage = () => {
     return true;
   }, [glossaryFqn]);
 
-  const {
-    createGlossaryPermission,
-    viewBasicGlossaryPermission,
-    viewAllGlossaryPermission,
-  } = useMemo(() => {
-    const resourceType = isGlossaryActive
-      ? ResourceEntity.GLOSSARY
-      : ResourceEntity.GLOSSARY_TERM;
-
-    return {
-      createGlossaryPermission: checkPermission(
+  const createGlossaryPermission = useMemo(
+    () =>
+      checkPermission(
         Operation.Create,
-        resourceType,
+        isGlossaryActive
+          ? ResourceEntity.GLOSSARY
+          : ResourceEntity.GLOSSARY_TERM,
         permissions
       ),
-      viewBasicGlossaryPermission: checkPermission(
-        Operation.ViewBasic,
-        resourceType,
-        permissions
-      ),
-      viewAllGlossaryPermission: checkPermission(
-        Operation.ViewAll,
-        resourceType,
-        permissions
-      ),
-    };
-  }, [permissions, isGlossaryActive]);
+    [permissions, isGlossaryActive]
+  );
 
   const fetchGlossaryList = useCallback(
     async (startAfter?: string, targetFqn?: string) => {
@@ -265,6 +246,19 @@ const GlossaryPage = () => {
     }
   }, [initialised]);
 
+  // GlossaryV1 reads the same cached permission by FQN; asking here starts it with the glossary
+  // request instead of after the glossary resolves. A failure is reported there.
+  useEffect(() => {
+    if (glossaryFqn) {
+      getEntityPermissionByFqn(
+        isGlossaryActive
+          ? ResourceEntity.GLOSSARY
+          : ResourceEntity.GLOSSARY_TERM,
+        glossaryFqn
+      ).catch(noop);
+    }
+  }, [glossaryFqn, isGlossaryActive, getEntityPermissionByFqn]);
+
   useEffect(() => {
     if (paging?.after && isInView && !isMoreGlossaryLoading) {
       fetchNextGlossaryItems(paging.after);
@@ -349,15 +343,6 @@ const GlossaryPage = () => {
     [queryClient, glossaryTermCacheKey]
   );
 
-  useEffect(() => {
-    const status = (
-      (glossaryTermError ?? glossaryError) as AxiosError | undefined
-    )?.response?.status;
-    if (status === ClientErrors.FORBIDDEN) {
-      navigate(ROUTES.FORBIDDEN, { replace: true });
-    }
-  }, [glossaryTermError, glossaryError, navigate]);
-
   // Sync the fetched term into the Zustand store consumed by {@code GlossaryV1}. The
   // store is also written to by the glossary-list code path below, so the two writers
   // share a single sink rather than the component branching on isGlossaryActive twice.
@@ -401,17 +386,32 @@ const GlossaryPage = () => {
     [isGlossaryView, glossaryError]
   );
 
+  // A refused glossary or term renders the page's empty state, not a permission
+  // screen: the backend decides what the caller may read.
+  const isEntityRefused = useMemo(
+    () =>
+      (
+        (isTermView ? glossaryTermError : isGlossaryView && glossaryError) as
+          | AxiosError
+          | undefined
+      )?.response?.status === ClientErrors.FORBIDDEN,
+    [isTermView, isGlossaryView, glossaryTermError, glossaryError]
+  );
+
   const isRightPanelLoading = useMemo(() => {
-    // A confirmed 404 must surface immediately — do not keep the right panel
-    // in a loading state while the sidebar list is still paginating.
-    if (isGlossaryNotFound || isTermNotFound) {
+    // A confirmed 404 or 403 must surface immediately — do not keep the right
+    // panel in a loading state while the sidebar list is still paginating.
+    if (isGlossaryNotFound || isTermNotFound || isEntityRefused) {
       return false;
     }
-    if (!glossaries.length) {
+    // A term page does not show the glossary list, so it does not wait for it.
+    if (!glossaries.length && !isTermView) {
       return true;
     }
     if (isTermView) {
-      return glossaryTermFetching;
+      // Background refetches (e.g. after accepting a suggestion) keep the term
+      // mounted so its tab, scroll and suggestion state survive.
+      return glossaryTermFetching && !glossaryTermDetails;
     }
     if (isGlossaryView) {
       return glossaryFetching;
@@ -421,16 +421,19 @@ const GlossaryPage = () => {
   }, [
     isGlossaryNotFound,
     isTermNotFound,
+    isEntityRefused,
     glossaries.length,
     isTermView,
     glossaryTermFetching,
+    glossaryTermDetails,
     isGlossaryView,
     glossaryFetching,
   ]);
 
   const showFullPageLoader = useMemo(
-    () => isLoading && !isGlossaryNotFound && !isTermNotFound,
-    [isLoading, isGlossaryNotFound, isTermNotFound]
+    () =>
+      isLoading && !isGlossaryNotFound && !isTermNotFound && !isEntityRefused,
+    [isLoading, isGlossaryNotFound, isTermNotFound, isEntityRefused]
   );
 
   const updateGlossary = useCallback(
@@ -546,6 +549,27 @@ const GlossaryPage = () => {
     [activeGlossary, setGlossaryTermDetails, refetchActiveGlossaryTerm]
   );
 
+  // Re-reads the open glossary so its term count follows a term delete.
+  const refreshRootGlossaryInList = useCallback(async () => {
+    const rootFqn = glossaryFqn ? Fqn.split(glossaryFqn)[0] : undefined;
+    if (rootFqn) {
+      updateGlossaryInList(
+        await getGlossariesByName(rootFqn, { fields: GLOSSARY_LIST_FIELDS })
+      );
+    }
+  }, [glossaryFqn, updateGlossaryInList]);
+
+  // The term delete above reads the count while the job is still queued.
+  const refreshRootGlossaryAfterAsyncDelete = useCallback(async () => {
+    try {
+      await refreshRootGlossaryInList();
+    } catch (error) {
+      showErrorToast(error as AxiosError);
+    }
+  }, [refreshRootGlossaryInList]);
+
+  useOnAsyncDeleteCompleted(refreshRootGlossaryAfterAsyncDelete);
+
   const handleGlossaryTermDelete = useCallback(
     async (id: string) => {
       try {
@@ -566,15 +590,7 @@ const GlossaryPage = () => {
           fqn = fqnArr.join(FQN_SEPARATOR_CHAR);
         }
         navigate(getGlossaryPath(fqn));
-
-        const rootFqn = glossaryFqn ? Fqn.split(glossaryFqn)[0] : undefined;
-        if (rootFqn) {
-          updateGlossaryInList(
-            await getGlossariesByName(rootFqn, {
-              fields: GLOSSARY_LIST_FIELDS,
-            })
-          );
-        }
+        await refreshRootGlossaryInList();
       } catch (err) {
         showErrorToast(
           err as AxiosError,
@@ -584,7 +600,7 @@ const GlossaryPage = () => {
         );
       }
     },
-    [glossaryFqn, activeGlossary, fetchGlossaryList, updateGlossaryInList]
+    [glossaryFqn, activeGlossary, fetchGlossaryList, refreshRootGlossaryInList]
   );
 
   const handleAssetClick = useCallback(
@@ -596,20 +612,6 @@ const GlossaryPage = () => {
 
   if (showFullPageLoader) {
     return <Loader />;
-  }
-
-  if (!(viewBasicGlossaryPermission || viewAllGlossaryPermission)) {
-    return (
-      <div className="d-flex justify-center items-center">
-        <ErrorPlaceHolder
-          className="mt-0-important border-none"
-          permissionValue={t('label.view-entity', {
-            entity: t('label.glossary'),
-          })}
-          type={ERROR_PLACEHOLDER_TYPE.PERMISSION}
-        />
-      </div>
-    );
   }
 
   const renderEmptyStateFooter = () => {
@@ -629,11 +631,11 @@ const GlossaryPage = () => {
     );
   };
 
-  if (glossaries.length === 0 && !isLoading) {
+  if (glossaries.length === 0 && !isLoading && !isTermView) {
     return (
       <div className="content-height-with-resizable-panel tw:relative tw:overflow-hidden tw:rounded-lg tw:bg-primary">
         {addGlossaryDrawer}
-        <EmptyPlaceholder
+        <FeaturesPlaceholder
           description={t('message.glossary-empty-description')}
           features={[
             {
@@ -657,7 +659,6 @@ const GlossaryPage = () => {
           ]}
           footer={renderEmptyStateFooter()}
           title={t('message.build-your-business-dictionary')}
-          variant="features"
         />
       </div>
     );
@@ -667,11 +668,18 @@ const GlossaryPage = () => {
     if (isRightPanelLoading) {
       return <Loader />;
     }
+    if (isEntityRefused) {
+      return (
+        <div className="content-height-with-resizable-panel tw:relative">
+          <NoDataPlaceholder />
+        </div>
+      );
+    }
     if (isTermNotFound || isGlossaryNotFound) {
       return (
         <div className="content-height-with-resizable-panel tw:relative">
           <NoDataPlaceholder
-            description={getEntityMissingMessage(
+            title={getEntityMissingMessage(
               isGlossaryNotFound
                 ? t('label.glossary')
                 : t('label.glossary-term'),
@@ -682,7 +690,7 @@ const GlossaryPage = () => {
       );
     }
 
-    return (
+    const glossaryV1 = (
       <GlossaryV1
         isGlossaryActive={isGlossaryActive}
         isSummaryPanelOpen={Boolean(previewAsset)}
@@ -697,6 +705,14 @@ const GlossaryPage = () => {
         onGlossaryTermDelete={handleGlossaryTermDelete}
         onGlossaryTermUpdate={handleGlossaryTermUpdate}
       />
+    );
+
+    return isTermView ? (
+      <SuggestionsProvider entityType={EntityType.GLOSSARY_TERM}>
+        {glossaryV1}
+      </SuggestionsProvider>
+    ) : (
+      glossaryV1
     );
   };
 

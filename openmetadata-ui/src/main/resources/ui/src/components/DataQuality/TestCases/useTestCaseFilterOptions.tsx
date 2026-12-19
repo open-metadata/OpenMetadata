@@ -32,6 +32,10 @@ import { getDataQualityDimensions } from '../../../rest/dataQualityDimensionAPI'
 import { searchQuery } from '../../../rest/searchAPI';
 import { getTags } from '../../../rest/tagAPI';
 import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  escapeESReservedCharacters,
+  getEncodedFqn,
+} from '../../../utils/StringUtils';
 import tagClassBase from '../../../utils/TagClassBase';
 
 export type FetchedOption = {
@@ -54,6 +58,15 @@ const withName = (option: { label: string; value: string }): FetchedOption => ({
   ...option,
   name: option.label,
 });
+
+/**
+ * searchQuery puts `q` into the URL unencoded and the backend runs it as a Lucene
+ * query_string, so typed text must be escaped and encoded to search literally.
+ */
+const toWildcardQuery = (search: string) =>
+  search === WILD_CARD_CHAR
+    ? search
+    : `*${getEncodedFqn(escapeESReservedCharacters(search))}*`;
 
 const optionLabel = (name: string, fqn?: string, testId?: string) => (
   <Box data-testid={testId ?? fqn} direction="col">
@@ -158,7 +171,10 @@ export const useTestCaseFilterOptions = () => {
   };
 
   const fetchSearchOptions = async (
-    searchIndex: SearchIndex,
+    searchIndex:
+      | SearchIndex.TABLE
+      | SearchIndex.DATABASE_SERVICE
+      | SearchIndex.DATA_PRODUCT,
     setter: (options: FetchedOption[]) => void,
     valueKey: 'name' | 'fullyQualifiedName',
     query: string
@@ -199,7 +215,7 @@ export const useTestCaseFilterOptions = () => {
       SearchIndex.TABLE,
       setTableOptions,
       'fullyQualifiedName',
-      `*${search}*`
+      toWildcardQuery(search)
     );
 
   const fetchServiceOptions = (search = WILD_CARD_CHAR) =>
@@ -207,7 +223,7 @@ export const useTestCaseFilterOptions = () => {
       SearchIndex.DATABASE_SERVICE,
       setServiceOptions,
       'name',
-      `*${search}*`
+      toWildcardQuery(search)
     );
 
   const fetchDataProductOptions = (search = WILD_CARD_CHAR) =>
@@ -215,7 +231,7 @@ export const useTestCaseFilterOptions = () => {
       SearchIndex.DATA_PRODUCT,
       setDataProductOptions,
       'fullyQualifiedName',
-      search === WILD_CARD_CHAR ? search : `*${search}*`
+      toWildcardQuery(search)
     );
 
   const initialOptionsConfig: Record<

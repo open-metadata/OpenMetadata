@@ -11,11 +11,12 @@
  *  limitations under the License.
  */
 
+import { ButtonUtility } from '@openmetadata/ui-core-components';
+import { XClose } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { isUndefined, toString } from 'lodash';
-import { ReactComponent as CloseOutlined } from '../../../assets/svg/close.svg';
+import { t } from '../../../utils/i18next/LocalUtil';
 import ProfilePicture from '../ProfilePicture/ProfilePicture';
-import './user-tag.less';
 import { UserTags, UserTagSize } from './UserTag.interface';
 
 export const UserTag = ({
@@ -23,11 +24,11 @@ export const UserTag = ({
   name,
   onRemove,
   closable = false,
-  bordered,
   size = UserTagSize.default,
   className,
   isTeam = false,
   avatarType = 'solid',
+  truncateName = false,
 }: UserTags) => {
   if (isUndefined(id) && isUndefined(name)) {
     return null;
@@ -48,10 +49,8 @@ export const UserTag = ({
   return (
     <div
       className={classNames(
-        {
-          bordered: bordered,
-        },
-        'user-tag',
+        { 'tw:min-w-0': truncateName },
+        'user-tag tw:flex tw:cursor-pointer tw:items-center tw:gap-2',
         UserTagSize[size],
         className
       )}
@@ -62,17 +61,20 @@ export const UserTag = ({
         name={id}
         width={toString(width[size])}
       />
-      <span className={fontSizes[size]}>{name}</span>
+      <span
+        className={classNames(fontSizes[size], {
+          'tw:truncate': truncateName,
+        })}>
+        {name}
+      </span>
       {closable && (
-        <button
-          aria-label="Remove"
-          className="tw:flex tw:items-center tw:justify-center tw:bg-transparent tw:border-0 tw:p-0 tw:cursor-pointer tw:text-tertiary hover:tw:text-primary"
+        <ButtonUtility
           data-testid="close-icon"
-          style={{ fontSize: width[size] }}
-          type="button"
-          onClick={onRemove}>
-          <CloseOutlined aria-hidden className="tw:size-3" />
-        </button>
+          icon={XClose}
+          size="xs"
+          tooltip={t('label.remove')}
+          onClick={onRemove}
+        />
       )}
     </div>
   );

@@ -54,6 +54,28 @@ class ByQueryPolicyTest {
     assertTrue(repairs.isEmpty(), "the last attempt finished the job");
   }
 
+  /** A retry runs the script again on what the first attempt rewrote, undoing a swap of names. */
+  @Test
+  void aRequestUnsafeToReplayIsAttemptedOnceAndRepaired() throws IOException {
+    assertThrows(
+        IncompleteSearchUpdateException.class,
+        () ->
+            UpdateByQueryReconciler.reconcile(
+                () -> {
+                  policy.apply(TARGET, () -> {}, attempts(conflicts(1), ByQueryOutcome.COMPLETE));
+                  return null;
+                },
+                () -> {},
+                false));
+
+    assertEquals(List.of("attempt"), events);
+    assertEquals(1, repairs.size(), "the skipped document is rebuilt from the database");
+
+    events.clear();
+    policy.apply(TARGET, () -> {}, attempts(conflicts(1), ByQueryOutcome.COMPLETE));
+    assertEquals(List.of("attempt", "attempt"), events, "a later request is retried again");
+  }
+
   @Test
   void conflictsLeftAfterTheLastAttemptAreRepairedAndThrown() {
     final IncompleteSearchUpdateException thrown =

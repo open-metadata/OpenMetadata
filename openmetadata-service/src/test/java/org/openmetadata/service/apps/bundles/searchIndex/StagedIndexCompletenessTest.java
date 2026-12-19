@@ -40,8 +40,6 @@ class StagedIndexCompletenessTest {
   private final SearchRepository searchRepository = mock(SearchRepository.class);
   private final SearchClient searchClient = mock(SearchClient.class);
   private final SearchDocumentRebuilder rebuilder = mock(SearchDocumentRebuilder.class);
-  private final StagedIndexCompleteness completeness =
-      new StagedIndexCompleteness(searchRepository, rebuilder);
 
   @Test
   @SuppressWarnings("unchecked")
@@ -71,7 +69,9 @@ class StagedIndexCompletenessTest {
     final long missing;
     try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
       entity.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(tables);
-      missing = completeness.fillMissing(Entity.TABLE, STAGED, 0);
+      missing =
+          new StagedIndexCompleteness(searchRepository, rebuilder)
+              .fillMissing(Entity.TABLE, STAGED, 0);
     }
 
     assertEquals(1, missing);

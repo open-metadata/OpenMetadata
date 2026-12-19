@@ -28,10 +28,11 @@ const mockSuggestedTag = {
   state: 'Confirmed',
 };
 
+const DEFAULT_SEARCH = 'field=columns&value="address.street_name"';
+let mockSearch = DEFAULT_SEARCH;
+
 jest.mock('../../../hooks/useCustomLocation/useCustomLocation', () => {
-  return jest.fn().mockImplementation(() => ({
-    search: 'field=columns&value="address.street_name"',
-  }));
+  return jest.fn().mockImplementation(() => ({ search: mockSearch }));
 });
 jest.mock('../../../hoc/withPageLayout', () => ({
   withPageLayout: jest.fn().mockImplementation((Component) => Component),
@@ -41,14 +42,6 @@ jest.mock('react-router-dom', () => ({
   useParams: jest.fn().mockReturnValue({ entityType: 'table' }),
   useNavigate: jest.fn().mockImplementation(() => mockNavigate),
 }));
-jest.mock('../../../components/common/ResizablePanels/ResizablePanels', () =>
-  jest.fn().mockImplementation(({ firstPanel, secondPanel }) => (
-    <>
-      <div>{firstPanel.children}</div>
-      <div>{secondPanel.children}</div>
-    </>
-  ))
-);
 const mockTableData = {
   id: 'id1',
   name: 'dim_location',
@@ -84,6 +77,23 @@ const mockTableData = {
       ],
       constraint: 'PRIMARY_KEY',
       ordinalPosition: 1,
+    },
+    {
+      name: 'shop.no',
+      dataType: 'VARCHAR',
+      dataTypeDisplay: 'varchar',
+      fullyQualifiedName:
+        'sample_data.ecommerce_db.shopify.dim_location."shop.no"',
+      tags: [
+        {
+          tagFQN: 'PersonalData.Personal',
+          name: 'Personal',
+          source: 'Classification',
+          labelType: 'Manual',
+          state: 'Confirmed',
+        },
+      ],
+      ordinalPosition: 2,
     },
   ],
 };
@@ -251,7 +261,7 @@ describe('UpdateTagPage', () => {
       about: '<#E::table::sample_data.ecommerce_db.shopify.dim_location>',
       assignees: ['sample_data'],
       payload: {
-        fieldPath: 'columns."address.street_name"',
+        fieldPath: 'columns.address.street_name.tags',
         currentTags: expectedTags,
         tagsToAdd: [],
         tagsToRemove: [],
@@ -290,12 +300,51 @@ describe('UpdateTagPage', () => {
       about: '<#E::table::sample_data.ecommerce_db.shopify.dim_location>',
       assignees: ['sample_data'],
       payload: {
-        fieldPath: 'columns."address.street_name"',
+        fieldPath: 'columns.address.street_name.tags',
         currentTags: [],
         tagsToAdd: [mockSuggestedTag],
         tagsToRemove: [],
         operation: 'Replace',
       },
     });
+  });
+
+  it('should take the current tags from a column whose name has a dot', async () => {
+    const mockCreateTask = createTask as jest.Mock;
+    const { getColumnObjectByPath } = jest.requireMock(
+      '../../../utils/TaskFieldUtils'
+    );
+    const stubImplementation = getColumnObjectByPath.getMockImplementation();
+    getColumnObjectByPath.mockImplementation(
+      jest.requireActual('../../../utils/TaskFieldUtils').getColumnObjectByPath
+    );
+    mockSearch = 'field=columns&value=""shop.no""';
+
+    try {
+      render(
+        <UpdateTag
+          pageTitle={i18n.t('label.update-entity', {
+            entity: i18n.t('label.tag'),
+          })}
+        />,
+        { wrapper: MemoryRouter }
+      );
+
+      await act(async () => {
+        fireEvent.click(await screen.findByTestId('submit-tag-request'));
+      });
+
+      expect(mockCreateTask).toHaveBeenCalledWith(
+        expect.objectContaining({
+          payload: expect.objectContaining({
+            fieldPath: 'columns."shop.no".tags',
+            currentTags: mockTableData.columns[1].tags,
+          }),
+        })
+      );
+    } finally {
+      mockSearch = DEFAULT_SEARCH;
+      getColumnObjectByPath.mockImplementation(stubImplementation);
+    }
   });
 });

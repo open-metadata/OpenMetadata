@@ -24,7 +24,7 @@ export interface MetricSemanticListProps<T extends MetricSemanticItem> {
   metric?: Metric;
   permissions?: OperationPermission;
   onUpdate?: (updatedData: Metric, key?: keyof Metric) => Promise<void>;
-  items: T[];
+  items?: T[];
   title: string;
   fieldKey: Extract<keyof Metric, 'dimensions' | 'measures'>;
   entityLabel: string;

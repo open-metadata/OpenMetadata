@@ -35,5 +35,24 @@ describe('EntityLinkUtils unit tests', () => {
         EntityTabs.PROFILER
       );
     });
+
+    it('opens the document preview with an encoded Context Center file id', () => {
+      expect(
+        getEntityLinkFromType('guide.pdf', EntityType.CONTEXT_FILE, {
+          name: 'guide.pdf',
+          entityType: EntityType.CONTEXT_FILE,
+          id: 'file/123 & draft',
+        })
+      ).toBe('/context-center/documents?document=file%2F123%20%26%20draft');
+    });
+
+    it('opens the documents list for a Context Center file hit without an id', () => {
+      expect(
+        getEntityLinkFromType('guide.pdf', EntityType.CONTEXT_FILE, {
+          name: 'guide.pdf',
+          entityType: EntityType.CONTEXT_FILE,
+        })
+      ).toBe('/context-center/documents');
+    });
   });
 });

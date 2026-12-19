@@ -2,7 +2,7 @@
 
 # Platform
 
-> **13 Components** | **86 Files** | **1622 Tests** | **2327 Scenarios** 🚀
+> **12 Components** | **84 Files** | **1608 Tests** | **2311 Scenarios** 🚀
 
 ## Table of Contents
 - [Other](#other)
@@ -14,7 +14,6 @@
 - [Users & Teams](#users-teams)
 - [SSO](#sso)
 - [RBAC](#rbac)
-- [Onboarding](#onboarding)
 - [App Marketplace](#app-marketplace)
 - [General](#general)
 - [Authentication](#authentication)
@@ -2496,7 +2495,7 @@
 </details>
 
 <details open>
-<summary>📄 <b>ColumnBulkOperations.spec.ts</b> (24 tests, 60 scenarios)</summary>
+<summary>📄 <b>ColumnBulkOperations.spec.ts</b> (23 tests, 57 scenarios)</summary>
 
 > Source: [`src/main/resources/ui/playwright/e2e/Features/ColumnBulkOperations.spec.ts`](https://github.com/open-metadata/OpenMetadata/blob/main/openmetadata-ui/src/main/resources/ui/playwright/e2e/Features/ColumnBulkOperations.spec.ts)
 
@@ -2586,10 +2585,6 @@
 | | ↳ *Select the column* | |
 | | ↳ *Open drawer and fill display name* | |
 | | ↳ *Submit update and verify API request* | |
-| 2 | **Column Bulk Operations - Bulk Update Flow** - should show success notification after bulk update | Show success notification after bulk update |
-| | ↳ *Search and select column* | |
-| | ↳ *Fill display name and submit* | |
-| | ↳ *Verify success toast* | |
 
 ### Column Bulk Operations - Nested STRUCT Columns
 
@@ -4025,28 +4020,6 @@
 </details>
 
 <details open>
-<summary>📄 <b>TeamAssetsRightPanel.spec.ts</b> (10 tests, 10 scenarios)</summary>
-
-> Source: [`src/main/resources/ui/playwright/e2e/Pages/TeamAssetsRightPanel.spec.ts`](https://github.com/open-metadata/OpenMetadata/blob/main/openmetadata-ui/src/main/resources/ui/playwright/e2e/Pages/TeamAssetsRightPanel.spec.ts)
-
-### Team Details Assets Tab - Right Panel
-
-| # | Test Case | Description |
-|---|-----------|-------------|
-| 1 | **Team Details Assets Tab - Right Panel** - Should open right panel when clicking asset in team assets tab | Open right panel when clicking asset in team assets tab |
-| 2 | **Team Details Assets Tab - Right Panel** - Should display correct tabs for table entity in team assets context | Display correct tabs for table entity in team assets context |
-| 3 | **Team Details Assets Tab - Right Panel** - Should edit description from team assets context | Edit description from team assets context |
-| 4 | **Team Details Assets Tab - Right Panel** - Should display entity name link in panel header in team assets context | Display entity name link in panel header in team assets context |
-| 5 | **Team Details Assets Tab - Right Panel** - Should display overview tab content in team assets context | Display overview tab content in team assets context |
-| 6 | **Team Details Assets Tab - Right Panel** - Should edit tags from team assets context | Edit tags from team assets context |
-| 7 | **Team Details Assets Tab - Right Panel** - Should assign tier from team assets context | Assign tier from team assets context |
-| 8 | **Team Details Assets Tab - Right Panel** - Should edit domain from team assets context | Edit domain from team assets context |
-| 9 | **Team Details Assets Tab - Right Panel** - Should edit glossary terms from team assets context | Edit glossary terms from team assets context |
-| 10 | **Team Details Assets Tab - Right Panel** - Should edit owners from team assets context | Edit owners from team assets context |
-
-</details>
-
-<details open>
 <summary>📄 <b>TeamsDragAndDrop.spec.ts</b> (9 tests, 9 scenarios)</summary>
 
 > Source: [`src/main/resources/ui/playwright/e2e/Features/TeamsDragAndDrop.spec.ts`](https://github.com/open-metadata/OpenMetadata/blob/main/openmetadata-ui/src/main/resources/ui/playwright/e2e/Features/TeamsDragAndDrop.spec.ts)
@@ -4333,28 +4306,6 @@
 | | ↳ *Check if last policy is not removed* | |
 | | ↳ *Delete created Role* | |
 | 2 | **Roles page tests** - Delete role action from manage button options | Delete role action from manage button options |
-
-</details>
-
-
----
-
-<div id="onboarding"></div>
-
-## Onboarding
-
-<details open>
-<summary>📄 <b>Tour.spec.ts</b> (3 tests, 3 scenarios)</summary>
-
-> Source: [`src/main/resources/ui/playwright/e2e/Flow/Tour.spec.ts`](https://github.com/open-metadata/OpenMetadata/blob/main/openmetadata-ui/src/main/resources/ui/playwright/e2e/Flow/Tour.spec.ts)
-
-### Tour should work properly
-
-| # | Test Case | Description |
-|---|-----------|-------------|
-| 1 | **Tour should work properly** - Tour should work from help section | Tour should work from help section |
-| 2 | **Tour should work properly** - Tour should work from welcome screen | Tour should work from welcome screen |
-| 3 | **Tour should work properly** - Tour should work from URL directly | Tour should work from URL directly |
 
 </details>
 

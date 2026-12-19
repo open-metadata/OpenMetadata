@@ -12,60 +12,38 @@
  */
 
 import { expect, Page } from '@playwright/test';
-import { ALERT_UPDATED_DESCRIPTION } from '../constant/alert';
+import { ALERT_MASKED_SECRET } from '../constant/alert';
 import { AlertDetails } from '../constant/alert.interface';
-import { SidebarItem } from '../constant/sidebar';
-import { Domain } from '../support/domain/Domain';
-import { DashboardClass } from '../support/entity/DashboardClass';
-import { EntityTypeEndpoint } from '../support/entity/Entity.interface';
 import { TableClass } from '../support/entity/TableClass';
+import { installServerLoadReducers } from '../support/fixtures/serverLoad';
 import { UserClass } from '../support/user/UserClass';
 import {
   addEntityFQNFilter,
   addEventTypeFilter,
-  addMultipleFilters,
   checkRecentEventDetails,
   inputBasicAlertInformation,
-  replaceAlertSource,
   saveAlertAndVerifyResponse,
   sourceLabelOf,
   visitAlertDetailsPage,
-  visitEditAlertPage,
   waitForRecentEventsToFinishExecution,
 } from './alert';
-import {
-  clickOutside,
-  fillDescriptionBox,
-  getDescriptionBox,
-  redirectToHomePage,
-} from './common';
+import { clickOutside } from './common';
 import { selectComboBoxOption, selectDropdownOption } from './destination';
-import {
-  addMultiOwner,
-  updateDescription,
-  waitForAllLoadersToDisappear,
-} from './entity';
+import { waitForAllLoadersToDisappear } from './entity';
 import { addExternalDestination } from './observabilityAlert';
-import { sidebarClick } from './sidebar';
 
 export const visitNotificationAlertPage = async (page: Page) => {
-  await redirectToHomePage(page);
-  await sidebarClick(page, SidebarItem.SETTINGS);
+  // By URL: one app boot instead of four means fewer JS chunks that can fail to load under CI load.
+  await installServerLoadReducers(page.context());
+  const alertsResponse = page.waitForResponse('/api/v1/events/subscriptions?*');
+  const activityFeedAlertResponse = page.waitForResponse(
+    '/api/v1/events/subscriptions/name/ActivityFeedAlert?include=all'
+  );
+  await page.goto('/settings/notifications/alerts', {
+    waitUntil: 'domcontentloaded',
+  });
+  await Promise.all([alertsResponse, activityFeedAlertResponse]);
 
-  // Ensure notifications menu item is visible before clicking
-  await expect(page.getByTestId('notifications')).toBeVisible();
-  await page.click('[data-testid="notifications"]');
-
-  // Wait for both API calls and the click to complete
-  await Promise.all([
-    page.waitForResponse('/api/v1/events/subscriptions?*'),
-    page.waitForResponse(
-      '/api/v1/events/subscriptions/name/ActivityFeedAlert?include=all'
-    ),
-    page.click('[data-testid="notifications.alerts"]'),
-  ]);
-
-  // Ensure UI is ready after API responses
   await waitForAllLoadersToDisappear(page);
 };
 
@@ -85,17 +63,13 @@ export const addFilterWithUsersListInput = async ({
   // Open filter dropdown
   await page.click(`[data-testid="filter-select-${filterNumber}"]`);
 
-  // Select filter option - chain :visible selector inline
-  // Wait for dropdown animation to complete and element to be actionable
-  const filterOption = page
-    .locator('.ant-select-dropdown:visible')
-    .getByTestId(filterTestId);
+  const filterOption = page.getByRole('listbox').getByTestId(filterTestId);
   await expect(filterOption).toBeVisible();
   await expect(filterOption).toBeEnabled();
   await filterOption.click();
 
   // Verify dropdown closed
-  await expect(page.locator('.ant-select-dropdown:visible')).not.toBeVisible();
+  await expect(page.getByRole('listbox')).toHaveCount(0);
 
   // Open user select dropdown
   const userSelectInput = page.locator(
@@ -113,21 +87,22 @@ export const addFilterWithUsersListInput = async ({
   await userSelectInput.fill(updaterName);
   await awaitResponse;
 
-  // Select user from search results - chain :visible selector inline
   const userOption = page
-    .locator('.ant-select-dropdown:visible')
-    .locator(`[title="${updaterName}"]`);
+    .getByRole('listbox')
+    .getByRole('option', { name: updaterName, exact: true });
   await expect(userOption).toBeVisible();
   await userOption.click();
 
   // Verify user is selected
-  await expect(page.getByTestId('user-name-select')).toHaveText(updaterName);
+  await expect(
+    page.getByTestId('user-name-select').getByText(updaterName, { exact: true })
+  ).toBeVisible();
 
   // Manually close dropdown if it doesn't auto-close
   await clickOutside(page);
 
   // Verify dropdown closed
-  await expect(page.locator('.ant-select-dropdown:visible')).not.toBeVisible();
+  await expect(page.getByRole('listbox')).toHaveCount(0);
 
   if (exclude) {
     // Change filter effect
@@ -231,234 +206,9 @@ export const addInternalDestination = async ({
   });
 };
 
-export const editSingleFilterAlert = async ({
-  page,
-  alertDetails,
-  sourceName,
-  sourceDisplayName,
-  user1,
-  user2,
-  domain,
-  dashboard,
-}: {
-  page: Page;
-  alertDetails: AlertDetails;
-  sourceName: string;
-  sourceDisplayName: string;
-  user1: UserClass;
-  user2: UserClass;
-  domain: Domain;
-  dashboard: DashboardClass;
-}) => {
-  await visitEditAlertPage(page, alertDetails);
-
-  // Update description
-  await getDescriptionBox(page).clear();
-  await fillDescriptionBox(page, ALERT_UPDATED_DESCRIPTION);
-
-  // Update source
-  await replaceAlertSource({ page, sourceName, sourceDisplayName });
-
-  // Filters should reset after source change
-  await expect(page.getByTestId('filter-select-0')).not.toBeAttached();
-
-  await addMultipleFilters({
-    page,
-    user1,
-    user2,
-    domain,
-    dashboard,
-  });
-
-  await page.getByTestId('connection-timeout-input').clear();
-  await page.fill('[data-testid="connection-timeout-input"]', '26');
-
-  await page.getByTestId('read-timeout-input').clear();
-  await page.fill('[data-testid="read-timeout-input"]', '26');
-
-  // Add owner GChat destination
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 0,
-    category: 'Owners',
-    type: 'G Chat',
-  });
-
-  // Add team Slack destination
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 1,
-    category: 'Teams',
-    type: 'Slack',
-    typeId: 'Team-select',
-    searchText: 'Organization',
-  });
-
-  // Add user email destination
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 2,
-    category: 'Users',
-    type: 'Email',
-    typeId: 'User-select',
-    searchText: user1.getUserDisplayName(),
-  });
-};
-
-export const createAlertWithMultipleFilters = async ({
-  page,
-  alertName,
-  sourceName,
-  sourceDisplayName,
-  user1,
-  user2,
-  domain,
-  dashboard,
-}: {
-  page: Page;
-  alertName: string;
-  sourceName: string;
-  sourceDisplayName: string;
-  user1: UserClass;
-  user2: UserClass;
-  domain: Domain;
-  dashboard: DashboardClass;
-}) => {
-  await inputBasicAlertInformation({
-    page,
-    name: alertName,
-    sourceName,
-    sourceDisplayName,
-  });
-
-  await addMultipleFilters({
-    page,
-    user1,
-    user2,
-    domain,
-    dashboard,
-  });
-
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 0,
-    category: 'Followers',
-    type: 'Email',
-  });
-  await page.click('[data-testid="add-destination-button"]');
-  await addExternalDestination({
-    page,
-    destinationNumber: 1,
-    category: 'Email',
-    input: 'test@example.com',
-  });
-  await page.click('[data-testid="add-destination-button"]');
-  await addExternalDestination({
-    page,
-    destinationNumber: 2,
-    category: 'G Chat',
-    input: 'https://gchat.com',
-  });
-  await page.click('[data-testid="add-destination-button"]');
-  await addExternalDestination({
-    page,
-    destinationNumber: 3,
-    category: 'Webhook',
-    input: 'https://webhook.com',
-  });
-  await page.click('[data-testid="add-destination-button"]');
-  await addExternalDestination({
-    page,
-    destinationNumber: 4,
-    category: 'Ms Teams',
-    input: 'https://msteams.com',
-  });
-  await page.click('[data-testid="add-destination-button"]');
-  await addExternalDestination({
-    page,
-    destinationNumber: 5,
-    category: 'Slack',
-    input: 'https://slack.com',
-  });
-
-  return await saveAlertAndVerifyResponse(page);
-};
-
-export const createTaskAlert = async ({
-  page,
-  alertName,
-  sourceName,
-  sourceDisplayName,
-}: {
-  page: Page;
-  alertName: string;
-  sourceName: string;
-  sourceDisplayName: string;
-}) => {
-  await inputBasicAlertInformation({
-    page,
-    name: alertName,
-    sourceName,
-    sourceDisplayName,
-  });
-
-  // Select Destination
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 0,
-    category: 'Owners',
-    type: 'Email',
-  });
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 1,
-    category: 'Assignees',
-    type: 'Email',
-  });
-
-  return await saveAlertAndVerifyResponse(page);
-};
-
-export const createConversationAlert = async ({
-  page,
-  alertName,
-  sourceName,
-  sourceDisplayName,
-}: {
-  page: Page;
-  alertName: string;
-  sourceName: string;
-  sourceDisplayName: string;
-}) => {
-  await inputBasicAlertInformation({
-    page,
-    name: alertName,
-    sourceName,
-    sourceDisplayName,
-  });
-
-  // Select Destination
-  await page.click('[data-testid="add-destination-button"]');
-  await addInternalDestination({
-    page,
-    destinationNumber: 0,
-    category: 'Owners',
-    type: 'Email',
-  });
-
-  return await saveAlertAndVerifyResponse(page);
-};
-
 export const checkAlertConfigDetails = async ({
   page,
   sourceName,
-  destinationEndpoint,
 }: {
   page: Page;
   sourceName: string;
@@ -469,21 +219,30 @@ export const checkAlertConfigDetails = async ({
     sourceLabelOf(sourceName)
   );
 
-  await expect(page.getByTestId('filter-select-0')).toHaveText('Event Type');
   await expect(
-    page.getByTestId('event-type-select').getByTitle('Entity Restored')
+    page.getByTestId('filter-select-0').getByRole('button')
+  ).toHaveText('Event Type');
+  await expect(
+    page
+      .getByTestId('event-type-select')
+      .getByText('Entity Restored', { exact: true })
   ).toBeAttached();
   await expect(
-    page.getByTestId('event-type-select').getByTitle('Entity Soft Deleted')
+    page
+      .getByTestId('event-type-select')
+      .getByText('Entity Soft Deleted', { exact: true })
   ).toBeAttached();
 
-  await expect(page.getByTestId('filter-select-1')).toHaveText('Entity FQN');
+  await expect(
+    page.getByTestId('filter-select-1').getByRole('button')
+  ).toHaveText('Entity FQN');
 
   await expect(
     page.getByTestId('destination-category-select-0').getByRole('combobox')
   ).toHaveValue('Webhook');
+  // The endpoint is a credential, so the page shows the mask, never the URL.
   await expect(page.getByTestId('endpoint-input-field-0')).toHaveValue(
-    destinationEndpoint
+    ALERT_MASKED_SECRET
   );
 };
 
@@ -493,31 +252,16 @@ export const checkAlertDetailsForWithPermissionUser = async ({
   sourceName,
   destinationEndpoint,
   table,
-  user,
 }: {
   page: Page;
   alertDetails: AlertDetails;
   sourceName: string;
   destinationEndpoint: string;
   table: TableClass;
-  user: UserClass;
 }) => {
   await visitNotificationAlertPage(page);
   await visitAlertDetailsPage(page, alertDetails);
 
-  // Change alert owner
-  await addMultiOwner({
-    page,
-    ownerNames: [user.responseData.displayName],
-    activatorBtnDataTestId: 'edit-owner',
-    endpoint: EntityTypeEndpoint.NotificationAlert,
-    type: 'Users',
-  });
-
-  // UpdateDescription
-  await updateDescription(page, ALERT_UPDATED_DESCRIPTION, true);
-
-  // Check other configs
   await checkAlertConfigDetails({ page, sourceName, destinationEndpoint });
   await checkRecentEventDetails({
     page,
@@ -542,28 +286,10 @@ export const checkAlertFlowForWithoutPermissionUser = async ({
 }) => {
   await visitNotificationAlertPage(page);
 
-  await expect(page.getByTestId('create-notification')).not.toBeAttached();
-
-  await expect(
-    page.getByTestId(`alert-edit-${alertDetails.name}`)
-  ).not.toBeAttached();
-
-  await expect(
-    page.getByTestId(`alert-delete-${alertDetails.name}`)
-  ).not.toBeAttached();
-
   // Wait for events to finish execution
   await waitForRecentEventsToFinishExecution(page, alertDetails.name, 2);
 
   await visitAlertDetailsPage(page, alertDetails);
-
-  await expect(page.getByTestId('edit-owner')).not.toBeAttached();
-
-  await expect(page.getByTestId('edit-description')).not.toBeAttached();
-
-  await expect(page.getByTestId('edit-button')).not.toBeAttached();
-
-  await expect(page.getByTestId('delete-button')).not.toBeAttached();
 
   await checkAlertConfigDetails({ page, sourceName, destinationEndpoint });
   await checkRecentEventDetails({

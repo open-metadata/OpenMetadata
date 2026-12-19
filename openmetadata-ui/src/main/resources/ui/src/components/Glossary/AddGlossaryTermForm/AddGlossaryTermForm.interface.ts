@@ -13,12 +13,18 @@
 
 import { FormSelectItem } from '@openmetadata/ui-core-components';
 import { UseFormReturn } from 'react-hook-form';
+import { CreateGlossaryTerm } from '../../../generated/api/data/createGlossaryTerm';
 import {
   GlossaryTerm,
   TagLabel,
   TermReference,
+  TermRelation,
 } from '../../../generated/entity/data/glossaryTerm';
 import { EntityReference } from '../../../generated/type/entityLineage';
+import {
+  GlossaryTermPropertyRow,
+  InheritedPropertyEntry,
+} from '../../../utils/governance/glossary/GlossaryTermProperties.types';
 import { GlossaryPickerValue } from '../../common/GlossaryTermPicker/GlossaryTagSuggestionUtils';
 import { EntityReferenceOption } from '../AddGlossary/AddGlossary.interface';
 import { GlossaryTermIntakeFormState } from '../hooks/useGlossaryTermIntakeForm';
@@ -39,12 +45,21 @@ export interface GlossaryTermFormValues {
   reviewers: EntityReferenceOption[];
   // Intake-form custom properties, keyed by `getExtensionFormKey`.
   extensionFormValues?: Record<string, unknown>;
+  // Properties the new term declares; only collected on create.
+  propertyRows: GlossaryTermPropertyRow[];
+  // Values for the properties the term gets from its glossary and ancestors, by name; only collected on create.
+  appliedPropertyValues: Record<string, string>;
 }
 
 export interface AddGlossaryTermFormProps {
+  // Whether the user may declare a property on the parent the term is created under.
+  canCreateProperty?: boolean;
   editMode: boolean;
   form: UseFormReturn<GlossaryTermFormValues>;
   glossaryTerm?: GlossaryTerm;
+  // What a new term gets from its glossary and ancestors, shown above the properties it declares.
+  inheritedProperties?: InheritedPropertyEntry[];
+  parentName?: string;
   intake: GlossaryTermIntakeFormState;
   onSubmit: (values: GlossaryTermFormValues) => Promise<void> | void;
 }
@@ -55,11 +70,13 @@ export interface GlossaryTermForm {
   description: string;
   extension?: Record<string, unknown>;
   reviewers: EntityReference[];
-  relatedTerms: string[] | undefined;
+  relatedTerms: TermRelation[] | undefined;
   references: TermReference[] | undefined;
   synonyms: string[];
   mutuallyExclusive: boolean;
   tags: TagLabel[];
   owners: EntityReference[];
   style: GlossaryTerm['style'];
+  propertyDefinitions?: CreateGlossaryTerm['propertyDefinitions'];
+  propertyValues?: CreateGlossaryTerm['propertyValues'];
 }

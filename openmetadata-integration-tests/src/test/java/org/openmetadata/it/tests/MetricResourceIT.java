@@ -8,10 +8,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -33,6 +37,7 @@ import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.ShortStackFactory;
+import org.openmetadata.it.util.BulkApi;
 import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
@@ -56,6 +61,7 @@ import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.MetricGroup;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.events.AlertType;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
 import org.openmetadata.schema.entity.policies.Policy;
@@ -75,6 +81,7 @@ import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.MetricExpressionLanguage;
 import org.openmetadata.schema.type.MetricGranularity;
@@ -96,6 +103,7 @@ import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 
@@ -122,7 +130,10 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
   private static final ObjectMapper JSON = new ObjectMapper();
 
   {
+    supportsLineage = true;
     supportsListHistoryByTimestamp = true;
+    supportsAsyncDelete = true;
+    supportsCustomExtension = true;
     supportsCreationAudit = true;
     supportsBulkAPI = true;
   }
@@ -957,8 +968,8 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
     QueuedSearchWrites.await();
     Awaitility.await("Wait for metric to appear in search index")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(90))
         .ignoreExceptions()
         .untilAsserted(
@@ -986,6 +997,53 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
   // ===================================================================
   // HIERARCHY
   // ===================================================================
+
+  @Test
+  void patchCannotCopyAHiddenRelationIntoAReadableField(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String hiddenDescription = "Hidden parent description " + ns.uniqueShortId();
+    Metric hiddenParent =
+        createEntity(
+            createRequest(ns.prefix("copy_hidden_parent"), ns)
+                .withDescription(hiddenDescription)
+                .withTags(List.of(new TagLabel().withTagFQN(RESTRICTED_TAG_FQN))));
+    Metric child = createChild(ns, "copy_visible_child", hiddenParent);
+
+    withRestrictedEditor(
+        ns,
+        new Rule()
+            .withName("DenyViewingRestrictedMetrics")
+            .withResources(List.of("metric", "metricGroup"))
+            .withOperations(List.of(MetadataOperation.VIEW_ALL, MetadataOperation.VIEW_BASIC))
+            .withCondition("matchAnyTag('" + RESTRICTED_TAG_FQN + "')")
+            .withEffect(Rule.Effect.DENY),
+        editor -> {
+          assertNull(editor.metrics().get(child.getId().toString(), "parent").getParent());
+          for (String from : List.of("/parent/description", "/parent/name")) {
+            JsonNode copy =
+                JSON.createArrayNode()
+                    .add(
+                        JSON.createObjectNode()
+                            .put("op", "copy")
+                            .put("from", from)
+                            .put("path", "/description"));
+            try {
+              editor.metrics().patch(child.getId(), copy);
+            } catch (RuntimeException refused) {
+              // asserted below
+            }
+            String description =
+                editor.metrics().get(child.getId().toString(), "parent").getDescription();
+            assertFalse(
+                description.contains(hiddenDescription)
+                    || description.equals(hiddenParent.getName()),
+                "copy from " + from + " exposed the hidden parent: " + description);
+            assertApiStatus(400, () -> editor.metrics().patch(child.getId(), copy));
+          }
+        });
+    assertEquals(
+        "Child metric", admin.metrics().get(child.getId().toString(), "").getDescription());
+  }
 
   private Metric createChild(TestNamespace ns, String name, Metric parent) {
     return createEntity(
@@ -1037,6 +1095,10 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
     assertNotNull(child.getParent(), "Child should carry its parent reference on create");
     assertEquals(parent.getId(), child.getParent().getId());
+    assertEquals(
+        child.getName(),
+        child.getFullyQualifiedName(),
+        "A child's FQN must stay its own name, not nest under its parent");
 
     Metric fetchedChild = getWithHierarchy(child);
     assertEquals(parent.getId(), fetchedChild.getParent().getId());
@@ -1126,6 +1188,20 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
           assertApiStatus(403, () -> editor.metrics().patch(source.getId(), directGroupPatch));
           assertNull(
               admin.metrics().get(source.getId().toString(), "metricGroup").getMetricGroup());
+
+          Metric rootDocument =
+              admin.metrics().get(source.getId().toString(), "parent,metricGroup");
+          rootDocument.setParent(restrictedParent.getEntityReference());
+          JsonNode rootReplacePatch =
+              JSON.createArrayNode()
+                  .add(
+                      JSON.createObjectNode()
+                          .put("op", "replace")
+                          .put("path", "")
+                          .set("value", JSON.valueToTree(rootDocument)));
+          // A patch to the document root is refused for every type, before any hierarchy check.
+          assertApiStatus(400, () -> editor.metrics().patch(source.getId(), rootReplacePatch));
+          assertNull(admin.metrics().get(source.getId().toString(), "parent").getParent());
 
           assertApiStatus(
               403,
@@ -1267,16 +1343,83 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     Metric parent = createEntity(createRequest(ns.prefix("del_parent"), ns));
     createChild(ns, "del_child", parent);
 
-    assertThrows(
-        Exception.class,
-        () -> deleteEntity(parent.getId().toString()),
-        "Deleting a metric that still has children must fail without recursive=true");
+    OpenMetadataException rejected =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .metrics()
+                    .delete(parent.getId().toString(), Map.of("hardDelete", "true")),
+            "Deleting a metric that still has children must fail without recursive=true");
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), rejected.getStatusCode());
 
     Map<String, String> params = new HashMap<>();
     params.put("recursive", "true");
     params.put("hardDelete", "true");
     assertDoesNotThrow(
         () -> SdkClients.adminClient().metrics().delete(parent.getId().toString(), params));
+  }
+
+  @Test
+  void list_includeAllResolvesASoftDeletedParent(TestNamespace ns) {
+    Metric parent = createEntity(createRequest(ns.prefix("soft_del_parent"), ns));
+    Metric child = createChild(ns, "soft_del_child", parent);
+    Map<String, String> params = new HashMap<>();
+    params.put("recursive", "true");
+    params.put("hardDelete", "false");
+    SdkClients.adminClient().metrics().delete(parent.getId().toString(), params);
+
+    // The list endpoint, not GET /{id}: only the list's batch parent hydration used to 404 here.
+    JsonNode row = findListedMetric("fields=parent&include=all", child.getId());
+
+    assertNotNull(row, "A child whose parent was soft-deleted must be listed with include=all");
+    assertEquals(parent.getId().toString(), row.get("parent").get("id").asText());
+    assertTrue(row.get("parent").get("deleted").asBoolean());
+  }
+
+  @Test
+  void list_childrenOmitsASoftDeletedChild(TestNamespace ns) {
+    Metric parent = createEntity(createRequest(ns.prefix("live_children_parent"), ns));
+    Metric liveChild = createChild(ns, "live_child", parent);
+    Metric deletedChild = createChild(ns, "deleted_child", parent);
+    deleteEntity(deletedChild.getId().toString());
+
+    JsonNode row = findListedMetric("fields=children", parent.getId());
+
+    assertNotNull(row, "A parent with a soft-deleted child must still be listed");
+    JsonNode children = row.get("children");
+    assertEquals(1, children.size(), "Only the live child is returned");
+    assertEquals(liveChild.getId().toString(), children.get(0).get("id").asText());
+  }
+
+  /**
+   * Pages through GET /v1/metrics, which runs the batch field hydration that GET /{id} skips. The
+   * `parent` filter can't narrow it: it rejects deleted parents.
+   */
+  private static JsonNode findListedMetric(String query, UUID id) {
+    String after = null;
+    do {
+      JsonNode page =
+          JSON.valueToTree(
+              SdkClients.adminClient()
+                  .getHttpClient()
+                  .execute(
+                      HttpMethod.GET,
+                      "/v1/metrics?limit=1000&"
+                          + query
+                          + (after == null
+                              ? ""
+                              : "&after=" + URLEncoder.encode(after, StandardCharsets.UTF_8)),
+                      null,
+                      Object.class));
+      for (JsonNode metric : page.get("data")) {
+        if (id.toString().equals(metric.get("id").asText())) {
+          return metric;
+        }
+      }
+      after = page.get("paging").path("after").asText(null);
+    } while (after != null);
+    return null;
   }
 
   @Test
@@ -1289,6 +1432,96 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
     assertEquals(
         0, getWithHierarchy(parent).getChildrenCount(), "A soft-deleted child must not be counted");
+  }
+
+  @Test
+  void restore_parentWithChildren_bringsTheSubtreeBack(TestNamespace ns) {
+    Metric parent = createEntity(createRequest(ns.prefix("restore_parent"), ns));
+    Metric child = createChild(ns, "restore_child", parent);
+    SdkClients.adminClient()
+        .metrics()
+        .delete(parent.getId().toString(), Map.of("recursive", "true"));
+
+    restoreEntity(parent.getId().toString());
+
+    Metric restored = getWithHierarchy(parent);
+    assertEquals(1, restored.getChildrenCount(), "The restored child must count again");
+    assertEquals(child.getId(), restored.getChildren().get(0).getId());
+  }
+
+  @Test
+  void restore_childOfDeletedParent_isRejectedUntilTheParentIsRestored(TestNamespace ns) {
+    Metric parent = createEntity(createRequest(ns.prefix("orphan_parent"), ns));
+    Metric child = createChild(ns, "orphan_child", parent);
+    SdkClients.adminClient()
+        .metrics()
+        .delete(parent.getId().toString(), Map.of("recursive", "true"));
+
+    OpenMetadataException rejected =
+        assertThrows(OpenMetadataException.class, () -> restoreEntity(child.getId().toString()));
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), rejected.getStatusCode());
+    OpenMetadataException rejectedAsync =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.adminClient()
+                    .getHttpClient()
+                    .execute(
+                        HttpMethod.PUT,
+                        "/v1/metrics/restore?async=true",
+                        Map.of("id", child.getId().toString()),
+                        Object.class));
+    assertEquals(Response.Status.BAD_REQUEST.getStatusCode(), rejectedAsync.getStatusCode());
+    assertTrue(
+        getEntityIncludeDeleted(child.getId().toString()).getDeleted(),
+        "A rejected restore must leave the child deleted");
+
+    restoreEntity(parent.getId().toString());
+
+    assertFalse(getEntity(child.getId().toString()).getDeleted());
+    assertEquals(1, getWithHierarchy(parent).getChildrenCount());
+  }
+
+  @Test
+  void put_childOfDeletedParent_withoutParent_restoresItAsARoot(TestNamespace ns) {
+    Metric parent = createEntity(createRequest(ns.prefix("put_orphan_parent"), ns));
+    Metric child = createChild(ns, "put_orphan_child", parent);
+    SdkClients.adminClient()
+        .metrics()
+        .delete(parent.getId().toString(), Map.of("recursive", "true"));
+
+    Metric restored =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.PUT,
+                "/v1/metrics",
+                new CreateMetric().withName(child.getName()).withDescription("Child metric"),
+                Metric.class);
+
+    assertFalse(restored.getDeleted());
+    assertNull(getWithHierarchy(child).getParent(), "A PUT without a parent restores a root");
+  }
+
+  @Test
+  void put_byBotChildOfDeletedParent_restoresItAsARoot(TestNamespace ns) {
+    Metric parent = createEntity(createRequest(ns.prefix("bot_orphan_parent"), ns));
+    Metric child = createChild(ns, "bot_orphan_child", parent);
+    SdkClients.adminClient()
+        .metrics()
+        .delete(parent.getId().toString(), Map.of("recursive", "true"));
+
+    Metric restored =
+        SdkClients.ingestionBotClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.PUT,
+                "/v1/metrics",
+                new CreateMetric().withName(child.getName()).withDescription("Child metric"),
+                Metric.class);
+
+    assertFalse(restored.getDeleted());
+    assertNull(getWithHierarchy(child).getParent(), "A bot PUT must not keep a deleted parent");
   }
 
   @Test
@@ -1581,6 +1814,22 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
                           "/v1/metrics/" + restrictedParent.getId() + "/observability",
                           null,
                           Object.class));
+          JsonNode restrictedSummaries =
+              JSON.valueToTree(
+                  restricted
+                      .getHttpClient()
+                      .execute(
+                          HttpMethod.GET,
+                          "/v1/metrics/observability/summary?ids="
+                              + restrictedParent.getId()
+                              + ","
+                              + visibleChild.getId(),
+                          null,
+                          Object.class));
+          assertEquals(1, restrictedSummaries.size());
+          assertEquals(
+              visibleChild.getId().toString(),
+              restrictedSummaries.get(0).get("metric").get("id").asText());
           assertApiStatus(
               403,
               () ->
@@ -1757,6 +2006,170 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
                   .get(allowedBulkRoot.getId().toString(), "metricGroup")
                   .getMetricGroup()
                   .getId());
+
+          // The generic reads must withhold the same references as the hierarchy endpoints.
+          JsonNode genericMetric =
+              JSON.valueToTree(
+                  restricted
+                      .getHttpClient()
+                      .execute(
+                          HttpMethod.GET,
+                          "/v1/metrics/name/"
+                              + current.getFullyQualifiedName()
+                              + "?fields=parent,children,childrenCount,relatedMetrics,metricGroup",
+                          null,
+                          Object.class));
+          assertTrue(
+              genericMetric.path("parent").isMissingNode()
+                  || genericMetric.path("parent").isNull());
+          assertEquals(1, genericMetric.get("childrenCount").asInt());
+          assertEquals(1, genericMetric.get("children").size());
+          assertEquals(
+              visibleChild.getId().toString(),
+              genericMetric.get("children").get(0).get("id").asText());
+          assertEquals(
+              visibleGroup.getId().toString(), genericMetric.get("metricGroup").get("id").asText());
+          assertRestrictedNamesAbsent(
+              genericMetric, restrictedParent, restrictedSibling, restrictedChild, restrictedGroup);
+
+          JsonNode metricVersions =
+              JSON.valueToTree(
+                  restricted
+                      .getHttpClient()
+                      .execute(
+                          HttpMethod.GET,
+                          "/v1/metrics/" + current.getId() + "/versions",
+                          null,
+                          Object.class));
+          assertRestrictedNamesAbsent(
+              metricVersions,
+              restrictedParent,
+              restrictedSibling,
+              restrictedChild,
+              restrictedGroup);
+          JsonNode metricVersion1 =
+              JSON.valueToTree(
+                  restricted
+                      .getHttpClient()
+                      .execute(
+                          HttpMethod.GET,
+                          "/v1/metrics/" + current.getId() + "/versions/0.1",
+                          null,
+                          Object.class));
+          assertRestrictedNamesAbsent(
+              metricVersion1,
+              restrictedParent,
+              restrictedSibling,
+              restrictedChild,
+              restrictedGroup);
+
+          // Re-parenting by an admin records the hidden parent in the stored change descriptions;
+          // the restricted reader must not see it there or in the version history either.
+          JsonNode reparentPatch =
+              JSON.createArrayNode()
+                  .add(
+                      JSON.createObjectNode()
+                          .put("op", "add")
+                          .put("path", "/parent")
+                          .set("value", JSON.valueToTree(allowedBulkRoot.getEntityReference())));
+          SdkClients.adminClient().metrics().patch(current.getId(), reparentPatch);
+
+          JsonNode movedMetric =
+              JSON.valueToTree(
+                  restricted
+                      .getHttpClient()
+                      .execute(
+                          HttpMethod.GET,
+                          "/v1/metrics/" + current.getId() + "?fields=parent",
+                          null,
+                          Object.class));
+          assertEquals(
+              allowedBulkRoot.getId().toString(), movedMetric.path("parent").path("id").asText());
+          assertRestrictedNamesAbsent(
+              movedMetric, restrictedParent, restrictedSibling, restrictedChild, restrictedGroup);
+
+          JsonNode movedHierarchy =
+              JSON.valueToTree(
+                  restricted
+                      .getHttpClient()
+                      .execute(
+                          HttpMethod.GET,
+                          "/v1/metrics/"
+                              + current.getId()
+                              + "/hierarchy?childLimit=10&childOffset=0&siblingLimit=10&siblingOffset=0",
+                          null,
+                          Object.class));
+          assertEquals(1, movedHierarchy.get("ancestors").size());
+          assertEquals(
+              allowedBulkRoot.getId().toString(),
+              movedHierarchy.get("ancestors").get(0).get("id").asText());
+          assertEquals(1, movedHierarchy.get("childrenPaging").get("total").asInt());
+          assertEquals(
+              visibleChild.getId().toString(),
+              movedHierarchy.get("children").get(0).get("id").asText());
+          assertRestrictedNamesAbsent(
+              movedHierarchy,
+              restrictedParent,
+              restrictedSibling,
+              restrictedChild,
+              restrictedGroup);
+
+          // Shrinking the group records the removed hidden members in the group's stored change
+          // description and leaves them in its version history; both are filtered for the
+          // restricted reader.
+          JsonNode groupPatch =
+              JSON.createArrayNode()
+                  .add(
+                      JSON.createObjectNode()
+                          .put("op", "replace")
+                          .put("path", "/metrics")
+                          .set(
+                              "value",
+                              JSON.createArrayNode()
+                                  .add(JSON.valueToTree(allowedBulkRoot.getEntityReference()))));
+          admin
+              .getHttpClient()
+              .executeForString(
+                  HttpMethod.PATCH,
+                  "/v1/metricGroups/" + visibleGroup.getId(),
+                  groupPatch.toString(),
+                  RequestOptions.builder()
+                      .header("Content-Type", MediaType.APPLICATION_JSON_PATCH_JSON)
+                      .build());
+
+          JsonNode shrunkGroup =
+              JSON.valueToTree(
+                  restricted
+                      .getHttpClient()
+                      .execute(
+                          HttpMethod.GET,
+                          "/v1/metricGroups/" + visibleGroup.getId(),
+                          null,
+                          Object.class));
+          assertRestrictedNamesAbsent(
+              shrunkGroup, restrictedParent, restrictedSibling, restrictedChild);
+          JsonNode groupVersions =
+              JSON.valueToTree(
+                  restricted
+                      .getHttpClient()
+                      .execute(
+                          HttpMethod.GET,
+                          "/v1/metricGroups/" + visibleGroup.getId() + "/versions",
+                          null,
+                          Object.class));
+          assertRestrictedNamesAbsent(
+              groupVersions, restrictedParent, restrictedSibling, restrictedChild);
+          JsonNode groupVersion1 =
+              JSON.valueToTree(
+                  restricted
+                      .getHttpClient()
+                      .execute(
+                          HttpMethod.GET,
+                          "/v1/metricGroups/" + visibleGroup.getId() + "/versions/0.1",
+                          null,
+                          Object.class));
+          assertRestrictedNamesAbsent(
+              groupVersion1, restrictedParent, restrictedSibling, restrictedChild);
         } finally {
           admin.users().delete(user.getId());
         }
@@ -1887,7 +2300,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
       Awaitility.await("Reviewer approval should synchronize Metric status")
           .atMost(Duration.ofMinutes(2))
-          .pollInterval(Duration.ofSeconds(2))
+          .pollInterval(Duration.ofMillis(250))
           .untilAsserted(
               () ->
                   assertEquals(
@@ -1895,7 +2308,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
                       getEntity(metric.getId().toString()).getEntityStatus()));
       Awaitility.await("Approval task update should be delivered to its notification subscription")
           .atMost(Duration.ofMinutes(1))
-          .pollInterval(Duration.ofSeconds(2))
+          .pollInterval(Duration.ofMillis(250))
           .untilAsserted(
               () -> assertTrue(processedNotificationEvents(notification) > processedBefore));
 
@@ -1914,7 +2327,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
       Awaitility.await("Reviewer-authored changes should auto-approve")
           .atMost(Duration.ofMinutes(2))
-          .pollInterval(Duration.ofSeconds(2))
+          .pollInterval(Duration.ofMillis(250))
           .untilAsserted(
               () -> {
                 Metric current = getEntity(metric.getId().toString());
@@ -1925,6 +2338,58 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
               });
     } finally {
       SdkClients.adminClient().eventSubscriptions().delete(notification.getId().toString());
+    }
+  }
+
+  /**
+   * A reviewer who creates a complete metric is its own approver: the create goes through the
+   * approval workflow's create path, which must approve it without opening a review task. The
+   * update path is covered by {@link
+   * #post_metricWithReviewersCreatesApprovalTaskAndReviewerCanApprove}.
+   */
+  @Test
+  void post_metricCreatedByItsReviewer_isAutoApproved(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String suffix = UUID.randomUUID().toString().substring(0, 8);
+    String email = "metric-reviewer-author-" + suffix + "@test.openmetadata.org";
+    User reviewer =
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName("metric-reviewer-author-" + suffix)
+                    .withEmail(email)
+                    .withIsAdmin(true));
+    try {
+      OpenMetadataClient reviewerClient = SdkClients.createClient(email, email, new String[] {});
+      Metric metric =
+          reviewerClient
+              .metrics()
+              .create(
+                  new CreateMetric()
+                      .withName(ns.prefix("approval_reviewer_authored"))
+                      .withDescription("Complete metric authored by its reviewer")
+                      .withReviewers(List.of(reviewer.getEntityReference())));
+      try {
+        Awaitility.await("A metric created by its reviewer should auto-approve")
+            .atMost(Duration.ofMinutes(2))
+            .pollInterval(Duration.ofMillis(250))
+            .untilAsserted(
+                () -> {
+                  assertEquals(
+                      EntityStatus.APPROVED,
+                      getEntity(metric.getId().toString()).getEntityStatus());
+                  assertTrue(
+                      listOpenApprovalTasks(metric.getFullyQualifiedName()).getData().isEmpty());
+                });
+      } finally {
+        Map<String, String> params = new HashMap<>();
+        params.put("recursive", "true");
+        params.put("hardDelete", "true");
+        admin.metrics().delete(metric.getId().toString(), params);
+      }
+    } finally {
+      admin.users().delete(reviewer.getId());
     }
   }
 
@@ -1967,7 +2432,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
       Awaitility.await("New Metric rejection should synchronize status and notification")
           .atMost(Duration.ofMinutes(2))
-          .pollInterval(Duration.ofSeconds(2))
+          .pollInterval(Duration.ofMillis(250))
           .untilAsserted(
               () -> {
                 assertEquals(
@@ -2010,7 +2475,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
     Awaitility.await("Metric approval should complete before the update")
         .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () ->
                 assertEquals(
@@ -2037,7 +2502,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
     Awaitility.await("Rejected Metric update should roll back")
         .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
               Metric rolledBack = getEntity(metric.getId().toString());
@@ -2082,7 +2547,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
   private Task awaitApprovalTask(Metric metric) {
     Awaitility.await("Metric approval workflow should create an open task")
         .atMost(Duration.ofMinutes(5))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
               Metric current = getEntity(metric.getId().toString());
@@ -2133,7 +2598,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
         .create(
             new CreateEventSubscription()
                 .withName(ns.prefix("metric_approval_notification"))
-                .withAlertType(CreateEventSubscription.AlertType.NOTIFICATION)
+                .withAlertType(AlertType.NOTIFICATION)
                 .withResources(List.of("task"))
                 .withEnabled(true)
                 .withBatchSize(10)
@@ -2303,6 +2768,304 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
         .get("data")
         .forEach(link -> linkedIds.add(link.get("asset").get("id").asText()));
     assertEquals(Set.of(firstSource.getId().toString(), laterSource.getId().toString()), linkedIds);
+  }
+
+  @Test
+  void put_reingestingRelatedMetricsIsANoOp(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.ingestionBotClient();
+    String referencedName = ns.prefix("reingested_referenced_metric");
+    String referencingName = ns.prefix("reingested_referencing_metric");
+    Metric referenced = createEntity(createRequest(referencedName, ns));
+    Metric referencing =
+        createEntity(
+            createRequest(referencingName, ns)
+                .withRelatedMetrics(List.of(referenced.getFullyQualifiedName())));
+
+    for (int run = 0; run < 2; run++) {
+      client
+          .getHttpClient()
+          .execute(HttpMethod.PUT, "/v1/metrics", createRequest(referencedName, ns), Metric.class);
+      client
+          .getHttpClient()
+          .execute(
+              HttpMethod.PUT,
+              "/v1/metrics",
+              createRequest(referencingName, ns)
+                  .withRelatedMetrics(List.of(referenced.getFullyQualifiedName())),
+              Metric.class);
+    }
+
+    Metric fetchedReferenced =
+        getEntityWithFields(referenced.getId().toString(), "relatedMetrics,parent,childrenCount");
+    Metric fetchedReferencing =
+        getEntityWithFields(referencing.getId().toString(), "relatedMetrics,parent,childrenCount");
+    for (Metric fetched : List.of(fetchedReferenced, fetchedReferencing)) {
+      assertNull(fetched.getParent(), "A related metric must not become a hierarchy parent");
+      assertEquals(0, fetched.getChildrenCount());
+    }
+    assertEquals(referenced.getVersion(), fetchedReferenced.getVersion());
+    assertEquals(referencing.getVersion(), fetchedReferencing.getVersion());
+    assertEquals(
+        List.of(referencing.getId()),
+        fetchedReferenced.getRelatedMetrics().stream().map(EntityReference::getId).toList());
+    assertEquals(
+        List.of(referenced.getId()),
+        fetchedReferencing.getRelatedMetrics().stream().map(EntityReference::getId).toList());
+  }
+
+  @Test
+  void put_reingestingKeepsParentAndGroupSetInTheUi(TestNamespace ns) {
+    String parentName = ns.prefix("reingested_hierarchy_parent");
+    String childName = ns.prefix("reingested_hierarchy_child");
+    Metric parent = createEntity(createRequest(parentName, ns));
+    Metric child = createEntity(createRequest(childName, ns));
+    MetricGroup group =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .execute(
+                HttpMethod.PUT,
+                "/v1/metricGroups",
+                new CreateMetricGroup().withName(ns.prefix("reingested_hierarchy_group")),
+                MetricGroup.class);
+
+    Metric groupedParent = getEntityWithFields(parent.getId().toString(), "parent,metricGroup");
+    groupedParent.setMetricGroup(group.getEntityReference());
+    patchEntity(groupedParent.getId().toString(), groupedParent);
+    Metric parentedChild = getEntityWithFields(child.getId().toString(), "parent,metricGroup");
+    parentedChild.setParent(parent.getEntityReference());
+    patchEntity(parentedChild.getId().toString(), parentedChild);
+    Metric curatedParent = getEntityWithFields(parent.getId().toString(), "parent,metricGroup");
+    Metric curatedChild = getEntityWithFields(child.getId().toString(), "parent,metricGroup");
+
+    OpenMetadataClient bot = SdkClients.ingestionBotClient();
+    bot.getHttpClient()
+        .execute(HttpMethod.PUT, "/v1/metrics", createRequest(parentName, ns), Metric.class);
+    bot.getHttpClient()
+        .execute(HttpMethod.PUT, "/v1/metrics", createRequest(childName, ns), Metric.class);
+
+    Metric reingestedParent = getEntityWithFields(parent.getId().toString(), "parent,metricGroup");
+    Metric reingestedChild = getEntityWithFields(child.getId().toString(), "parent,metricGroup");
+    assertNotNull(reingestedParent.getMetricGroup(), "Re-ingestion removed the parent's group");
+    assertEquals(group.getId(), reingestedParent.getMetricGroup().getId());
+    assertNotNull(reingestedChild.getParent(), "Re-ingestion removed the child's parent");
+    assertEquals(parent.getId(), reingestedChild.getParent().getId());
+    assertNotNull(reingestedChild.getMetricGroup(), "Re-ingestion removed the child's group");
+    assertEquals(group.getId(), reingestedChild.getMetricGroup().getId());
+    assertEquals(curatedParent.getVersion(), reingestedParent.getVersion());
+    assertEquals(curatedChild.getVersion(), reingestedChild.getVersion());
+  }
+
+  @Test
+  void put_reingestingAParentKeepsTheChildAUserAddedUnderIt(TestNamespace ns) {
+    String parentName = ns.prefix("reingested_parent_of_manual_child");
+    OpenMetadataClient bot = SdkClients.ingestionBotClient();
+    Metric parent =
+        bot.getHttpClient()
+            .execute(HttpMethod.PUT, "/v1/metrics", createRequest(parentName, ns), Metric.class);
+    Metric manualChild = createChild(ns, "manual_child_of_ingested_parent", parent);
+    Metric curatedParent = getWithHierarchy(parent);
+
+    bot.getHttpClient()
+        .execute(HttpMethod.PUT, "/v1/metrics", createRequest(parentName, ns), Metric.class);
+
+    Metric reingestedParent = getWithHierarchy(parent);
+    assertEquals(parent.getId(), getWithHierarchy(manualChild).getParent().getId());
+    assertEquals(1, reingestedParent.getChildrenCount());
+    assertEquals(
+        List.of(manualChild.getId()),
+        reingestedParent.getChildren().stream().map(EntityReference::getId).toList());
+    assertEquals(curatedParent.getVersion(), reingestedParent.getVersion());
+  }
+
+  @Test
+  void put_reingestingANewExpressionChangesOnlyTheExpression(TestNamespace ns) {
+    String metricName = ns.prefix("reingested_expression_metric");
+    OpenMetadataClient bot = SdkClients.ingestionBotClient();
+    Metric parent = createEntity(createRequest(ns.prefix("reingested_expression_parent"), ns));
+    Metric metric =
+        bot.getHttpClient()
+            .execute(
+                HttpMethod.PUT,
+                "/v1/metrics",
+                createRequest(metricName, ns)
+                    .withMetricExpression(
+                        new MetricExpression()
+                            .withCode("sum(revenue)")
+                            .withLanguage(MetricExpressionLanguage.SQL)),
+                Metric.class);
+    String curatedFields = "parent,reviewers,experts";
+    SharedEntities shared = SharedEntities.get();
+    Metric curated = getEntityWithFields(metric.getId().toString(), curatedFields);
+    curated.setParent(parent.getEntityReference());
+    curated.setDescription("Description a user wrote");
+    curated.setExperts(List.of(shared.USER2_REF));
+    patchEntity(curated.getId().toString(), curated);
+    patchMetricReviewers(metric.getId(), List.of(shared.USER1_REF));
+    // The reviewer change starts an approval run that writes In Review asynchronously; let it land
+    // first so the baseline status is the one the bot's re-ingest must leave unchanged.
+    awaitApprovalTask(metric);
+    Metric beforeRerun = getEntityWithFields(metric.getId().toString(), curatedFields);
+    assertEquals(List.of(shared.USER1_REF.getId()), ids(beforeRerun.getReviewers()));
+    assertEquals(List.of(shared.USER2_REF.getId()), ids(beforeRerun.getExperts()));
+
+    bot.getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metrics",
+            createRequest(metricName, ns)
+                .withDescription("Description the source sends")
+                .withMetricExpression(
+                    new MetricExpression()
+                        .withCode("sum(net_revenue)")
+                        .withLanguage(MetricExpressionLanguage.SQL)),
+            Metric.class);
+
+    Metric rerun = getEntityWithFields(metric.getId().toString(), curatedFields);
+    assertEquals("sum(net_revenue)", rerun.getMetricExpression().getCode());
+    assertEquals("Description a user wrote", rerun.getDescription());
+    assertEquals(parent.getId(), rerun.getParent().getId());
+    assertEquals(List.of(shared.USER1_REF.getId()), ids(rerun.getReviewers()));
+    assertEquals(List.of(shared.USER2_REF.getId()), ids(rerun.getExperts()));
+    assertEquals(beforeRerun.getEntityStatus(), rerun.getEntityStatus());
+    assertEquals(
+        List.of("metricExpression"),
+        rerun.getChangeDescription().getFieldsUpdated().stream()
+            .map(FieldChange::getName)
+            .toList());
+    assertTrue(listOrEmpty(rerun.getChangeDescription().getFieldsAdded()).isEmpty());
+    assertTrue(listOrEmpty(rerun.getChangeDescription().getFieldsDeleted()).isEmpty());
+  }
+
+  private static List<UUID> ids(List<EntityReference> references) {
+    return listOrEmpty(references).stream().map(EntityReference::getId).toList();
+  }
+
+  @Test
+  void put_byBotNamingAGroupMovesARootButNotAChild(TestNamespace ns) {
+    String rootName = ns.prefix("bot_group_root");
+    String childName = ns.prefix("bot_group_child");
+    MetricGroup storedGroup = createMetricGroup(ns.prefix("bot_group_stored"));
+    MetricGroup requestedGroup = createMetricGroup(ns.prefix("bot_group_requested"));
+    Metric root =
+        createEntity(
+            createRequest(rootName, ns).withMetricGroup(storedGroup.getFullyQualifiedName()));
+    Metric child = createEntity(createRequest(childName, ns));
+    Metric parentedChild = getEntityWithFields(child.getId().toString(), "parent,metricGroup");
+    parentedChild.setParent(root.getEntityReference());
+    patchEntity(parentedChild.getId().toString(), parentedChild);
+
+    OpenMetadataClient bot = SdkClients.ingestionBotClient();
+    bot.getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metrics",
+            createRequest(childName, ns).withMetricGroup(requestedGroup.getFullyQualifiedName()),
+            Metric.class);
+    Metric reingestedChild = getEntityWithFields(child.getId().toString(), "parent,metricGroup");
+    assertEquals(root.getId(), reingestedChild.getParent().getId());
+    assertEquals(storedGroup.getId(), reingestedChild.getMetricGroup().getId());
+
+    bot.getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metrics",
+            createRequest(rootName, ns).withMetricGroup(requestedGroup.getFullyQualifiedName()),
+            Metric.class);
+    Metric reingestedRoot = getEntityWithFields(root.getId().toString(), "parent,metricGroup");
+    assertEquals(requestedGroup.getId(), reingestedRoot.getMetricGroup().getId());
+  }
+
+  private MetricGroup createMetricGroup(String name) {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metricGroups",
+            new CreateMetricGroup().withName(name),
+            MetricGroup.class);
+  }
+
+  @Test
+  void put_byUserReplacesRelatedMetrics(TestNamespace ns) {
+    String referencedName = ns.prefix("user_put_referenced_metric");
+    Metric referenced = createEntity(createRequest(referencedName, ns));
+    Metric referencing =
+        createEntity(
+            createRequest(ns.prefix("user_put_referencing_metric"), ns)
+                .withRelatedMetrics(List.of(referenced.getFullyQualifiedName())));
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(HttpMethod.PUT, "/v1/metrics", createRequest(referencedName, ns), Metric.class);
+
+    assertNoRelatedMetrics(referenced);
+    assertNoRelatedMetrics(referencing);
+  }
+
+  @Test
+  void put_byBotNeverRemovesRelatedMetric(TestNamespace ns) throws Exception {
+    String referencedName = ns.prefix("bot_put_referenced_metric");
+    String referencingName = ns.prefix("bot_put_referencing_metric");
+    Metric referenced = createEntity(createRequest(referencedName, ns));
+    Metric referencing =
+        createEntity(
+            createRequest(referencingName, ns)
+                .withRelatedMetrics(List.of(referenced.getFullyQualifiedName())));
+    String botToken = BulkApi.botToken();
+
+    BulkOperationResult dropped =
+        BulkApi.upsert("metrics", List.of(createRequest(referencingName, ns)), false, botToken);
+    BulkOperationResult forceSynced =
+        BulkApi.upsert(
+            "metrics",
+            List.of(
+                createRequest(referencedName, ns),
+                createRequest(referencingName, ns)
+                    .withRelatedMetrics(List.of(referenced.getFullyQualifiedName()))),
+            true,
+            botToken);
+
+    assertEquals(0, dropped.getNumberOfRowsFailed());
+    assertEquals(0, forceSynced.getNumberOfRowsFailed());
+    assertEquals(
+        List.of(referenced.getId()),
+        getEntityWithFields(referencing.getId().toString(), "relatedMetrics")
+            .getRelatedMetrics()
+            .stream()
+            .map(EntityReference::getId)
+            .toList());
+    assertEquals(
+        List.of(referencing.getId()),
+        getEntityWithFields(referenced.getId().toString(), "relatedMetrics")
+            .getRelatedMetrics()
+            .stream()
+            .map(EntityReference::getId)
+            .toList());
+  }
+
+  @Test
+  void patch_removesRelatedMetricFromBothSides(TestNamespace ns) {
+    Metric referenced = createEntity(createRequest(ns.prefix("patch_referenced_metric"), ns));
+    Metric referencing =
+        createEntity(
+            createRequest(ns.prefix("patch_referencing_metric"), ns)
+                .withRelatedMetrics(List.of(referenced.getFullyQualifiedName())));
+
+    Metric toPatch = getEntityWithFields(referencing.getId().toString(), "relatedMetrics");
+    toPatch.setRelatedMetrics(List.of());
+    patchEntity(referencing.getId().toString(), toPatch);
+
+    assertNoRelatedMetrics(referencing);
+    assertNoRelatedMetrics(referenced);
+  }
+
+  private void assertNoRelatedMetrics(Metric metric) {
+    assertTrue(
+        listOrEmpty(
+                getEntityWithFields(metric.getId().toString(), "relatedMetrics")
+                    .getRelatedMetrics())
+            .isEmpty(),
+        metric.getName() + " should have no related metrics");
   }
 
   @Test
@@ -2686,6 +3449,15 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     assertEquals("Unknown", observability.get("health").asText());
     assertEquals(0, observability.get("upstreamAssetCount").asInt());
     assertEquals("NoLinkedAssets", observability.get("reasonCode").asText());
+    JsonNode statusCounts = observability.get("statusCounts");
+    Set<String> countNames = new HashSet<>();
+    statusCounts.fieldNames().forEachRemaining(countNames::add);
+    assertEquals(
+        Set.of("aborted", "failed", "missing", "passed", "queued", "terminal"), countNames);
+    statusCounts
+        .fields()
+        .forEachRemaining(
+            count -> assertEquals(0, count.getValue().asInt(), count.getKey() + " should be zero"));
     assertApiStatus(
         404,
         () ->
@@ -2764,6 +3536,129 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
                     item.get("asset").get("id").asText(), item.get("direction").asText()));
     assertEquals("downstream", directions.get(downstream.getId().toString()));
     assertEquals("unrelated", directions.get(unrelated.getId().toString()));
+  }
+
+  @Test
+  void get_metricObservabilitySummaries_scoresEachMetricFromItsUpstreamTables(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Table table = ShortStackFactory.table(ns);
+    Metric first = createEntity(createRequest(ns.prefix("obs_summary_first"), ns));
+    Metric second = createEntity(createRequest(ns.prefix("obs_summary_second"), ns));
+    Metric bare = createEntity(createRequest(ns.prefix("obs_summary_bare"), ns));
+    Metric linkedOnly = createEntity(createRequest(ns.prefix("obs_summary_linked"), ns));
+    Metric lineageOnly = createEntity(createRequest(ns.prefix("obs_summary_lineage"), ns));
+    Metric deletedLink = createEntity(createRequest(ns.prefix("obs_summary_deleted"), ns));
+    Table deletedTable = ShortStackFactory.table(ns);
+    linkUpstreamTable(client, first, table);
+    linkUpstreamTable(client, second, table);
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metrics/" + linkedOnly.getFullyQualifiedName() + "/assets/add",
+            new BulkAssets().withAssets(List.of(table.getEntityReference().withType("table"))),
+            BulkOperationResult.class);
+    client
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(table.getEntityReference())
+                        .withToEntity(lineageOnly.getEntityReference())));
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metrics/" + deletedLink.getFullyQualifiedName() + "/assets/add",
+            new BulkAssets()
+                .withAssets(List.of(deletedTable.getEntityReference().withType("table"))),
+            BulkOperationResult.class);
+    client.tables().delete(deletedTable.getId().toString(), Map.of());
+    TestCase passing =
+        TestCaseBuilder.create(client)
+            .name(ns.uniqueShortId() + "_pass")
+            .forColumn(table, "id")
+            .testDefinition("columnValuesToBeNotNull")
+            .create();
+    TestCase failing =
+        TestCaseBuilder.create(client)
+            .name(ns.uniqueShortId() + "_fail")
+            .forColumn(table, "v")
+            .testDefinition("columnValuesToBeNotNull")
+            .create();
+    long start = System.currentTimeMillis() - 10_000L;
+    client
+        .testCaseResults()
+        .create(passing.getFullyQualifiedName(), testResult(TestCaseStatus.Success, start));
+    client
+        .testCaseResults()
+        .create(failing.getFullyQualifiedName(), testResult(TestCaseStatus.Failed, start));
+
+    JsonNode summaries =
+        JSON.valueToTree(
+            client
+                .getHttpClient()
+                .execute(
+                    HttpMethod.GET,
+                    "/v1/metrics/observability/summary?ids="
+                        + String.join(
+                            ",",
+                            first.getId().toString(),
+                            second.getId().toString(),
+                            bare.getId().toString(),
+                            linkedOnly.getId().toString(),
+                            lineageOnly.getId().toString(),
+                            deletedLink.getId().toString(),
+                            UUID.randomUUID().toString()),
+                    null,
+                    Object.class));
+
+    Map<String, JsonNode> byId = new HashMap<>();
+    summaries.forEach(summary -> byId.put(summary.get("metric").get("id").asText(), summary));
+    assertEquals(6, byId.size());
+    for (Metric scored : List.of(first, second)) {
+      JsonNode summary = byId.get(scored.getId().toString());
+      assertEquals("Degraded", summary.get("health").asText());
+      assertEquals(50.0, summary.get("score").asDouble());
+      assertTrue(summary.path("tests").isEmpty());
+    }
+    assertEquals("Unknown", byId.get(bare.getId().toString()).get("health").asText());
+    assertEquals("NoLinkedAssets", byId.get(bare.getId().toString()).get("reasonCode").asText());
+    assertEquals(
+        "NoUpstreamTables", byId.get(linkedOnly.getId().toString()).get("reasonCode").asText());
+    assertEquals(
+        "NoLinkedAssets", byId.get(lineageOnly.getId().toString()).get("reasonCode").asText());
+    assertEquals(
+        "NoLinkedAssets", byId.get(deletedLink.getId().toString()).get("reasonCode").asText());
+    assertApiStatus(
+        400,
+        () ->
+            client
+                .getHttpClient()
+                .execute(
+                    HttpMethod.GET,
+                    "/v1/metrics/observability/summary?ids=not-a-uuid",
+                    null,
+                    Object.class));
+  }
+
+  private void linkUpstreamTable(OpenMetadataClient client, Metric metric, Table table) {
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metrics/" + metric.getFullyQualifiedName() + "/assets/add",
+            new BulkAssets().withAssets(List.of(table.getEntityReference().withType("table"))),
+            BulkOperationResult.class);
+    client
+        .lineage()
+        .addLineage(
+            new AddLineage()
+                .withEdge(
+                    new EntitiesEdge()
+                        .withFromEntity(table.getEntityReference())
+                        .withToEntity(metric.getEntityReference())));
   }
 
   @Test
@@ -3213,6 +4108,92 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     assertEquals(expectedDirection, asset.path("direction").asText());
   }
 
+  @Test
+  void approvalPreviewRefusesAMoveIntoAGroupTheCallerCannotEdit(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Metric source = createEntity(createRequest(ns.prefix("preview_source"), ns));
+    MetricGroup restrictedGroup =
+        admin
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                "/v1/metricGroups",
+                new CreateMetricGroup()
+                    .withName(ns.prefix("preview_group"))
+                    .withTags(List.of(new TagLabel().withTagFQN(RESTRICTED_TAG_FQN))),
+                MetricGroup.class);
+    JsonNode describe =
+        JSON.createArrayNode()
+            .add(
+                JSON.createObjectNode()
+                    .put("op", "add")
+                    .put("path", "/description")
+                    .put("value", "previewed"));
+    JsonNode moveIntoGroup =
+        JSON.createArrayNode()
+            .add(
+                JSON.createObjectNode()
+                    .put("op", "add")
+                    .put("path", "/metricGroup")
+                    .set("value", JSON.valueToTree(restrictedGroup.getEntityReference())));
+
+    // The preview never went through the metric endpoint, so only the write's own check refuses it.
+    withRestrictedHierarchyDestinationEditor(
+        ns,
+        editor -> {
+          assertDoesNotThrow(() -> previewPatch(editor, source, describe));
+          assertApiStatus(403, () -> previewPatch(editor, source, moveIntoGroup));
+        });
+  }
+
+  @Test
+  void bulkPutRefusesOnlyTheMetricMovedIntoAGroupTheCallerCannotEdit(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Metric source = createEntity(createRequest(ns.prefix("bulk_move_source"), ns));
+    MetricGroup restrictedGroup =
+        admin
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                "/v1/metricGroups",
+                new CreateMetricGroup()
+                    .withName(ns.prefix("bulk_move_group"))
+                    .withTags(List.of(new TagLabel().withTagFQN(RESTRICTED_TAG_FQN))),
+                MetricGroup.class);
+    String createdName = ns.prefix("bulk_move_created");
+
+    withRestrictedHierarchyDestinationEditor(
+        ns,
+        editor -> {
+          BulkOperationResult result =
+              editor
+                  .metrics()
+                  .bulkCreateOrUpdate(
+                      List.of(
+                          createRequest(source.getName(), ns)
+                              .withMetricGroup(restrictedGroup.getFullyQualifiedName()),
+                          createRequest(createdName, ns)));
+          assertEquals(1, result.getNumberOfRowsPassed());
+          assertEquals(1, result.getNumberOfRowsFailed());
+          assertEquals(403, result.getFailedRequest().getFirst().getStatus());
+        });
+
+    assertNull(admin.metrics().get(source.getId().toString(), "metricGroup").getMetricGroup());
+    assertDoesNotThrow(() -> admin.metrics().getByName(createdName));
+  }
+
+  private static String previewPatch(OpenMetadataClient client, Metric metric, JsonNode patch) {
+    return client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.POST,
+            "/v1/changeRequests/preview/metric/" + metric.getId(),
+            patch.toString(),
+            RequestOptions.builder()
+                .header("Content-Type", MediaType.APPLICATION_JSON_PATCH_JSON)
+                .build());
+  }
+
   private static void withRestrictedHierarchyDestinationEditor(
       TestNamespace ns, Consumer<OpenMetadataClient> assertions) {
     withRestrictedEditor(
@@ -3294,16 +4275,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
   }
 
   private static void assertApiStatus(int expectedStatus, Executable request) {
-    Throwable current = assertThrows(Throwable.class, request);
-    OpenMetadataException apiFailure = null;
-    while (current != null) {
-      if (current instanceof OpenMetadataException candidate && candidate.getStatusCode() > 0) {
-        apiFailure = candidate;
-        break;
-      }
-      current = current.getCause();
-    }
-    assertNotNull(apiFailure, "Expected an SDK API exception with an HTTP status");
+    OpenMetadataException apiFailure = assertThrows(OpenMetadataException.class, request);
     assertEquals(expectedStatus, apiFailure.getStatusCode());
   }
 

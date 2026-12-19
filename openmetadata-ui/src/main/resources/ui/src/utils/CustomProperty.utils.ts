@@ -18,8 +18,8 @@ import {
   DEFAULT_DATE_TIME_FORMAT,
   DEFAULT_TIME_FORMAT,
   HYPERLINK_TYPE_CUSTOM_PROPERTY,
-  SUPPORTED_DATE_TIME_FORMATS_ANTD_FORMAT_MAPPING,
   SUPPORTED_DATE_TIME_FORMATS_LUXON_FORMAT_MAPPING,
+  SUPPORTED_DATE_TIME_FORMATS_MOMENT_FORMAT_MAPPING,
   TABLE_TYPE_CUSTOM_PROPERTY,
 } from '../constants/CustomProperty.constants';
 import { PAGE_HEADERS } from '../constants/PageHeaders.constant';
@@ -221,6 +221,13 @@ const resolveSavedValue = (propertyTypeName: string, value: unknown) => {
   if (NUMERIC_PROPERTY_TYPES.has(propertyTypeName) && value) {
     return toNumber(value);
   }
+  // A table's column list is always present, so only its rows say whether it holds a value.
+  if (
+    propertyTypeName === TABLE_TYPE_CUSTOM_PROPERTY &&
+    isEmpty((value as { rows?: unknown[] } | undefined)?.rows)
+  ) {
+    return undefined;
+  }
 
   return value;
 };
@@ -320,12 +327,12 @@ export const getCustomPropertyMomentFormat = (
   const defaultFormat = getCustomPropertyDateTimeDefaultFormat(type);
 
   const format =
-    SUPPORTED_DATE_TIME_FORMATS_ANTD_FORMAT_MAPPING[
+    SUPPORTED_DATE_TIME_FORMATS_MOMENT_FORMAT_MAPPING[
       ((backendFormat as string) ??
-        defaultFormat) as keyof typeof SUPPORTED_DATE_TIME_FORMATS_ANTD_FORMAT_MAPPING
+        defaultFormat) as keyof typeof SUPPORTED_DATE_TIME_FORMATS_MOMENT_FORMAT_MAPPING
     ] ??
-    SUPPORTED_DATE_TIME_FORMATS_ANTD_FORMAT_MAPPING[
-      defaultFormat as keyof typeof SUPPORTED_DATE_TIME_FORMATS_ANTD_FORMAT_MAPPING
+    SUPPORTED_DATE_TIME_FORMATS_MOMENT_FORMAT_MAPPING[
+      defaultFormat as keyof typeof SUPPORTED_DATE_TIME_FORMATS_MOMENT_FORMAT_MAPPING
     ];
 
   return format;
@@ -377,7 +384,9 @@ const getCustomPropertyPageHeaderByEntityPath = (): Record<
       [ENTITY_PATH.files]: PAGE_HEADERS.FILE_CUSTOM_ATTRIBUTES,
       [ENTITY_PATH.spreadsheets]: PAGE_HEADERS.SPREADSHEET_CUSTOM_ATTRIBUTES,
       [ENTITY_PATH.worksheets]: PAGE_HEADERS.WORKSHEET_CUSTOM_ATTRIBUTES,
+      [ENTITY_PATH.articles]: PAGE_HEADERS.ARTICLE_CUSTOM_ATTRIBUTES,
       [ENTITY_PATH.column]: PAGE_HEADERS.COLUMN_CUSTOM_ATTRIBUTES,
+      [ENTITY_PATH.topicFields]: PAGE_HEADERS.TOPIC_FIELD_CUSTOM_ATTRIBUTES,
       [ENTITY_PATH.teams]: PAGE_HEADERS.TEAM_CUSTOM_ATTRIBUTES,
       [ENTITY_PATH.users]: PAGE_HEADERS.USER_CUSTOM_ATTRIBUTES,
     };

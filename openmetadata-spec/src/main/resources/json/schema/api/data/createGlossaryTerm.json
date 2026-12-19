@@ -64,18 +64,21 @@
         "$ref": "../../type/conceptMapping.json"
       }
     },
-    "attributes": {
-      "description": "Typed properties governed by this ontology concept.",
+    "propertyDefinitions": {
+      "description": "Typed properties this term declares. Inheritable ones apply to every term below it.",
       "type": "array",
       "items": {
-        "$ref": "../../type/ontologyAttribute.json"
-      }
+        "$ref": "../../type/glossaryTermProperty.json"
+      },
+      "maxItems": 50,
+      "default": null
     },
-    "realizedIn": {
-      "description": "Data assets that physically realize this concept.",
-      "type": "array",
-      "items": {
-        "$ref": "../../type/assetRealization.json"
+    "propertyValues": {
+      "description": "Values this term stores, keyed by the name of a property the term has. A term stores only its own values; none are inherited. An empty list means no value and is removed before the term is stored.",
+      "type": "object",
+      "existingJavaType": "java.util.Map<java.lang.String, java.util.List<java.lang.String>>",
+      "additionalProperties": {
+        "$ref": "../../type/glossaryTermProperty.json#/definitions/glossaryTermPropertyValues"
       }
     },
     "reviewers": {

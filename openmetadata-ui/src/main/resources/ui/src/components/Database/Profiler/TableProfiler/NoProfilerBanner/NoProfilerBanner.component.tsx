@@ -10,12 +10,13 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Tooltip } from '@openmetadata/ui-core-components';
-import { ArrowRight } from '@openmetadata/ui-core-components/icons';
+import { FeaturedIcon, Tooltip } from '@openmetadata/ui-core-components';
+import {
+  ArrowRight,
+  RunProfiler,
+} from '@openmetadata/ui-core-components/icons';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as NoDataIcon } from '../../../../../assets/svg/ticket-with-check.svg';
 import documentationLinksClassBase from '../../../../../utils/DocumentationLinksClassBase';
-import './no-profiler-banner.less';
 
 const NoProfilerBanner = () => {
   const { t } = useTranslation();
@@ -25,19 +26,26 @@ const NoProfilerBanner = () => {
 
   return (
     <div
-      className="no-profiler-banner-container tw:flex tw:items-center tw:gap-4"
+      className="tw:flex tw:items-center tw:gap-4 tw:rounded-xl tw:bg-secondary tw:p-4"
       data-testid="no-profiler-placeholder">
-      <div className="tw:shrink-0">
-        <div className="tw:flex tw:h-10 tw:w-10 tw:items-center tw:justify-center tw:rounded-lg tw:border tw:border-border-secondary tw:bg-primary">
-          <NoDataIcon />
-        </div>
-      </div>
+      <FeaturedIcon
+        color="gray"
+        icon={RunProfiler}
+        radius="lg"
+        shape="square"
+        size="md"
+        theme="modern"
+      />
 
       <div className="tw:grow">
-        <p className="profiler-title" data-testid="profiler-title">
+        <p
+          className="tw:text-sm tw:font-semibold tw:text-primary"
+          data-testid="profiler-title">
           {t('message.no-profiler-title')}
         </p>
-        <p className="profiler-description" data-testid="profiler-description">
+        <p
+          className="tw:text-xs tw:text-secondary"
+          data-testid="profiler-description">
           {t('message.no-profiler-message')}
         </p>
       </div>

@@ -14,7 +14,8 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.util.SdkClients;
@@ -30,7 +31,7 @@ import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.PostCommitActionQueue;
 
 /** Checks the retained SQL-object transaction using real commits and persisted extension rows. */
-@Isolated("Temporarily decorates the application's transaction handler")
+@Execution(ExecutionMode.CONCURRENT)
 class EntityTransactionBoundaryIT {
   private static final String EXTENSION = "transaction.boundary.test";
 

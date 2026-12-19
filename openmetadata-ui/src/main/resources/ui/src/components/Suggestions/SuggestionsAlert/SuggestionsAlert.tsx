@@ -10,11 +10,18 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Button, Card, Typography } from '@openmetadata/ui-core-components';
-import { Check, XClose } from '@openmetadata/ui-core-components/icons';
+import {
+  ButtonUtility,
+  Card,
+  Typography,
+} from '@openmetadata/ui-core-components';
+import {
+  Check,
+  SuggestionsColoured as StarIcon,
+  XClose,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as StarIcon } from '../../../assets/svg/ic-suggestions-coloured.svg';
 import { SuggestionAction } from '../../../enums/Suggestion.enum';
 import { SuggestionType } from '../../../types/taskSuggestion';
 import UserPopOverCard from '../../common/PopOverCard/UserPopOverCard';
@@ -60,7 +67,7 @@ const SuggestionsAlert = ({
         <div className="d-flex items-center gap-2 ">
           {showSuggestedBy && (
             <>
-              <StarIcon width={14} />
+              <StarIcon size={14} />
               <Typography className="font-italic" color="secondary">
                 {t('label.suggested-by')}
               </Typography>
@@ -79,21 +86,22 @@ const SuggestionsAlert = ({
 
         {hasEditAccess && (
           <div className="d-flex justify-end gap-2">
-            <Button
-              color="secondary-brand"
+            <ButtonUtility
               data-testid="reject-suggestion"
-              iconLeading={XClose}
-              size="xs"
-              onPress={() =>
+              icon={XClose}
+              size="lg"
+              tooltip={t('label.reject')}
+              onClick={() =>
                 acceptRejectSuggestion(suggestion, SuggestionAction.Reject)
               }
             />
-            <Button
+            <ButtonUtility
               color="primary"
               data-testid="accept-suggestion"
-              iconLeading={Check}
-              size="xs"
-              onPress={() =>
+              icon={Check}
+              size="lg"
+              tooltip={t('label.accept')}
+              onClick={() =>
                 acceptRejectSuggestion(suggestion, SuggestionAction.Accept)
               }
             />

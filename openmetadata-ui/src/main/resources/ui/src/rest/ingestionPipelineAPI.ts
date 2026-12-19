@@ -27,6 +27,7 @@ import {
   ProviderType,
 } from '../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { PipelineServiceClientResponse } from '../generated/entity/services/ingestionPipelines/pipelineServiceClientResponse';
+import { Include } from '../generated/type/include';
 import { Paging } from '../generated/type/paging';
 import { ListParams } from '../interface/API.interface';
 import { IngestionPipelineLogByIdInterface } from '../interface/IngestionPipelineLogs.interface';
@@ -65,6 +66,7 @@ export const getIngestionPipelines = async (data: {
   serviceType?: string;
   limit?: number;
   applicationType?: PipelineType;
+  include?: Include;
   // Order by the effective display name (`displayName` falling back to `name`) — the value the
   // Name column renders — instead of the endpoint's default `name` order.
   sortField?: 'displayName';
@@ -86,6 +88,31 @@ export const getIngestionPipelines = async (data: {
   }>(`/services/ingestionPipelines`, { params });
 
   return response.data;
+};
+
+export const ALL_INGESTION_PIPELINES_PAGE_SIZE = 100;
+
+/**
+ * Follows the `after` cursor to the end, for views that need every pipeline at once
+ * (ADR:2026-12-09-the-service-agents-tab-reads-every-agent-100-per-request).
+ */
+export const getAllIngestionPipelines = async (
+  data: Omit<Parameters<typeof getIngestionPipelines>[0], 'paging' | 'limit'>
+) => {
+  const pipelines: IngestionPipeline[] = [];
+  let after: string | undefined;
+
+  do {
+    const response = await getIngestionPipelines({
+      ...data,
+      paging: after ? { after } : undefined,
+      limit: ALL_INGESTION_PIPELINES_PAGE_SIZE,
+    });
+    pipelines.push(...(response.data ?? []));
+    after = response.paging?.after;
+  } while (after);
+
+  return pipelines;
 };
 
 export const triggerIngestionPipelineById = async (id: string) => {
@@ -159,10 +186,13 @@ export const getPipelineServiceHostIp = async () => {
 // is a no-op for a UUID and safely escapes an fqn's separators.
 export const getIngestionPipelineLogById = (
   idOrFqn: string,
-  after?: string
+  after?: string,
+  runId?: string
 ) => {
   return APIClient.get<IngestionPipelineLogByIdInterface>(
-    `/services/ingestionPipelines/logs/${getEncodedFqn(idOrFqn)}/last`,
+    `/services/ingestionPipelines/logs/${getEncodedFqn(idOrFqn)}/${
+      runId ? encodeURIComponent(runId) : 'last'
+    }`,
     {
       params: {
         after,

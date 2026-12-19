@@ -17,14 +17,13 @@ import classNames from 'classnames';
 import { pick } from 'lodash';
 import { DateRangeObject } from 'Models';
 import QueryString from 'qs';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   DEFAULT_RANGE_DATA,
   INITIAL_OPERATION_METRIC_VALUE,
   INITIAL_ROW_METRIC_VALUE,
 } from '../../../../../constants/profiler.constant';
-import { ERROR_PLACEHOLDER_TYPE } from '../../../../../enums/common.enum';
 import { TableProfile } from '../../../../../generated/entity/data/table';
 import useCustomLocation from '../../../../../hooks/useCustomLocation/useCustomLocation';
 import { useFqn } from '../../../../../hooks/useFqn';
@@ -39,9 +38,11 @@ import {
   calculateRowCountMetrics,
   calculateSystemMetrics,
 } from '../../../../../utils/TableProfilerUtils';
+import { isShardedTable } from '../../../../../utils/TableShardingUtils';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
-import ErrorPlaceHolder from '../../../../common/ErrorWithPlaceholder/ErrorPlaceHolder';
+import PermissionPlaceholder from '../../../../common/EmptyPlaceholder/PermissionPlaceholder';
 import SummaryCardV1 from '../../../../common/SummaryCard/SummaryCardV1';
+import { ProfileExecutionSource } from '../../../../observability/profiler/ExecutionSource/ProfileExecutionSource';
 import CustomBarChart from '../../../../Visualisations/Chart/CustomBarChart';
 import { MetricChartType } from '../../ProfilerDashboard/profilerDashboard.interface';
 import ProfilerDetailsCard from '../../ProfilerDetailsCard/ProfilerDetailsCard';
@@ -63,8 +64,10 @@ const TableProfilerChart = ({
     overallSummary,
     isProfilingEnabled,
     customMetric: tableCustomMetric,
+    table: contextTable,
   } = useTableProfiler();
 
+  const isSharded = isShardedTable(tableDetails ?? contextTable);
   const { fqn: datasetFQN } = useFqn();
 
   const dateRangeObject = useMemo(() => {
@@ -112,7 +115,9 @@ const TableProfilerChart = ({
     return isProfilingEnabled ? (
       t('message.profiler-is-enabled-but-no-data-available')
     ) : (
-      <Tooltip title={t('label.documentation')}>
+      // tw:w-auto overrides the trigger's w-max so the sentence wraps in
+      // narrow containers such as the custom metric drawer preview.
+      <Tooltip title={t('label.documentation')} triggerClassName="tw:w-auto">
         <span>
           <Transi18next
             i18nKey="message.no-profiler-card-message-with-link"
@@ -135,47 +140,72 @@ const TableProfilerChart = ({
     [profileMetrics, customMetrics]
   );
 
+  // Changing the date range mid-request must not let a slower, older response
+  // overwrite the charts for the current range.
+  const latestRequestIdRef = useRef(0);
+  const isLatestRequest = (requestId: number) =>
+    requestId === latestRequestIdRef.current;
+
   const fetchTableProfiler = useCallback(
-    async (fqn: string, dateRangeObj: DateRangeObject) => {
+    async (fqn: string, dateRangeObj: DateRangeObject, requestId: number) => {
       setIsTableProfilerLoading(true);
       try {
         const { data } = await getTableProfilesList(fqn, dateRangeObj);
-        const rowMetricsData = calculateRowCountMetrics(data, rowCountMetrics);
-        setRowCountMetrics(rowMetricsData);
-        setProfileMetrics(data);
+        if (isLatestRequest(requestId)) {
+          const rowMetricsData = calculateRowCountMetrics(
+            data,
+            rowCountMetrics
+          );
+          setRowCountMetrics(rowMetricsData);
+          setProfileMetrics(data);
+        }
       } catch (error) {
-        showErrorToast(error as AxiosError);
+        if (isLatestRequest(requestId)) {
+          showErrorToast(error as AxiosError);
+        }
       } finally {
-        setIsTableProfilerLoading(false);
+        if (isLatestRequest(requestId)) {
+          setIsTableProfilerLoading(false);
+        }
       }
     },
     [rowCountMetrics, profileMetrics]
   );
   const fetchSystemProfiler = useCallback(
-    async (fqn: string, dateRangeObj: DateRangeObject) => {
+    async (fqn: string, dateRangeObj: DateRangeObject, requestId: number) => {
+      if (isSharded) {
+        setShowSystemMetrics(false);
+        setIsSystemProfilerLoading(false);
+
+        return;
+      }
       setIsSystemProfilerLoading(true);
       try {
         const { data } = await getSystemProfileList(fqn, dateRangeObj);
-        if (data.length > 0) {
-          setShowSystemMetrics(true);
-          const metricsData = calculateSystemMetrics(data, operationMetrics);
-
-          setOperationMetrics(metricsData);
+        if (isLatestRequest(requestId)) {
+          setShowSystemMetrics(data.length > 0);
+          setOperationMetrics(calculateSystemMetrics(data, operationMetrics));
         }
       } catch (error) {
-        showErrorToast(error as AxiosError);
+        if (isLatestRequest(requestId)) {
+          setShowSystemMetrics(false);
+          showErrorToast(error as AxiosError);
+        }
       } finally {
-        setIsSystemProfilerLoading(false);
+        if (isLatestRequest(requestId)) {
+          setIsSystemProfilerLoading(false);
+        }
       }
     },
-    [operationMetrics]
+    [operationMetrics, isSharded]
   );
 
   const fetchProfilerData = useCallback(
     (fqn: string, dateRangeObj: DateRangeObject) => {
       const dateRange = pick(dateRangeObj, ['startTs', 'endTs']);
-      fetchTableProfiler(fqn, dateRange);
-      fetchSystemProfiler(fqn, dateRange);
+      const requestId = ++latestRequestIdRef.current;
+      fetchTableProfiler(fqn, dateRange, requestId);
+      fetchSystemProfiler(fqn, dateRange, requestId);
     },
     [fetchSystemProfiler, fetchTableProfiler]
   );
@@ -184,6 +214,7 @@ const TableProfilerChart = ({
     if (datasetFQN || entityFqn) {
       fetchProfilerData(datasetFQN || entityFqn, dateRangeObject);
     } else {
+      latestRequestIdRef.current++;
       setIsTableProfilerLoading(false);
       setIsSystemProfilerLoading(false);
     }
@@ -191,12 +222,14 @@ const TableProfilerChart = ({
 
   if (permissions && !permissions?.ViewDataProfile) {
     return (
-      <ErrorPlaceHolder
-        permissionValue={t('label.view-entity', {
-          entity: t('label.data-observability'),
-        })}
-        type={ERROR_PLACEHOLDER_TYPE.PERMISSION}
-      />
+      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+        <PermissionPlaceholder
+          data-testid="permission-error-placeholder"
+          permissionValue={t('label.view-entity', {
+            entity: t('label.data-observability'),
+          })}
+        />
+      </div>
     );
   }
 
@@ -227,17 +260,23 @@ const TableProfilerChart = ({
       <div
         className="tw:flex tw:flex-col tw:gap-[30px]"
         data-testid="table-profiler-chart-metrics">
+        <ProfileExecutionSource
+          isSharded={isSharded}
+          profiles={profileMetrics}
+        />
         <div data-testid="row-metrics">
           <ProfilerDetailsCard
             chartCollection={rowCountMetrics}
             chartType="area"
             isLoading={isTableProfilerLoading}
+            isSharded={isSharded}
             name="rowCount"
             noDataPlaceholderText={noProfilerMessage}
+            profiles={profileMetrics}
             title={t('label.data-volume')}
           />
         </div>
-        {showSystemMetrics && (
+        {!isSharded && showSystemMetrics && (
           <ProfilerStateWrapper
             dataTestId="operation-metrics"
             isLoading={isSystemProfilerLoading}
@@ -258,6 +297,8 @@ const TableProfilerChart = ({
           customMetrics={customMetrics}
           customMetricsGraphData={tableCustomMetricsProfiling}
           isLoading={isTableProfilerLoading || isSummaryLoading}
+          isSharded={isSharded}
+          profiles={profileMetrics}
         />
       </div>
     </div>

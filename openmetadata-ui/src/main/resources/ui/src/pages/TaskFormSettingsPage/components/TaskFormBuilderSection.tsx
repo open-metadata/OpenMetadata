@@ -24,26 +24,38 @@
  *  limitations under the License.
  */
 
-import { DeleteOutlined, PlusOutlined } from '@ant-design/icons';
 import {
+  Autocomplete,
   Box,
   Button,
   Card,
-  EmptyPlaceholder,
+  Checkbox,
+  Input,
+  Select,
+  TextArea,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { List } from '@openmetadata/ui-core-components/icons';
-import { Checkbox, Form, Input, Select } from 'antd';
-import { useMemo } from 'react';
+import { List, Plus, Trash01 } from '@openmetadata/ui-core-components/icons';
+import { Key, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import NoDataPlaceholder from '../../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import { JsonSchemaObject } from '../../../rest/taskFormSchemasAPI';
 import {
   buildDesignerSchema,
   createEmptyDesignerField,
   getDesignerPreviewPayload,
   TaskFormDesignerField,
+  withFieldType,
 } from '../../../utils/TaskFormDesignerUtils';
 import TaskPayloadSchemaFields from '../../TasksPage/shared/TaskPayloadSchemaFields';
+
+const withoutOption = (
+  field: TaskFormDesignerField,
+  key: Key
+): TaskFormDesignerField => ({
+  ...field,
+  options: field.options.filter((option) => option !== key),
+});
 
 interface TaskFormBuilderSectionProps {
   title: string;
@@ -56,18 +68,18 @@ interface TaskFormBuilderSectionProps {
 }
 
 const FIELD_TYPE_OPTIONS = [
-  { label: 'Short text', value: 'shortText' },
-  { label: 'Long text', value: 'longText' },
-  { label: 'Number', value: 'number' },
-  { label: 'Boolean', value: 'boolean' },
-  { label: 'Select', value: 'singleSelect' },
-  { label: 'Multi-select', value: 'multiSelect' },
-  { label: 'JSON', value: 'json' },
+  { label: 'Short text', id: 'shortText' },
+  { label: 'Long text', id: 'longText' },
+  { label: 'Number', id: 'number' },
+  { label: 'Boolean', id: 'boolean' },
+  { label: 'Select', id: 'singleSelect' },
+  { label: 'Multi-select', id: 'multiSelect' },
+  { label: 'JSON', id: 'json' },
 ];
 
 const JSON_SCHEMA_TYPE_OPTIONS = [
-  { label: 'Object', value: 'object' },
-  { label: 'Array', value: 'array' },
+  { label: 'Object', id: 'object' },
+  { label: 'Array', id: 'array' },
 ];
 
 const FIELD_TYPE_LABEL_MAP: Record<TaskFormDesignerField['type'], string> = {
@@ -111,8 +123,8 @@ const TaskFormBuilderSection = ({
   };
 
   return (
-    <div className="task-form-builder-section">
-      <div className="task-form-builder-section__header">
+    <div className="task-form-builder-section tw:grid tw:gap-5">
+      <div className="task-form-builder-section__header tw:flex tw:items-start tw:justify-between tw:gap-4">
         <div>
           <Typography
             as="h5"
@@ -130,14 +142,14 @@ const TaskFormBuilderSection = ({
         <Button
           color="secondary"
           data-testid={`${testIdPrefix}-add-field`}
-          iconLeading={<PlusOutlined />}
+          iconLeading={Plus}
           onClick={() => onChange([...fields, createEmptyDesignerField()])}>
           {t('label.add-field')}
         </Button>
       </div>
 
-      <div className="task-form-builder-section__workspace">
-        <div className="task-form-builder-section__fields">
+      <div className="task-form-builder-section__workspace tw:grid tw:grid-cols-1 tw:items-start tw:gap-5 tw:min-[1441px]:grid-cols-[minmax(0,1.6fr)_minmax(320px,0.9fr)]">
+        <div className="task-form-builder-section__fields tw:grid tw:gap-4">
           {fields.length ? (
             fields.map((field, index) => {
               const supportsOptions =
@@ -162,7 +174,7 @@ const TaskFormBuilderSection = ({
                       <Button
                         color="tertiary-destructive"
                         data-testid={`${testIdPrefix}-field-remove-${index}`}
-                        iconLeading={<DeleteOutlined />}
+                        iconLeading={Trash01}
                         size="xs"
                         onClick={() =>
                           onChange(
@@ -175,11 +187,16 @@ const TaskFormBuilderSection = ({
                       </Button>
                     }
                     title={
-                      <div className="task-form-builder-section__field-heading">
-                        <Typography className="task-form-builder-section__field-title">
+                      <div className="task-form-builder-section__field-heading tw:grid tw:gap-0.5">
+                        <Typography
+                          className="task-form-builder-section__field-title tw:leading-5 tw:text-brand-primary"
+                          size="text-lg"
+                          weight="semibold">
                           {field.label || field.name || `Field ${index + 1}`}
                         </Typography>
-                        <Typography className="task-form-builder-section__field-meta">
+                        <Typography
+                          className="task-form-builder-section__field-meta not-prose tw:text-[13px]"
+                          color="quaternary">
                           {summary}
                         </Typography>
                       </div>
@@ -187,106 +204,118 @@ const TaskFormBuilderSection = ({
                   />
                   <Card.Content>
                     <div className="d-grid gap-3">
-                      <div className="task-form-builder-section__field-grid">
-                        <Form.Item className="m-b-0" label="Field name">
-                          <Input
-                            data-testid={`${testIdPrefix}-field-name-${index}`}
-                            placeholder="requestReason"
-                            value={field.name}
-                            onChange={(event) =>
-                              updateField(index, (currentField) => ({
-                                ...currentField,
-                                name: event.target.value,
-                              }))
-                            }
-                          />
-                        </Form.Item>
-                        <Form.Item className="m-b-0" label="Label">
-                          <Input
-                            data-testid={`${testIdPrefix}-field-label-${index}`}
-                            placeholder="Request Reason"
-                            value={field.label}
-                            onChange={(event) =>
-                              updateField(index, (currentField) => ({
-                                ...currentField,
-                                label: event.target.value,
-                              }))
-                            }
-                          />
-                        </Form.Item>
-                        <Form.Item className="m-b-0" label="Field type">
-                          <Select
-                            data-testid={`${testIdPrefix}-field-type-${index}`}
-                            options={FIELD_TYPE_OPTIONS}
-                            value={field.type}
-                            onChange={(value) =>
-                              updateField(index, (currentField) => ({
-                                ...currentField,
-                                type: value,
-                                schemaType:
-                                  value === 'json'
-                                    ? currentField.schemaType ?? 'object'
-                                    : currentField.schemaType,
-                                options:
-                                  value === 'singleSelect' ||
-                                  value === 'multiSelect'
-                                    ? currentField.options
-                                    : [],
-                              }))
-                            }
-                          />
-                        </Form.Item>
-                      </div>
-
-                      {supportsJsonType ? (
-                        <Form.Item className="m-b-0" label="JSON shape">
-                          <Select
-                            data-testid={`${testIdPrefix}-field-schema-type-${index}`}
-                            options={JSON_SCHEMA_TYPE_OPTIONS}
-                            value={field.schemaType ?? 'object'}
-                            onChange={(value) =>
-                              updateField(index, (currentField) => ({
-                                ...currentField,
-                                schemaType: value,
-                              }))
-                            }
-                          />
-                        </Form.Item>
-                      ) : null}
-
-                      {supportsOptions ? (
-                        <Form.Item className="m-b-0" label="Options">
-                          <Select
-                            data-testid={`${testIdPrefix}-field-options-${index}`}
-                            mode="tags"
-                            open={false}
-                            placeholder="Add options"
-                            tokenSeparators={[',']}
-                            value={field.options}
-                            onChange={(value) =>
-                              updateField(index, (currentField) => ({
-                                ...currentField,
-                                options: value,
-                              }))
-                            }
-                          />
-                        </Form.Item>
-                      ) : null}
-
-                      <Form.Item className="m-b-0" label="Help text">
-                        <Input.TextArea
-                          autoSize={{ minRows: 2, maxRows: 4 }}
-                          data-testid={`${testIdPrefix}-field-description-${index}`}
-                          placeholder="Explain what this field is used for"
-                          value={field.description}
-                          onChange={(event) =>
+                      <div className="task-form-builder-section__field-grid tw:grid tw:grid-cols-1 tw:gap-4 tw:min-[1121px]:grid-cols-3">
+                        <Input
+                          inputDataTestId={`${testIdPrefix}-field-name-${index}`}
+                          label="Field name"
+                          placeholder="requestReason"
+                          value={field.name}
+                          onChange={(name) =>
                             updateField(index, (currentField) => ({
                               ...currentField,
-                              description: event.target.value,
+                              name,
                             }))
                           }
                         />
-                      </Form.Item>
+                        <Input
+                          inputDataTestId={`${testIdPrefix}-field-label-${index}`}
+                          label="Label"
+                          placeholder="Request Reason"
+                          value={field.label}
+                          onChange={(label) =>
+                            updateField(index, (currentField) => ({
+                              ...currentField,
+                              label,
+                            }))
+                          }
+                        />
+                        <Select
+                          data-testid={`${testIdPrefix}-field-type-${index}`}
+                          items={FIELD_TYPE_OPTIONS}
+                          label="Field type"
+                          selectedKey={field.type}
+                          onSelectionChange={(key) =>
+                            key !== null &&
+                            updateField(index, (currentField) =>
+                              withFieldType(
+                                currentField,
+                                key as TaskFormDesignerField['type']
+                              )
+                            )
+                          }>
+                          {(item) => (
+                            <Select.Item id={item.id} label={item.label} />
+                          )}
+                        </Select>
+                      </div>
+
+                      {supportsJsonType ? (
+                        <Select
+                          data-testid={`${testIdPrefix}-field-schema-type-${index}`}
+                          items={JSON_SCHEMA_TYPE_OPTIONS}
+                          label="JSON shape"
+                          selectedKey={field.schemaType ?? 'object'}
+                          onSelectionChange={(key) =>
+                            key !== null &&
+                            updateField(index, (currentField) => ({
+                              ...currentField,
+                              schemaType:
+                                key as TaskFormDesignerField['schemaType'],
+                            }))
+                          }>
+                          {(item) => (
+                            <Select.Item id={item.id} label={item.label} />
+                          )}
+                        </Select>
+                      ) : null}
+
+                      {supportsOptions ? (
+                        <Autocomplete
+                          allowsCreation
+                          hideDropdown
+                          multiple
+                          aria-label="Options"
+                          data-testid={`${testIdPrefix}-field-options-${index}`}
+                          items={[]}
+                          label="Options"
+                          placeholder="Add options"
+                          selectedItems={field.options.map((option) => ({
+                            id: option,
+                            label: option,
+                          }))}
+                          onItemCleared={(key) =>
+                            updateField(index, (currentField) =>
+                              withoutOption(currentField, key)
+                            )
+                          }
+                          onItemInserted={(key) =>
+                            updateField(index, (currentField) => ({
+                              ...currentField,
+                              options: [...currentField.options, String(key)],
+                            }))
+                          }>
+                          {(item) => (
+                            <Autocomplete.Item
+                              id={item.id}
+                              label={item.label}
+                            />
+                          )}
+                        </Autocomplete>
+                      ) : null}
+
+                      <TextArea
+                        data-testid={`${testIdPrefix}-field-description-${index}`}
+                        label="Help text"
+                        placeholder="Explain what this field is used for"
+                        rows={2}
+                        value={field.description}
+                        onChange={(description) =>
+                          updateField(index, (currentField) => ({
+                            ...currentField,
+                            description,
+                          }))
+                        }
+                      />
 
                       <Box
                         inline
@@ -295,27 +324,27 @@ const TaskFormBuilderSection = ({
                         gap={6}
                         itemClassName="layout-space-item">
                         <Checkbox
-                          checked={field.required}
                           data-testid={`${testIdPrefix}-field-required-${index}`}
+                          isSelected={field.required}
+                          label={<>{t('label.required')}</>}
                           onChange={(event) =>
                             updateField(index, (currentField) => ({
                               ...currentField,
-                              required: event.target.checked,
+                              required: event,
                             }))
-                          }>
-                          {t('label.required')}
-                        </Checkbox>
+                          }
+                        />
                         <Checkbox
-                          checked={field.hidden}
                           data-testid={`${testIdPrefix}-field-hidden-${index}`}
+                          isSelected={field.hidden}
+                          label={<>{t('label.hidden')}</>}
                           onChange={(event) =>
                             updateField(index, (currentField) => ({
                               ...currentField,
-                              hidden: event.target.checked,
+                              hidden: event,
                             }))
-                          }>
-                          {t('label.hidden')}
-                        </Checkbox>
+                          }
+                        />
                       </Box>
                     </div>
                   </Card.Content>
@@ -324,9 +353,9 @@ const TaskFormBuilderSection = ({
             })
           ) : (
             <Box className="tw:relative tw:min-h-40">
-              <EmptyPlaceholder
+              <NoDataPlaceholder
                 data-testid={`${testIdPrefix}-empty`}
-                icon={<List className="tw:text-secondary" />}
+                icon={<List />}
                 title={t('message.no-fields-configured')}
               />
             </Box>
@@ -334,7 +363,7 @@ const TaskFormBuilderSection = ({
         </div>
 
         <Card
-          className="task-form-builder-section__preview"
+          className="task-form-builder-section__preview tw:min-[1441px]:sticky tw:min-[1441px]:top-6"
           data-testid={`${testIdPrefix}-preview`}
           size="sm">
           <Card.Header title="Preview" />

@@ -31,6 +31,7 @@ import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindBean;
 import org.jdbi.v3.sqlobject.customizer.BindList;
+import org.jdbi.v3.sqlobject.customizer.BindMethods;
 import org.jdbi.v3.sqlobject.statement.SqlBatch;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
@@ -55,9 +56,6 @@ public interface SearchReindexDAOs {
 
   @CreateSqlObject
   SearchIndexServerStatsDAO searchIndexServerStatsDAO();
-
-  @CreateSqlObject
-  SearchIndexWriteRouteDAO searchIndexWriteRouteDAO();
 
   /** DAO for distributed search index jobs */
   interface SearchIndexJobDAO {
@@ -120,6 +118,78 @@ public interface SearchReindexDAOs {
         @Bind("completedAt") Long completedAt,
         @Bind("updatedAt") long updatedAt,
         @Bind("errorMessage") String errorMessage);
+
+    /**
+     * {@link #update} only while the job still has {@code expectedStatus}, so a status decided from
+     * an earlier read cannot overwrite one another server wrote since (a write-block failure turned
+     * into PROMOTING by a completion check that read the job first, for instance). Returns the rows
+     * changed: 0 when the status had moved on.
+     */
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE search_index_job SET status = :status, processedRecords = :processedRecords, "
+                + "successRecords = :successRecords, failedRecords = :failedRecords, stats = :stats, "
+                + "startedAt = :startedAt, completedAt = :completedAt, updatedAt = :updatedAt, "
+                + "errorMessage = :errorMessage WHERE id = :id AND status = :expectedStatus",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE search_index_job SET status = :status, processedRecords = :processedRecords, "
+                + "successRecords = :successRecords, failedRecords = :failedRecords, stats = :stats::jsonb, "
+                + "startedAt = :startedAt, completedAt = :completedAt, updatedAt = :updatedAt, "
+                + "errorMessage = :errorMessage WHERE id = :id AND status = :expectedStatus",
+        connectionType = POSTGRES)
+    int updateIfStatus(
+        @Bind("id") String id,
+        @Bind("expectedStatus") String expectedStatus,
+        @Bind("status") String status,
+        @Bind("processedRecords") long processedRecords,
+        @Bind("successRecords") long successRecords,
+        @Bind("failedRecords") long failedRecords,
+        @BindJson("stats") String stats,
+        @Bind("startedAt") Long startedAt,
+        @Bind("completedAt") Long completedAt,
+        @Bind("updatedAt") long updatedAt,
+        @Bind("errorMessage") String errorMessage);
+
+    /**
+     * Fails a job only if nothing has written it since the caller read it: its status and updatedAt
+     * must still be the ones in {@code read}. Returns 0 otherwise, so a sweep acting on an old read
+     * cannot overwrite a job that a coordinator, a worker or another server has moved on.
+     */
+    @SqlUpdate(
+        "UPDATE search_index_job SET status = 'FAILED', processedRecords = :counts.processed, "
+            + "successRecords = :counts.success, failedRecords = :counts.failed, stats = NULL, "
+            + "completedAt = :now, updatedAt = :now, errorMessage = :errorMessage "
+            + "WHERE id = :read.id AND status = :read.status AND updatedAt = :read.updatedAt")
+    int failIfUnchanged(
+        @BindMethods("read") JobSnapshot read,
+        @BindMethods("counts") RecordCounts counts,
+        @Bind("now") long now,
+        @Bind("errorMessage") String errorMessage);
+
+    /** A job's id, status and updatedAt as a caller read them. */
+    record JobSnapshot(String id, String status, long updatedAt) {}
+
+    /** The processed, success and failed record counts a job reports. */
+    record RecordCounts(long processed, long success, long failed) {}
+
+    /**
+     * Moves a job from INITIALIZING to READY. Returns 0 when the job stopped being INITIALIZING
+     * while its partitions were built, so a job failed in the meantime stays failed.
+     */
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE search_index_job SET status = 'READY', stats = :stats, updatedAt = :updatedAt "
+                + "WHERE id = :id AND status = 'INITIALIZING'",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE search_index_job SET status = 'READY', stats = :stats::jsonb, updatedAt = :updatedAt "
+                + "WHERE id = :id AND status = 'INITIALIZING'",
+        connectionType = POSTGRES)
+    int markReadyIfInitializing(
+        @Bind("id") String id, @BindJson("stats") String stats, @Bind("updatedAt") long updatedAt);
 
     @SqlQuery("SELECT * FROM search_index_job WHERE id = :id")
     @RegisterRowMapper(SearchIndexJobMapper.class)
@@ -290,6 +360,21 @@ public interface SearchReindexDAOs {
 
   /** DAO for distributed search index partitions */
   interface SearchIndexPartitionDAO {
+    /**
+     * Hands a partition back to PENDING only if {@code assignedServer} still processes it, keeping
+     * its cursor and counts and its retry count. A partition that finished, or that another server
+     * reclaimed, since it was read is left alone.
+     */
+    @SqlUpdate(
+        "UPDATE search_index_partition SET status = 'PENDING', assignedServer = NULL, "
+            + "claimedAt = NULL, startedAt = NULL, completedAt = NULL, lastUpdateAt = :lastUpdateAt, "
+            + "lastError = :reason WHERE id = :id AND status = 'PROCESSING' "
+            + "AND assignedServer = :assignedServer")
+    int releaseIfProcessingBy(
+        @Bind("id") String id,
+        @Bind("assignedServer") String assignedServer,
+        @Bind("lastUpdateAt") long lastUpdateAt,
+        @Bind("reason") String reason);
 
     @ConnectionAwareSqlUpdate(
         value =
@@ -770,60 +855,6 @@ public interface SearchReindexDAOs {
         "SELECT DISTINCT assignedServer FROM search_index_partition "
             + "WHERE jobId = :jobId AND assignedServer IS NOT NULL")
     List<String> getAssignedServers(@Bind("jobId") String jobId);
-  }
-
-  /** Where live writes for an entity index go while a reindex builds its replacement. */
-  interface SearchIndexWriteRouteDAO {
-    @ConnectionAwareSqlUpdate(
-        value =
-            "INSERT INTO search_index_write_route "
-                + "(canonicalIndex, stagedIndex, ownerId, leaseExpiresAt) "
-                + "VALUES (:canonicalIndex, :stagedIndex, :ownerId, :leaseExpiresAt) "
-                + "ON DUPLICATE KEY UPDATE stagedIndex = :stagedIndex, ownerId = :ownerId, "
-                + "leaseExpiresAt = :leaseExpiresAt",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlUpdate(
-        value =
-            "INSERT INTO search_index_write_route "
-                + "(canonicalIndex, stagedIndex, ownerId, leaseExpiresAt) "
-                + "VALUES (:canonicalIndex, :stagedIndex, :ownerId, :leaseExpiresAt) "
-                + "ON CONFLICT (canonicalIndex) DO UPDATE SET stagedIndex = EXCLUDED.stagedIndex, "
-                + "ownerId = EXCLUDED.ownerId, leaseExpiresAt = EXCLUDED.leaseExpiresAt",
-        connectionType = POSTGRES)
-    void upsert(
-        @Bind("canonicalIndex") String canonicalIndex,
-        @Bind("stagedIndex") String stagedIndex,
-        @Bind("ownerId") String ownerId,
-        @Bind("leaseExpiresAt") long leaseExpiresAt);
-
-    /** Staged index names carry their run's start time, so no other run's route is renewed. */
-    @SqlUpdate(
-        "UPDATE search_index_write_route SET leaseExpiresAt = :leaseExpiresAt "
-            + "WHERE stagedIndex IN (<stagedIndexes>)")
-    int renew(
-        @BindList("stagedIndexes") List<String> stagedIndexes,
-        @Bind("leaseExpiresAt") long leaseExpiresAt);
-
-    @SqlUpdate(
-        "DELETE FROM search_index_write_route "
-            + "WHERE canonicalIndex = :canonicalIndex AND stagedIndex = :stagedIndex")
-    int delete(
-        @Bind("canonicalIndex") String canonicalIndex, @Bind("stagedIndex") String stagedIndex);
-
-    @SqlQuery(
-        "SELECT canonicalIndex, stagedIndex FROM search_index_write_route "
-            + "WHERE leaseExpiresAt > :now")
-    @RegisterRowMapper(WriteRouteMapper.class)
-    List<WriteRoute> listLive(@Bind("now") long now);
-
-    record WriteRoute(String canonicalIndex, String stagedIndex) {}
-
-    class WriteRouteMapper implements RowMapper<WriteRoute> {
-      @Override
-      public WriteRoute map(ResultSet rs, StatementContext ctx) throws SQLException {
-        return new WriteRoute(rs.getString("canonicalIndex"), rs.getString("stagedIndex"));
-      }
-    }
   }
 
   /** DAO for distributed reindex lock */

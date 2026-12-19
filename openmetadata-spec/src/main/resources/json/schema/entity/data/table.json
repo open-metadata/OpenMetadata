@@ -40,7 +40,8 @@
         "Transient",
         "Stream",
         "Stage",
-        "SemanticView"
+        "SemanticView",
+        "Sharded"
       ],
       "javaEnums": [
         {
@@ -87,6 +88,9 @@
         },
         {
           "name": "SemanticView"
+        },
+        {
+          "name": "Sharded"
         }
       ]
     },
@@ -191,6 +195,7 @@
         "NULL",
         "NOT_NULL",
         "UNIQUE",
+        "NOT_NULL_UNIQUE",
         "PRIMARY_KEY"
       ],
       "default": null,
@@ -298,7 +303,7 @@
       "type": "object",
       "javaType": "org.openmetadata.schema.type.Column",
       "javaInterfaces": [
-        "org.openmetadata.schema.FieldInterface"
+        "org.openmetadata.schema.ExtensibleFieldInterface"
       ],
       "description": "This schema defines the type for a column in a table.",
       "properties": {
@@ -474,6 +479,9 @@
             "description": "Data for a single row of the table within the same order as columns fields.",
             "type": "array"
           }
+        },
+        "executionSource": {
+          "$ref": "../../type/tableExecutionSource.json"
         }
       },
       "additionalProperties": false
@@ -537,6 +545,10 @@
         },
         "missingCount": {
           "description": "Missing count is calculated by subtracting valuesCount - validCount.",
+          "type": "number"
+        },
+        "nullMissingCount": {
+          "description": "No. of null and empty string values in a column.",
           "type": "number"
         },
         "uniqueCount": {
@@ -669,6 +681,9 @@
         },
         "cardinalityDistribution": {
           "$ref": "#/definitions/cardinalityDistribution"
+        },
+        "executionSource": {
+          "$ref": "../../type/tableExecutionSource.json"
         }
       },
       "required": [
@@ -943,6 +958,9 @@
         },
         "profileSampleType": {
           "$ref": "#/definitions/profileSampleType"
+        },
+        "executionSource": {
+          "$ref": "../../type/tableExecutionSource.json"
         }
       },
       "required": [
@@ -1357,6 +1375,9 @@
     "entityStatus": {
       "description": "Status of the Table.",
       "$ref": "../../type/status.json"
+    },
+    "tableSharding": {
+      "$ref": "../../type/tableSharding.json"
     }
   },
   "required": [

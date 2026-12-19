@@ -29,8 +29,7 @@ CONVERGENCE_TARGET_NAMES = frozenset(
 # trace/video teardown) pushed execution past the old blocking ceiling, and
 # the PR was ejected with "0 Playwright test failure(s)". Breaches surface
 # via the `Signal Playwright budget breaches` step in
-# playwright-postgresql-e2e.yml (log annotations + job summary + a tracked
-# GitHub issue), not via the required check.
+# playwright-postgresql-e2e.yml (log annotations + job summary), not via the required check.
 BUDGET_TARGET_NAMES = frozenset(
     {
         "environmentAtMostFiveMinutes",
@@ -130,17 +129,17 @@ def classify_targets(
 # Human-readable label + phase-field a target reads, keyed by the target name
 # used in the `targets` dict below. Used to attribute a budget breach to the
 # specific shard(s) that exceeded the threshold (per the phase artifacts) so
-# the breach annotation, job summary, and tracked issue are useful without
+# the breach annotation and job summary are useful without
 # the raw log.
 BUDGET_TARGET_DETAILS: dict[str, dict[str, Any]] = {
     # TRANSITIONAL: threshold widened from 300 → 480 s while the
-    # `playwright-chromium-deps-v2` apt cache is still populating across
+    # `playwright-chromium-deps-v3` apt cache is still populating across
     # branches (a cache miss triggers a real apt install that can take
     # 6-7 min on a slow Azure mirror; a cache hit is <5 s). The keeps
     # step-level `timeout` wrappers on `install-deps` in the workflow are
     # bumped in lock-step to 8 min. Tighten back to 300 s once every
     # merge_group is a cache hit — see the shard-side comment in
-    # playwright-e2e-reusable.yml.
+    # reusable-playwright-e2e.yml.
     "environmentAtMostFiveMinutes": {
         "label": "Environment setup",
         "phase_field": "environmentSeconds",
@@ -150,11 +149,11 @@ BUDGET_TARGET_DETAILS: dict[str, dict[str, Any]] = {
     # The planner packs shards to a 19-minute predicted budget
     # (COMMON_SHARD_BUDGET_MS in build_playwright_shards.py); 1500 s is that
     # promise plus tail headroom. The hang-protection `timeout … 60m` wrapper
-    # in playwright-e2e-reusable.yml sits far above this on purpose: a shard
+    # in reusable-playwright-e2e.yml sits far above this on purpose: a shard
     # over 25 minutes breaches the budget (signal) but still finishes, uploads
     # results, and keeps the run green if tests passed. These two targets are
-    # the "this shard is too slow" alert — they annotate the run and upsert the
-    # tracked issue "Playwright CI over time budget". The wrapper is not an
+    # the "this shard is too slow" alert — they annotate the run and its
+    # job summary. The wrapper is not an
     # alert and must never be used as one: killing a slow shard destroys its
     # blob report, so its tests read as never-executed and the merge-queue
     # batch is ejected with no record of what passed (2026-09-04: 584 of 4464
@@ -447,7 +446,7 @@ def main() -> None:
     args.output.write_text(json.dumps(output, indent=2) + "\n", encoding="utf-8")
 
     # Budget breaches never fail this script — they are surfaced by the
-    # caller (log annotation + job summary + tracked issue). Print them so
+    # caller (log annotation + job summary). Print them so
     # the raw log is self-explanatory either way.
     for name, passed in budget_targets.items():
         if not passed:

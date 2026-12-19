@@ -10,15 +10,20 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import Icon from '@ant-design/icons/lib/components/Icon';
 import {
+  Accordion,
+  AccordionHeader,
+  AccordionItem,
+  AccordionPanel,
   Badge,
   Box,
   Grid,
+  NumberInput,
+  Select,
   Toggle,
+  Tooltip,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { Collapse, InputNumber, Select } from 'antd';
 import { AxiosError } from 'axios';
 import { isEmpty, omit, startCase } from 'lodash';
 import { useEffect, useMemo, useState } from 'react';
@@ -69,13 +74,12 @@ import { useRequiredParams } from '../../../utils/useRequiredParams';
 import CollapseHeader from '../../common/CollapseHeader/CollapseHeader';
 import TitleBreadcrumb from '../../common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../common/TitleBreadcrumb/TitleBreadcrumb.interface';
+import FieldValueBoostDialog from '../../discovery/personal-space/Profile/tabs/platform-settings/search/FieldValueBoostDialog';
 import PageLayoutV1 from '../../PageLayoutV1/PageLayoutV1';
 import FieldConfiguration from '../FieldConfiguration/FieldConfiguration';
 import FieldValueBoostList from '../FieldValueBoostList/FieldValueBoostList';
-import FieldValueBoostModal from '../FieldValueBoostModal/FieldValueBoostModal';
 import SearchPreview from '../SearchPreview/SearchPreview';
 import TermBoostList from '../TermBoostList/TermBoostList';
-import './entity-search-settings.less';
 
 const EntitySearchSettings = () => {
   const { t } = useTranslation();
@@ -126,7 +130,10 @@ const EntitySearchSettings = () => {
 
   const rankingConfiguration = useMemo(
     () =>
-      getEffectiveRankingConfiguration(searchConfig, getEntityConfiguration),
+      getEffectiveRankingConfiguration(
+        searchConfig,
+        getEntityConfiguration ?? null
+      ),
     [searchConfig, getEntityConfiguration]
   );
 
@@ -679,16 +686,19 @@ const EntitySearchSettings = () => {
   }, [searchSettings, searchConfig, entityType]);
 
   const renderRankingFields = (fields: string[] = []) => (
-    <div className="ranking-field-list">
+    <div className="ranking-field-list tw:mt-1 tw:flex tw:flex-wrap tw:gap-1.5">
       {fields.map((field) => (
-        <Badge
-          className="tw:block tw:max-w-full tw:truncate"
-          color="gray"
-          key={field}
-          size="md"
-          type="color">
-          {field}
-        </Badge>
+        // The tooltip trigger is capped too, or its max-content width lets a
+        // long field name overflow the card instead of truncating.
+        <Tooltip key={field} title={field} triggerClassName="tw:max-w-full">
+          <Badge
+            className="tw:block tw:max-w-full tw:truncate"
+            color="gray"
+            size="md"
+            type="color">
+            {field}
+          </Badge>
+        </Tooltip>
       ))}
     </div>
   );
@@ -708,7 +718,7 @@ const EntitySearchSettings = () => {
 
     return (
       <div
-        className="ranking-settings-card"
+        className="ranking-settings-card tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:px-5 tw:py-4"
         data-testid={stageTestId}
         key={stageKey}>
         <Box
@@ -717,43 +727,54 @@ const EntitySearchSettings = () => {
           style={getLayoutGutter(12, 12)}
           wrap="wrap">
           <Box className="layout-column tw:block" style={{ flex: 'auto' }}>
-            <Typography className="ranking-stage-title">
+            <Typography
+              className="ranking-stage-title tw:text-primary"
+              size="text-md"
+              weight="medium">
               {stageName ? startCase(stageName) : t('label.no-data')}
             </Typography>
           </Box>
-          <Box className="layout-column tw:block ranking-number-control">
+          <Box className="layout-column ranking-number-control tw:flex tw:flex-col tw:gap-1.5">
             <Typography className="text-xs font-normal" color="secondary">
               {t('label.weight')}
             </Typography>
-            <InputNumber
-              min={1}
-              value={stage.weight ?? null}
+            <NumberInput
+              aria-label={t('label.value')}
+              minValue={1}
+              value={stage.weight ?? Number.NaN}
               onChange={(value) =>
                 handleRankingStageWeightChange(
                   stageIndex,
-                  typeof value === 'number' ? value : null
+                  Number.isNaN(value) ? null : value
                 )
               }
             />
           </Box>
         </Box>
         {stage.purpose && (
-          <Typography as="p" className="ranking-stage-purpose">
+          <Typography
+            as="p"
+            className="ranking-stage-purpose tw:mt-2 tw:mb-3.5 tw:leading-5.5"
+            color="secondary"
+            size="text-sm">
             {stage.purpose}
           </Typography>
         )}
         <Grid
-          className="layout-row layout-grid ranking-stage-meta"
+          className="layout-row layout-grid ranking-stage-meta tw:mb-0"
           style={getLayoutGutter(12, 12)}>
           <Grid.Item className="layout-column" span={12}>
             <Typography className="text-xs font-normal" color="secondary">
               {t('label.match-type')}
             </Typography>
-            <Typography as="p" className="ranking-stage-value">
+            <Typography
+              as="p"
+              className="ranking-stage-value tw:m-0 tw:leading-5.5 tw:text-primary"
+              size="text-sm">
               {matchType}
             </Typography>
           </Grid.Item>
-          <Grid.Item className="layout-column" span={12}>
+          <Grid.Item className="layout-column" span={24}>
             <Typography className="text-xs font-normal" color="secondary">
               {t('label.field-plural')}
             </Typography>
@@ -778,8 +799,10 @@ const EntitySearchSettings = () => {
     const signals = ranking.signals;
 
     return (
-      <div className="ranking-configuration" data-testid="ranking-settings">
-        <div className="ranking-settings-card">
+      <div
+        className="ranking-configuration tw:flex tw:flex-col tw:gap-3"
+        data-testid="ranking-settings">
+        <div className="ranking-settings-card tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:px-5 tw:py-4">
           <Grid
             className="layout-row layout-grid tw:items-center"
             style={getLayoutGutter(12, 12)}>
@@ -794,7 +817,7 @@ const EntitySearchSettings = () => {
               </Typography>
             </Grid.Item>
             <Grid.Item
-              className="layout-column ranking-enabled-control"
+              className="layout-column ranking-enabled-control tw:flex tw:flex-col tw:items-end tw:gap-1.5"
               span={8}>
               <Typography className="text-xs font-normal" color="secondary">
                 {t('label.enabled')}
@@ -812,7 +835,9 @@ const EntitySearchSettings = () => {
         {(ranking.stages ?? []).map(renderRankingStage)}
 
         {signals && (
-          <div className="ranking-settings-card" data-testid="ranking-signals">
+          <div
+            className="ranking-settings-card tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:px-5 tw:py-4"
+            data-testid="ranking-signals">
             {signals.purpose && (
               <Typography as="p" className="m-b-xs" color="secondary">
                 {signals.purpose}
@@ -829,43 +854,48 @@ const EntitySearchSettings = () => {
                   {t('label.boost-mode')}
                 </Typography>
                 <Select
-                  bordered={false}
-                  className="w-full border-none custom-select"
-                  options={boostModeOptions}
-                  value={signals.boostMode}
-                  onChange={handleRankingSignalBoostModeChange}
-                />
+                  aria-label={t('label.boost-mode')}
+                  items={boostModeOptions}
+                  value={signals.boostMode ?? null}
+                  onChange={(key) =>
+                    handleRankingSignalBoostModeChange(key as BoostMode)
+                  }>
+                  {(item) => <Select.Item id={item.id} label={item.label} />}
+                </Select>
               </Grid.Item>
               <Grid.Item className="layout-column" span={12}>
                 <Typography className="text-xs font-normal" color="secondary">
                   {t('label.score-mode')}
                 </Typography>
                 <Select
-                  bordered={false}
-                  className="w-full border-none custom-select"
-                  options={scoreModeOptions}
-                  value={signals.scoreMode}
-                  onChange={handleRankingSignalScoreModeChange}
-                />
+                  aria-label={t('label.score-mode')}
+                  items={scoreModeOptions}
+                  value={signals.scoreMode ?? null}
+                  onChange={(key) =>
+                    handleRankingSignalScoreModeChange(key as ScoreMode)
+                  }>
+                  {(item) => <Select.Item id={item.id} label={item.label} />}
+                </Select>
               </Grid.Item>
               <Grid.Item
-                className="layout-column ranking-number-control"
+                className="layout-column ranking-number-control tw:flex tw:flex-col tw:gap-1.5"
                 span={12}>
                 <Typography className="text-xs font-normal" color="secondary">
                   {t('label.max')}
                 </Typography>
-                <InputNumber
-                  min={0.1}
+                <NumberInput
+                  aria-label={t('label.value')}
+                  minValue={0.1}
                   step={0.1}
-                  value={signals.maxBoost}
+                  value={signals.maxBoost ?? Number.NaN}
                   onChange={(value) =>
                     handleRankingSignalMaxBoostChange(
-                      typeof value === 'number' ? value : null
+                      Number.isNaN(value) ? null : value
                     )
                   }
                 />
               </Grid.Item>
-              <Grid.Item className="layout-column" span={12}>
+              <Grid.Item className="layout-column" span={24}>
                 <Typography className="text-xs font-normal" color="secondary">
                   {t('label.field-plural')}
                 </Typography>
@@ -878,20 +908,24 @@ const EntitySearchSettings = () => {
     );
   };
 
+  const EntityIcon = entityData?.icon;
+
   return (
     <PageLayoutV1
-      className="entity-search-settings"
+      className="entity-search-settings tw:bg-utility-gray-blue-50"
       mainContainerClassName="p-t-0"
       pageTitle={t('label.search')}>
       <Grid
-        className="layout-row layout-grid entity-search-settings-header bg-white m-b-lg p-box m-0"
+        className="layout-row layout-grid entity-search-settings-header bg-white m-b-lg p-box m-0 tw:rounded-xl tw:border tw:border-secondary"
         data-testid="entity-search-settings-header"
         style={getLayoutGutter(0, 16)}>
         <Grid.Item className="layout-column" span={24}>
           <TitleBreadcrumb titleLinks={breadcrumbs} />
         </Grid.Item>
         <Grid.Item className="layout-column flex items-center gap-4" span={24}>
-          <Icon className="entity-icon" component={entityData?.icon} />
+          {EntityIcon && (
+            <EntityIcon className="entity-icon tw:size-[55px] tw:shrink-0" />
+          )}
           <div
             className="page-header-container"
             data-testid="page-header-container">
@@ -913,157 +947,172 @@ const EntitySearchSettings = () => {
         </Grid.Item>
       </Grid>
       <Box
-        className="layout-row d-flex gap-5 items-start entity-search-settings-content m-x-0"
+        className="layout-row d-flex gap-5 items-start entity-search-settings-content m-x-0 tw:my-5 tw:h-[calc(100vh-250px)] tw:overflow-hidden"
         wrap="wrap">
         <Box
-          className="layout-column d-flex flex-column settings-left-panel"
+          className="layout-column d-flex flex-column settings-left-panel no-scrollbar tw:h-full tw:overflow-y-auto"
           style={{
             maxWidth: '33.33333333333333%',
             flex: '0 0 33.33333333333333%',
           }}>
-          <Collapse
-            accordion
-            activeKey={activeKey}
-            bordered={false}
+          <Accordion
             className="w-full entity-collapse-container"
-            onChange={handleCollapseChange}>
-            <Collapse.Panel
-              header={
+            expandedKeys={new Set([activeKey].filter(Boolean))}
+            onExpandedChange={(keys) =>
+              handleCollapseChange([...keys].map(String))
+            }>
+            <AccordionItem id="ranking" key="ranking">
+              <AccordionHeader className="tw:flex-row-reverse">
                 <Typography className="text-md font-semibold">
                   {t('label.ranking-detail-plural')}
                 </Typography>
-              }
-              key="ranking">
-              <div className="bg-white border-radius-card p-box configuration-container ranking-configuration-container">
-                {renderRankingSettings()}
-              </div>
-            </Collapse.Panel>
-            <Collapse.Panel
-              header={
-                <CollapseHeader
-                  dataTestId="add-field-btn"
-                  menuItems={menuItems}
-                  title={t('label.matching-fields')}
-                />
-              }
-              key="1">
-              <div className="bg-white configuration-container">
-                <Box
-                  className="layout-row p-y-xs"
-                  data-testid="field-configurations"
-                  wrap="wrap">
-                  {entitySearchFields.map(
-                    (
-                      field: {
-                        fieldName: string;
-                        weight: number;
-                        matchType?: MatchType;
-                      },
-                      index: number
-                    ) => (
-                      <Box
-                        className="layout-column tw:block m-b-sm"
-                        key={field.fieldName}
-                        style={{ maxWidth: '100%', flex: '0 0 100%' }}>
-                        <FieldConfiguration
-                          entityFields={entityFields}
-                          field={field}
-                          index={index}
-                          initialOpen={field.fieldName === lastAddedSearchField}
+              </AccordionHeader>
+              <AccordionPanel>
+                <div className="bg-white border-radius-card configuration-container ranking-configuration-container tw:max-h-[45vh] tw:w-full tw:overflow-y-auto tw:p-0">
+                  {renderRankingSettings()}
+                </div>
+              </AccordionPanel>
+            </AccordionItem>
+            <AccordionItem id="1" key="1">
+              <CollapseHeader
+                dataTestId="add-field-btn"
+                menuItems={menuItems}
+                title={
+                  <AccordionHeader>
+                    {t('label.matching-fields')}
+                  </AccordionHeader>
+                }
+              />
+              <AccordionPanel>
+                <div className="bg-white configuration-container tw:max-h-[45vh] tw:w-full tw:overflow-y-auto tw:p-0">
+                  <Box
+                    className="layout-row p-y-xs"
+                    data-testid="field-configurations"
+                    wrap="wrap">
+                    {entitySearchFields.map(
+                      (
+                        field: {
+                          fieldName: string;
+                          weight: number;
+                          matchType?: MatchType;
+                        },
+                        index: number
+                      ) => (
+                        <Box
+                          className="layout-column tw:block m-b-sm"
                           key={field.fieldName}
-                          searchSettings={searchSettings}
-                          onDeleteSearchField={handleDeleteSearchField}
-                          onFieldWeightChange={handleFieldWeightChange}
-                          onHighlightFieldsChange={handleHighlightFieldsChange}
-                          onMatchTypeChange={handleMatchTypeChange}
-                        />
-                      </Box>
-                    )
-                  )}
-                  {/* Score Mode and Boost Mode Section */}
-                  <Box className="layout-column flex flex-col w-full">
-                    <div className="p-y-xs p-x-sm border-radius-card m-b-sm bg-white config-section-content">
-                      <Typography
-                        className="text-xs font-normal"
-                        color="secondary">
-                        {t('label.score-mode')}
-                      </Typography>
-                      <Select
-                        bordered={false}
-                        className="w-full border-none custom-select"
-                        data-testid="score-mode-select"
-                        options={scoreModeOptions}
-                        value={searchSettings.scoreMode}
-                        onChange={(value: ScoreMode) =>
-                          handleModeUpdate('scoreMode', value)
-                        }
-                      />
-                    </div>
-                    <div className="p-y-xs p-x-sm border-radius-card m-b-sm bg-white config-section-content">
-                      <Typography
-                        className="text-xs font-normal"
-                        color="secondary">
-                        {t('label.boost-mode')}
-                      </Typography>
-                      <Select
-                        bordered={false}
-                        className="w-full border-none custom-select"
-                        data-testid="boost-mode-select"
-                        options={boostModeOptions}
-                        value={searchSettings.boostMode}
-                        onChange={(value: BoostMode) =>
-                          handleModeUpdate('boostMode', value)
-                        }
-                      />
-                    </div>
+                          style={{ maxWidth: '100%', flex: '0 0 100%' }}>
+                          <FieldConfiguration
+                            entityFields={entityFields}
+                            field={field}
+                            index={index}
+                            initialOpen={
+                              field.fieldName === lastAddedSearchField
+                            }
+                            key={field.fieldName}
+                            searchSettings={searchSettings}
+                            onDeleteSearchField={handleDeleteSearchField}
+                            onFieldWeightChange={handleFieldWeightChange}
+                            onHighlightFieldsChange={
+                              handleHighlightFieldsChange
+                            }
+                            onMatchTypeChange={handleMatchTypeChange}
+                          />
+                        </Box>
+                      )
+                    )}
+                    {/* Score Mode and Boost Mode Section */}
+                    <Box className="layout-column flex flex-col w-full">
+                      <div className="p-y-xs p-x-sm border-radius-card m-b-sm bg-white config-section-content tw:border tw:border-secondary">
+                        <Typography
+                          className="text-xs font-normal"
+                          color="secondary">
+                          {t('label.score-mode')}
+                        </Typography>
+                        <Select
+                          aria-label={t('label.score-mode')}
+                          data-testid="score-mode-select"
+                          items={scoreModeOptions}
+                          value={searchSettings.scoreMode ?? null}
+                          onChange={(key) =>
+                            handleModeUpdate('scoreMode', key as ScoreMode)
+                          }>
+                          {(item) => (
+                            <Select.Item id={item.id} label={item.label} />
+                          )}
+                        </Select>
+                      </div>
+                      <div className="p-y-xs p-x-sm border-radius-card m-b-sm bg-white config-section-content tw:border tw:border-secondary">
+                        <Typography
+                          className="text-xs font-normal"
+                          color="secondary">
+                          {t('label.boost-mode')}
+                        </Typography>
+                        <Select
+                          aria-label={t('label.boost-mode')}
+                          data-testid="boost-mode-select"
+                          items={boostModeOptions}
+                          value={searchSettings.boostMode ?? null}
+                          onChange={(key) =>
+                            handleModeUpdate('boostMode', key as BoostMode)
+                          }>
+                          {(item) => (
+                            <Select.Item id={item.id} label={item.label} />
+                          )}
+                        </Select>
+                      </div>
+                    </Box>
                   </Box>
-                </Box>
-              </div>
-            </Collapse.Panel>
-            <Collapse.Panel
-              header={
-                <CollapseHeader
-                  dataTestId="add-term-boost-btn"
-                  handleAddNewBoost={handleAddNewTermBoost}
-                  title={t('label.term-boost')}
-                />
-              }
-              key="2">
-              <div className="bg-white border-radius-card p-box configuration-container">
-                <TermBoostList
-                  className="flex-column justify-center"
-                  handleDeleteTermBoost={handleDeleteTermBoost}
-                  handleTermBoostChange={handleTermBoostChange}
-                  showNewTermBoost={showNewTermBoost}
-                  termBoostCardClassName="term-boost-card"
-                  termBoosts={searchSettings.termBoosts ?? []}
-                />
-              </div>
-            </Collapse.Panel>
-            <Collapse.Panel
-              header={
-                <CollapseHeader
-                  dataTestId="add-field-value-boost-btn"
-                  handleAddNewBoost={handleAddNewFieldValueBoost}
-                  title={t('label.field-value-boost')}
-                />
-              }
-              key="3">
-              <div className="bg-white border-radius-card p-box configuration-container">
-                <FieldValueBoostList
-                  entitySearchSettingsPage
-                  dataTestId="entity-field-value-boost-table"
-                  fieldValueBoosts={searchSettings.fieldValueBoosts ?? []}
-                  handleDeleteFieldValueBoost={handleDeleteFieldValueBoost}
-                  handleEditFieldValueBoost={handleEditFieldValueBoost}
-                  isLoading={false}
-                />
-              </div>
-            </Collapse.Panel>
-          </Collapse>
+                </div>
+              </AccordionPanel>
+            </AccordionItem>
+            <AccordionItem id="2" key="2">
+              <CollapseHeader
+                dataTestId="add-term-boost-btn"
+                handleAddNewBoost={handleAddNewTermBoost}
+                title={
+                  <AccordionHeader>{t('label.term-boost')}</AccordionHeader>
+                }
+              />
+              <AccordionPanel>
+                <div className="bg-white border-radius-card configuration-container tw:max-h-[45vh] tw:w-full tw:overflow-y-auto tw:p-0">
+                  <TermBoostList
+                    className="flex-column justify-center"
+                    handleDeleteTermBoost={handleDeleteTermBoost}
+                    handleTermBoostChange={handleTermBoostChange}
+                    showNewTermBoost={showNewTermBoost}
+                    termBoosts={searchSettings.termBoosts ?? []}
+                  />
+                </div>
+              </AccordionPanel>
+            </AccordionItem>
+            <AccordionItem id="3" key="3">
+              <CollapseHeader
+                dataTestId="add-field-value-boost-btn"
+                handleAddNewBoost={handleAddNewFieldValueBoost}
+                title={
+                  <AccordionHeader>
+                    {t('label.field-value-boost')}
+                  </AccordionHeader>
+                }
+              />
+              <AccordionPanel>
+                <div className="bg-white border-radius-card configuration-container tw:max-h-[45vh] tw:w-full tw:overflow-y-auto tw:p-0">
+                  <FieldValueBoostList
+                    entitySearchSettingsPage
+                    dataTestId="entity-field-value-boost-table"
+                    fieldValueBoosts={searchSettings.fieldValueBoosts ?? []}
+                    handleDeleteFieldValueBoost={handleDeleteFieldValueBoost}
+                    handleEditFieldValueBoost={handleEditFieldValueBoost}
+                    isLoading={false}
+                  />
+                </div>
+              </AccordionPanel>
+            </AccordionItem>
+          </Accordion>
         </Box>
         <Box
-          className="layout-column bg-white border-radius-card p-box h-full d-flex flex-column preview-section"
+          className="layout-column bg-white border-radius-card p-box h-full d-flex flex-column preview-section tw:flex-2 tw:border tw:border-secondary"
           style={{ maxWidth: '66.66666666666666%' }}>
           <SearchPreview
             disabledSave={!searchSettings.isUpdated || isSaving}
@@ -1075,16 +1124,17 @@ const EntitySearchSettings = () => {
         </Box>
       </Box>
 
-      <FieldValueBoostModal
-        entityOptions={fieldValueBoostOptions ?? []}
-        open={showNewFieldValueBoost}
-        selectedBoost={selectedFieldValueBoost}
-        onCancel={() => {
-          setShowNewFieldValueBoost(false);
-          setSelectedFieldValueBoost(undefined);
-        }}
-        onSave={handleSaveFieldValueBoost}
-      />
+      {showNewFieldValueBoost && (
+        <FieldValueBoostDialog
+          boost={selectedFieldValueBoost}
+          fieldOptions={fieldValueBoostOptions ?? []}
+          onClose={() => {
+            setShowNewFieldValueBoost(false);
+            setSelectedFieldValueBoost(undefined);
+          }}
+          onSave={handleSaveFieldValueBoost}
+        />
+      )}
     </PageLayoutV1>
   );
 };

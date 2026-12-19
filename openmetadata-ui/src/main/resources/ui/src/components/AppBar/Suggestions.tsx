@@ -12,12 +12,12 @@
  */
 
 import { Button, Typography } from '@openmetadata/ui-core-components';
+import { Suggestions02 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { isEmpty, isString } from 'lodash';
 import Qs from 'qs';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as IconSuggestionsBlue } from '../../assets/svg/ic-suggestions-blue.svg';
 import { PAGE_SIZE_BASE } from '../../constants/constants';
 import {
   APICollectionSource,
@@ -47,7 +47,6 @@ import {
   TopicSource,
   WorksheetSource,
 } from '../../context/GlobalSearchProvider/GlobalSearchSuggestions/GlobalSearchSuggestions.interface';
-import { useTourProvider } from '../../context/TourProvider/TourProvider';
 import { SearchIndex } from '../../enums/search.enum';
 import { ContainerSearchSource } from '../../interface/search.interface';
 import { searchQuery } from '../../rest/searchAPI';
@@ -80,7 +79,6 @@ const Suggestions = ({
   onSearchTextUpdate,
 }: SuggestionProp) => {
   const { t } = useTranslation();
-  const { isTourOpen } = useTourProvider();
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [options, setOptions] = useState<Array<Option>>([]);
   const [suggestions, setSuggestions] = useState<SuggestionsObject>({
@@ -393,12 +391,12 @@ const Suggestions = ({
   }, [isNLPActive, quickFilter, searchText, searchCriteria]);
 
   useEffect(() => {
-    if (searchText && !isTourOpen) {
+    if (searchText) {
       fetchSearchData();
     } else {
       setIsLoading(false);
     }
-  }, [fetchSearchData, searchText, isTourOpen]);
+  }, [fetchSearchData, searchText]);
 
   // Add a function to render AI query suggestions
   const renderAIQuerySuggestions = () => {
@@ -422,7 +420,7 @@ const Suggestions = ({
             data-testid="nlp-suggestions-button"
             iconLeading={
               <div className="nlp-button w-6 h-6 flex-center">
-                <IconSuggestionsBlue />
+                <Suggestions02 className="tw:text-fg-brand-primary" size={14} />
               </div>
             }
             key={query}
@@ -444,7 +442,7 @@ const Suggestions = ({
     return renderAIQuerySuggestions();
   }
 
-  if (options.length === 0 && !isTourOpen && !isEmpty(searchText)) {
+  if (options.length === 0 && !isEmpty(searchText)) {
     return (
       <Typography>
         <Transi18next

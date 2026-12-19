@@ -15,7 +15,6 @@ import { Card } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import { ReactNode } from 'react';
 import EntityListSkeleton from '../../../../common/Skeleton/MyData/EntityListSkeleton/EntityListSkeleton.component';
-import './widget-wrapper.less';
 
 export interface WidgetWrapperProps {
   children: ReactNode;
@@ -37,7 +36,7 @@ const WidgetWrapper = ({
   return (
     <Card
       className={classNames(
-        'widget-wrapper-container card-widget tw:flex tw:h-full tw:flex-col tw:hover:shadow-md',
+        'widget-wrapper-container card-widget tw:flex tw:h-full tw:flex-col',
         className
       )}
       data-testid={dataTestId}>
@@ -49,7 +48,9 @@ const WidgetWrapper = ({
         dataLength={dataLength}
         loading={loading}
         skeletonContainerStyle={{ marginLeft: '20px', marginTop: '20px' }}>
-        <div className="widget-wrapper-content">{children}</div>
+        <div className="widget-wrapper-content tw:relative tw:flex tw:h-full tw:flex-col tw:overflow-hidden">
+          {children}
+        </div>
       </EntityListSkeleton>
     </Card>
   );

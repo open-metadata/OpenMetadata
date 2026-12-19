@@ -60,7 +60,7 @@ def get_impala_table_or_view_names(connection, schema=None, target_type="table")
     """
     query = "show tables"
     if schema:
-        query += " IN " + schema
+        query += " IN " + _quote_identifier(schema)
 
     cursor = connection.execute(text(query))
     results = cursor.fetchall()
@@ -99,7 +99,9 @@ def get_table_comment(self, connection, table_name, schema_name, **kw):  # pylin
     """
     full_table_name = f"{schema_name}.{table_name}" if schema_name is not None else table_name
     split_name = full_table_name.split(".")
-    query = IMPALA_GET_COMMENTS.format(schema_name=split_name[0], table_name=split_name[1])
+    query = IMPALA_GET_COMMENTS.format(
+        schema_name=_quote_identifier(split_name[0]), table_name=_quote_identifier(split_name[1])
+    )
     cursor = connection.execute(text(query))
     results = cursor.fetchall()
 

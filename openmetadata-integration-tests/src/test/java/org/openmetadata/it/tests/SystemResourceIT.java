@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.awaitility.Awaitility.await;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -26,11 +27,14 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.unboundid.ldap.listener.InMemoryDirectoryServer;
 import com.unboundid.ldap.listener.InMemoryDirectoryServerConfig;
 import com.unboundid.ldap.listener.InMemoryListenerConfig;
 import com.unboundid.ldap.sdk.LDAPException;
 import com.unboundid.ldif.LDIFException;
+import jakarta.ws.rs.BadRequestException;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.URI;
@@ -49,7 +53,12 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -57,15 +66,22 @@ import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.api.configuration.LogoConfiguration;
 import org.openmetadata.api.configuration.ThemeConfiguration;
 import org.openmetadata.api.configuration.UiThemePreference;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.EntityRulesUtil;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.QueuedSearchWrites;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
@@ -75,10 +91,12 @@ import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.configuration.LoginConfiguration;
 import org.openmetadata.schema.api.configuration.profiler.MetricConfigurationDefinition;
 import org.openmetadata.schema.api.configuration.profiler.ProfilerConfiguration;
+import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.UpdateColumn;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.lineage.LineageSettings;
 import org.openmetadata.schema.api.search.AllowedSearchFields;
 import org.openmetadata.schema.api.search.AssetTypeConfiguration;
@@ -91,26 +109,35 @@ import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.api.security.ClientType;
 import org.openmetadata.schema.api.security.ResponseType;
+import org.openmetadata.schema.api.tasks.CreateTask;
+import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.auth.LdapConfiguration;
 import org.openmetadata.schema.configuration.AssetCertificationSettings;
+import org.openmetadata.schema.configuration.EntityRulesSettings;
 import org.openmetadata.schema.configuration.GlossarySettings;
 import org.openmetadata.schema.configuration.SecurityConfiguration;
 import org.openmetadata.schema.configuration.WorkflowSettings;
 import org.openmetadata.schema.entity.classification.Classification;
 import org.openmetadata.schema.entity.classification.Tag;
+import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
+import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.profiler.MetricType;
 import org.openmetadata.schema.services.connections.metadata.AuthProvider;
 import org.openmetadata.schema.settings.Settings;
 import org.openmetadata.schema.settings.SettingsType;
+import org.openmetadata.schema.system.FieldError;
 import org.openmetadata.schema.system.SecurityValidationResponse;
 import org.openmetadata.schema.system.TestLoginCredentialsRequest;
 import org.openmetadata.schema.system.TestLoginProtocol;
@@ -122,21 +149,30 @@ import org.openmetadata.schema.system.TestLoginTokenRequest;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.DescriptionUpdatePayload;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.SemanticsRule;
 import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.type.TaskCategory;
+import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.fluent.Databases;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.SystemTokenDAOs.SystemDAO;
 import org.openmetadata.service.jdbi3.oauth.OAuthRecords;
+import org.openmetadata.service.resources.settings.SettingsHook;
+import org.openmetadata.service.resources.settings.SettingsHooks;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.TestLoginCallbackPage;
 import org.openmetadata.service.security.auth.SecurityConfigurationManager;
@@ -157,6 +193,83 @@ import org.openmetadata.service.util.EntityUtil;
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class SystemResourceIT {
+
+  /** A task takes its target's domains in prepare; a PATCH must not hide them from the rules. */
+  @Test
+  void test_taskPatchKeepsItsTargetsInheritedDomainsForTheRules(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Domain domain =
+        client
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix("task_rule_domain"))
+                    .withDescription("task rule domain")
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE));
+    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    Database database =
+        Databases.create()
+            .name(ns.prefix("task_rule_db"))
+            .in(service.getFullyQualifiedName())
+            .execute();
+    DatabaseSchema schema =
+        client
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName(ns.prefix("task_rule_schema"))
+                    .withDatabase(database.getFullyQualifiedName())
+                    .withDomains(List.of(domain.getFullyQualifiedName())));
+    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    Task task =
+        client
+            .tasks()
+            .create(
+                new CreateTask()
+                    .withName(ns.prefix("task_rule_task"))
+                    .withDescription("before")
+                    .withCategory(TaskCategory.MetadataUpdate)
+                    .withType(TaskEntityType.DescriptionUpdate)
+                    .withAbout(String.format("<#E::table::%s>", table.getFullyQualifiedName()))
+                    .withPayload(
+                        new DescriptionUpdatePayload()
+                            .withFieldPath("description")
+                            .withCurrentDescription(table.getDescription())
+                            .withNewDescription("proposed")));
+    // The generated with* setters mutate in place, so the original is kept as its own JSON copy.
+    String original = JsonUtils.pojoToJson(EntityRulesUtil.getEntityRulesSettings(client));
+    Settings withRule = JsonUtils.readValue(original, Settings.class);
+    EntityRulesSettings rules =
+        new ObjectMapper().convertValue(withRule.getConfigValue(), EntityRulesSettings.class);
+    List<SemanticsRule> withTaskRule = new ArrayList<>(rules.getEntitySemantics());
+    withTaskRule.add(
+        new SemanticsRule()
+            .withName(ns.prefix("tasksNeedADomain"))
+            .withDescription("Tasks must belong to a domain")
+            .withRule("{\"!!\":[{\"var\":\"domains\"}]}")
+            .withEntityType(Entity.TASK)
+            .withEnabled(true));
+    try {
+      EntityRulesUtil.updateSettings(
+          client, withRule.withConfigValue(rules.withEntitySemantics(withTaskRule)));
+
+      client
+          .tasks()
+          .patch(
+              task.getId().toString(),
+              new ObjectMapper()
+                  .readTree(
+                      "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"after\"}]"));
+
+      assertEquals("after", client.tasks().get(task.getId().toString()).getDescription());
+    } finally {
+      EntityRulesUtil.updateSettings(client, JsonUtils.readValue(original, Settings.class));
+    }
+    assertFalse(
+        JsonUtils.pojoToJson(EntityRulesUtil.getEntityRulesSettings(client))
+            .contains("tasksNeedADomain"),
+        "The temporary task rule must be gone after the test");
+  }
 
   @Test
   void testDisabledGlossaryPropagationStillValidatesConflicts(TestNamespace ns) throws Exception {
@@ -377,6 +490,350 @@ public class SystemResourceIT {
   }
 
   @Test
+  void test_putAppConfiguration_nonAdminForbidden() throws Exception {
+    String original = getAppConfigurationJson();
+    String other = otherAppMode(original);
+    try {
+      assertEquals(
+          403,
+          statusOf(
+              () ->
+                  SdkClients.user1Client()
+                      .getHttpClient()
+                      .executeForString(
+                          HttpMethod.PUT,
+                          "/v1/system/settings",
+                          appConfigurationWith(other),
+                          RequestOptions.builder().build())));
+      assertEquals(MAPPER.readTree(original), MAPPER.readTree(getAppConfigurationJson()));
+    } finally {
+      putAppConfiguration(original);
+    }
+  }
+
+  @Test
+  void test_putAppConfiguration_adminWritesTheTenantDefault() throws Exception {
+    String original = getAppConfigurationJson();
+    String other = otherAppMode(original);
+    try {
+      putAppConfiguration(appConfigurationWith(other));
+
+      assertEquals(other, storedAppMode());
+    } finally {
+      putAppConfiguration(original);
+    }
+  }
+
+  @Test
+  void test_patchAppConfiguration_persistsTheTenantDefault() throws Exception {
+    String original = getAppConfigurationJson();
+    String other = otherAppMode(original);
+    ArrayNode patch = MAPPER.createArrayNode();
+    patch.addObject().put("op", "add").put("path", "/defaultAppMode").put("value", other);
+    try {
+      SdkClients.adminClient()
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.PATCH,
+              "/v1/system/settings/" + SettingsType.APP_CONFIGURATION.value(),
+              patch);
+
+      assertEquals(other, storedAppMode());
+    } finally {
+      putAppConfiguration(original);
+    }
+  }
+
+  @Test
+  void settingsHookRefusalStoresNothingOnPutAndPatch() throws Exception {
+    String path = "/v1/system/settings/" + SettingsType.LINEAGE_SETTINGS.value();
+    JsonNode original = storedConfigValue(path);
+    ObjectNode refused = original.deepCopy();
+    refused.put("upstreamDepth", REFUSED_DEPTH);
+    ArrayNode refusedPatch = MAPPER.createArrayNode();
+    refusedPatch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/upstreamDepth")
+        .put("value", REFUSED_DEPTH);
+    int originalDepth = original.get("upstreamDepth").asInt();
+    int acceptedDepth = originalDepth % 5 + 1;
+    ArrayNode acceptedPatch = MAPPER.createArrayNode();
+    acceptedPatch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/upstreamDepth")
+        .put("value", acceptedDepth);
+    RefusingHook hook =
+        new RefusingHook(
+            settings ->
+                JsonUtils.convertValue(settings.getConfigValue(), LineageSettings.class)
+                        .getUpstreamDepth()
+                    == REFUSED_DEPTH);
+    SettingsHooks.register(SettingsType.LINEAGE_SETTINGS, hook);
+    try {
+      assertEquals(400, statusOf(() -> putSettings(SettingsType.LINEAGE_SETTINGS, refused)));
+      assertEquals(400, statusOf(() -> patchSettings(path, refusedPatch)));
+      assertEquals(original, storedConfigValue(path));
+      assertEquals(0, hook.afterSaves.get());
+
+      patchSettings(path, acceptedPatch);
+      assertEquals(1, hook.afterSaves.get());
+      assertEquals(acceptedDepth, hook.storedAtAfterSave.get().get("upstreamDepth").asInt());
+
+      putSettings(SettingsType.LINEAGE_SETTINGS, original);
+      assertEquals(2, hook.afterSaves.get());
+      assertEquals(originalDepth, hook.storedAtAfterSave.get().get("upstreamDepth").asInt());
+    } finally {
+      SettingsHooks.unregister(SettingsType.LINEAGE_SETTINGS);
+      putSettings(SettingsType.LINEAGE_SETTINGS, original);
+    }
+  }
+
+  @Test
+  void settingsHookRefusalStoresNothingOnGlossaryTermRelationPatch() throws Exception {
+    String path = "/v1/system/settings/" + SettingsType.GLOSSARY_TERM_RELATION_SETTINGS.value();
+    JsonNode original = storedConfigValue(path);
+    ArrayNode unchangedPatch = MAPPER.createArrayNode();
+    unchangedPatch
+        .addObject()
+        .put("op", "test")
+        .put("path", "/relationTypes/0/name")
+        .set("value", original.path("relationTypes").path(0).path("name"));
+    RefusingHook hook = new RefusingHook(settings -> true);
+    SettingsHooks.register(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS, hook);
+    try {
+      assertEquals(400, statusOf(() -> patchSettings(path, unchangedPatch)));
+      assertEquals(original, storedConfigValue(path));
+      assertEquals(0, hook.afterSaves.get());
+    } finally {
+      SettingsHooks.unregister(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS);
+    }
+  }
+
+  @Test
+  void settingsHooksRunOnGlossaryTermRelationTypeEndpoints() throws Exception {
+    String settingsPath =
+        "/v1/system/settings/" + SettingsType.GLOSSARY_TERM_RELATION_SETTINGS.value();
+    String typesPath = settingsPath + "/relationTypes";
+    String name = "hookCheck" + UUID.randomUUID().toString().substring(0, 8);
+    ObjectNode relationType = MAPPER.createObjectNode();
+    relationType.put("name", name).put("displayName", "Hook check").put("category", "associative");
+    JsonNode original = storedConfigValue(settingsPath);
+    RefusingHook refusing = new RefusingHook(settings -> true);
+    RefusingHook accepting = new RefusingHook(settings -> false);
+    try {
+      SettingsHooks.register(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS, refusing);
+      assertEquals(400, statusOf(() -> postJson(typesPath, relationType)));
+      assertEquals(original, storedConfigValue(settingsPath));
+      assertEquals(0, refusing.afterSaves.get());
+
+      SettingsHooks.register(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS, accepting);
+      postJson(typesPath, relationType);
+      assertEquals(1, accepting.afterSaves.get());
+    } finally {
+      SettingsHooks.unregister(SettingsType.GLOSSARY_TERM_RELATION_SETTINGS);
+      SdkClients.adminClient()
+          .getHttpClient()
+          .executeForString(
+              HttpMethod.DELETE, typesPath + "/" + name, null, RequestOptions.builder().build());
+    }
+  }
+
+  @Test
+  void contextHealthSettingsRoundTripAdminOnly() throws Exception {
+    String path = "/v1/system/settings/" + SettingsType.CONTEXT_HEALTH_SETTINGS.value();
+    String body =
+        MAPPER.writeValueAsString(
+            Map.of(
+                "config_type",
+                SettingsType.CONTEXT_HEALTH_SETTINGS.value(),
+                "config_value",
+                Map.of(
+                    "schedule",
+                    "0 3 * * *",
+                    "fixThresholds",
+                    Map.of("minConversations", 25, "minUsers", 4),
+                    "privacy",
+                    Map.of("sampleVisibility", "NOBODY"))));
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT, "/v1/system/settings", body, RequestOptions.builder().build());
+
+    String stored =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, path, null, RequestOptions.builder().build());
+    JsonNode sent = MAPPER.readTree(body).path("config_value");
+    JsonNode returned = MAPPER.readTree(stored).path("config_value");
+    sent.fieldNames().forEachRemaining(field -> assertEquals(sent.get(field), returned.get(field)));
+    assertEquals(
+        403,
+        statusOf(
+            () ->
+                SdkClients.user1Client()
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.GET, path, null, RequestOptions.builder().build())));
+  }
+
+  @Test
+  void contextHealthSettingsBelowTheSchemaMinimumAreRefusedWithoutAHook() throws Exception {
+    String path = "/v1/system/settings/" + SettingsType.CONTEXT_HEALTH_SETTINGS.value();
+    ObjectNode valid = MAPPER.createObjectNode();
+    valid.putObject("fixThresholds").put("minConversations", 25).put("minUsers", 4);
+    putSettings(SettingsType.CONTEXT_HEALTH_SETTINGS, valid);
+    JsonNode stored = storedConfigValue(path);
+    ObjectNode belowMinimum = valid.deepCopy();
+    ((ObjectNode) belowMinimum.get("fixThresholds")).put("minConversations", 0);
+    ArrayNode belowMinimumPatch = MAPPER.createArrayNode();
+    belowMinimumPatch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/fixThresholds/minUsers")
+        .put("value", 0);
+
+    assertEquals(
+        400, statusOf(() -> putSettings(SettingsType.CONTEXT_HEALTH_SETTINGS, belowMinimum)));
+    assertEquals(400, statusOf(() -> patchSettings(path, belowMinimumPatch)));
+    assertEquals(stored, storedConfigValue(path));
+  }
+
+  @Test
+  void contextHealthSettingsUnknownSampleVisibilityIsRefused() throws Exception {
+    SettingsType type = SettingsType.CONTEXT_HEALTH_SETTINGS;
+    String path = "/v1/system/settings/" + type.value();
+    ObjectNode valid = MAPPER.createObjectNode();
+    valid.putObject("privacy").put("sampleVisibility", "NOBODY");
+    putSettings(type, valid);
+    JsonNode stored = storedConfigValue(path);
+    String unknownVisibility = "EVERYONE";
+    ObjectNode invalid = valid.deepCopy();
+    ((ObjectNode) invalid.get("privacy")).put("sampleVisibility", unknownVisibility);
+    ArrayNode patch = MAPPER.createArrayNode();
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/privacy/sampleVisibility")
+        .put("value", unknownVisibility);
+
+    assertAll(
+        () -> assertEquals(400, statusOf(() -> putSettings(type, invalid)), "PUT"),
+        () -> assertEquals(stored, storedConfigValue(path)),
+        () -> assertEquals(400, statusOf(() -> patchSettings(path, patch)), "PATCH"),
+        () -> assertEquals(stored, storedConfigValue(path)));
+  }
+
+  private static String otherAppMode(String appConfigurationJson) throws Exception {
+    String current =
+        MAPPER.readTree(appConfigurationJson).path("config_value").path("defaultAppMode").asText();
+    return "classic".equals(current) ? "ai" : "classic";
+  }
+
+  private static String storedAppMode() throws Exception {
+    return MAPPER
+        .readTree(getAppConfigurationJson())
+        .path("config_value")
+        .path("defaultAppMode")
+        .asText();
+  }
+
+  private static void putAppConfiguration(String json) {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT, "/v1/system/settings", json, RequestOptions.builder().build());
+  }
+
+  private static String getAppConfigurationJson() {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.GET,
+            "/v1/system/settings/" + SettingsType.APP_CONFIGURATION.value(),
+            null,
+            RequestOptions.builder().build());
+  }
+
+  private static JsonNode storedConfigValue(String path) throws Exception {
+    return MAPPER
+        .readTree(
+            SdkClients.adminClient()
+                .getHttpClient()
+                .executeForString(HttpMethod.GET, path, null, RequestOptions.builder().build()))
+        .path("config_value");
+  }
+
+  private static void putSettings(SettingsType type, JsonNode configValue) throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("config_type", type.value());
+    body.set("config_value", configValue);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/system/settings",
+            MAPPER.writeValueAsString(body),
+            RequestOptions.builder().build());
+  }
+
+  private static void postJson(String path, JsonNode body) throws Exception {
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.POST,
+            path,
+            MAPPER.writeValueAsString(body),
+            RequestOptions.builder().build());
+  }
+
+  private static void patchSettings(String path, ArrayNode patch) {
+    SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.PATCH, path, patch);
+  }
+
+  /**
+   * Refuses what {@code refused} matches, counts the after-save steps that run, and keeps the value
+   * stored in the database when the last one ran, to show it runs after the write.
+   */
+  private static final class RefusingHook implements SettingsHook {
+    private final AtomicInteger afterSaves = new AtomicInteger();
+    private final AtomicReference<JsonNode> storedAtAfterSave = new AtomicReference<>();
+    private final Predicate<Settings> refused;
+
+    private RefusingHook(Predicate<Settings> refused) {
+      this.refused = refused;
+    }
+
+    @Override
+    public void validate(Settings settings) {
+      if (refused.test(settings)) {
+        throw new BadRequestException("Refused by the test hook");
+      }
+    }
+
+    @Override
+    public void afterSave(Settings settings) {
+      storedAtAfterSave.set(
+          JsonUtils.readTree(
+              Entity.getCollectionDAO()
+                  .systemDAO()
+                  .getConfigJsonWithKey(settings.getConfigType().value())));
+      afterSaves.incrementAndGet();
+    }
+  }
+
+  private static String appConfigurationWith(String defaultAppMode) throws Exception {
+    return MAPPER.writeValueAsString(
+        Map.of(
+            "config_type",
+            SettingsType.APP_CONFIGURATION.value(),
+            "config_value",
+            Map.of("defaultAppMode", defaultAppMode)));
+  }
+
+  @Test
   void testGlossaryTagPropagationPreference(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     String settingsPath = "/v1/system/settings/" + SettingsType.GLOSSARY_SETTINGS.value();
@@ -584,7 +1041,14 @@ public class SystemResourceIT {
   }
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final int REFUSED_DEPTH = 99;
+  private static final String SECURITY_CONFIG_PATH = "/v1/system/security/config";
+  private static final String ALLOWED_DOMAIN = "open-metadata.org";
+  private static final String OUT_OF_DOMAIN = "not-allowed.example";
   private static final String TEST_LOGIN_PATH = "/v1/system/security/test-login";
+  // pipelineServiceClient is left out: the test server runs without Airflow.
+  private static final List<String> STATUS_CHECKS_A_RUNNING_SERVER_PASSES =
+      List.of("database", "searchInstance", "jwks");
   private static final String ADMIN_EMAIL = "admin@open-metadata.org";
   // Mirrors TestLoginRoundTrip.MAX_CREDENTIAL_TESTS_PER_WINDOW, which is package-private.
   private static final int CREDENTIAL_TESTS_PER_WINDOW = 10;
@@ -670,6 +1134,14 @@ public class SystemResourceIT {
     assertFalse(
         statusNode.has("LDAP"),
         "The status reports on an LDAP directory only when LDAP is the login provider");
+    STATUS_CHECKS_A_RUNNING_SERVER_PASSES.forEach(check -> assertStepPassed(statusNode, check));
+  }
+
+  private static void assertStepPassed(JsonNode statusNode, String step) {
+    JsonNode validation = statusNode.path(step);
+    assertTrue(
+        validation.path("passed").asBoolean(),
+        "The " + step + " check should pass: " + validation.path("message").asText());
   }
 
   @Test
@@ -1170,8 +1642,37 @@ public class SystemResourceIT {
   @Test
   void test_updateLoginConfiguration() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
+    LoginConfiguration original = getLoginConfiguration(client);
+    LoginConfiguration wanted =
+        new LoginConfiguration()
+            .withMaxLoginFailAttempts(original.getMaxLoginFailAttempts() + 2)
+            .withAccessBlockTime(original.getAccessBlockTime() + 300)
+            .withJwtTokenExpiryTime(original.getJwtTokenExpiryTime() + 3600);
 
-    String settingsJson =
+    try {
+      assertLoginConfiguration(wanted, putLoginConfiguration(client, wanted));
+      assertLoginConfiguration(wanted, getLoginConfiguration(client));
+      // The public endpoint the sign-in and login-configuration pages read.
+      assertLoginConfiguration(
+          wanted,
+          MAPPER.readValue(
+              client
+                  .getHttpClient()
+                  .executeForString(
+                      HttpMethod.GET,
+                      "/v1/system/config/loginConfig",
+                      null,
+                      RequestOptions.builder().build()),
+              LoginConfiguration.class));
+    } finally {
+      putLoginConfiguration(client, original);
+      assertLoginConfiguration(original, getLoginConfiguration(client));
+    }
+  }
+
+  private static LoginConfiguration getLoginConfiguration(OpenMetadataClient client)
+      throws Exception {
+    String json =
         client
             .getHttpClient()
             .executeForString(
@@ -1179,56 +1680,31 @@ public class SystemResourceIT {
                 "/v1/system/settings/" + SettingsType.LOGIN_CONFIGURATION.value(),
                 null,
                 RequestOptions.builder().build());
+    return MAPPER.convertValue(
+        MAPPER.readValue(json, Settings.class).getConfigValue(), LoginConfiguration.class);
+  }
 
-    Settings settings = MAPPER.readValue(settingsJson, Settings.class);
-    LoginConfiguration loginConfig =
-        MAPPER.convertValue(settings.getConfigValue(), LoginConfiguration.class);
-
-    int originalMaxAttempts = loginConfig.getMaxLoginFailAttempts();
-    int originalBlockTime = loginConfig.getAccessBlockTime();
-    int originalTokenExpiry = loginConfig.getJwtTokenExpiryTime();
-
-    loginConfig.setMaxLoginFailAttempts(5);
-    loginConfig.setAccessBlockTime(300);
-    loginConfig.setJwtTokenExpiryTime(7200);
-
-    Settings updatedSettings =
-        new Settings()
-            .withConfigType(SettingsType.LOGIN_CONFIGURATION)
-            .withConfigValue(loginConfig);
-
-    String updateJson = MAPPER.writeValueAsString(updatedSettings);
-    String updatedJson =
+  private static LoginConfiguration putLoginConfiguration(
+      OpenMetadataClient client, LoginConfiguration config) throws Exception {
+    Settings settings =
+        new Settings().withConfigType(SettingsType.LOGIN_CONFIGURATION).withConfigValue(config);
+    String json =
         client
             .getHttpClient()
             .executeForString(
                 HttpMethod.PUT,
                 "/v1/system/settings",
-                updateJson,
+                MAPPER.writeValueAsString(settings),
                 RequestOptions.builder().build());
+    return MAPPER.convertValue(
+        MAPPER.readValue(json, Settings.class).getConfigValue(), LoginConfiguration.class);
+  }
 
-    Settings updated = MAPPER.readValue(updatedJson, Settings.class);
-    LoginConfiguration updatedLoginConfig =
-        MAPPER.convertValue(updated.getConfigValue(), LoginConfiguration.class);
-
-    assertEquals(5, updatedLoginConfig.getMaxLoginFailAttempts());
-    assertEquals(300, updatedLoginConfig.getAccessBlockTime());
-    assertEquals(7200, updatedLoginConfig.getJwtTokenExpiryTime());
-
-    loginConfig.setMaxLoginFailAttempts(originalMaxAttempts);
-    loginConfig.setAccessBlockTime(originalBlockTime);
-    loginConfig.setJwtTokenExpiryTime(originalTokenExpiry);
-
-    Settings resetSettings =
-        new Settings()
-            .withConfigType(SettingsType.LOGIN_CONFIGURATION)
-            .withConfigValue(loginConfig);
-
-    String resetJson = MAPPER.writeValueAsString(resetSettings);
-    client
-        .getHttpClient()
-        .executeForString(
-            HttpMethod.PUT, "/v1/system/settings", resetJson, RequestOptions.builder().build());
+  private static void assertLoginConfiguration(
+      LoginConfiguration expected, LoginConfiguration actual) {
+    assertEquals(expected.getMaxLoginFailAttempts(), actual.getMaxLoginFailAttempts());
+    assertEquals(expected.getAccessBlockTime(), actual.getAccessBlockTime());
+    assertEquals(expected.getJwtTokenExpiryTime(), actual.getJwtTokenExpiryTime());
   }
 
   @Test
@@ -1396,6 +1872,7 @@ public class SystemResourceIT {
   }
 
   @Test
+  @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
   void test_resetSearchSettingsToDefault() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
 
@@ -1412,7 +1889,9 @@ public class SystemResourceIT {
     SearchSettings searchConfig =
         MAPPER.convertValue(settings.getConfigValue(), SearchSettings.class);
 
-    searchConfig.getGlobalSettings().setEnableAccessControl(true);
+    boolean searchEnforced =
+        RbacPreferencesFixture.isEnforced(client, RbacPreferencesFixture.Surface.SEARCH);
+    searchConfig.getGlobalSettings().setEnableAccessControl(!searchEnforced);
     searchConfig.getGlobalSettings().setMaxAggregateSize(5000);
 
     AssetTypeConfiguration tableConfig =
@@ -1451,7 +1930,10 @@ public class SystemResourceIT {
     SearchSettings modifiedSearchConfig =
         MAPPER.convertValue(modifiedSettings.getConfigValue(), SearchSettings.class);
 
-    assertEquals(true, modifiedSearchConfig.getGlobalSettings().getEnableAccessControl());
+    assertNull(modifiedSearchConfig.getGlobalSettings().getEnableAccessControl());
+    assertEquals(
+        searchEnforced,
+        RbacPreferencesFixture.isEnforced(client, RbacPreferencesFixture.Surface.SEARCH));
     assertEquals(5000, modifiedSearchConfig.getGlobalSettings().getMaxAggregateSize());
 
     client
@@ -1475,7 +1957,7 @@ public class SystemResourceIT {
     SearchSettings resetSearchConfig =
         MAPPER.convertValue(resetSettings.getConfigValue(), SearchSettings.class);
 
-    assertEquals(false, resetSearchConfig.getGlobalSettings().getEnableAccessControl());
+    assertNull(resetSearchConfig.getGlobalSettings().getEnableAccessControl());
     assertEquals(10000, resetSearchConfig.getGlobalSettings().getMaxAggregateSize());
   }
 
@@ -1926,6 +2408,78 @@ public class SystemResourceIT {
         deletedProfilerSettings.getMetricConfiguration());
   }
 
+  /**
+   * An unknown metric, or a setting type the reads cannot map, is refused with a 400; a row stored
+   * before that check no longer hides the other settings from the list, and a valid value still
+   * overwrites it.
+   */
+  @Test
+  void test_profilerConfiguration_refusesUnknownMetricAndRecoversFromAStoredOne() throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SystemDAO dao = Entity.getCollectionDAO().systemDAO();
+    String key = SettingsType.PROFILER_CONFIGURATION.value();
+    String original = dao.getConfigJsonWithKey(key);
+    String invalid =
+        "{\"metricConfiguration\":[{\"dataType\":\"INT\",\"metrics\":[\"MEAN\"],\"disabled\":false}]}";
+
+    try {
+      assertEquals(400, statusOf(() -> putProfilerConfiguration(client, invalid)));
+      assertEquals(
+          400,
+          statusOf(
+              () ->
+                  client
+                      .getHttpClient()
+                      .executeForString(
+                          HttpMethod.PUT,
+                          "/v1/system/settings",
+                          "{\"config_type\":\"sandboxModeEnabled\",\"config_value\":true}",
+                          RequestOptions.builder().build())),
+          "A setting type the reads cannot map is refused, not stored");
+
+      dao.insertSettings(key, invalid);
+      JsonNode all =
+          MAPPER.readTree(
+              client
+                  .getHttpClient()
+                  .executeForString(
+                      HttpMethod.GET,
+                      "/v1/system/settings",
+                      null,
+                      RequestOptions.builder().build()));
+      assertTrue(
+          all.path("paging").path("total").asInt() > 0,
+          "One unreadable row must not hide every other setting");
+
+      Settings repaired =
+          MAPPER.readValue(
+              putProfilerConfiguration(client, invalid.replace("MEAN", "mean")), Settings.class);
+      assertEquals(
+          List.of(MetricType.MEAN),
+          MAPPER
+              .convertValue(repaired.getConfigValue(), ProfilerConfiguration.class)
+              .getMetricConfiguration()
+              .getFirst()
+              .getMetrics());
+    } finally {
+      if (original == null) {
+        dao.delete(key);
+      } else {
+        putProfilerConfiguration(client, original);
+      }
+    }
+  }
+
+  private static String putProfilerConfiguration(OpenMetadataClient client, String valueJson) {
+    return client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT,
+            "/v1/system/settings",
+            "{\"config_type\":\"profilerConfiguration\",\"config_value\":" + valueJson + "}",
+            RequestOptions.builder().build());
+  }
+
   @Test
   void test_searchSettingsValidation() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
@@ -2283,6 +2837,296 @@ public class SystemResourceIT {
               originalSecurityConfigJson,
               RequestOptions.builder().build());
     }
+  }
+
+  @Test
+  void test_allowedEmailDomains_rejectsOutOfDomainUserCreation() throws Throwable {
+    String postRejected = uniqueUserName("postrejected");
+    String putRejected = uniqueUserName("putrejected");
+    String accepted = uniqueUserName("accepted");
+
+    withSecurityConfig(
+        config -> {
+          signInThroughSso(config);
+          restrictToAllowedEmailDomain(config);
+        },
+        () -> {
+          OpenMetadataException postRejection =
+              assertThrows(
+                  OpenMetadataException.class,
+                  () ->
+                      SdkClients.adminClient()
+                          .users()
+                          .create(createUserRequest(postRejected, OUT_OF_DOMAIN)));
+          assertEquals(400, postRejection.getStatusCode(), postRejection.getMessage());
+          assertTrue(
+              postRejection.getMessage().contains(OUT_OF_DOMAIN), postRejection.getMessage());
+          assertTrue(
+              postRejection.getMessage().contains(ALLOWED_DOMAIN), postRejection.getMessage());
+
+          OpenMetadataException putRejection =
+              assertThrows(
+                  OpenMetadataException.class,
+                  () ->
+                      SdkClients.adminClient()
+                          .getHttpClient()
+                          .executeForString(
+                              HttpMethod.PUT,
+                              "/v1/users",
+                              createUserRequest(putRejected, OUT_OF_DOMAIN)));
+          assertEquals(400, putRejection.getStatusCode(), putRejection.getMessage());
+
+          User created =
+              SdkClients.adminClient().users().create(createUserRequest(accepted, ALLOWED_DOMAIN));
+          assertEquals(accepted + "@" + ALLOWED_DOMAIN, created.getEmail());
+        });
+
+    assertUserAbsent(postRejected);
+    assertUserAbsent(putRejected);
+  }
+
+  @Test
+  void test_deprecatedEnforcePrincipalDomain_rejectsOutOfDomainUserCreation() throws Throwable {
+    String rejected = uniqueUserName("legacyrejected");
+    String accepted = uniqueUserName("legacyaccepted");
+
+    withSecurityConfig(
+        config -> {
+          signInThroughSso(config);
+          enforceDeprecatedPrincipalDomain(config);
+        },
+        () -> {
+          OpenMetadataException rejection =
+              assertThrows(
+                  OpenMetadataException.class,
+                  () ->
+                      SdkClients.adminClient()
+                          .users()
+                          .create(createUserRequest(rejected, OUT_OF_DOMAIN)));
+          assertEquals(400, rejection.getStatusCode(), rejection.getMessage());
+
+          User created =
+              SdkClients.adminClient().users().create(createUserRequest(accepted, ALLOWED_DOMAIN));
+          assertEquals(accepted + "@" + ALLOWED_DOMAIN, created.getEmail());
+        });
+
+    assertUserAbsent(rejected);
+  }
+
+  @Test
+  void test_allowedEmailDomains_leavesCreationAloneUnderNativePasswordProvider() throws Throwable {
+    // Native-password sessions use OpenMetadata-issued tokens, which login never domain-checks, so
+    // creation does not check either. This server runs the openmetadata provider.
+    String outsider = uniqueUserName("nativeoutsider");
+
+    withSecurityConfig(
+        SystemResourceIT::restrictToAllowedEmailDomain,
+        () -> {
+          User created =
+              SdkClients.adminClient().users().create(createUserRequest(outsider, OUT_OF_DOMAIN));
+          assertEquals(outsider + "@" + OUT_OF_DOMAIN, created.getEmail());
+        });
+  }
+
+  @Test
+  void test_allowedEmailDomains_keepsExistingOutOfDomainUsersEditable() throws Throwable {
+    // Created before the restriction is switched on, as on a deployment that enables it later
+    User existing =
+        SdkClients.adminClient()
+            .users()
+            .create(createUserRequest(uniqueUserName("existing"), OUT_OF_DOMAIN));
+
+    withSecurityConfig(
+        config -> {
+          signInThroughSso(config);
+          restrictToAllowedEmailDomain(config);
+        },
+        () -> {
+          existing.setDescription("edited while the restriction is on");
+          User updated = SdkClients.adminClient().users().update(existing.getId(), existing);
+
+          assertEquals("edited while the restriction is on", updated.getDescription());
+          assertEquals(existing.getEmail(), updated.getEmail());
+        });
+  }
+
+  @Test
+  void test_allowedEmailDomains_failsOnlyOutOfDomainCsvRows() throws Throwable {
+    Team team =
+        SdkClients.adminClient()
+            .teams()
+            .create(
+                new CreateTeam()
+                    .withName(uniqueUserName("csvteam"))
+                    .withTeamType(CreateTeam.TeamType.GROUP));
+    String allowed = uniqueUserName("csvallowed");
+    String rejected = uniqueUserName("csvrejected");
+
+    withSecurityConfig(
+        config -> {
+          signInThroughSso(config);
+          restrictToAllowedEmailDomain(config);
+        },
+        () -> {
+          String header = exportUserCsv(team.getName()).lines().findFirst().orElseThrow();
+          String csv =
+              String.join(
+                      "\n",
+                      header,
+                      userCsvRow(header, allowed, ALLOWED_DOMAIN, team.getName()),
+                      userCsvRow(header, rejected, OUT_OF_DOMAIN, team.getName()))
+                  + "\n";
+
+          // A dry run reports the row too, and writes nothing
+          CsvImportResult dryRun = importUserCsv(team.getName(), csv, true);
+          assertEquals(1, dryRun.getNumberOfRowsFailed(), dryRun.getImportResultsCsv());
+          assertTrue(
+              dryRun.getImportResultsCsv().contains(OUT_OF_DOMAIN), dryRun.getImportResultsCsv());
+          assertUserAbsent(allowed);
+
+          CsvImportResult result = importUserCsv(team.getName(), csv, false);
+          assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), result.getImportResultsCsv());
+          assertEquals(1, result.getNumberOfRowsFailed(), result.getImportResultsCsv());
+          assertTrue(
+              result.getImportResultsCsv().contains(OUT_OF_DOMAIN), result.getImportResultsCsv());
+        });
+
+    assertEquals(
+        allowed + "@" + ALLOWED_DOMAIN,
+        SdkClients.adminClient().users().getByName(allowed).getEmail());
+    assertUserAbsent(rejected);
+  }
+
+  // An SSO provider, so creation applies the sign-in domain rule. A public client needs no
+  // discovery round-trip, and the SDK's OpenMetadata-issued tokens keep validating under it
+  private static void signInThroughSso(ObjectNode securityConfig) {
+    ((ObjectNode) securityConfig.get("authenticationConfiguration"))
+        .put("provider", "custom-oidc")
+        .put("clientType", "public");
+  }
+
+  private static void restrictToAllowedEmailDomain(ObjectNode securityConfig) {
+    ObjectNode authorizer = (ObjectNode) securityConfig.get("authorizerConfiguration");
+    authorizer.put("enforcePrincipalDomain", false);
+    authorizer.putArray("allowedEmailDomains").add(ALLOWED_DOMAIN);
+  }
+
+  private static void enforceDeprecatedPrincipalDomain(ObjectNode securityConfig) {
+    // allowedEmailDomains takes precedence, so clear it for the deprecated settings to apply
+    ObjectNode authorizer = (ObjectNode) securityConfig.get("authorizerConfiguration");
+    authorizer.putArray("allowedEmailDomains");
+    authorizer.putArray("allowedDomains");
+    authorizer.put("enforcePrincipalDomain", true).put("principalDomain", ALLOWED_DOMAIN);
+  }
+
+  /**
+   * Applies {@code configure} to the security configuration for the duration of {@code body}, then
+   * restores the original. Safe for the rest of the suite: this class is @Isolated, and every
+   * SdkClients token is OpenMetadata-issued, which validates under any provider and which login
+   * exempts from domain restrictions, so authentication keeps working throughout.
+   */
+  private static void withSecurityConfig(Consumer<ObjectNode> configure, Executable body)
+      throws Throwable {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String original = getSecurityConfigJson(client);
+    ObjectNode updated = (ObjectNode) MAPPER.readTree(original);
+    configure.accept(updated);
+    try {
+      putSecurityConfigJson(client, MAPPER.writeValueAsString(updated));
+      JsonNode applied = MAPPER.readTree(getSecurityConfigJson(client));
+      JsonNode before = MAPPER.readTree(original);
+      for (String section : List.of("authenticationConfiguration", "authorizerConfiguration")) {
+        assertChangesApplied(before.get(section), updated.get(section), applied.get(section));
+      }
+      body.execute();
+    } finally {
+      putSecurityConfigJson(client, original);
+    }
+  }
+
+  // Guards against a change the server silently ignored, which would let the tests pass vacuously.
+  // Emptied lists are skipped because the server may return them as absent rather than [].
+  private static void assertChangesApplied(JsonNode before, JsonNode wanted, JsonNode actual) {
+    wanted
+        .fieldNames()
+        .forEachRemaining(
+            field -> {
+              JsonNode value = wanted.get(field);
+              boolean emptiedList = value.isArray() && value.isEmpty();
+              if (!value.equals(before.get(field)) && !emptiedList) {
+                assertEquals(value, actual.get(field), field + " did not take effect");
+              }
+            });
+  }
+
+  private static String getSecurityConfigJson(OpenMetadataClient client) throws Exception {
+    return client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.GET, SECURITY_CONFIG_PATH, null, RequestOptions.builder().build());
+  }
+
+  private static void putSecurityConfigJson(OpenMetadataClient client, String json)
+      throws Exception {
+    client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT, SECURITY_CONFIG_PATH, json, RequestOptions.builder().build());
+  }
+
+  private static String exportUserCsv(String teamName) throws Exception {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.GET,
+            "/v1/users/export",
+            null,
+            RequestOptions.builder().queryParam("team", teamName).build());
+  }
+
+  // User import lives at /v1/users/import?team=..., not the /name/{name}/import path the SDK's
+  // generic importCsv targets
+  private static CsvImportResult importUserCsv(String teamName, String csv, boolean dryRun)
+      throws Exception {
+    String response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.PUT,
+                "/v1/users/import",
+                csv,
+                RequestOptions.builder()
+                    .header("Content-Type", "text/plain; charset=UTF-8")
+                    .queryParam("team", teamName)
+                    .queryParam("dryRun", String.valueOf(dryRun))
+                    .build());
+    return JsonUtils.readValue(response, CsvImportResult.class);
+  }
+
+  private static String userCsvRow(String header, String userName, String domain, String team) {
+    Map<String, String> values =
+        Map.of(
+            "name", userName, "email", userName + "@" + domain, "teams", team, "isAdmin", "false");
+    return Arrays.stream(header.split(","))
+        .map(column -> values.getOrDefault(column.replace("*", "").trim(), ""))
+        .collect(Collectors.joining(","));
+  }
+
+  private static CreateUser createUserRequest(String userName, String domain) {
+    return new CreateUser().withName(userName).withEmail(userName + "@" + domain);
+  }
+
+  // Lowercase alphanumerics only: user CSV import requires the name to equal the email local part
+  private static String uniqueUserName(String purpose) {
+    return "pd" + purpose + UUID.randomUUID().toString().replace("-", "").substring(0, 10);
+  }
+
+  private static void assertUserAbsent(String userName) {
+    OpenMetadataException notFound =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> SdkClients.adminClient().users().getByName(userName));
+    assertEquals(404, notFound.getStatusCode(), notFound.getMessage());
   }
 
   @Test
@@ -2729,6 +3573,154 @@ public class SystemResourceIT {
   }
 
   @Test
+  void test_patchEntityRule_changesOneRuleAndPreservesOthers() throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Settings original = EntityRulesUtil.getEntityRulesSettings(client);
+    List<SemanticsRule> originalRules = entityRules(original);
+    assertFalse(originalRules.isEmpty(), "Pre-condition: seed entity rules must exist");
+
+    try {
+      final SemanticsRule target = originalRules.getFirst();
+      final boolean isEnabled = !Boolean.TRUE.equals(target.getEnabled());
+
+      Settings response =
+          EntityRulesUtil.patchRule(client, target.getName(), replaceEnabled(isEnabled));
+
+      List<SemanticsRule> expected =
+          originalRules.stream()
+              .map(
+                  rule ->
+                      rule.getName().equals(target.getName()) ? copyWith(rule, isEnabled) : rule)
+              .toList();
+      assertEquals(expected, entityRules(response));
+      assertEquals(expected, entityRules(EntityRulesUtil.getEntityRulesSettings(client)));
+    } finally {
+      EntityRulesUtil.updateSettings(client, original);
+    }
+  }
+
+  /**
+   * #35639: toggling a rule used to send back the toggling client's copy of the whole list, which
+   * dropped a rule another writer added after that copy was read. The patch sends only the change.
+   */
+  @Test
+  void test_patchEntityRule_keepsARuleAddedByAnotherWriter() throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Settings original = EntityRulesUtil.getEntityRulesSettings(client);
+    List<SemanticsRule> originalRules = entityRules(original);
+    final SemanticsRule target = originalRules.getFirst();
+    final SemanticsRule addedElsewhere =
+        copyWith(target, false).withName("it-concurrent-rule-" + UUID.randomUUID());
+
+    try {
+      Settings withAddedRule =
+          new Settings()
+              .withConfigType(SettingsType.ENTITY_RULES_SETTINGS)
+              .withConfigValue(
+                  new EntityRulesSettings()
+                      .withEntitySemantics(
+                          Stream.concat(originalRules.stream(), Stream.of(addedElsewhere))
+                              .toList()));
+      EntityRulesUtil.updateSettings(client, withAddedRule);
+
+      EntityRulesUtil.patchRule(
+          client, target.getName(), replaceEnabled(!Boolean.TRUE.equals(target.getEnabled())));
+
+      List<SemanticsRule> stored = entityRules(EntityRulesUtil.getEntityRulesSettings(client));
+      assertTrue(
+          stored.contains(addedElsewhere),
+          "A rule added by another writer must survive a patch on a different rule");
+    } finally {
+      EntityRulesUtil.updateSettings(client, original);
+    }
+  }
+
+  @Test
+  void test_patchEntityRule_rejectsNonAdminsUnknownRulesAndPatchesThatBreakTheList()
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Settings original = EntityRulesUtil.getEntityRulesSettings(client);
+    final String ruleName = entityRules(original).getFirst().getName();
+
+    try {
+      assertPatchFails(SdkClients.user1Client(), ruleName, replaceEnabled(true), 403);
+      assertPatchFails(client, "no-such-rule-name", replaceEnabled(true), 404);
+      assertPatchFails(
+          client, ruleName, "[{\"op\":\"replace\",\"path\":\"/name\",\"value\":\"renamed\"}]", 400);
+      assertPatchFails(client, ruleName, "[{\"op\":\"remove\",\"path\":\"\"}]", 400);
+      assertPatchFails(client, ruleName, "[{\"op\":\"remove\",\"path\":\"/rule\"}]", 400);
+      assertPatchFails(
+          client, ruleName, "[{\"op\":\"replace\",\"path\":\"enabled\",\"value\":true}]", 400);
+
+      assertEquals(
+          entityRules(original),
+          entityRules(EntityRulesUtil.getEntityRulesSettings(client)),
+          "A rejected patch must leave the stored rules unchanged");
+    } finally {
+      EntityRulesUtil.updateSettings(client, original);
+    }
+  }
+
+  /**
+   * The rule patch writes through {@code replaceSettingIfCurrent} with the JSON it read; a write
+   * that lands in between must turn the stale write into a 412 and keep the newer row.
+   */
+  @Test
+  void test_entityRulesCompareAndSet_rejectsAStaleWriteWith412() {
+    OpenMetadataClient client = SdkClients.adminClient();
+    SystemDAO dao = Entity.getCollectionDAO().systemDAO();
+    Settings original = EntityRulesUtil.getEntityRulesSettings(client);
+
+    try {
+      final String expectedJson =
+          dao.getConfigJsonWithKey(SettingsType.ENTITY_RULES_SETTINGS.value());
+      final EntityRulesSettings concurrent =
+          JsonUtils.readValue(expectedJson, EntityRulesSettings.class);
+      final SemanticsRule changed = concurrent.getEntitySemantics().getLast();
+      changed.setEnabled(!Boolean.TRUE.equals(changed.getEnabled()));
+      final String concurrentJson = JsonUtils.pojoToJson(concurrent);
+      dao.insertSettings(SettingsType.ENTITY_RULES_SETTINGS.value(), concurrentJson);
+
+      final Settings stale =
+          new Settings()
+              .withConfigType(SettingsType.ENTITY_RULES_SETTINGS)
+              .withConfigValue(JsonUtils.readValue(expectedJson, EntityRulesSettings.class));
+      assertThrows(
+          PreconditionFailedException.class,
+          () -> Entity.getSystemRepository().replaceSettingIfCurrent(stale, expectedJson));
+      assertEquals(
+          JsonUtils.readTree(concurrentJson),
+          JsonUtils.readTree(dao.getConfigJsonWithKey(SettingsType.ENTITY_RULES_SETTINGS.value())),
+          "The newer row must survive the rejected stale write");
+    } finally {
+      EntityRulesUtil.updateSettings(client, original);
+    }
+  }
+
+  private static void assertPatchFails(
+      OpenMetadataClient client, String ruleName, String jsonPatch, int expectedStatus) {
+    OpenMetadataException error =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> EntityRulesUtil.patchRule(client, ruleName, jsonPatch));
+    assertEquals(expectedStatus, error.getStatusCode(), jsonPatch);
+  }
+
+  private static String replaceEnabled(boolean isEnabled) {
+    return "[{\"op\":\"replace\",\"path\":\"/enabled\",\"value\":" + isEnabled + "}]";
+  }
+
+  private static List<SemanticsRule> entityRules(Settings settings) {
+    return MAPPER
+        .convertValue(settings.getConfigValue(), EntityRulesSettings.class)
+        .getEntitySemantics();
+  }
+
+  private static SemanticsRule copyWith(SemanticsRule rule, boolean isEnabled) {
+    return MAPPER.convertValue(rule, SemanticsRule.class).withEnabled(isEnabled);
+  }
+
+  @Test
   void test_updateSecurityConfig_emailFirstFieldsRoundTrip() throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     String originalSecurityConfigJson =
@@ -2780,6 +3772,70 @@ public class SystemResourceIT {
               "/v1/system/security/config",
               originalSecurityConfigJson,
               RequestOptions.builder().build());
+    }
+  }
+
+  /**
+   * The SSO page's self-signup switch sends exactly this one-operation patch (#28379). Like a
+   * configuration seeded from the environment before field validation existed, the stored
+   * configuration fails full validation, here on an empty callback URL the test server's provider
+   * never uses. No check reads enableSelfSignup, so the patch must still be saved.
+   */
+  @Test
+  void test_patchSecurityConfig_savesSelfSignupDespiteErrorsTheStoredConfigAlreadyHas()
+      throws Exception {
+    SecurityConfiguration original = getSecurityConfig();
+    SecurityConfiguration failing = getSecurityConfig();
+    failing.getAuthenticationConfiguration().setCallbackUrl("");
+    boolean selfSignup = failing.getAuthenticationConfiguration().getEnableSelfSignup();
+
+    try {
+      putSecurityConfig(MAPPER.writeValueAsString(failing));
+      assertEquals(
+          SecurityValidationResponse.Status.FAILED,
+          validateSecurityConfig(getSecurityConfig()).getStatus(),
+          "The stored configuration must fail validation for this test to mean anything");
+
+      patchSecurityConfig("/authenticationConfiguration/enableSelfSignup", !selfSignup);
+
+      assertEquals(
+          !selfSignup, getSecurityConfig().getAuthenticationConfiguration().getEnableSelfSignup());
+    } finally {
+      putSecurityConfig(MAPPER.writeValueAsString(original));
+    }
+  }
+
+  /**
+   * A patch to a setting validation reads is validated in full. Validators stop at the first
+   * failure, so an error the stored configuration already has could hide one the patch introduces:
+   * the rejection lists the older errors too.
+   */
+  @Test
+  void test_patchSecurityConfig_rejectsAChangeToACheckedSettingWithEveryError() throws Exception {
+    SecurityConfiguration stored = getSecurityConfig();
+    List<FieldError> storedErrors = validateSecurityConfig(stored).getErrors();
+
+    try {
+      InvalidRequestException rejection =
+          assertThrows(
+              InvalidRequestException.class,
+              () -> patchSecurityConfig("/authenticationConfiguration/callbackUrl", ""));
+
+      List<FieldError> reported =
+          MAPPER
+              .readValue(rejection.getResponseBody(), SecurityValidationResponse.class)
+              .getErrors();
+      assertTrue(
+          reported.stream()
+              .anyMatch(
+                  error -> "authenticationConfiguration.callbackUrl".equals(error.getField())),
+          "The rejection must report the callback URL the patch cleared: " + reported);
+      assertTrue(
+          reported.containsAll(CommonUtil.listOrEmpty(storedErrors)),
+          "The rejection must also report the errors the stored configuration already had: "
+              + reported);
+    } finally {
+      putSecurityConfig(MAPPER.writeValueAsString(stored));
     }
   }
 
@@ -2864,6 +3920,18 @@ public class SystemResourceIT {
             "/v1/system/security/config",
             securityConfigJson,
             RequestOptions.builder().build());
+  }
+
+  private static void patchSecurityConfig(String path, Object value) {
+    ArrayNode patch = MAPPER.createArrayNode();
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", path)
+        .set("value", MAPPER.valueToTree(value));
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(HttpMethod.PATCH, "/v1/system/security/config", patch);
   }
 
   private static SecurityValidationResponse validateSecurityConfig(

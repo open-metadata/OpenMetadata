@@ -35,7 +35,7 @@ export const DiffViewNew = ({
     const checkHeight = () => {
       if (contentRef.current) {
         const computedStyle = window.getComputedStyle(contentRef.current);
-        const lineHeight = parseInt(computedStyle.lineHeight, 10);
+        const lineHeight = Number.parseInt(computedStyle.lineHeight, 10);
 
         // Force the content to be unclamped temporarily for measurement
         (contentRef.current.style as unknown as Record<string, string>)[
@@ -139,10 +139,12 @@ export const DiffViewNew = ({
 
   return (
     <div
-      className={classNames('w-full overflow-y-auto p-md border-radius-xs', {
-        'diff-view-container-card': !showDescTitle,
-        'diff-view-container-card-right-panel': showDescTitle,
-      })}
+      className={classNames(
+        'w-full overflow-y-auto p-md border-radius-xs tw:border-[0.5px] tw:border-secondary tw:bg-surface',
+        showDescTitle
+          ? 'diff-view-container-card-right-panel tw:max-h-100'
+          : 'diff-view-container-card tw:max-h-50'
+      )}
       style={{
         ...(showDescTitle
           ? {
@@ -155,7 +157,10 @@ export const DiffViewNew = ({
             }),
       }}>
       {showDescTitle && (
-        <Typography className="task-tab-description-header">
+        <Typography
+          className="task-tab-description-header tw:text-primary"
+          size="text-sm"
+          weight="semibold">
           {t('label.description')}
         </Typography>
       )}
@@ -164,29 +169,28 @@ export const DiffViewNew = ({
         data-testid="diff-container"
         style={showDescTitle ? { marginTop: '14px' } : {}}>
         {diffArr.length ? (
-          <>
-            <div
-              className={classNames('relative', contentClassName)}
-              ref={contentRef}>
-              {elements}
-            </div>
-            {shouldShowViewMore && (
-              <div className="mt-2">
-                <Button
-                  color="secondary"
-                  data-testid="view-more-button"
-                  onClick={() => setExpanded(!expanded)}>
-                  {expanded ? t('label.view-less') : t('label.view-more')}
-                </Button>
-              </div>
-            )}
-          </>
+          <div
+            className={classNames('relative', contentClassName)}
+            ref={contentRef}>
+            {elements}
+          </div>
         ) : (
           <Typography color="secondary" data-testid="noDiff-placeholder">
             {t('label.no-diff-available')}
           </Typography>
         )}
       </pre>
+      {/* Outside the <pre>, which made it monospace; a link like the
+          description preview's View more, not a bordered button. */}
+      {diffArr.length > 0 && shouldShowViewMore && (
+        <Button
+          color="link-color"
+          data-testid="view-more-button"
+          size="sm"
+          onClick={() => setExpanded(!expanded)}>
+          {expanded ? t('label.view-less') : t('label.view-more')}
+        </Button>
+      )}
     </div>
   );
 };

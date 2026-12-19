@@ -217,6 +217,32 @@ describe('PageHeader', () => {
     ).toHaveClass('tw:shrink-0');
   });
 
+  it('wraps the actions below a readable-width title on narrow screens', () => {
+    const actionLabel = 'Action';
+    render(
+      <PageHeader
+        actions={<button>{actionLabel}</button>}
+        icon={<span data-testid="leading-icon" />}
+        title="Narrow"
+      />
+    );
+
+    const heading = screen.getByRole('heading', { level: 3, name: 'Narrow' });
+    const titleContent = heading.parentElement?.parentElement?.parentElement;
+    const titleGroup = titleContent?.parentElement;
+    const actions = screen.getByRole('button', {
+      name: actionLabel,
+    }).parentElement;
+
+    // The icon shares the non-wrapping title group, so it never sits alone.
+    expect(titleGroup).toContainElement(screen.getByTestId('leading-icon'));
+    expect(titleGroup).toHaveClass('tw:basis-60');
+    expect(titleGroup).not.toHaveClass('tw:flex-wrap');
+    expect(titleGroup?.parentElement).toHaveClass('tw:flex-wrap');
+    // The actions stay on one line; only the whole group moves below the title.
+    expect(actions).not.toHaveClass('tw:flex-wrap');
+  });
+
   it('renders a zero-valued badge', () => {
     render(<PageHeader badge={0} title="Badge count" />);
 
@@ -227,6 +253,15 @@ describe('PageHeader', () => {
     render(<PageHeader search={{ placeholder: 'Search…' }} title="Titled" />);
 
     expect(screen.getByPlaceholderText('Search…')).toBeInTheDocument();
+  });
+
+  it('turns off browser autocomplete on the search input', () => {
+    render(<PageHeader search={{ placeholder: 'Search…' }} title="Titled" />);
+
+    expect(screen.getByPlaceholderText('Search…')).toHaveAttribute(
+      'autocomplete',
+      'off'
+    );
   });
 
   it('forwards extra HTML attributes (className, id) to the root', () => {

@@ -10,10 +10,22 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import {
+  ImmutableTree,
+  OldJsonTree,
+  Utils as QbUtils,
+} from '@react-awesome-query-builder/ui';
+import { SearchOutputType } from '../components/Explore/AdvanceSearchProvider/AdvanceSearchProvider.interface';
+import { PAGE_SIZE_BASE } from '../constants/constants';
 import { EntityReferenceFields } from '../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { getEntityLifecycleStages } from '../rest/metadataTypeAPI';
+import { getAggregateFieldOptions } from '../rest/miscAPI';
+import { searchQuery } from '../rest/searchAPI';
+import advancedSearchClassBase from './AdvancedSearchClassBase';
 import { JSONLogicSearchClassBase } from './JSONLogicSearchClassBase';
+import { formatQuery } from './queryBuilder/formatters';
+import { generateUUID } from './StringUtils';
 
 // Define extended widget interface for testing widget properties
 interface ExtendedWidget {
@@ -40,11 +52,68 @@ jest.mock('./AdvancedSearchUtils', () => ({
   getTierOptions: jest.fn().mockResolvedValue([]),
 }));
 
+jest.mock('../rest/searchAPI', () => ({
+  searchQuery: jest.fn(),
+}));
+
+const mockSearchQuery = searchQuery as jest.Mock;
+
 describe('JSONLogicSearchClassBase', () => {
   let jsonLogicSearchClassBase: JSONLogicSearchClassBase;
 
   beforeEach(() => {
     jsonLogicSearchClassBase = new JSONLogicSearchClassBase();
+  });
+
+  describe('updatedBy field', () => {
+    it('should use the user name as the option value and display name as the label', async () => {
+      jest.useFakeTimers();
+      const autocomplete = advancedSearchClassBase.autocomplete as jest.Mock;
+      const mockedAutocomplete = autocomplete.getMockImplementation();
+      autocomplete.mockImplementation(
+        jest.requireActual('./AdvancedSearchClassBase').default.autocomplete
+      );
+      (getAggregateFieldOptions as jest.Mock).mockResolvedValueOnce({
+        data: {
+          aggregations: {
+            'sterms#displayName.keyword': {
+              buckets: [
+                {
+                  key: 'aaron johnson',
+                  doc_count: 1,
+                  'top_hits#top': {
+                    hits: {
+                      hits: [
+                        {
+                          _source: {
+                            displayName: 'aaron johnson',
+                            name: 'aaron_johnson0',
+                          },
+                        },
+                      ],
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      });
+
+      const field = jsonLogicSearchClassBase.mapFields[
+        EntityReferenceFields.UPDATED_BY
+      ] as { fieldSettings: { asyncFetch: (q: string) => Promise<unknown> } };
+      const result = field.fieldSettings.asyncFetch('aaron');
+      jest.runAllTimers();
+
+      await expect(result).resolves.toEqual({
+        values: [{ title: 'aaron johnson', value: 'aaron_johnson0' }],
+        hasMore: false,
+      });
+
+      autocomplete.mockImplementation(mockedAutocomplete);
+      jest.useRealTimers();
+    });
   });
 
   describe('configOperators', () => {
@@ -244,6 +313,94 @@ describe('JSONLogicSearchClassBase', () => {
     });
   });
 
+  // Tier only exists on a serialized entity as a `Tier.*` entry in the `tags`
+  // list — there is no `tier` property — so a governance rule keyed on
+  // `{"var":"tier"}` resolves to null under `RuleEngine.apply` and silently never
+  // matches. The export pipeline therefore rewrites the Tier group variable to
+  // `tags` on save (the entity `tags` list the rule can actually evaluate), while
+  // the Tier field keeps its `tier` key so a saved Tags rule is still routed to
+  // the Tags field on load.
+  describe('Tier field exports a server-evaluable rule', () => {
+    const buildTierRuleTree = (
+      tierFQN: string,
+      operator = 'array_contains'
+    ): OldJsonTree => {
+      const group = generateUUID();
+      const rule = generateUUID();
+
+      return {
+        id: generateUUID(),
+        type: 'group',
+        properties: { conjunction: 'AND', not: false },
+        children1: {
+          [group]: {
+            type: 'rule_group',
+            id: group,
+            properties: {
+              conjunction: 'AND',
+              not: false,
+              mode: 'some',
+              field: EntityReferenceFields.TIER,
+              fieldSrc: 'field',
+            },
+            children1: {
+              [rule]: {
+                type: 'rule',
+                id: rule,
+                properties: {
+                  field: `${EntityReferenceFields.TIER}.tagFQN`,
+                  operator,
+                  value: [[tierFQN]],
+                  valueSrc: ['value'],
+                  valueType: ['multiselect'],
+                  fieldSrc: 'field',
+                },
+              },
+            },
+          },
+        },
+      };
+    };
+
+    const exportTierRule = (tierFQN: string) => {
+      const config = jsonLogicSearchClassBase.getQbConfigs([SearchIndex.TABLE]);
+      const tree = QbUtils.checkTree(
+        QbUtils.loadTree(buildTierRuleTree(tierFQN)),
+        config
+      );
+
+      return formatQuery(tree, config, SearchOutputType.JSONLogic).value;
+    };
+
+    it('keeps the Tier field on the `tier` key without a `tags` alias (a `fieldName` alias would hijack saved Tags rules on import)', () => {
+      const tierField = jsonLogicSearchClassBase.mapFields[
+        EntityReferenceFields.TIER
+      ] as { fieldName?: string; type: string };
+
+      expect(tierField.type).toBe('!group');
+      expect(tierField.fieldName).toBeUndefined();
+    });
+
+    it('saves a "Tier is Tier1" rule against the tags list the server can evaluate', () => {
+      expect(exportTierRule('Tier.Tier1')).toBe(
+        JSON.stringify({
+          and: [
+            {
+              some: [
+                { var: 'tags' },
+                { contains: [{ var: 'tagFQN' }, ['Tier.Tier1']] },
+              ],
+            },
+          ],
+        })
+      );
+    });
+
+    it('never saves the non-existent "tier" variable a server cannot resolve', () => {
+      expect(exportTierRule('Tier.Tier1')).not.toContain('"var":"tier"');
+    });
+  });
+
   describe('getQbConfigs', () => {
     it('should return config with proper operators for non-explore page', () => {
       const config = jsonLogicSearchClassBase.getQbConfigs(
@@ -369,6 +526,17 @@ describe('JSONLogicSearchClassBase', () => {
 
       expect(Object.keys(commonConfig)).not.toContain(
         EntityReferenceFields.COLUMN_TAG
+      );
+    });
+
+    it('lets a status rule ask whether a stage is set', () => {
+      const config = jsonLogicSearchClassBase.getCommonConfig([
+        SearchIndex.TABLE,
+      ]);
+      const field = config[EntityReferenceFields.ENTITY_STATUS];
+
+      expect('operators' in field ? field.operators : []).toEqual(
+        expect.arrayContaining(['is_null', 'is_not_null'])
       );
     });
 
@@ -609,5 +777,107 @@ beforeEach(() => {
         stageWorkflows: [],
       },
     ],
+  });
+});
+
+describe('searchAutocomplete paging', () => {
+  const responseWith = (names: string[], total: number) => ({
+    hits: {
+      total: { value: total },
+      hits: names.map((name) => ({
+        _source: { fullyQualifiedName: name, name },
+      })),
+    },
+  });
+
+  const createAutocomplete = () => {
+    const autocomplete = new JSONLogicSearchClassBase().searchAutocomplete({
+      searchIndex: SearchIndex.TABLE,
+      fieldName: 'fullyQualifiedName',
+      fieldLabel: 'name',
+    });
+    if (!autocomplete) {
+      throw new Error('searchAutocomplete must provide a fetch function');
+    }
+
+    return autocomplete;
+  };
+
+  beforeEach(() => {
+    mockSearchQuery.mockReset();
+  });
+
+  it('reports more results while the total is past the first page', async () => {
+    mockSearchQuery.mockResolvedValue(
+      responseWith(['orders', 'vessel'], PAGE_SIZE_BASE + 5)
+    );
+
+    const result = await createAutocomplete()('');
+
+    expect(mockSearchQuery).toHaveBeenCalledWith(
+      expect.objectContaining({ pageNumber: 1, pageSize: PAGE_SIZE_BASE })
+    );
+    expect(result).toEqual({
+      values: [
+        { value: 'orders', title: 'orders' },
+        { value: 'vessel', title: 'vessel' },
+      ],
+      hasMore: true,
+    });
+  });
+
+  it('turns the offset into the next page number and stops at the total', async () => {
+    mockSearchQuery.mockResolvedValue(
+      responseWith(['vessel'], PAGE_SIZE_BASE + 1)
+    );
+
+    const result = await createAutocomplete()('ves', PAGE_SIZE_BASE);
+
+    expect(mockSearchQuery).toHaveBeenCalledWith(
+      expect.objectContaining({ query: 'ves', pageNumber: 2 })
+    );
+    expect(result).toEqual({
+      values: [{ value: 'vessel', title: 'vessel' }],
+      hasMore: false,
+    });
+  });
+});
+
+describe('provider field for glossary terms', () => {
+  const automationProposal = {
+    and: [
+      { '==': [{ var: 'provider' }, 'automation'] },
+      { '!=': [{ var: 'entityStatus' }, 'Approved'] },
+    ],
+  };
+
+  it('offers the three providers a glossary term can have', () => {
+    const fields = new JSONLogicSearchClassBase().getQbConfigs([
+      SearchIndex.GLOSSARY_TERM,
+    ]).fields;
+
+    expect(
+      Object.keys(
+        (
+          fields[EntityReferenceFields.PROVIDER] as {
+            fieldSettings: { listValues: Record<string, string> };
+          }
+        ).fieldSettings.listValues
+      )
+    ).toEqual(['user', 'system', 'automation']);
+  });
+
+  it('keeps an automation proposal rule through a load and a save', () => {
+    const config = new JSONLogicSearchClassBase().getQbConfigs([
+      SearchIndex.GLOSSARY_TERM,
+    ]);
+    const tree = QbUtils.loadFromJsonLogic(
+      automationProposal,
+      config
+    ) as ImmutableTree;
+
+    expect(QbUtils.jsonLogicFormat(tree, config).logic).toEqual(
+      automationProposal
+    );
   });
 });

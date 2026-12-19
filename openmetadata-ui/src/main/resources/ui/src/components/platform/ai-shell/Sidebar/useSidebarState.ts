@@ -11,29 +11,44 @@
  *  limitations under the License.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  SIDEBAR_COLLAPSED_EVENT,
-  SIDEBAR_COLLAPSED_STORAGE_KEY,
-} from './appModeSidebar.constants';
+import { useCallback, useRef, useState } from 'react';
+import { SIDEBAR_COLLAPSED_STORAGE_KEY } from './appModeSidebar.constants';
 import {
   persistSidebarPreference,
-  readCompactSidebarPreference,
+  readMainCollapsedPreference,
 } from './sidebarPreference.utils';
 
-/**
- * Main-nav collapse state, with context-dependent precedence:
+/*
+ * Dual-navigation rule (product decision, open-metadata/openmetadata-collate#9360):
  *
- *  - Top level (no sub-nav): the persisted user preference wins — the user can
- *    collapse/expand the main nav and it is remembered in `localStorage`.
- *  - Inside a sub-context: the main nav ALWAYS starts collapsed (the icon rail);
- *    the persisted preference does NOT keep it expanded. The user may expand it
- *    transiently, but that is never persisted and re-collapses when the active
- *    sub-context changes or on reload — main preference does not win here.
+ *   "Expand where I am (whether it's the main nav or the sub nav).
+ *    Collapse where I came from."
+ *
+ * Example: Main Nav -> Context Center -> Articles. While the user works in
+ * Context Center:
+ *  - the main nav is collapsed to its icon rail, with Context Center's icon
+ *    highlighted: it tells them where they came from;
+ *  - the Context Center sub nav is expanded: it is where they are working.
+ *
+ * The user's preference is saved at browser level (localStorage, per device)
+ * only for the top-level main nav. Toggles inside a module are transient and
+ * reset on a module switch or reload. Only one full panel is open at a time.
+ * Record: ADR:2026-10-09-theme-and-sidebar-preferences-are-per-device (v3).
+ */
+
+/**
+ * Main-nav collapse state, following the dual-navigation rule above.
+ *
+ *  - Top level (no sub-nav): the user's collapse/expand is saved, so it
+ *    survives module switches and reloads.
+ *  - Inside a sub-context: the main nav ALWAYS starts as the icon rail; the
+ *    saved top-level state does NOT keep it expanded. An expand there is
+ *    transient — never saved — and re-rails when the active sub-context changes
+ *    or on reload.
  *
  * @param inSubMode whether the active module renders a sub-nav
- * @param contextKey identifies the active sub-context; a change re-derives the
- *   collapse state (re-railing the main nav)
+ * @param contextKey identifies the active sub-context; a change re-rails the
+ *   main nav
  */
 export const useMainCollapse = (
   inSubMode: boolean,
@@ -42,22 +57,10 @@ export const useMainCollapse = (
   const inSubModeRef = useRef(inSubMode);
   inSubModeRef.current = inSubMode;
 
-  // Persisted preference, meaningful only at the top level.
+  // Saved state, meaningful only at the top level.
   const [topLevelCollapsed, setTopLevelCollapsed] = useState<boolean>(
-    readCompactSidebarPreference
+    readMainCollapsedPreference
   );
-
-  useEffect(() => {
-    const onPreferenceChange = (event: Event) =>
-      setTopLevelCollapsed(Boolean((event as CustomEvent<boolean>).detail));
-    globalThis.addEventListener(SIDEBAR_COLLAPSED_EVENT, onPreferenceChange);
-
-    return () =>
-      globalThis.removeEventListener(
-        SIDEBAR_COLLAPSED_EVENT,
-        onPreferenceChange
-      );
-  }, []);
 
   // Transient main-nav expand *inside* a sub-context — never persisted.
   const [subExpanded, setSubExpanded] = useState(false);
@@ -80,34 +83,54 @@ export const useMainCollapse = (
 
   // Derived, not transition-reset: a sub-context always rails the main nav
   // (unless the user transiently expanded it), the top level follows the
-  // persisted preference. Deriving it means entering a sub-context rails the
-  // main nav on the very first render — no race with async module sync, and no
-  // frame showing both full panels.
+  // saved state. Deriving it means entering a sub-context rails the main nav on
+  // the very first render — no race with async module sync, and no frame
+  // showing both full panels.
   const collapsed = inSubMode ? !subExpanded : topLevelCollapsed;
 
   const toggle = useCallback(() => {
     if (inSubModeRef.current) {
       setSubExpanded((prev) => !prev);
+    } else {
+      setTopLevelCollapsed((prev) => {
+        const next = !prev;
+        persistSidebarPreference(SIDEBAR_COLLAPSED_STORAGE_KEY, next);
 
-      return;
+        return next;
+      });
     }
-    setTopLevelCollapsed((prev) => {
-      const next = !prev;
-      persistSidebarPreference(SIDEBAR_COLLAPSED_STORAGE_KEY, next);
-
-      return next;
-    });
   }, []);
 
-  const set = useCallback((value: boolean) => {
-    if (inSubModeRef.current) {
-      setSubExpanded(!value);
-
-      return;
-    }
-    setTopLevelCollapsed(value);
-    persistSidebarPreference(SIDEBAR_COLLAPSED_STORAGE_KEY, value);
-  }, []);
+  // Only the submenu's expand calls this (inside a sub-context, to keep one
+  // full panel open), so it never touches the saved top-level state.
+  const set = useCallback((value: boolean) => setSubExpanded(!value), []);
 
   return [collapsed, toggle, set] as const;
+};
+
+/**
+ * Submenu collapse. The submenu always opens expanded on entering a
+ * sub-context — it is where the user is working. A collapse is transient:
+ * never persisted, and dropped when the active sub-context changes or on
+ * reload.
+ *
+ * @param contextKey identifies the active sub-context; a change re-expands the
+ *   submenu
+ */
+export const useSubCollapse = (
+  contextKey: string | null
+): readonly [boolean, (value: boolean) => void, () => void] => {
+  const [subCollapsed, setSubCollapsed] = useState(false);
+
+  // Reset during render, like `useMainCollapse`'s context reset, so a new
+  // sub-context never paints one frame in the previous submenu state.
+  const [prevContext, setPrevContext] = useState(contextKey);
+  if (prevContext !== contextKey) {
+    setPrevContext(contextKey);
+    setSubCollapsed(false);
+  }
+
+  const toggle = useCallback(() => setSubCollapsed((prev) => !prev), []);
+
+  return [subCollapsed, setSubCollapsed, toggle] as const;
 };

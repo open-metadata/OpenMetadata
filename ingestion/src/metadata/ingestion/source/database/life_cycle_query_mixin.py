@@ -13,10 +13,9 @@ Mixin class with common Life Cycle logic.
 """
 
 import traceback
-from collections import defaultdict
 from collections.abc import Iterable
 from datetime import datetime
-from functools import lru_cache
+from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
@@ -34,11 +33,15 @@ from metadata.generated.schema.type.lifeCycle import AccessDetails, LifeCycle
 from metadata.ingestion.api.models import Either, Entity
 from metadata.ingestion.api.status import Status
 from metadata.ingestion.models.life_cycle import OMetaLifeCycleData
-from metadata.ingestion.models.topology import TopologyContextManager
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.utils import fqn
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.time_utils import datetime_to_timestamp
+
+if TYPE_CHECKING:
+    from functools import cached_property
+
+    from metadata.ingestion.models.topology import TopologyContextManager
 
 logger = ingestion_logger()
 
@@ -60,24 +63,34 @@ class LifeCycleQueryMixin:
     Module stores the methods to query the sources and get life cycle information
     """
 
-    context: TopologyContextManager
+    if TYPE_CHECKING:
+        # The source's per-instance context from TopologyRunnerMixin. Declared for type checking only:
+        # a runtime attribute here would shadow it, since this mixin comes first in the MRO.
+        @cached_property
+        def context(self) -> TopologyContextManager: ...
+
     status: Status
     source_config: DatabaseServiceMetadataPipeline
     engine: Engine
     metadata: OpenMetadata
 
-    @lru_cache(  # noqa: B019
-        maxsize=1
-    )  # Limit the caching to 1 since we will maintain 1 dictionary for each db and schema
-    def life_cycle_query_dict(self, query: str) -> dict[str, list[LifeCycleQueryByTable]]:
+    def life_cycle_query_dict(self, query: str) -> dict[str, LifeCycleQueryByTable]:
+        """Keep one schema result per worker context, released when the context ends.
+
+        A source-wide single-entry cache lets concurrent schemas evict each other
+        and re-query the entire schema for subsequent tables.
         """
-        Cache the queries ran for the life cycle.
-        We will run this for each different schema and db name.
-        The dictionary key will be the case-insensitive table name.
-        """
+        context = self.context.get()
+        cached = context.__dict__.get("life_cycle_query_cache")
+        if cached is None or cached[0] != query:
+            cached = (query, self._read_life_cycle_query(query))
+            context.upsert("life_cycle_query_cache", cached)
+        return cached[1]
+
+    def _read_life_cycle_query(self, query: str) -> dict[str, LifeCycleQueryByTable]:
         with self.engine.connect() as conn:
             results = conn.execute(text(query)).all()
-        queries_dict = defaultdict()
+        queries_dict: dict[str, LifeCycleQueryByTable] = {}
 
         for row in results:
             try:
@@ -114,9 +127,9 @@ class LifeCycleQueryMixin:
         try:
             life_cycle_data = self.life_cycle_query_dict(query=query).get(entity_name)
             if life_cycle_data:
-                created = self._build_access_details(life_cycle_data.created_at)  # pyright: ignore[reportAttributeAccessIssue]
-                updated = self._build_access_details(life_cycle_data.updated_at)  # pyright: ignore[reportAttributeAccessIssue]
-                # The server keeps each stored aspect when the incoming one is empty or older, so a
+                created = self._build_access_details(life_cycle_data.created_at)
+                updated = self._build_access_details(life_cycle_data.updated_at)
+                # The server preserves missing aspects and merges minimum creation / maximum activity, so a
                 # record with neither would be a no-op patch. Placeholder `created` values written by
                 # earlier runs are removed by the 2.1.0 data migration, not by ingestion.
                 if created is not None or updated is not None:

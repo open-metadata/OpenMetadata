@@ -39,6 +39,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -46,21 +47,53 @@ import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.api.services.DatabaseConnection;
+import org.openmetadata.schema.auth.BasicAuthMechanism;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.Team;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.services.connections.dashboard.TableauConnection;
+import org.openmetadata.schema.services.connections.database.AthenaConnection;
 import org.openmetadata.schema.services.connections.database.MysqlConnection;
+import org.openmetadata.schema.services.connections.database.SnowflakeConnection;
 import org.openmetadata.schema.services.connections.database.common.basicAuth;
+import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 
 /** This test provides examples of how to use applyPatch */
 @Slf4j
 class JsonUtilsTest {
+  @ParameterizedTest
+  @MethodSource("snowflakeTableUpdateHistoryCases")
+  void snowflakeTableUpdateHistoryDefaultsOffAndRoundTrips(
+      final String historyProperty, final boolean expected) {
+    final String json =
+        """
+        {"type":"Snowflake","username":"user","account":"account","warehouse":"warehouse"%s}
+        """
+            .formatted(historyProperty);
+    final SnowflakeConnection connection = JsonUtils.readValue(json, SnowflakeConnection.class);
+    final SnowflakeConnection roundTripped =
+        JsonUtils.readValue(JsonUtils.pojoToJson(connection), SnowflakeConnection.class);
+
+    assertEquals(expected, connection.getIncludeTableUpdateHistory());
+    assertEquals(expected, roundTripped.getIncludeTableUpdateHistory());
+  }
+
+  private static Stream<Arguments> snowflakeTableUpdateHistoryCases() {
+    return Stream.of(
+        Arguments.of("", false),
+        Arguments.of(",\"includeTableUpdateHistory\":false", false),
+        Arguments.of(",\"includeTableUpdateHistory\":true", true));
+  }
+
   @Test
   void typeNameExtractionMatchesSchemaAnnotations() {
     String fieldSchema =
@@ -132,7 +165,15 @@ class JsonUtilsTest {
             RuntimeException.class, () -> JsonUtils.applyPatch(original, patch, JsonNode.class));
 
     assertEquals(expected.getClass(), actual.getClass());
-    assertEquals(expected.getMessage(), actual.getMessage());
+    // The library's message is replaced by one that names the operation only.
+    // ADR:2026-12-15-a-failed-patch-does-not-answer-with-the-entity
+    assertTrue(
+        actual
+            .getMessage()
+            .matches(
+                "The JSON Patch operation 'test' failed for path '/value'"
+                    + "|JSON Patch operation 0 \\(.+\\) does not apply to the .+"),
+        actual.getMessage());
   }
 
   private static Stream<Arguments> patchConversionCases() {
@@ -254,7 +295,10 @@ class JsonUtilsTest {
         assertThrows(
             JsonException.class,
             () -> JsonUtils.applyPatch(original, jsonPatchBuilder.build(), Team.class));
-    assertTrue(jsonException.getMessage().contains("An array item index is out of range"));
+    assertEquals(
+        "JSON Patch operation 0 ('add' at '/users/4') does not apply to the current version of the"
+            + " entity: index 4 is out of range at '/users'",
+        jsonException.getMessage());
 
     // Delete the two users from the team
     patchBuilder = Json.createPatchBuilder();
@@ -271,7 +315,125 @@ class JsonUtilsTest {
         assertThrows(
             JsonException.class,
             () -> JsonUtils.applyPatch(original, jsonPatchBuilder2.build(), Team.class));
-    assertTrue(jsonException.getMessage().contains("An array item index is out of range"));
+    assertEquals(
+        "JSON Patch operation 0 ('remove' at '/users/3') does not apply to the current version of"
+            + " the entity: index 3 is out of range at '/users'",
+        jsonException.getMessage());
+  }
+
+  /** ADR:2026-12-15-a-failed-patch-does-not-answer-with-the-entity */
+  @Test
+  void aFailedPatchOperationNamesTheOperationAndNeverQuotesTheDocument() {
+    Team original =
+        new Team().withName("stored-name").withDescription("a value the caller is not shown");
+    JsonPatch throughAMissingMember =
+        Json.createPatchBuilder()
+            .replace("/displayName", "renamed")
+            .copy("/description", "/profile/missing")
+            .build();
+
+    JsonException failure =
+        assertThrows(
+            JsonException.class,
+            () -> JsonUtils.applyPatch(original, throughAMissingMember, Team.class));
+
+    assertEquals(
+        "JSON Patch operation 1 ('copy' from '/profile/missing' at '/description') does not apply"
+            + " to the current version of the entity: no member 'profile' at the root",
+        failure.getMessage());
+    assertFalse(failure.getMessage().contains("not shown"));
+    assertFalse(failure.getMessage().contains("stored-name"));
+  }
+
+  /**
+   * A failed test keeps the wording clients detect a stale version by, and a malformed operation is
+   * answered from the operation alone, before the document is read. Each path below goes through a
+   * member the entity does not have, where the library's own message would quote the entity.
+   */
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "{\"op\": \"test\", \"path\": \"/profile/missing\", \"value\": 1}"
+            + "|The JSON Patch operation 'test' failed for path '/profile/missing'",
+        "{\"op\": \"te\u017Ft\", \"path\": \"/profile/missing\", \"value\": 1}"
+            + "|The JSON Patch operation 'test' failed for path '/profile/missing'",
+        "{\"op\": \"add\", \"path\": \"/profile/missing\"}"
+            + "|The JSON Patch operation 'add' must contain a 'value' member",
+        "{\"op\": \"move\", \"path\": \"/profile/missing\"}"
+            + "|The JSON Patch operation 'move' must contain a 'from' member",
+        "{\"op\": \"bogus\", \"path\": \"/profile/missing\", \"value\": 1}"
+            + "|Illegal value for the op member of the JSON Patch operation: 'bogus'",
+        "{\"op\": \"copy\", \"from\": 5, \"path\": \"/profile/missing\"}"
+            + "|The JSON Patch operation 'copy' must contain a 'from' member",
+        "1|JSON Patch operation 0 is not a JSON object"
+      })
+  void aFailedTestAndAMalformedOperationKeepTheirWording(String operation, String expected) {
+    Team original = new Team().withName("stored-name").withDescription("stored text");
+
+    JsonException failure =
+        assertThrows(
+            JsonException.class,
+            () -> JsonUtils.applyPatch(original, readPatch("[" + operation + "]"), Team.class));
+
+    assertEquals(expected, failure.getMessage());
+    assertFalse(failure.getMessage().contains("stored-name"));
+  }
+
+  /** The reason names the caller's own pointer and the shape it met, never a stored value. */
+  @Test
+  void aFailedOperationSaysWhyFromItsOwnPointer() {
+    Team original = new Team().withName("stored-name");
+
+    JsonException intoAValue =
+        assertThrows(
+            JsonException.class,
+            () ->
+                JsonUtils.applyPatch(
+                    original,
+                    readPatch("[{\"op\": \"add\", \"path\": \"/name/x\", \"value\": 1}]"),
+                    Team.class));
+
+    assertEquals(
+        "JSON Patch operation 0 ('add' at '/name/x') does not apply to the current version of the"
+            + " entity: '/name' holds no members",
+        intoAValue.getMessage());
+    assertFalse(intoAValue.getMessage().contains("stored-name"));
+
+    JsonException hugeIndex =
+        assertThrows(
+            JsonException.class,
+            () ->
+                JsonUtils.applyPatch(
+                    new Team().withName("team").withUsers(List.of()),
+                    readPatch("[{\"op\": \"remove\", \"path\": \"/users/99999999999\"}]"),
+                    Team.class));
+    assertTrue(
+        hugeIndex.getMessage().endsWith(": index 99999999999 is out of range at '/users'"),
+        hugeIndex.getMessage());
+  }
+
+  @Test
+  void aPatchThatBuildsATooLongFieldNameIsABadRequest() {
+    JsonPatch patch = Json.createPatchBuilder().add("/" + "a".repeat(50_001), 1).build();
+
+    IllegalArgumentException failure =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> JsonUtils.applyPatch(new Team().withName("team"), patch, Team.class));
+
+    assertEquals(
+        "JSON Patch makes a field name or a number longer than the server reads",
+        failure.getMessage());
+  }
+
+  /** Every PATCH reads its fields first, so a malformed element is a 400 there too. */
+  @Test
+  void aPatchElementThatIsNotAnObjectIsRefusedWhenReadingItsFields() {
+    JsonException failure =
+        assertThrows(JsonException.class, () -> JsonUtils.extractPatchedFields(readPatch("[1]")));
+
+    assertEquals("JSON Patch operation 0 is not a JSON object", failure.getMessage());
   }
 
   @Test
@@ -359,6 +521,25 @@ class JsonUtilsTest {
             IllegalArgumentException.class,
             () -> JsonUtils.applyPatch(original, patch, GlossaryTerm.class));
     assertTrue(ex.getMessage().contains("Invalid value for field 'synonyms'"));
+  }
+
+  @Test
+  void applyPatchNeverQuotesTheRejectedValue() {
+    EventSubscription original =
+        new EventSubscription()
+            .withId(UUID.randomUUID())
+            .withName("alert")
+            .withDescription("value-from-elsewhere")
+            .withBatchSize(10);
+    JsonPatch patch = Json.createPatchBuilder().copy("/batchSize", "/description").build();
+
+    IllegalArgumentException ex =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> JsonUtils.applyPatch(original, patch, EventSubscription.class));
+    assertTrue(ex.getMessage().contains("Invalid value for field 'batchSize'"), ex.getMessage());
+    assertTrue(ex.getMessage().contains("must be a valid Integer"), ex.getMessage());
+    assertFalse(ex.getMessage().contains("value-from-elsewhere"), ex.getMessage());
   }
 
   @Test
@@ -451,6 +632,28 @@ class JsonUtilsTest {
     assertEquals(0, actualJson.get("connection").size());
     assertTrue(actualJson.has("deleted"));
     assertFalse(actualJson.get("deleted").asBoolean());
+  }
+
+  @Test
+  void testPojoToMaskedJsonLeavesOutAUsersAuthenticationMechanism() {
+    User user =
+        new User()
+            .withId(UUID.randomUUID())
+            .withName("alice")
+            .withEmail("alice@example.com")
+            .withAuthenticationMechanism(
+                new AuthenticationMechanism()
+                    .withAuthType(AuthenticationMechanism.AuthType.BASIC)
+                    .withConfig(new BasicAuthMechanism().withPassword("$2a$12$storedHash")));
+    ChangeEvent changeEvent = new ChangeEvent().withEntityType("user").withEntity(user);
+
+    JsonNode userJson = JsonUtils.readTree(JsonUtils.pojoToMaskedJson(user));
+    JsonNode changeEventJson = JsonUtils.readTree(JsonUtils.pojoToMaskedJson(changeEvent));
+
+    assertEquals("alice", userJson.get("name").asText());
+    assertFalse(userJson.has("authenticationMechanism"));
+    assertFalse(changeEventJson.get("entity").has("authenticationMechanism"));
+    assertFalse(changeEventJson.toString().contains("storedHash"));
   }
 
   @Test
@@ -637,5 +840,145 @@ class JsonUtilsTest {
     assertTrue(
         cause.getMessage().contains("appliedAt") || cause.getMessage().contains("ISO-8601"),
         "error should mention the field or expected format: " + cause.getMessage());
+  }
+
+  /**
+   * An object or array where a date belongs is refused; returning without reading it would leave
+   * its members to be bound as fields of the label.
+   */
+  @Test
+  void testTagLabelAppliedAtObjectOrArrayIsRefused() {
+    for (String value : List.of("{\"tagFQN\":\"other.tag\"}", "[\"other.tag\"]")) {
+      String json = "{\"tagFQN\":\"x.y\",\"appliedAt\":" + value + "}";
+      assertThrows(
+          org.openmetadata.schema.exception.JsonParsingException.class,
+          () -> JsonUtils.readValue(json, TagLabel.class),
+          json);
+    }
+  }
+
+  @Test
+  void describeBindingFailureNamesTheFieldAndUriConstraintWithoutTheValue() {
+    Map<String, Object> config = athenaConfigWith("s3StagingDir", "s3://bucket/athena results/");
+
+    Optional<String> description = describeAthenaBindingFailure(config);
+
+    assertEquals(
+        Optional.of("'s3StagingDir' must be a valid URI (Illegal character in path at index 18)"),
+        description);
+  }
+
+  @Test
+  void describeBindingFailureListsTheAllowedEnumValues() {
+    Map<String, Object> config = athenaConfigWith("scheme", "not-a-scheme");
+
+    Optional<String> description = describeAthenaBindingFailure(config);
+
+    assertEquals(Optional.of("'scheme' must be one of: awsathena+rest"), description);
+  }
+
+  @Test
+  void describeBindingFailureNamesAnUnknownField() {
+    Map<String, Object> config = athenaConfigWith("s3StagingDirectory", "s3://bucket/results/");
+
+    Optional<String> description = describeAthenaBindingFailure(config);
+
+    assertEquals(Optional.of("unknown field 's3StagingDirectory'"), description);
+  }
+
+  @Test
+  void describeBindingFailureNamesTheExpectedTypeForOtherMismatches() {
+    Map<String, Object> config = athenaConfigWith("supportsMetadataExtraction", "sometimes");
+
+    Optional<String> description = describeAthenaBindingFailure(config);
+
+    assertEquals(Optional.of("'supportsMetadataExtraction' must be a valid Boolean"), description);
+  }
+
+  @Test
+  void describeBindingFailureIsEmptyForAFailureThatIsNotABindingFailure() {
+    assertEquals(
+        Optional.empty(), JsonUtils.describeBindingFailure(new IllegalStateException("boom")));
+  }
+
+  private static Map<String, Object> athenaConfigWith(String field, Object value) {
+    Map<String, Object> config = new HashMap<>();
+    config.put("type", "Athena");
+    config.put("s3StagingDir", "s3://bucket/results/");
+    config.put("workgroup", "primary");
+    config.put("awsConfig", Map.of("awsRegion", "us-east-1"));
+    config.put(field, value);
+    return config;
+  }
+
+  private static Optional<String> describeAthenaBindingFailure(Map<String, Object> config) {
+    IllegalArgumentException failure =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> JsonUtils.convertValue(config, AthenaConnection.class));
+    return JsonUtils.describeBindingFailure(failure);
+  }
+
+  @Test
+  void applyPatch_refusesAPatchThatDoublesTheDocumentPastTheBudget() {
+    JsonObject document =
+        Json.createObjectBuilder().add("items", Json.createArrayBuilder()).build();
+    // Each copy appends the whole "items" array to itself, doubling it every operation.
+    JsonArrayBuilder ops = Json.createArrayBuilder();
+    ops.add(
+        Json.createObjectBuilder()
+            .add("op", "add")
+            .add("path", "/items/-")
+            .add("value", "x".repeat(1024)));
+    for (int i = 0; i < 40; i++) {
+      ops.add(
+          Json.createObjectBuilder()
+              .add("op", "copy")
+              .add("from", "/items")
+              .add("path", "/items/-"));
+    }
+    JsonPatch patch = Json.createPatch(ops.build());
+
+    IllegalArgumentException refused =
+        assertThrows(IllegalArgumentException.class, () -> JsonUtils.applyPatch(document, patch));
+    assertTrue(refused.getMessage().contains("size"), refused.getMessage());
+  }
+
+  @Test
+  void applyPatch_allowsAnOrdinaryGrowingPatch() {
+    JsonObject document =
+        Json.createObjectBuilder().add("items", Json.createArrayBuilder()).build();
+    JsonArrayBuilder ops = Json.createArrayBuilder();
+    for (int i = 0; i < 1000; i++) {
+      ops.add(Json.createObjectBuilder().add("op", "add").add("path", "/items/-").add("value", i));
+    }
+
+    JsonValue patched = JsonUtils.applyPatch(document, Json.createPatch(ops.build()));
+    assertEquals(1000, patched.asJsonObject().getJsonArray("items").size());
+  }
+
+  /** The values a patch adds are in its body, which the reader bounds; only copy is charged. */
+  @Test
+  void applyPatch_acceptsAnAddHeavyPatchOnALargeDocument() {
+    int columnCount = 256;
+    String text = "d".repeat(JsonUtils.MAX_PATCH_GROWTH_BYTES / columnCount + 1);
+    JsonArrayBuilder columns = Json.createArrayBuilder();
+    for (int i = 0; i < columnCount; i++) {
+      columns.add(Json.createObjectBuilder().add("name", "column" + i).add("description", text));
+    }
+    JsonObject table = Json.createObjectBuilder().add("columns", columns).build();
+    JsonArrayBuilder ops = Json.createArrayBuilder();
+    for (int i = 0; i < columnCount; i++) {
+      ops.add(
+          Json.createObjectBuilder()
+              .add("op", "add")
+              .add("path", "/columns/" + i + "/displayName")
+              .add("value", text));
+    }
+
+    JsonValue patched = JsonUtils.applyPatch(table, Json.createPatch(ops.build()));
+
+    JsonArray patchedColumns = patched.asJsonObject().getJsonArray("columns");
+    assertEquals(text, patchedColumns.getJsonObject(columnCount - 1).getString("displayName"));
   }
 }

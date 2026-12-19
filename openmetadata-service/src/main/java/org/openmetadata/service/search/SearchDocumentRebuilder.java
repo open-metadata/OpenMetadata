@@ -34,6 +34,8 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.TestSuiteRepository;
+import org.openmetadata.service.search.vector.VectorIndexService;
+import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
 
@@ -273,7 +275,7 @@ public class SearchDocumentRebuilder {
 
   /**
    * Deletes the document of an entity whose row is gone, from the serving index and any staged
-   * one. Without a known type, every entity index is tried.
+   * one, with its embedding chunks. Without a known type, every entity index is tried.
    */
   public void removeDocument(final String entityId, final String entityTypeHint) throws Exception {
     final String normalizedEntityType = SearchIndexRetryQueue.normalize(entityTypeHint);
@@ -287,6 +289,16 @@ public class SearchDocumentRebuilder {
       if (indexMapping != null) {
         deleteFromWriteTargets(indexMapping, entityId);
       }
+    }
+    removeChunksOf(entityId, normalizedEntityType);
+  }
+
+  /** Deletes the embedding chunks of an entity, when its type has any. */
+  void removeChunksOf(final String entityId, final String entityType) {
+    final VectorIndexService vectorService = searchRepository.getVectorIndexService();
+    final boolean embeddedType = entityType.isEmpty() || EmbeddedEntityTypes.isEmbedded(entityType);
+    if (vectorService != null && embeddedType) {
+      vectorService.deleteEntityChunks(entityId);
     }
   }
 

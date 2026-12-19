@@ -11,70 +11,20 @@
  *  limitations under the License.
  */
 import { APIRequestContext, expect, Locator, Page } from '@playwright/test';
-import { get, isEmpty } from 'lodash';
-import type { LineageScene } from '../../src/generated/api/lineage/lineageScene';
+import { get } from 'lodash';
 import { LONG_ACTION_TIMEOUT } from '../constant/common';
-import { SidebarItem } from '../constant/sidebar';
-import { ApiEndpointClass } from '../support/entity/ApiEndpointClass';
-import { ChartClass } from '../support/entity/ChartClass';
-import { ContainerClass } from '../support/entity/ContainerClass';
-import { DashboardClass } from '../support/entity/DashboardClass';
 import { DashboardDataModelClass } from '../support/entity/DashboardDataModelClass';
-import { DirectoryClass } from '../support/entity/DirectoryClass';
-import { ResponseDataType } from '../support/entity/Entity.interface';
 import { EntityClass } from '../support/entity/EntityClass';
-import { FileClass } from '../support/entity/FileClass';
 import { MetricClass } from '../support/entity/MetricClass';
-import { MlModelClass } from '../support/entity/MlModelClass';
 import { PipelineClass } from '../support/entity/PipelineClass';
-import { SearchIndexClass } from '../support/entity/SearchIndexClass';
-import { SpreadsheetClass } from '../support/entity/SpreadsheetClass';
-import { StoredProcedureClass } from '../support/entity/StoredProcedureClass';
 import { TableClass } from '../support/entity/TableClass';
-import { TopicClass } from '../support/entity/TopicClass';
-import { WorksheetClass } from '../support/entity/WorksheetClass';
 import {
   clickOutside,
-  getApiContext,
   getEntityTypeSearchIndexMapping,
   selectOptionWithRetry,
   toastNotification,
 } from './common';
 import { waitForAllLoadersToDisappear } from './entity';
-import { parseCSV } from './entityImport';
-import { sidebarClick } from './sidebar';
-
-type LineageCSVRecord = {
-  fromEntityFQN: string;
-  fromServiceName: string;
-  fromServiceType: string;
-  toEntityFQN: string;
-  toServiceName: string;
-  toServiceType: string;
-  pipelineName: string;
-};
-
-export const LINEAGE_CSV_HEADERS = [
-  'fromEntityFQN',
-  'fromServiceName',
-  'fromServiceType',
-  'fromOwners',
-  'fromDomain',
-  'toEntityFQN',
-  'toServiceName',
-  'toServiceType',
-  'toOwners',
-  'toDomain',
-  'fromChildEntityFQN',
-  'toChildEntityFQN',
-  'pipelineName',
-  'pipelineType',
-  'pipelineDescription',
-  'pipelineOwners',
-  'pipelineDomain',
-  'pipelineServiceName',
-  'pipelineServiceType',
-];
 
 export type LineageEdge = {
   fromEntity: {
@@ -91,61 +41,18 @@ export type LineageEdge = {
   }[];
 };
 
-export const verifyColumnLayerInactive = async (page: Page) => {
-  await page.getByTestId('lineage-layer-btn').click(); // Open Layer popover
-  await page
-    .locator('[data-testid="lineage-layer-column-btn"]:not([data-selected])')
-    .waitFor();
-  await clickOutside(page); // close Layer popover
-};
-
 export const activateColumnLayer = async (page: Page) => {
   await page.getByTestId('lineage-layer-btn').click();
 
-  const fieldBandButton = page.getByTestId('lineage-layer-band-FIELD');
-  if (await fieldBandButton.isVisible()) {
-    const isFieldBandSelected = await fieldBandButton.evaluate((element) =>
-      element.hasAttribute('data-selected')
-    );
-    if (!isFieldBandSelected) {
-      await fieldBandButton.click();
-      await expect
-        .poll(() => new URL(page.url()).searchParams.get('lineageBand'))
-        .toBe('FIELD');
-      await waitForAllLoadersToDisappear(page);
-    } else {
-      await clickOutside(page);
-    }
-
-    return;
+  const columnLayer = page.getByTestId('lineage-layer-column-btn');
+  const isColumnLayerSelected = await columnLayer.evaluate((element) =>
+    element.hasAttribute('data-selected')
+  );
+  if (!isColumnLayerSelected) {
+    await columnLayer.click();
+    await expect(columnLayer).toHaveAttribute('data-selected');
   }
-
-  const isColumnLayerSelected = await page
-    .locator('[data-testid="lineage-layer-column-btn"]')
-    .evaluate((el) => el.hasAttribute('data-selected'));
-
-  if (isColumnLayerSelected) {
-    await clickOutside(page);
-
-    return;
-  }
-
-  await page.click('[data-testid="lineage-layer-column-btn"]');
   await clickOutside(page);
-};
-
-export const editLineageClick = async (page: Page) => {
-  await expect(page.getByTestId('edit-lineage')).toBeVisible();
-
-  await page.getByTestId('edit-lineage').click();
-  // eslint-disable-next-line playwright/no-wait-for-timeout -- wait for edit mode to activate
-  await page.waitForTimeout(1);
-};
-
-export const editLineage = async (page: Page) => {
-  await editLineageClick(page);
-
-  await expect(page.getByTestId('table-draggable-icon')).toBeVisible();
 };
 
 export const performZoomOut = async (page: Page, xTimes = 10) => {
@@ -173,7 +80,7 @@ const panCanvas = async (page: Page, dx: number, dy: number) => {
 
   const grip = await page.evaluate((bounds) => {
     for (let row = 0.2; row <= 0.85; row += 0.1) {
-      for (let column = 0.4; column <= 0.9; column += 0.1) {
+      for (let column = 0.05; column <= 0.95; column += 0.05) {
         const x = bounds.x + bounds.width * column;
         const y = bounds.y + bounds.height * row;
         if (
@@ -202,12 +109,11 @@ const panCanvas = async (page: Page, dx: number, dy: number) => {
 /**
  * Pans until the marker's midpoint is the point the canvas actually receives.
  *
- * Edit mode paints a 110px node palette over the pane's left edge
- * (`.entity-lineage.sidebar.open` is absolute at `left: 0` with a z-index above
- * the canvas), while fitView measures the whole pane. A midpoint that lands in
- * that strip still satisfies `toBeInViewport` — that compares against the
+ * Panels painted over the pane (the layer control, the zoom-band rail) sit
+ * above the canvas while fitView measures the whole pane. A midpoint that lands
+ * under one still satisfies `toBeInViewport` — that compares against the
  * viewport rectangle, not against what is painted on top — so the coordinate
- * click below goes to the palette instead: the edge is never selected, the
+ * click below goes to the panel instead: the edge is never selected, the
  * toolbar never opens, and the caller's retry loop repeats the same dead click
  * until the test times out.
  */
@@ -378,132 +284,219 @@ export const clickEdgeBetweenColumns = async (
   await clickCanvasEdge(page, edgeDiv);
 };
 
-export const deleteEdge = async (
+// Edge actions live in the edge drawer's header menu. Picking one closes the
+// drawer so the pipeline or delete dialog it opens is not hidden behind it.
+export const chooseEdgeDrawerAction = async (
   page: Page,
-  fromNode: EntityClass,
-  toNode: EntityClass
+  action: 'Edit Pipeline' | 'Delete'
 ) => {
-  const addPipeline = page.getByTestId('add-pipeline');
-
-  // `clickEdgeBetweenNodes` dispatches a synthetic click on a react-flow edge
-  // label. `dispatchEvent` takes no actionability wait, so if the graph re-lays
-  // out between resolving the label and firing the event — which it does while
-  // nodes are still settling — the click lands on a node that is no longer wired
-  // up, the toolbar never opens, and the wait for `add-pipeline` below burns the
-  // whole test timeout on an action that silently did nothing. Retry the pair
-  // until the toolbar is actually there.
-  await expect(async () => {
-    await clickEdgeBetweenNodes(page, fromNode, toNode, true);
-    await expect(addPipeline).toBeVisible({ timeout: 5_000 });
-  }).toPass({ timeout: 30_000, intervals: [1_000, 2_000, 3_000] });
-
-  await addPipeline.dispatchEvent('click');
-
-  await expect(
-    page.getByRole('dialog').filter({ visible: true })
-  ).not.toHaveCount(0);
-
-  await page
-    .locator(
-      '[data-testid="add-edge-modal"] [data-testid="remove-edge-button"]'
-    )
-    .dispatchEvent('click');
-
-  await expect(
-    page.locator('[role="dialog"]').filter({ visible: true })
-  ).not.toHaveCount(0);
-
-  const deleteRes = page.waitForResponse('/api/v1/lineage/**');
-  const sceneRes = page.waitForResponse('**/api/v1/lineage/scene?*');
-  await page
-    .locator(
-      '[data-testid="delete-edge-confirmation-modal"] [data-testid="confirm-button"]'
-    )
-    .click();
-  await deleteRes;
-  await page
-    .getByTestId('delete-edge-confirmation-modal')
-    .waitFor({ state: 'detached' });
-  await sceneRes;
+  const drawer = page.getByTestId('lineage-entity-panel');
+  await expect(drawer.getByTestId('edge-header-title')).toBeVisible();
+  await drawer.getByTestId('edge-drawer-menu').click();
+  await page.getByRole('menuitem', { name: action }).click();
+  await expect(drawer).not.toBeVisible();
 };
 
-export const deleteEdgeBetweenNodesViaAPI = (
-  apiContext: APIRequestContext,
-  fromNode: EntityClass,
-  toNode: EntityClass
-) => {
-  const fromType = getEntityTypeSearchIndexMapping(fromNode.type);
-  const fromId = get(fromNode, 'entityResponseData.id');
-  const toType = getEntityTypeSearchIndexMapping(toNode.type);
-  const toId = get(toNode, 'entityResponseData.id');
+/**
+ * Pans the canvas so the target sits at the pane centre when it is off-screen or
+ * something else is painted over its midpoint. The canvas never scrolls, so a
+ * plain click cannot bring an off-screen node into view, and the panels float
+ * over the pane's edges.
+ */
+export const panIntoCanvasView = async (page: Page, target: Locator) => {
+  const isHitTarget = () =>
+    target.evaluate((element) => {
+      const bounds = element.getBoundingClientRect();
+      const top = document.elementFromPoint(
+        bounds.x + bounds.width / 2,
+        bounds.y + bounds.height / 2
+      );
 
-  return apiContext.delete(
-    `/api/v1/lineage/${fromType}/${fromId}/${toType}/${toId}`
-  );
-};
+      return Boolean(top && element.contains(top));
+    });
 
-export const dragAndDropNode = async (
-  page: Page,
-  originSelector: string,
-  destinationSelector: string
-) => {
-  // eslint-disable-next-line playwright/no-wait-for-timeout -- asynchronous ELK redraw has no browser-visible completion signal
-  await page.waitForTimeout(1000);
-  const originElement = page.locator(originSelector);
-  const destinationElement = page.locator(destinationSelector);
-  await Promise.all([originElement.waitFor(), destinationElement.waitFor()]);
-  await destinationElement.scrollIntoViewIfNeeded();
-  await originElement.hover();
-  await page.mouse.down();
-  const box = await destinationElement.boundingBox();
-  if (!box) {
-    throw new Error(
-      `Unable to locate lineage destination ${destinationSelector}`
-    );
+  if (await isHitTarget()) {
+    return;
   }
-  const x = box.x + 250;
-  const y = box.y + box.height / 2 + 100;
-  await page.mouse.move(x, y, { steps: 20 });
-  await page.mouse.up();
+
+  const [targetBounds, paneBounds] = await Promise.all([
+    target.boundingBox(),
+    page.locator('.react-flow__pane').boundingBox(),
+  ]);
+  if (!targetBounds || !paneBounds) {
+    throw new Error('The lineage menu trigger or the canvas has no bounds');
+  }
+
+  await panCanvas(
+    page,
+    paneBounds.x +
+      paneBounds.width / 2 -
+      (targetBounds.x + targetBounds.width / 2),
+    paneBounds.y +
+      paneBounds.height / 2 -
+      (targetBounds.y + targetBounds.height / 2)
+  );
+  await expect.poll(isHitTarget).toBe(true);
 };
 
-export const dragConnection = async (
+export const openLineageMenu = async (
   page: Page,
-  sourceId: string,
-  targetId: string,
-  isColumnLineage = false
+  trigger: Locator,
+  menuTestId: 'lineage-node-menu' | 'lineage-column-menu'
 ) => {
-  const selector = isColumnLineage
-    ? '.lineage-column-node-handle'
-    : '.lineage-node-handle';
-  const sourceNode = page.getByTestId(sourceId);
-  const targetNode = page.getByTestId(targetId);
-  const sourceHandle = sourceNode.locator(
-    `${selector}.react-flow__handle-right`
-  );
-  const targetHandle = targetNode.locator(
-    `${selector}.react-flow__handle-left`
-  );
+  const menuButton = trigger.getByTestId(menuTestId);
 
-  await sourceHandle.dispatchEvent('click');
-  await targetHandle.dispatchEvent('click');
+  await panIntoCanvasView(page, menuButton);
+  // The column ⋮ is only revealed by CSS hover/focus on its row. Hover the
+  // button itself: it is laid out while transparent, it is what the pan above
+  // cleared, and the middle of a large node can sit under the minimap.
+  await menuButton.hover();
+  await menuButton.click();
 };
 
-export const rearrangeNodes = async (page: Page) => {
-  await page.getByTestId('fit-screen').click();
-  await page.getByRole('menuitem', { name: 'Rearrange Nodes' }).click();
+// At the Field band a node lists only the columns that already carry lineage,
+// and the list itself can be collapsed behind its "N Columns" chip, so a
+// column about to get its first edge is usually not on the canvas yet.
+export const revealColumn = async (
+  page: Page,
+  columnFqn: string,
+  // A dashboard's columns are its charts, whose FQNs do not start with the
+  // dashboard's, so callers that know the owning entity pass it in.
+  ownerFqn?: string
+) => {
+  const column = page.getByTestId(`column-${columnFqn}`);
+  if (await column.isVisible()) {
+    return column;
+  }
+
+  const nodeTestIds = await page
+    .locator('.react-flow__node > [data-testid^="lineage-node-"]')
+    .evaluateAll((nodes) =>
+      nodes.map((node) => node.getAttribute('data-testid') ?? '')
+    );
+  // Otherwise the owning node is the one whose FQN is the longest prefix of
+  // the column's.
+  const ownerTestId = ownerFqn
+    ? `lineage-node-${ownerFqn}`
+    : nodeTestIds
+        .filter((testId) => {
+          const nodeFqn = testId.slice('lineage-node-'.length);
+
+          return columnFqn === nodeFqn || columnFqn.startsWith(`${nodeFqn}.`);
+        })
+        .sort((a, b) => b.length - a.length)[0];
+  if (!ownerTestId) {
+    throw new Error(`No lineage node on the canvas owns column ${columnFqn}`);
+  }
+  // A metric is its own column endpoint and has no column row to reveal.
+  if (ownerTestId === `lineage-node-${columnFqn}`) {
+    return page.getByTestId(ownerTestId);
+  }
+
+  const owner = page.getByTestId(ownerTestId);
+  const lineageOnlyFilter = owner.locator(
+    '.only-show-columns-with-lineage-filter-button.active'
+  );
+  if (await lineageOnlyFilter.isVisible()) {
+    await panIntoCanvasView(page, lineageOnlyFilter);
+    await lineageOnlyFilter.click();
+    await clickOutside(page);
+  }
+  const collapsedColumns = owner.locator(
+    '.children-info-dropdown-label.collapsed'
+  );
+  if (await collapsedColumns.isVisible()) {
+    await panIntoCanvasView(page, collapsedColumns);
+    await collapsedColumns.click();
+  }
+
+  await expect(column).toBeVisible();
+
+  return column;
+};
+
+export const addLineageViaMenu = async (
+  page: Page,
+  {
+    trigger,
+    direction,
+    toEntity,
+    columnFqn,
+  }: {
+    trigger: Locator;
+    direction: 'upstream' | 'downstream';
+    toEntity: EntityClass;
+    columnFqn?: string;
+  }
+) => {
+  await openLineageMenu(
+    page,
+    trigger,
+    columnFqn ? 'lineage-column-menu' : 'lineage-node-menu'
+  );
+  await page
+    .getByRole('menuitem', {
+      name: direction === 'upstream' ? 'Edit Upstream' : 'Edit Downstream',
+    })
+    .click();
+  const popover = page.getByTestId('add-lineage-popover');
+  await expect(popover).toBeVisible();
+
+  const lineageMutation = page.waitForResponse(
+    (response) =>
+      response.request().method() === 'PUT' &&
+      new URL(response.url()).pathname.endsWith('/api/v1/lineage')
+  );
+
+  if (columnFqn) {
+    // A column edit picks its counterpart among the nodes already on the
+    // canvas, keyed by entity id.
+    const toId = get(toEntity, 'entityResponseData.id') ?? '';
+    await popover
+      .getByTestId('add-lineage-canvas-asset-select')
+      .getByRole('button')
+      .click();
+    await page.locator(`[role="listbox"]:visible [data-key="${toId}"]`).click();
+    // A metric is its own column endpoint, so there is no column to pick.
+    if (columnFqn !== get(toEntity, 'entityResponseData.fullyQualifiedName')) {
+      await popover
+        .getByTestId('add-lineage-column-select')
+        .getByRole('button')
+        .click();
+      await page
+        .locator(`[role="listbox"]:visible [data-key="${columnFqn}"]`)
+        .click();
+    }
+  } else {
+    // Type rows carry their search index as test id, which is
+    // locale-independent where the option labels are not.
+    await popover.getByTestId('add-lineage-type-select').click();
+    await page
+      .getByTestId('drop-down-menu')
+      .getByTestId(getEntityTypeSearchIndexMapping(toEntity.type))
+      .click();
+
+    const toName = get(toEntity, 'entityResponseData.name') ?? '';
+    const toFqn = get(toEntity, 'entityResponseData.fullyQualifiedName') ?? '';
+    await popover
+      .getByTestId('add-lineage-entity-input')
+      .getByRole('combobox')
+      .fill(toName);
+    // Asset options are keyed by FQN, which tells apart entities that share a
+    // name across services. The list also searches on open, so wait for the
+    // option itself rather than for a search response.
+    const assetOption = page.getByTestId(`option-${toFqn}`);
+    await expect(assetOption).toBeVisible();
+    await assetOption.click();
+  }
+  await popover.getByTestId('add-lineage-submit').click();
+  const lineageResponse = await lineageMutation;
+  expect(lineageResponse.ok()).toBeTruthy();
+  await expect(popover).not.toBeVisible();
 };
 
 export const fitToScreen = async (page: Page) => {
-  const fitToScreenItem = page.getByRole('menuitem', { name: 'Fit to screen' });
-
   await page.getByTestId('fit-screen').click();
-  await fitToScreenItem.click();
-
-  // The menu closes with an exit animation, so without this it lingers in the
-  // DOM as a second [role="dialog"] -- and any caller that later asserts on a
-  // dialog trips strict mode against a popover already on its way out.
-  await fitToScreenItem.waitFor({ state: 'detached' });
 };
 
 export const connectEdgeBetweenNodes = async (
@@ -511,95 +504,25 @@ export const connectEdgeBetweenNodes = async (
   fromNode: EntityClass,
   toNode: EntityClass
 ) => {
-  const type = getEntityTypeSearchIndexMapping(toNode.type);
   const fromNodeFqn = get(fromNode, 'entityResponseData.fullyQualifiedName');
-  const toNodeName = get(toNode, 'entityResponseData.name') ?? '';
   const toNodeFqn = get(toNode, 'entityResponseData.fullyQualifiedName');
-
-  const source = `[data-testid="${type}-draggable-icon"]`;
-  const target = '[data-testid="lineage-details"]';
-
-  await dragAndDropNode(page, source, target);
-
-  await page.locator('[data-testid="suggestion-node"]').dispatchEvent('click');
-
-  const waitForSearchResponse = page.waitForResponse(
-    `/api/v1/search/query?q=*&from=0&size=10&*`
-  );
-
-  await page.locator('[data-testid="suggestion-node"] input').fill(toNodeName);
-
-  await waitForSearchResponse;
-
-  await page
-    .locator(`[data-testid="node-suggestion-${toNodeFqn}"]`)
-    .dispatchEvent('click');
-
-  const fromNodeId = get(fromNode, 'entityResponseData.id');
-  const toNodeId = get(toNode, 'entityResponseData.id');
-  const lineageMutation = page.waitForResponse(
+  // A saved edge reloads the classic lineage graph.
+  const lineageRefresh = page.waitForResponse(
     (response) =>
-      response.request().method() === 'PUT' &&
-      new URL(response.url()).pathname.endsWith('/api/v1/lineage')
+      response.request().method() === 'GET' &&
+      new URL(response.url()).pathname.endsWith('/api/v1/lineage/getLineage')
   );
-  const sceneRefresh = page.waitForResponse(async (response) => {
-    if (
-      response.request().method() !== 'GET' ||
-      !new URL(response.url()).pathname.endsWith('/api/v1/lineage/scene') ||
-      !response.ok()
-    ) {
-      return false;
-    }
 
-    const scene = (await response.json()) as LineageScene;
-    const sourceSceneNode = scene.nodes.find(
-      (node) =>
-        (node.sourceEntity as { id?: string } | undefined)?.id === fromNodeId
-    );
-    const targetSceneNode = scene.nodes.find(
-      (node) =>
-        (node.sourceEntity as { id?: string } | undefined)?.id === toNodeId
-    );
-
-    return Boolean(
-      sourceSceneNode &&
-        targetSceneNode &&
-        scene.edges.some(
-          (edge) =>
-            edge.from === sourceSceneNode.id && edge.to === targetSceneNode.id
-        )
-    );
+  await addLineageViaMenu(page, {
+    trigger: page.getByTestId(`lineage-node-${fromNodeFqn}`),
+    direction: 'downstream',
+    toEntity: toNode,
   });
-
-  await dragConnection(
-    page,
-    `lineage-node-${fromNodeFqn}`,
-    `lineage-node-${toNodeFqn}`
-  );
-  const [lineageResponse, sceneResponse] = await Promise.all([
-    lineageMutation,
-    sceneRefresh,
-  ]);
-  expect(lineageResponse.ok()).toBeTruthy();
-  expect(sceneResponse.ok()).toBeTruthy();
-};
-
-export const connectEntityEdgeBetweenNodesViaAPI = (
-  apiContext: APIRequestContext,
-  fromNode: EntityClass,
-  toNode: EntityClass
-) => {
-  return connectEdgeBetweenNodesViaAPI(
-    apiContext,
-    {
-      id: get(fromNode, 'entityResponseData.id'),
-      type: getEntityTypeSearchIndexMapping(fromNode.type),
-    },
-    {
-      id: get(toNode, 'entityResponseData.id'),
-      type: getEntityTypeSearchIndexMapping(toNode.type),
-    }
-  );
+  expect((await lineageRefresh).ok()).toBeTruthy();
+  // The canvas mounts only the nodes in view, and the redraw recenters on the
+  // root, so bring the whole graph into view before looking for the new node.
+  await fitToScreen(page);
+  await expect(page.getByTestId(`lineage-node-${toNodeFqn}`)).toBeVisible();
 };
 
 export const verifyNodePresent = async (page: Page, node: EntityClass) => {
@@ -727,91 +650,6 @@ export const verifyExpandHandleHover = async (
   }
 };
 
-export const setupEntitiesForLineage = async (
-  page: Page,
-  currentEntity:
-    | TableClass
-    | DashboardClass
-    | ChartClass
-    | StoredProcedureClass
-    | TopicClass
-    | MlModelClass
-    | ContainerClass
-    | SearchIndexClass
-    | ApiEndpointClass
-    | MetricClass
-    | DashboardDataModelClass
-    | DirectoryClass
-    | FileClass
-    | SpreadsheetClass
-    | WorksheetClass
-) => {
-  const entities = [
-    new TableClass(),
-    new DashboardClass(),
-    new ChartClass(),
-    new StoredProcedureClass(),
-    new TopicClass(),
-    new MlModelClass(),
-    new ContainerClass(),
-    new SearchIndexClass(),
-    new ApiEndpointClass(),
-    new MetricClass(),
-    new DashboardDataModelClass(),
-    new DirectoryClass(),
-    new FileClass(),
-    new SpreadsheetClass(),
-    new WorksheetClass(),
-  ] as const;
-
-  const { apiContext, afterAction } = await getApiContext(page);
-  for (const entity of entities) {
-    await entity.create(apiContext);
-  }
-  await currentEntity.create(apiContext);
-
-  const cleanup = async () => {
-    await currentEntity.delete(apiContext);
-    for (const entity of entities) {
-      await entity.delete(apiContext);
-    }
-    await afterAction();
-  };
-
-  return { currentEntity, entities, cleanup };
-};
-
-export const editPipelineEdgeDescription = async (
-  page: Page,
-  fromNode: EntityClass,
-  toNode: EntityClass,
-  _pipelineData: ResponseDataType,
-  description: string
-) => {
-  const fromNodeFqn = get(fromNode, 'entityResponseData.fullyQualifiedName');
-  const toNodeFqn = get(toNode, 'entityResponseData.fullyQualifiedName');
-
-  await page.click(
-    `[data-testid="pipeline-label-${fromNodeFqn}-${toNodeFqn}"]`
-  );
-  await page.locator('.edge-info-drawer').isVisible();
-
-  await page.click('.edge-info-drawer [data-testid="edit-description"]');
-  // The drawer opened two lines up owns the only editor in play; scoping to it
-  // beats indexing into every ProseMirror instance on the page.
-  const descriptionEditor = page.locator('.edge-info-drawer .ProseMirror');
-  await descriptionEditor.click();
-  await descriptionEditor.clear();
-  await descriptionEditor.fill(description);
-  const descRes = page.waitForResponse('/api/v1/lineage');
-  await page.getByTestId('save').click();
-  await descRes;
-
-  await expect(
-    page.getByTestId('asset-description-container').getByRole('paragraph')
-  ).toContainText(description);
-};
-
 export const verifyPipelineDataInDrawer = async (
   page: Page,
   fromNode: EntityClass,
@@ -861,10 +699,9 @@ export const applyPipelineFromModal = async (
     'entityResponseData.fullyQualifiedName'
   );
 
+  await fitToScreen(page);
   await clickEdgeBetweenNodes(page, fromNode, toNode);
-  const addPipelineBtn = page.getByTestId('add-pipeline');
-  await addPipelineBtn.waitFor({ state: 'visible' });
-  await addPipelineBtn.dispatchEvent('click');
+  await chooseEdgeDrawerAction(page, 'Edit Pipeline');
 
   const waitForSearchResponse = page.waitForResponse(
     `/api/v1/search/query?q=*`
@@ -890,81 +727,61 @@ export const applyPipelineFromModal = async (
   });
 };
 
-export const applyPipelineBetweenNodesViaAPI = (
-  apiContext: APIRequestContext,
-  fromNode: EntityClass,
-  toNode: EntityClass,
-  pipelineItem: PipelineClass
-) => {
-  return apiContext.put('/api/v1/lineage', {
-    data: {
-      edge: {
-        fromEntity: {
-          id: get(fromNode, 'entityResponseData.id'),
-          type: getEntityTypeSearchIndexMapping(fromNode.type),
-        },
-        toEntity: {
-          id: get(toNode, 'entityResponseData.id'),
-          type: getEntityTypeSearchIndexMapping(toNode.type),
-        },
-        lineageDetails: {
-          pipeline: {
-            id: get(pipelineItem, 'entityResponseData.id'),
-            type: getEntityTypeSearchIndexMapping(pipelineItem.type),
-          },
-        },
-      },
-    },
-  });
-};
-
 export const deleteNode = async (page: Page, node: EntityClass) => {
   const nodeFqn = get(node, 'entityResponseData.fullyQualifiedName');
-  await page
-    .locator(`[data-testid="lineage-node-${nodeFqn}"]`)
-    .dispatchEvent('click');
+
+  await openLineageMenu(
+    page,
+    page.getByTestId(`lineage-node-${nodeFqn}`),
+    'lineage-node-menu'
+  );
+  await page.getByRole('menuitem', { name: 'Delete' }).click();
+
+  const modal = page.getByTestId('delete-node-confirmation-modal');
+  await expect(modal).toBeVisible();
 
   const lineageRes = page.waitForResponse('/api/v1/lineage/**');
-
-  await page
-    .locator('[data-testid="lineage-node-remove-btn"]')
-    .dispatchEvent('click');
-
+  await modal.getByTestId('confirm-button').click();
   await lineageRes;
 };
 
+// The column menu only offers Table and Data Model targets, so column lineage
+// to any other type has to be set up through the API.
 export const addColumnLineage = async (
   page: Page,
-  fromColumnNode: string,
-  toColumnNode: string,
-  exitEditMode = true
+  fromColumnFqn: string,
+  toColumnFqn: string,
+  toEntity: TableClass | DashboardDataModelClass | MetricClass,
+  fromOwnerFqn?: string
 ) => {
-  await dragConnection(
-    page,
-    `column-${fromColumnNode}`,
-    `column-${toColumnNode}`,
-    true
-  );
+  const fromColumn = await revealColumn(page, fromColumnFqn, fromOwnerFqn);
+  // The column menu only connects to nodes already on the canvas, so callers
+  // must put the target there first.
 
-  await page.getByTestId(`column-${toColumnNode}`).click();
+  await addLineageViaMenu(page, {
+    trigger: fromColumn,
+    direction: 'downstream',
+    toEntity,
+    columnFqn: toColumnFqn,
+  });
 
-  if (exitEditMode) {
-    await editLineageClick(page);
-  }
-
+  // The canvas only draws edges whose nodes are in view.
+  await fitToScreen(page);
   await expect(
-    page.getByTestId(`column-edge-${fromColumnNode}-${toColumnNode}`)
+    page.getByTestId(`column-edge-${fromColumnFqn}-${toColumnFqn}`)
   ).toBeVisible();
 };
 
 export const removeColumnLineage = async (
   page: Page,
   fromColumnNode: string,
-  toColumnNode: string
+  toColumnNode: string,
+  owners: { fromFqn?: string; toFqn?: string } = {}
 ) => {
+  await revealColumn(page, fromColumnNode, owners.fromFqn);
+  await revealColumn(page, toColumnNode, owners.toFqn);
   await clickEdgeBetweenColumns(page, fromColumnNode, toColumnNode);
-
-  await page.locator('[data-testid="delete-button"]').dispatchEvent('click');
+  await chooseEdgeDrawerAction(page, 'Delete');
 
   const deleteRes = page.waitForResponse('/api/v1/lineage');
   await page
@@ -977,14 +794,16 @@ export const removeColumnLineage = async (
   // Reload before asserting. removeColumnEdge optimistically mutates local
   // React state (setEntityLineage / removeEdgeById / setColumnsHavingLineage),
   // so the edge disappears from the DOM regardless of what the server did.
-  // Only a fresh /api/v1/lineage/scene response proves the removal
+  // Only a fresh /api/v1/lineage/getLineage response proves the removal
   // actually persisted.
-  const lineageRes = page.waitForResponse('**/api/v1/lineage/scene?*');
+  const lineageRes = page.waitForResponse('/api/v1/lineage/getLineage?*');
   await page.reload();
   await lineageRes;
 
   await waitForAllLoadersToDisappear(page);
   await activateColumnLayer(page);
+  await revealColumn(page, fromColumnNode, owners.fromFqn);
+  await revealColumn(page, toColumnNode, owners.toFqn);
 
   await expect(
     page.getByTestId(`column-edge-${fromColumnNode}-${toColumnNode}`)
@@ -993,6 +812,14 @@ export const removeColumnLineage = async (
 
 export const dismissLineageMapOnboarding = async (page: Page) => {
   const onboardingDialog = page.getByTestId('lineage-map-onboarding-dialog');
+  // The onboarding dialog belongs to the main Lineage page; asset lineage
+  // tabs never show it.
+  const isMainLineagePage = new URL(page.url()).pathname.startsWith('/lineage');
+  if (!isMainLineagePage) {
+    await expect(onboardingDialog).not.toBeVisible();
+
+    return;
+  }
   const hasSeenOnboarding = (await page.context().cookies()).some(
     ({ name, value }) =>
       name === 'lineageMapsOnboardingSeen' && value === 'true'
@@ -1005,7 +832,7 @@ export const dismissLineageMapOnboarding = async (page: Page) => {
 };
 
 export const visitLineageTab = async (page: Page) => {
-  const lineageRes = page.waitForResponse('**/api/v1/lineage/scene?*');
+  const lineageRes = page.waitForResponse('/api/v1/lineage/getLineage?*');
   await page.click('[data-testid="lineage"]');
   const lineageResponse = await lineageRes;
   expect(lineageResponse.ok()).toBeTruthy();
@@ -1015,53 +842,6 @@ export const visitLineageTab = async (page: Page) => {
   await page.getByRole('button', { name: 'Full Screen View' }).first().click();
   const pane = page.locator('.react-flow__pane');
   await pane.click({ position: { x: 0, y: 0 } });
-};
-
-export const getEntityColumns = (
-  entity: EntityClass,
-  entityName: string
-): Array<{ name: string; fullyQualifiedName?: string }> => {
-  if (entityName === 'table' || entityName === 'dashboardDataModel') {
-    return get(entity, 'entityResponseData.columns', []);
-  } else if (entityName === 'topic') {
-    return get(entity, 'entityResponseData.messageSchema.schemaFields', []);
-  } else if (entityName === 'dashboard') {
-    return get(entity, 'entityResponseData.charts', []);
-  } else if (entityName === 'container') {
-    return get(entity, 'entityResponseData.dataModel.columns', []);
-  } else if (entityName === 'apiEndpoint') {
-    const requestSchema = get(
-      entity,
-      'entityResponseData.requestSchema.schemaFields',
-      []
-    );
-    const responseSchema = get(
-      entity,
-      'entityResponseData.responseSchema.schemaFields',
-      []
-    );
-    const schema = responseSchema.length > 0 ? responseSchema : requestSchema;
-
-    return isEmpty(schema) ? [] : schema;
-  } else if (entityName === 'mlModel') {
-    return get(entity, 'entityResponseData.mlFeatures', []);
-  } else if (entityName === 'searchIndex') {
-    return get(entity, 'entityResponseData.fields', []);
-  } else if (entityName === 'metric') {
-    // A metric has no columns -- it is its own column-lineage endpoint.
-    return [
-      {
-        name: get(entity, 'entityResponseData.name', ''),
-        fullyQualifiedName: get(
-          entity,
-          'entityResponseData.fullyQualifiedName',
-          ''
-        ),
-      },
-    ];
-  }
-
-  return [];
 };
 
 export const openImpactAnalysisTab = async (page: Page) => {
@@ -1084,9 +864,7 @@ export const addPipelineBetweenNodes = async (
 ) => {
   await sourceEntity.visitEntityPage(page);
   await visitLineageTab(page);
-  await editLineage(page);
-
-  await performZoomOut(page);
+  await fitToScreen(page);
 
   await connectEdgeBetweenNodes(page, sourceEntity, targetEntity);
   if (pipelineItem) {
@@ -1096,7 +874,6 @@ export const addPipelineBetweenNodes = async (
       targetEntity,
       pipelineItem
     );
-    await editLineageClick(page);
     await verifyPipelineDataInDrawer(
       page,
       sourceEntity,
@@ -1117,8 +894,10 @@ export const fillLineageConfigForm = async (
   await page
     .getByTestId('field-downstream')
     .fill(config.downstreamDepth.toString());
-  await page.getByTestId('field-lineage-layer').click();
-  await page.locator(`.ant-select-item[title="${config.layer}"]`).click();
+  await selectOptionWithRetry(
+    page.getByTestId('field-lineage-layer').getByRole('button'),
+    page.getByRole('option', { name: config.layer, exact: true })
+  );
 
   const saveRes = page.waitForResponse('/api/v1/system/settings');
   await page.getByTestId('save-button').click();
@@ -1133,96 +912,6 @@ export const verifyColumnLayerActive = async (page: Page) => {
     .locator('[data-testid="lineage-layer-column-btn"][data-selected]')
     .waitFor();
   await clickOutside(page); // Close Layer popover
-};
-
-export const verifyCSVHeaders = async (headers: string[]) => {
-  LINEAGE_CSV_HEADERS.forEach((expectedHeader) => {
-    expect(headers).toContain(expectedHeader);
-  });
-};
-
-export const getLineageCSVData = async (page: Page) => {
-  await expect(page.getByTestId('export-button')).toBeEnabled();
-
-  await page.getByTestId('export-button').click();
-
-  await page
-    .locator(
-      '[data-testid="export-entity-modal"] [data-testid="submit-button"]'
-    )
-    .waitFor({
-      state: 'visible',
-    });
-
-  const [download] = await Promise.all([
-    page.waitForEvent('download'),
-    page.click(
-      '[data-testid="export-entity-modal"] [data-testid="submit-button"]:visible'
-    ),
-  ]);
-
-  const filePath = await download.path();
-
-  expect(filePath).not.toBeNull();
-
-  const fileContent = await download.createReadStream();
-
-  let fileData = '';
-  for await (const item of fileContent) {
-    fileData += item.toString();
-  }
-
-  const csvRows = fileData
-    .split('\n')
-    .map((row) =>
-      row.split(',').map((cell) => cell.replaceAll('"', '').trim())
-    );
-
-  const headers = csvRows[0];
-  await verifyCSVHeaders(headers);
-
-  return parseCSV(csvRows);
-};
-
-export const verifyExportLineageCSV = async (
-  page: Page,
-  currentEntity: EntityClass,
-  entities: EntityClass[],
-  pipeline: PipelineClass
-) => {
-  const parsedData = await getLineageCSVData(page);
-  const currentEntityFQN = get(
-    currentEntity,
-    'entityResponseData.fullyQualifiedName',
-    ''
-  );
-
-  const arr = [];
-  for (const entity of entities) {
-    arr.push({
-      fromEntityFQN: currentEntityFQN,
-      fromServiceName: get(
-        currentEntity,
-        'entityResponseData.service.name',
-        ''
-      ),
-      fromServiceType: get(currentEntity, 'entityResponseData.serviceType', ''),
-      toEntityFQN: get(entity, 'entityResponseData.fullyQualifiedName', ''),
-      toServiceName: get(entity, 'entityResponseData.service.name', ''),
-      toServiceType: get(entity, 'entityResponseData.serviceType', ''),
-      pipelineName: get(pipeline, 'entityResponseData.name', ''),
-    });
-  }
-
-  arr.forEach((expectedRow) => {
-    const matchingRow = parsedData.find((row) =>
-      Object.keys(expectedRow).every(
-        (key) => row[key] === expectedRow[key as keyof LineageCSVRecord]
-      )
-    );
-
-    expect(matchingRow).toBeDefined(); // Ensure a matching row exists
-  });
 };
 
 export const verifyExportLineagePNG = async (
@@ -1297,77 +986,19 @@ export const verifyExportLineagePNG = async (
   }
 };
 
-export const verifyColumnLineageInCSV = async (
-  page: Page,
-  sourceEntity: EntityClass,
-  targetEntity: EntityClass,
-  sourceColFqn: string,
-  targetColFqn: string
-) => {
-  const parsedData = await getLineageCSVData(page);
-  const expectedRow = {
-    fromEntityFQN: get(sourceEntity, 'entityResponseData.fullyQualifiedName'),
-    fromServiceName: get(sourceEntity, 'entityResponseData.service.name', ''),
-    fromServiceType: get(sourceEntity, 'entityResponseData.serviceType', ''),
-    toEntityFQN: get(targetEntity, 'entityResponseData.fullyQualifiedName', ''),
-    toServiceName: get(targetEntity, 'entityResponseData.service.name', ''),
-    toServiceType: get(targetEntity, 'entityResponseData.serviceType', ''),
-    fromChildEntityFQN: sourceColFqn,
-    toChildEntityFQN: targetColFqn,
-    pipelineName: '',
-  };
-
-  const matchingRow = parsedData.find((row) =>
-    Object.keys(expectedRow).every(
-      (key) => row[key] === expectedRow[key as keyof LineageCSVRecord]
-    )
-  );
-
-  expect(matchingRow).toBeDefined(); // Ensure a matching row exists
-};
-
-export const verifyLineageConfig = async (page: Page) => {
-  await page.getByTestId('lineage-config').click();
-
-  await page.getByTestId('field-upstream').waitFor({ state: 'visible' });
-
-  await page.getByTestId('field-upstream').fill('-1');
-  await page.getByTestId('field-downstream').fill('-1');
-  await page.getByTestId('field-nodes-per-layer').fill('3');
-
-  await page.getByText('OK').click();
-
-  await expect(
-    page.getByText('Upstream Depth size cannot be less than 0')
-  ).toBeVisible();
-  await expect(
-    page.getByText('Downstream Depth size cannot be less than 0')
-  ).toBeVisible();
-  await expect(
-    page.getByText('Nodes Per Layer size cannot be less than 5')
-  ).toBeVisible();
-
-  await page.getByTestId('field-upstream').fill('0');
-  await page.getByTestId('field-downstream').fill('0');
-  await page.getByTestId('field-nodes-per-layer').fill('5');
-
-  const saveRes = page.waitForResponse('**/api/v1/lineage/scene?**');
-  await page.getByText('OK').click();
-  await saveRes;
-};
-
 export const connectEdgeBetweenNodesViaAPI = (
   apiContext: APIRequestContext,
   fromEntity: { id: string; type: string },
   toEntity: { id: string; type: string },
-  columnsLineage?: Array<{ fromColumns: string[]; toColumn: string }>
+  columnsLineage?: Array<{ fromColumns: string[]; toColumn: string }>,
+  lineageDetails: Record<string, unknown> = {}
 ) => {
   return apiContext.put('/api/v1/lineage/', {
     data: {
       edge: {
         fromEntity,
         toEntity,
-        lineageDetails: { columnsLineage, description: '' },
+        lineageDetails: { columnsLineage, description: '', ...lineageDetails },
       },
     },
     headers: {
@@ -1397,125 +1028,6 @@ export const clickLineageNode = async (page: Page, nodeFqn: string) => {
 
   await expect(nodeTitle).toBeVisible();
   await nodeTitle.click();
-};
-
-export const updateLineageConfigFromModal = async (
-  page: Page,
-  config: { upstreamDepth: number; downstreamDepth: number }
-) => {
-  await page.getByTestId('lineage-config').click();
-
-  await page.getByTestId('field-upstream').waitFor({ state: 'visible' });
-
-  await page
-    .getByTestId('field-upstream')
-    .fill(config.upstreamDepth.toString());
-  await page
-    .getByTestId('field-downstream')
-    .fill(config.downstreamDepth.toString());
-
-  await page.getByText('OK').click();
-  await page.getByRole('dialog').waitFor({ state: 'hidden' });
-};
-
-export const setLineageDepthAndVerify = async (
-  page: Page,
-  upstreamDepth: number,
-  downstreamDepth: number
-) => {
-  await page.getByTestId('lineage-config').click();
-
-  const upstreamField = page.getByTestId('field-upstream');
-  const downstreamField = page.getByTestId('field-downstream');
-
-  await upstreamField.waitFor({ state: 'visible' });
-
-  const depthChanged =
-    (await upstreamField.inputValue()) !== upstreamDepth.toString() ||
-    (await downstreamField.inputValue()) !== downstreamDepth.toString();
-
-  await upstreamField.fill(upstreamDepth.toString());
-  await downstreamField.fill(downstreamDepth.toString());
-
-  const lineageRes = depthChanged
-    ? page.waitForResponse((response) => {
-        const url = response.url();
-
-        return (
-          url.includes('/api/v1/lineage/scene') &&
-          url.includes(`upstreamDepth=${upstreamDepth}`) &&
-          url.includes(`downstreamDepth=${downstreamDepth}`)
-        );
-      })
-    : undefined;
-
-  await page.getByText('OK').click();
-  await page.getByRole('dialog').waitFor({ state: 'hidden' });
-  await lineageRes;
-};
-
-export const verifyPlatformLineageForEntity = async (
-  page: Page,
-  fromFqn: string,
-  toFqn?: string
-) => {
-  // Verify relation in platform lineage
-  const rootSceneResponse = page.waitForResponse('**/api/v1/lineage/scene?*');
-  await sidebarClick(page, SidebarItem.LINEAGE);
-  expect((await rootSceneResponse).ok()).toBeTruthy();
-  await dismissLineageMapOnboarding(page);
-
-  await page
-    .getByTestId('search-entity-select')
-    .locator('div')
-    .filter({ hasText: /^Search entity to view lineage$/ })
-    .click();
-  await page.getByTestId('search-entity-select').locator('input').fill(fromFqn);
-
-  const focusSceneResponse = page.waitForResponse(
-    (response) =>
-      new URL(response.url()).pathname.endsWith('/api/v1/lineage/scene') &&
-      new URL(response.url()).searchParams.get('focusFqn') === fromFqn
-  );
-  await page.getByTestId(`node-suggestion-${fromFqn}`).click();
-  await expect(page).toHaveURL((url) =>
-    url.pathname.endsWith(`/${encodeURIComponent(fromFqn)}`)
-  );
-  expect((await focusSceneResponse).ok()).toBeTruthy();
-
-  await page.getByTestId('lineage-layer-btn').click();
-
-  const assetBandButton = page.getByTestId('lineage-layer-band-ASSET');
-  await expect(assetBandButton).toHaveAttribute('data-selected');
-  await clickOutside(page);
-
-  const fromNode = page.getByTestId(`lineage-node-${fromFqn}`);
-  await expect(fromNode).toBeVisible();
-
-  // Fit rather than zoom out. Zooming is not just framing here: LineageMap's
-  // `handleMove` reads the new zoom, and when it crosses into a shallower
-  // semantic band it calls `getParentSceneRequest` and navigates to the parent
-  // scene -- so the entity this function is about to assert on gets folded into
-  // its service node ("pw-ml-model-service-… · 1 model" in the screenshot for
-  // this failure) and is genuinely absent from the DOM. `fit-screen` goes
-  // through `fitViewWithoutSemanticZoom`, which suppresses that.
-  await fitToScreen(page);
-
-  await expect(fromNode).toBeVisible();
-
-  if (toFqn) {
-    await expect(page.getByTestId(`lineage-node-${toFqn}`)).toBeVisible();
-  }
-};
-
-export const generateColumns = (count: number, prefix: string) => {
-  return Array.from({ length: count }, (_, i) => ({
-    name: `${prefix}_column_${i}`,
-    dataType: 'VARCHAR',
-    dataLength: 100,
-    dataTypeDisplay: 'varchar',
-    description: `Test column ${i}`,
-  }));
 };
 
 export const expectLineageNodeVisible = async (

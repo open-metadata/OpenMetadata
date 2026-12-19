@@ -13,7 +13,9 @@ Clickhouse lineage module
 """
 
 from metadata.ingestion.source.database.clickhouse.lineage_utils import (
+    get_distributed_table_lineage,
     get_mv_target_lineage,
+    get_view_lineage_parser,
 )
 from metadata.ingestion.source.database.clickhouse.queries import (
     CLICKHOUSE_SQL_STATEMENT,
@@ -22,7 +24,7 @@ from metadata.ingestion.source.database.clickhouse.query_parser import (
     ClickhouseQueryParserSource,
 )
 from metadata.ingestion.source.database.lineage_source import LineageSource
-from metadata.utils.db_utils import ViewLineageExtension
+from metadata.utils.db_utils import ViewLineageExtension, ViewLineageParserFactory
 
 
 class ClickhouseLineageSource(ClickhouseQueryParserSource, LineageSource):
@@ -44,8 +46,25 @@ class ClickhouseLineageSource(ClickhouseQueryParserSource, LineageSource):
 
     schema_field = "databases"
 
+    def yield_view_lineage(self):
+        """
+        Distributed tables are linked to their local tables along with the views: like a view,
+        a Distributed table holds no data and reads it from the table its definition names
+        """
+        yield from super().yield_view_lineage()
+        yield from get_distributed_table_lineage(
+            metadata=self.metadata,
+            engine=self.engine,  # pyright: ignore[reportArgumentType]
+            service_name=self.config.serviceName,  # pyright: ignore[reportArgumentType]
+            source_config=self.source_config,  # pyright: ignore[reportArgumentType]
+        )
+
     def get_view_lineage_extension(self) -> ViewLineageExtension | None:
         """
         Materialized views created with a `TO` clause write into their target table
         """
         return get_mv_target_lineage
+
+    def get_view_lineage_parser_factory(self) -> ViewLineageParserFactory | None:
+        """Keep explicit materialized-view outputs outside the input lineage graph."""
+        return get_view_lineage_parser

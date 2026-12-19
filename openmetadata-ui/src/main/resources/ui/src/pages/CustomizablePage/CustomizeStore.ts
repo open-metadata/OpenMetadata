@@ -37,6 +37,7 @@ interface CustomizePageStore {
   setCurrentPageType: (pageType: PageType) => void;
   updateCurrentPage: (page: Page) => void;
   setCurrentPersonaDocStore: (document: Document) => void;
+  reset: () => void;
   resetCurrentPersonaDocStore: () => void;
 }
 
@@ -97,7 +98,7 @@ export const useCustomizeStore = create<CustomizePageStore>()((set, get) => ({
   },
 
   reset: () => {
-    set({ document: null, currentPage: null });
+    set({ document: null, currentPage: null, currentPageType: null });
   },
 
   resetCurrentPage: () => {

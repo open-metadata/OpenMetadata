@@ -23,6 +23,8 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -38,10 +40,13 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+import org.openmetadata.csv.CsvSearchBatch;
+import org.openmetadata.csv.ImportedEntity;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.lifecycle.OrderedLaneTask;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
@@ -200,7 +205,7 @@ class LiveSearchWritesTest {
         .updateEntityIndex(any(EntityInterface.class));
     doAnswer(call -> guardedReadAt(table, readAt))
         .when(repository)
-        .updateEntity(any(EntityReference.class));
+        .updateEntity(any(EntityReference.class), any(Include.class));
 
     liveWrites.updateEntityIndex(table);
     assertTrue(running.await(WAIT.toSeconds(), TimeUnit.SECONDS));
@@ -211,6 +216,42 @@ class LiveSearchWritesTest {
     assertTrue(liveWrites.awaitQueuedWrites(WAIT));
     assertEquals(
         9_000L, readAt.get(), "a write queued at 1000 that read at 9000 is as new as 9000");
+  }
+
+  @Test
+  void aWriteOfAnEntityReadEarlierIsOrderedByThatRead() throws Exception {
+    final AtomicReference<Object> readAt = new AtomicReference<>();
+    doAnswer(call -> guardedReadAt(call.getArgument(0), readAt))
+        .when(repository)
+        .updateEntityIndex(any(EntityInterface.class));
+    clock.set(9_000L);
+
+    liveWrites.updateEntityIndexReadAt(table(), 1_000L);
+
+    assertTrue(liveWrites.awaitQueuedWrites(WAIT));
+    assertEquals(1_000L, readAt.get(), "an edit read between 1000 and 9000 is newer");
+  }
+
+  @Test
+  void aCsvBatchFoldsTheQueuedWritesOfOneEntityIntoTheImportsOwn() throws Exception {
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.putIfAbsent("table", Entity.TABLE);
+    final Table table = table();
+    final CsvSearchBatch batch = CsvSearchBatch.open(Entity.TABLE);
+    for (int edit = 0; edit < 2; edit++) {
+      batch.execute(
+          table,
+          () -> {
+            liveWrites.updateEntityIndex(table);
+            return table;
+          },
+          written -> written);
+    }
+
+    final List<ImportedEntity> left = batch.close();
+
+    assertEquals(List.of(table), left.stream().map(ImportedEntity::entity).toList());
+    assertTrue(liveWrites.awaitQueuedWrites(WAIT));
+    verify(repository, never()).updateEntityIndex(any(EntityInterface.class));
   }
 
   @Test

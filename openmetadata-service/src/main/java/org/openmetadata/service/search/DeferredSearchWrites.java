@@ -22,7 +22,7 @@ public final class DeferredSearchWrites {
   public static void run(final List<SearchRepository.DeferredSearchWrite> writes) {
     for (final SearchRepository.DeferredSearchWrite write : writes) {
       if (write.runsOnCommit()) {
-        runNow(write);
+        runNow(write.operation(), write::run);
       } else {
         queue(
             new OrderedLaneTask(
@@ -35,16 +35,22 @@ public final class DeferredSearchWrites {
     }
   }
 
-  private static void runNow(final SearchRepository.DeferredSearchWrite write) {
+  private static void runNow(final String operation, final Runnable work) {
     try {
-      write.run();
+      work.run();
     } catch (RuntimeException failure) {
-      LOG.warn("Post-commit work '{}' failed", write.operation(), failure);
+      LOG.warn("Post-commit work '{}' failed", operation, failure);
     }
   }
 
   public static void runLineage(final List<LineageUtil.DeferredLineageEsWrite> writes) {
-    writes.forEach(write -> queue(lineageTask(write)));
+    for (final LineageUtil.DeferredLineageEsWrite write : writes) {
+      if (write.runsOnCommit()) {
+        runNow(LINEAGE_OPERATION, write::run);
+      } else {
+        queue(lineageTask(write));
+      }
+    }
   }
 
   /** A lineage write, on the lane of the entity whose document holds the edge. */

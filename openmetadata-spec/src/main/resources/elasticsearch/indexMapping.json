@@ -1,4 +1,18 @@
 {
+  "ontologyConcept": {
+    "indexName": "ontology_concept_search_index",
+    "indexMappingFile": "/elasticsearch/%s/ontology_term_index_mapping.json",
+    "alias": "ontologyConcept",
+    "parentAliases": ["ontologyTerms"],
+    "childAliases": []
+  },
+  "ontologyProperty": {
+    "indexName": "ontology_property_search_index",
+    "indexMappingFile": "/elasticsearch/%s/ontology_term_index_mapping.json",
+    "alias": "ontologyProperty",
+    "parentAliases": ["ontologyTerms"],
+    "childAliases": []
+  },
   "table": {
     "indexName": "table_search_index",
     "indexMappingFile": "/elasticsearch/%s/table_index_mapping.json",
@@ -620,6 +634,13 @@
     ],
     "childAliases": []
   },
+  "dataContract": {
+    "indexName": "data_contract_search_index",
+    "indexMappingFile": "/elasticsearch/%s/data_contract_index_mapping.json",
+    "alias": "dataContract",
+    "parentAliases": [],
+    "childAliases": []
+  },
   "mcpServer": {
     "indexName": "mcp_server_search_index",
     "indexMappingFile": "/elasticsearch/%s/mcp_server_index_mapping.json",
@@ -660,7 +681,7 @@
     "indexName": "context_file_search_index",
     "indexMappingFile": "/elasticsearch/%s/context_file_search_index.json",
     "alias": "contextFile",
-    "parentAliases": ["all"],
+    "parentAliases": ["all", "dataAssetEmbeddings"],
     "childAliases": []
   },
   "contextMemory": {

@@ -17,6 +17,7 @@ import {
   Table,
   Typography,
 } from '@openmetadata/ui-core-components';
+import { Trash01 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isUndefined } from 'lodash';
@@ -28,13 +29,13 @@ import {
   ManageMenuItem,
 } from '../../../common/EntityPageInfos/ManageButton/ManageMenu';
 
-import { ReactComponent as IconDelete } from '../../../../assets/svg/ic-delete.svg';
 import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
 import { ClientErrors } from '../../../../enums/Axios.enum';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { Operation } from '../../../../generated/entity/policies/policy';
 import {
   TableData,
+  TestCaseResult,
   TestCaseStatus,
 } from '../../../../generated/tests/testCase';
 import { TestCasePageTabs } from '../../../../pages/IncidentManager/IncidentManager.interface';
@@ -45,6 +46,7 @@ import {
 import { getEntityDeleteMessage } from '../../../../utils/EntityDisplayPureUtils';
 import { getColumnNameFromEntityLink } from '../../../../utils/EntityPureUtils';
 import observabilityRouterClassBase from '../../../../utils/ObservabilityRouterClassBase';
+import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
 import { checkPermission } from '../../../../utils/PermissionsUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import DeleteModal from '../../../common/DeleteModal/DeleteModal';
@@ -52,6 +54,7 @@ import Loader from '../../../common/Loader/Loader';
 import { ManageButtonItemLabel } from '../../../common/ManageButtonContentItem/ManageButtonContentItem.component';
 import { RowData } from '../../../Database/SampleDataTable/RowData';
 import { SampleDataType } from '../../../Database/SampleDataTable/SampleData.interface';
+import { useTestCaseStore } from '../useTestCase.store';
 import { FailedTestCaseSampleDataProps } from './FailedTestCaseSampleData.interface';
 
 const DIFF_TYPE = 'diffType';
@@ -74,6 +77,17 @@ type LocalSampleData = {
   rows: Record<string, SampleDataType>[];
 };
 
+const isFailedRowsSampleExpected = (testCaseResult?: TestCaseResult) => {
+  switch (testCaseResult?.testCaseStatus) {
+    case TestCaseStatus.Failed:
+      return true;
+    case TestCaseStatus.Success:
+      return (testCaseResult.failedRows ?? 0) > 0;
+    default:
+      return false;
+  }
+};
+
 const FailedTestCaseSampleData = ({
   testCaseData,
 }: FailedTestCaseSampleDataProps) => {
@@ -84,6 +98,12 @@ const FailedTestCaseSampleData = ({
   const [isDeleting, setIsDeleting] = useState<boolean>(false);
   const [showActions, setShowActions] = useState(false);
   const { permissions } = usePermissionProvider();
+  const testCasePermission = useTestCaseStore(
+    (state) => state.testCasePermission
+  );
+  const isPermissionLoading = useTestCaseStore(
+    (state) => state.isPermissionLoading
+  );
   const { version } = useParams<{ version: string }>();
   const isVersionPage = !isUndefined(version);
 
@@ -100,6 +120,12 @@ const FailedTestCaseSampleData = ({
     [sampleData]
   );
 
+  // react-aria needs one row header column; the diff marker column cannot name a row.
+  const rowHeaderColumnId = useMemo(
+    () => sampleData?.columns.find((col) => col.name !== DIFF_TYPE)?.id,
+    [sampleData]
+  );
+
   const hasViewSampleDataPermission = useMemo(() => {
     return checkPermission(
       Operation.ViewSampleData,
@@ -108,15 +134,19 @@ const FailedTestCaseSampleData = ({
     );
   }, [permissions]);
 
-  const hasEditPermission = useMemo(() => {
-    return isVersionPage
-      ? false
-      : checkPermission(
-          Operation.EditAll,
-          ResourceEntity.TEST_CASE,
-          permissions
-        );
-  }, [permissions, isVersionPage]);
+  // DELETE …/failedRowsSample authorizes DeleteTestCaseFailedRowsSample, which
+  // EditAll does not subsume, and only the test case's own permissions resolve
+  // owner rules (ADR:2026-11-22-deleting-a-failed-rows-sample-is-its-own-grant).
+  const canDeleteFailedRowsSample = useMemo(
+    () =>
+      !isVersionPage &&
+      !isPermissionLoading &&
+      testCasePermission !== undefined &&
+      getDerivedPermissionFlags(testCasePermission).can(
+        Operation.DeleteTestCaseFailedRowsSample
+      ),
+    [isVersionPage, isPermissionLoading, testCasePermission]
+  );
 
   const handleDeleteModal = () => {
     setIsDeleteModalOpen((prev) => !prev);
@@ -129,7 +159,7 @@ const FailedTestCaseSampleData = ({
           description={t('message.delete-entity-type-action-description', {
             entityType: t('label.sample-data'),
           })}
-          icon={IconDelete}
+          icon={Trash01}
           id="delete-button"
           name={t('label.delete')}
         />
@@ -168,10 +198,11 @@ const FailedTestCaseSampleData = ({
   };
 
   // `isStale` guards against a late response overwriting state after the test
-  // case has changed (e.g. status moved away from Failed) while the request was
+  // case or result has changed while the request was
   // in flight — otherwise the resolved response would restore stale rows.
   const fetchFailedTestCaseSampleData = async (isStale?: () => boolean) => {
     if (testCaseData?.id) {
+      setSampleData(undefined);
       setIsLoading(true);
       try {
         const response = await getTestCaseFailedSampleData(testCaseData.id);
@@ -182,8 +213,8 @@ const FailedTestCaseSampleData = ({
         if (!isStale?.()) {
           setSampleData(undefined);
           // A 404 is the backend's expected "no failed-rows sample stored"
-          // response (samples exist only for failing test cases with row-count
-          // computation enabled) — treat it as an empty state, not an error.
+          // response (sampling may be disabled or may have failed) — treat it
+          // as an empty state, not an error.
           // Any other status (e.g. 403/500) is a real failure worth surfacing.
           if (
             (error as AxiosError)?.response?.status !== ClientErrors.NOT_FOUND
@@ -192,7 +223,9 @@ const FailedTestCaseSampleData = ({
           }
         }
       } finally {
-        setIsLoading(false);
+        if (!isStale?.()) {
+          setIsLoading(false);
+        }
       }
     }
   };
@@ -217,20 +250,21 @@ const FailedTestCaseSampleData = ({
     }
   };
 
-  // Failed-rows samples are only ever stored for a failing test case, so the
-  // fetch is pointless (and guaranteed to 404) for any other status. Gating
-  // here avoids the request entirely for passing/aborted/queued test cases.
-  const isTestCaseFailed =
-    testCaseData?.testCaseResult?.testCaseStatus === TestCaseStatus.Failed;
+  // Failed-rows samples are only stored for a run that found failed rows: a
+  // failing run, or a passing run that stayed within its failure threshold.
+  // Any other result is guaranteed to 404, so skip the request entirely.
+  // See ADR:2026-10-09-failed-rows-sample-follows-failed-rows-not-status.
+  const hasFailedRows = isFailedRowsSampleExpected(
+    testCaseData?.testCaseResult
+  );
 
   useEffect(() => {
     let cancelled = false;
-    if (hasViewSampleDataPermission && isTestCaseFailed) {
+    if (hasViewSampleDataPermission && hasFailedRows) {
       fetchFailedTestCaseSampleData(() => cancelled);
     } else {
       // Clear any previously loaded sample so it doesn't linger when the test
-      // case is no longer failing (e.g. a status change on the mounted page),
-      // and reset loading so a non-failed test case shows its empty state
+      // case no longer has failed rows, and reset loading so it shows its empty state
       // immediately instead of waiting on any in-flight request.
       setSampleData(undefined);
       setIsLoading(false);
@@ -247,9 +281,11 @@ const FailedTestCaseSampleData = ({
     // reference) do not spuriously refetch.
   }, [
     testCaseData?.id,
-    hasViewSampleDataPermission,
-    isTestCaseFailed,
     testCaseData?.testCaseResult?.timestamp,
+    testCaseData?.testCaseResult?.testCaseStatus,
+    testCaseData?.testCaseResult?.failedRows,
+    hasViewSampleDataPermission,
+    hasFailedRows,
   ]);
 
   if (!hasViewSampleDataPermission) {
@@ -281,7 +317,7 @@ const FailedTestCaseSampleData = ({
           weight="bold">
           {t('label.sample-data')}
         </Typography>
-        <div className="d-flex gap-4">
+        <Box gap={4}>
           {testCaseData?.inspectionQuery && !isVersionPage && (
             <Button
               color="primary"
@@ -289,11 +325,12 @@ const FailedTestCaseSampleData = ({
               href={observabilityRouterClassBase.getTestCaseDetailPagePath(
                 testCaseData?.fullyQualifiedName ?? '',
                 TestCasePageTabs.SQL_QUERY
-              )}>
+              )}
+              size="md">
               {t('label.explore-with-query')}
             </Button>
           )}
-          {hasEditPermission && (
+          {canDeleteFailedRowsSample && (
             <ManageMenu
               data-testid="sample-data-manage-button"
               isOpen={showActions}
@@ -304,7 +341,7 @@ const FailedTestCaseSampleData = ({
               onOpenChange={setShowActions}
             />
           )}
-        </div>
+        </Box>
       </Box>
       <div className="tw:overflow-x-auto tw:border tw:border-border-secondary tw:rounded-[10px]">
         <Table
@@ -318,6 +355,7 @@ const FailedTestCaseSampleData = ({
                   'tw:min-w-52.5': col.name !== DIFF_TYPE,
                 })}
                 id={col.id}
+                isRowHeader={col.id === rowHeaderColumnId}
                 key={col.id}
                 label={col.label}
               />

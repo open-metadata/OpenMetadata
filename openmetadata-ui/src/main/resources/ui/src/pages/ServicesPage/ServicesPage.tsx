@@ -12,16 +12,17 @@
  */
 
 import { Box, Tabs } from '@openmetadata/ui-core-components';
-import { capitalize, isEmpty, startCase } from 'lodash';
+import { capitalize, startCase } from 'lodash';
 import qs from 'qs';
-import { useMemo } from 'react';
+import { lazy, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Navigate, useNavigate } from 'react-router-dom';
-import ErrorPlaceHolder from '../../components/common/ErrorWithPlaceholder/ErrorPlaceHolder';
+import withSuspenseFallback, {
+  TAB_CONTENT_FALLBACK,
+} from '../../components/AppRouter/withSuspenseFallback';
 import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { TitleBreadcrumbProps } from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.interface';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
-import { IngestionPipelineList } from '../../components/Settings/Services/Ingestion/IngestionPipelineList/IngestionPipelineList.component';
 import Services from '../../components/Settings/Services/Services';
 import { ROUTES } from '../../constants/constants';
 import {
@@ -29,16 +30,21 @@ import {
   GlobalSettingsMenuCategory,
 } from '../../constants/GlobalSettings.constants';
 import { SERVICE_CATEGORY } from '../../constants/Services.constant';
-import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
-import { ERROR_PLACEHOLDER_TYPE } from '../../enums/common.enum';
 import { ServiceCategory } from '../../enums/service.enum';
 import { useAuth } from '../../hooks/authHooks';
 import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
 import { getRenderedActiveTab } from '../../utils/CustomizePage/CustomizePageEntityTabUtils';
 import { getSettingPageEntityBreadCrumb } from '../../utils/GlobalSettingsUtils';
-import { userPermissions } from '../../utils/PermissionsUtils';
-import { getResourceEntityFromServiceCategory } from '../../utils/ServicePureUtils';
 import { useRequiredParams } from '../../utils/useRequiredParams';
+
+const IngestionPipelineList = withSuspenseFallback(
+  lazy(() =>
+    import(
+      '../../components/Settings/Services/Ingestion/IngestionPipelineList/IngestionPipelineList.component'
+    ).then((module) => ({ default: module.IngestionPipelineList }))
+  ),
+  TAB_CONTENT_FALLBACK
+);
 
 const isValidServiceTab = (
   tab: string,
@@ -87,18 +93,6 @@ const ServicesPage = () => {
 
     return ServiceCategory.DATABASE_SERVICES;
   }, [tab, serviceCategoryValues]);
-
-  const { permissions } = usePermissionProvider();
-
-  const viewAllPermission = useMemo(() => {
-    return (
-      !isEmpty(permissions) &&
-      userPermissions.hasViewPermissions(
-        getResourceEntityFromServiceCategory(tab),
-        permissions
-      )
-    );
-  }, [permissions]);
 
   const isEmbedded = location.pathname.startsWith('/askCollate');
 
@@ -170,7 +164,7 @@ const ServicesPage = () => {
     return <Navigate replace to={ROUTES.NOT_FOUND} />;
   }
 
-  return viewAllPermission ? (
+  return (
     <PageLayoutV1 pageTitle={startCase(serviceName)}>
       {isEmbedded && <div className="tw:h-4" />}
       <Box direction="col" gap={isEmbedded ? 2 : 4}>
@@ -190,7 +184,7 @@ const ServicesPage = () => {
           </Tabs.List>
           {tabItems.map(({ key, children }) => (
             <Tabs.Panel
-              className="tw:rounded-xl tw:border tw:border-secondary tw:bg-primary tw:p-5"
+              className="tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:p-5"
               id={key}
               key={key}>
               {children}
@@ -199,16 +193,6 @@ const ServicesPage = () => {
         </Tabs>
       </Box>
     </PageLayoutV1>
-  ) : (
-    <div>
-      <ErrorPlaceHolder
-        className="border-none h-min-80"
-        permissionValue={t('label.view-entity', {
-          entity: startCase(serviceName),
-        })}
-        type={ERROR_PLACEHOLDER_TYPE.PERMISSION}
-      />
-    </div>
   );
 };
 

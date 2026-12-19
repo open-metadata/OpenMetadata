@@ -14,12 +14,14 @@
 import { act, fireEvent, screen } from '@testing-library/react';
 import ResizableLeftPanels from '../../../components/common/ResizablePanels/ResizableLeftPanels';
 import * as useGlossaryStoreModule from '../../../components/Glossary/useGlossary.store';
+import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
 import { Glossary } from '../../../generated/entity/data/glossary';
 import { useFqn } from '../../../hooks/useFqn';
 import { MOCK_GLOSSARY } from '../../../mocks/Glossary.mock';
 import {
   getGlossariesByName,
   getGlossariesList,
+  getGlossaryTermByFQN,
   patchGlossaryTerm,
 } from '../../../rest/glossaryAPI';
 import { renderWithQueryClient } from '../../../test/unit/test-utils';
@@ -64,9 +66,12 @@ jest.mock('../../../components/MyData/LeftSidebar/LeftSidebar.component', () =>
   jest.fn().mockReturnValue(<p>Sidebar</p>)
 );
 
+const mockGetEntityPermissionByFqn = jest.fn().mockResolvedValue({});
+
 jest.mock('../../../context/PermissionProvider/PermissionProvider', () => {
   return {
     usePermissionProvider: jest.fn(() => ({
+      getEntityPermissionByFqn: mockGetEntityPermissionByFqn,
       permissions: {
         glossary: { ViewAll: true, ViewBasic: true },
         glossaryTerm: { ViewAll: true, ViewBasic: true },
@@ -89,6 +94,7 @@ jest.mock('../../../context/AsyncDeleteProvider/AsyncDeleteProvider', () => ({
   useAsyncDeleteProvider: jest.fn(() => ({
     handleOnAsyncEntityDeleteConfirm: jest.fn().mockResolvedValue(undefined),
   })),
+  useOnAsyncDeleteCompleted: jest.fn(),
 }));
 
 const mockSetGlossaries = jest.fn();
@@ -134,6 +140,11 @@ jest.mock('../../../components/Glossary/GlossaryV1.component', () => {
     </div>
   ));
 });
+
+jest.mock(
+  '../../../components/Suggestions/SuggestionsProvider/SuggestionsProvider',
+  () => jest.fn(({ children }) => children)
+);
 
 jest.mock('../GlossaryLeftPanel/GlossaryLeftPanel.component', () => {
   return jest
@@ -457,6 +468,21 @@ describe('GlossaryPage nonexistent glossary FQN', () => {
     }));
   });
 
+  it('asks for the permission by FQN while the glossary is still loading', async () => {
+    (getGlossariesByName as jest.Mock).mockReturnValueOnce(
+      new Promise(() => undefined)
+    );
+
+    await act(async () => {
+      renderWithQueryClient(<GlossaryPage {...mockProps} />);
+    });
+
+    expect(mockGetEntityPermissionByFqn).toHaveBeenCalledWith(
+      'glossary',
+      NON_EXISTENT_FQN
+    );
+  });
+
   it('should fetch the glossary by FQN instead of relying on the list', async () => {
     await act(async () => {
       renderWithQueryClient(<GlossaryPage {...mockProps} />);
@@ -476,5 +502,174 @@ describe('GlossaryPage nonexistent glossary FQN', () => {
     expect(screen.queryByText(/Glossary.component/i)).not.toBeInTheDocument();
     expect(mockSetActiveGlossary).not.toHaveBeenCalled();
     expect(mockNavigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('GlossaryPage term view refetch', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (useFqn as jest.Mock).mockReturnValue({ fqn: 'Business glossary.Term' });
+  });
+
+  it('keeps the term mounted while its details refetch in the background', async () => {
+    const { queryClient } = renderWithQueryClient(
+      <GlossaryPage {...mockProps} />
+    );
+
+    expect(await screen.findByText(/Glossary.component/i)).toBeInTheDocument();
+
+    let resolveRefetch: ((value: unknown) => void) | undefined;
+    (getGlossaryTermByFQN as jest.Mock).mockImplementationOnce(
+      () => new Promise((resolve) => (resolveRefetch = resolve))
+    );
+
+    await act(async () => {
+      queryClient.invalidateQueries({ queryKey: ['glossaryTerm'] });
+      // React Query batches observer notifications on a (fake) timer.
+      jest.runOnlyPendingTimers();
+    });
+
+    expect(getGlossaryTermByFQN).toHaveBeenCalledTimes(2);
+    expect(screen.getByText(/Glossary.component/i)).toBeInTheDocument();
+    expect(screen.queryByTestId('loader')).not.toBeInTheDocument();
+
+    await act(async () => resolveRefetch?.({ data: MOCK_GLOSSARY }));
+  });
+});
+
+describe('GlossaryPage without a resource-level glossary view grant', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (useFqn as jest.Mock).mockReturnValue({ fqn: '' });
+    (usePermissionProvider as jest.Mock).mockReturnValue({
+      getEntityPermissionByFqn: mockGetEntityPermissionByFqn,
+      permissions: {},
+    });
+  });
+
+  it('fetches the glossary list and renders it', async () => {
+    await act(async () => {
+      renderWithQueryClient(<GlossaryPage {...mockProps} />);
+    });
+
+    expect(getGlossariesList).toHaveBeenCalled();
+    expect(screen.getByText(/Glossary.component/i)).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('permission-error-placeholder')
+    ).not.toBeInTheDocument();
+  });
+
+  it('shows the empty state when the list API refuses the caller', async () => {
+    (getGlossariesList as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
+    });
+    (
+      useGlossaryStoreModule.useGlossaryStore as unknown as jest.Mock
+    ).mockImplementation(() => ({
+      glossaries: [],
+      setGlossaries: mockSetGlossaries,
+      activeGlossary: undefined,
+      setActiveGlossary: mockSetActiveGlossary,
+      updateActiveGlossary: mockUpdateActiveGlossary,
+    }));
+
+    await act(async () => {
+      renderWithQueryClient(<GlossaryPage {...mockProps} />);
+    });
+
+    expect(getGlossariesList).toHaveBeenCalled();
+    expect(mockSetGlossaries).not.toHaveBeenCalled();
+    expect(
+      screen.getByText('message.build-your-business-dictionary')
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByTestId('permission-error-placeholder')
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe('GlossaryPage refused entity', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (usePermissionProvider as jest.Mock).mockReturnValue({
+      getEntityPermissionByFqn: mockGetEntityPermissionByFqn,
+      permissions: {},
+    });
+    (
+      useGlossaryStoreModule.useGlossaryStore as unknown as jest.Mock
+    ).mockImplementation(() => ({
+      glossaries: [MOCK_GLOSSARY],
+      setGlossaries: mockSetGlossaries,
+      activeGlossary: MOCK_GLOSSARY,
+      setActiveGlossary: mockSetActiveGlossary,
+      updateActiveGlossary: mockUpdateActiveGlossary,
+    }));
+  });
+
+  it('shows the empty state, not the forbidden page, when the term is refused', async () => {
+    (useFqn as jest.Mock).mockReturnValue({ fqn: 'OtherDomain.Term' });
+    (getGlossaryTermByFQN as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
+    });
+
+    await act(async () => {
+      renderWithQueryClient(<GlossaryPage {...mockProps} />);
+    });
+
+    expect(screen.getByText('message.no-data-available')).toBeInTheDocument();
+    expect(screen.queryByText(/Glossary.component/i)).not.toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+
+  it('keeps the glossary list and shows the empty state when the glossary is refused', async () => {
+    (useFqn as jest.Mock).mockReturnValue({ fqn: 'OtherDomainGlossary' });
+    (getGlossariesByName as jest.Mock).mockRejectedValueOnce({
+      response: { status: 403 },
+    });
+
+    await act(async () => {
+      renderWithQueryClient(<GlossaryPage {...mockProps} />);
+    });
+
+    expect(
+      screen.getByTestId('glossary-left-panel-container')
+    ).toBeInTheDocument();
+    expect(screen.getByText('message.no-data-available')).toBeInTheDocument();
+    expect(mockNavigate).not.toHaveBeenCalled();
+  });
+});
+
+describe('GlossaryPage readable term without a readable glossary', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    (usePermissionProvider as jest.Mock).mockReturnValue({
+      getEntityPermissionByFqn: mockGetEntityPermissionByFqn,
+      permissions: {},
+    });
+    (useFqn as jest.Mock).mockReturnValue({ fqn: 'OtherDomain.Term' });
+    (getGlossariesList as jest.Mock).mockResolvedValueOnce({
+      data: [],
+      paging: { total: 0 },
+    });
+    (
+      useGlossaryStoreModule.useGlossaryStore as unknown as jest.Mock
+    ).mockImplementation(() => ({
+      glossaries: [],
+      setGlossaries: mockSetGlossaries,
+      activeGlossary: MOCK_GLOSSARY,
+      setActiveGlossary: mockSetActiveGlossary,
+      updateActiveGlossary: mockUpdateActiveGlossary,
+    }));
+  });
+
+  it('opens the term instead of the first-run empty state', async () => {
+    await act(async () => {
+      renderWithQueryClient(<GlossaryPage {...mockProps} />);
+    });
+
+    expect(screen.getByText(/Glossary.component/i)).toBeInTheDocument();
+    expect(
+      screen.queryByText('message.build-your-business-dictionary')
+    ).not.toBeInTheDocument();
   });
 });

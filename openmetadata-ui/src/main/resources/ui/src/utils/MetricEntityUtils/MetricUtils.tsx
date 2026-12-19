@@ -19,9 +19,17 @@ import type {
   ExtentionEntitiesKeys,
 } from '../../components/common/CustomPropertyTable/CustomPropertyTable.interface';
 import Loader from '../../components/common/Loader/Loader';
+import type {
+  MetricSemanticItem,
+  MetricSemanticListProps,
+} from '../../components/Metric/MetricSemanticList/MetricSemanticList.interface';
 import type { SourceType } from '../../components/SearchedData/SearchedData.interface';
 import { DetailPageWidgetKeys } from '../../enums/CustomizeDetailPage.enum';
 import { EntityTabs, EntityType } from '../../enums/entity.enum';
+import type {
+  MetricDimension,
+  MetricMeasure,
+} from '../../generated/entity/data/metric';
 import { PageType } from '../../generated/system/ui/page';
 import type { WidgetConfig } from '../../pages/CustomizablePage/CustomizablePage.interface';
 import i18n from '../i18next/LocalUtil';
@@ -32,6 +40,12 @@ const TabsLabel = withSuspenseFallback(
   lazy(() => import('../../components/common/TabsLabel/TabsLabel.component'))
 );
 
+const ActivityFeedTabLabel = withSuspenseFallback(
+  lazy(
+    () =>
+      import('../../components/activity-feed/ActivityFeed/ActivityFeedTabLabel')
+  )
+);
 const ActivityFeedTab = withSuspenseFallback(
   lazy(() =>
     import(
@@ -75,6 +89,15 @@ const MetricDefinitionCard = withSuspenseFallback(
 const RelatedMetrics = withSuspenseFallback(
   lazy(() => import('../../components/Metric/RelatedMetrics/RelatedMetrics'))
 );
+
+const MetricSemanticList = withSuspenseFallback(
+  lazy(
+    () =>
+      import('../../components/Metric/MetricSemanticList/MetricSemanticList')
+  )
+) as <T extends MetricSemanticItem>(
+  props: MetricSemanticListProps<T>
+) => JSX.Element;
 
 const MetricAssetsTab = withSuspenseFallback(
   lazy(() =>
@@ -170,8 +193,9 @@ export const getMetricDetailsPageTabs = ({
     },
     {
       label: (
-        <TabsLabel
+        <ActivityFeedTabLabel
           count={feedCount.totalCount}
+          entityType={EntityType.METRIC}
           id={EntityTabs.ACTIVITY_FEED}
           isActive={activeTab === EntityTabs.ACTIVITY_FEED}
           name={
@@ -183,8 +207,6 @@ export const getMetricDetailsPageTabs = ({
       key: EntityTabs.ACTIVITY_FEED,
       children: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.METRIC}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}
@@ -227,6 +249,32 @@ export const getMetricWidgetsFromKey = (widgetConfig: WidgetConfig) => {
 
   if (widgetConfig.i.startsWith(DetailPageWidgetKeys.METRIC_DEFINITION)) {
     return <MetricDefinitionCard />;
+  }
+
+  if (widgetConfig.i.startsWith(DetailPageWidgetKeys.METRIC_DIMENSIONS)) {
+    return (
+      <MetricSemanticList<MetricDimension>
+        dataTestId="metric-dimensions-widget"
+        entityLabel={i18n.t('label.dimension')}
+        entityLabelLowercase={i18n.t('label.dimension-lowercase')}
+        fieldKey="dimensions"
+        getBadge={(item) => item.type}
+        title={i18n.t('label.dimension-plural')}
+      />
+    );
+  }
+
+  if (widgetConfig.i.startsWith(DetailPageWidgetKeys.METRIC_MEASURES)) {
+    return (
+      <MetricSemanticList<MetricMeasure>
+        dataTestId="metric-measures-widget"
+        entityLabel={i18n.t('label.measure')}
+        entityLabelLowercase={i18n.t('label.measure-lowercase')}
+        fieldKey="measures"
+        getBadge={(item) => item.aggregation}
+        title={i18n.t('label.measure-plural')}
+      />
+    );
   }
 
   return (
