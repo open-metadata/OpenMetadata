@@ -135,6 +135,8 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
     [loadOptions, debounceTimeout]
   );
 
+  useEffect(() => () => debounceFetcher.cancel(), [debounceFetcher]);
+
   const tagOptions = useMemo(() => {
     const newTags = options.map((tag) => {
       const displayName = tag.data?.displayName;
@@ -240,12 +242,18 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
     const tagDisplayName = getTagDisplay(item.id);
     const tagLabel = getEntityName(tag) || tagDisplayName || tag.tagFQN;
 
+    // A derived label is not the asset's own: a classification tag is implied by one of its
+    // glossary terms, and a glossary term is inherited from the parent asset. Removing it here would
+    // change nothing server-side, and the label would return on the next read.
     const isDerived =
       (selectedTag?.data as TagLabel)?.labelType === LabelType.Derived;
     const isGlossaryTerm =
       (selectedTag?.data as TagLabel)?.source === TagSource.Glossary ||
       (selectedTag?.data as { entityType?: EntityType })?.entityType ===
         EntityType.GLOSSARY_TERM;
+    const derivedTagTooltip = isGlossaryTerm
+      ? t('message.inherited-tag-warning')
+      : t('message.derived-tag-warning');
     const TagComponent = isGlossaryTerm ? GlossaryTag : ClassificationTag;
 
     return (
@@ -257,7 +265,7 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
         key={item.id}
         label={tagLabel}
         size="sm"
-        tooltip={isDerived ? t('message.derived-tag-warning') : undefined}
+        tooltip={isDerived ? derivedTagTooltip : undefined}
         onDelete={
           isDerived
             ? undefined
@@ -345,7 +353,16 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
         {(item) => {
           if (item.id === EMPTY_OPTION_ID) {
             return (
-              <Autocomplete.Item isDisabled id={EMPTY_OPTION_ID}>
+              <Autocomplete.Item
+                isDisabled
+                id={EMPTY_OPTION_ID}
+                textValue={
+                  isLoading
+                    ? t('label.loading')
+                    : t('label.no-entity-available', {
+                        entity: t('label.tag-plural'),
+                      })
+                }>
                 {isLoading ? (
                   <Loader size="small" />
                 ) : (
@@ -361,7 +378,10 @@ const AsyncSelectList: FC<AsyncSelectListProps> = ({
 
           if (item.id === CONTENT_LOADING_OPTION_ID) {
             return (
-              <Autocomplete.Item isDisabled id={CONTENT_LOADING_OPTION_ID}>
+              <Autocomplete.Item
+                isDisabled
+                id={CONTENT_LOADING_OPTION_ID}
+                textValue={t('label.loading')}>
                 <Loader size="small" />
               </Autocomplete.Item>
             );

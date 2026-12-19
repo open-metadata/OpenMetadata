@@ -7,6 +7,7 @@
   (`createEntityIndexWritesTheDocumentGuardedByWhenItWasRead`,
   `createEntitiesIndexWritesDocumentsGuardedByWhenTheyWereRead`, the time-series write tests),
   `SearchDocumentUpdatesTest.aRelationshipReplacementIsOrderedByItsRevisionAlone`,
+  `SearchVersionGuardTest.aFollowIsAppliedWhateverItsReadTime`,
   `BulkWriteOptionsTest`, `SearchIndexSettingsTest`
 - **Related:** `docs/plans/2026-10-06-database-search-indexing-design.md`,
   `docs/plans/2026-10-06-database-projection-implementation.md` (in-place reindex, step 1)
@@ -32,6 +33,10 @@ retry that waited out an outage, puts back older content and nothing corrects it
   `sourceReadAt` (`SearchDocumentUpdates.isRelationshipReplacement`): concurrent membership changes
   can be prepared in any order, and the one carrying the newest revision must land. The rest of such
   an entity's document is still guarded by read time.
+- A follow or unfollow is likewise neither checked nor stamped (`SearchPartialUpdate.isFollowerDelta`).
+  It changes only its own follower, follows by different users commute, and it leaves the entity's
+  version and update time alone. Ordering it by read time would drop the follow that lands second,
+  and stamping it would make an earlier-read full document lose all its changes.
 - Every index built from now on declares `sourceReadAt` as a `long`
   (`SearchIndexSettings.forIndexCreation`), so its type does not depend on the first write.
   Readers that deserialize documents strictly drop it, as time-series listings do.

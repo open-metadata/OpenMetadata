@@ -18,7 +18,9 @@ import io.micrometer.core.instrument.Gauge;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 /** Bounded-cardinality release metrics for Ontology and its RDF projection. */
 public final class OntologyMetrics {
@@ -37,10 +39,10 @@ public final class OntologyMetrics {
   private final Counter queryRejections;
   private final RebuildCounters graphRebuilds;
   private final ShaclCounters shaclValidations;
-  private final OutcomeCounters inferenceRuns;
   private final Counter lockContentions;
   private final OutcomeCounters packImports;
   private final AiCounters aiRequests;
+  private final CompactionMeters compactions;
 
   private OntologyMetrics(final MeterRegistry registry) {
     registerQueueDepthGauge(registry);
@@ -49,10 +51,10 @@ public final class OntologyMetrics {
     queryRejections = counter(registry, "ontology.query.rejected", null);
     graphRebuilds = rebuildCounters(registry);
     shaclValidations = shaclCounters(registry);
-    inferenceRuns = outcomeCounters(registry, "ontology.inference.run");
     lockContentions = counter(registry, "ontology.lock.contention", null);
     packImports = outcomeCounters(registry, "ontology.pack.import");
     aiRequests = aiCounters(registry);
+    compactions = compactionMeters(registry);
   }
 
   public static synchronized void initialize(final MeterRegistry registry) {
@@ -79,6 +81,22 @@ public final class OntologyMetrics {
     }
   }
 
+  /** Times an RDF store compaction; alert on the last-success gauge falling behind. */
+  public static void recordCompaction(final boolean successful, final Duration elapsed) {
+    final OntologyMetrics metrics = instance;
+    if (metrics != null) {
+      metrics.compactions.record(successful, elapsed);
+    }
+  }
+
+  /** The cluster's last successful maintenance compaction, which another server may have run. */
+  public static void recordLastCompaction(final Instant at) {
+    final OntologyMetrics metrics = instance;
+    if (metrics != null) {
+      metrics.compactions.lastSuccess().accumulateAndGet(at.toEpochMilli(), Math::max);
+    }
+  }
+
   public static void recordQueryRejection() {
     increment(instance == null ? null : instance.queryRejections);
   }
@@ -100,11 +118,6 @@ public final class OntologyMetrics {
     final Counter counter =
         metrics == null ? null : metrics.shaclValidations.result(performed, conforms);
     increment(counter);
-  }
-
-  public static void recordInferenceRun(final boolean successful) {
-    final OntologyMetrics metrics = instance;
-    increment(metrics == null ? null : metrics.inferenceRuns.result(successful));
   }
 
   public static void recordLockContention() {
@@ -173,6 +186,19 @@ public final class OntologyMetrics {
     return new AiCounters(outcomes, disabled);
   }
 
+  private static CompactionMeters compactionMeters(final MeterRegistry registry) {
+    final AtomicLong lastSuccess = new AtomicLong();
+    Gauge.builder("ontology.rdf.compaction.last.success", lastSuccess, AtomicLong::get)
+        .description("Epoch millis of the last successful RDF store compaction")
+        .register(registry);
+    return new CompactionMeters(
+        compactionTimer(registry, COMPLETED), compactionTimer(registry, FAILED), lastSuccess);
+  }
+
+  private static Timer compactionTimer(final MeterRegistry registry, final String result) {
+    return Timer.builder("ontology.rdf.compaction").tag(RESULT, result).register(registry);
+  }
+
   private static void increment(final Counter counter) {
     if (counter != null) {
       counter.increment();
@@ -194,4 +220,13 @@ public final class OntologyMetrics {
   }
 
   private record AiCounters(OutcomeCounters outcomes, Counter disabled) {}
+
+  private record CompactionMeters(Timer completed, Timer failed, AtomicLong lastSuccess) {
+    private void record(final boolean successful, final Duration elapsed) {
+      (successful ? completed : failed).record(elapsed);
+      if (successful) {
+        lastSuccess.set(System.currentTimeMillis());
+      }
+    }
+  }
 }

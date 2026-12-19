@@ -425,7 +425,7 @@ public class SearchClusterFitnessAnalyzer {
    * if the suffix is not all digits — so an index that merely contains {@code _rebuild_} in its
    * name is not collapsed onto a different canonical index.
    */
-  private String stripRebuildSuffix(String name) {
+  public static String stripRebuildSuffix(String name) {
     if (name == null) {
       return null;
     }
@@ -1609,7 +1609,7 @@ public class SearchClusterFitnessAnalyzer {
     return result;
   }
 
-  private static String humanBytes(long bytes) {
+  static String humanBytes(long bytes) {
     String result;
     if (bytes < 1024L) {
       result = bytes + "B";

@@ -15,6 +15,7 @@ Generic source to build SQL connectors.
 import copy
 import traceback
 from abc import ABC
+from collections import OrderedDict
 from collections.abc import Iterable
 from copy import deepcopy
 from typing import Any, cast
@@ -63,6 +64,7 @@ from metadata.ingestion.connections.session import create_and_bind_thread_safe_s
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.patch_request import PatchedEntity, PatchRequest
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.connections import (
     close_on_failure,
     create_connection,
@@ -73,13 +75,53 @@ from metadata.ingestion.source.database.sql_column_handler import SqlColumnHandl
 from metadata.ingestion.source.database.sqlalchemy_source import SqlAlchemySource
 from metadata.ingestion.source.database.stored_procedures_mixin import QueryByProcedure
 from metadata.utils import fqn
-from metadata.utils.constraints import get_relationship_type, resolve_column_names
+from metadata.utils.constraints import (
+    get_relationship_type,
+    resolve_column_names,
+    resolve_name,
+)
 from metadata.utils.filters import filter_by_table
 from metadata.utils.helpers import retry_with_docker_host
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.ssl_manager import SSLManager, check_ssl_and_init
 
 logger = ingestion_logger()
+
+_SCHEMA_TABLE_CACHE_MAX_SIZE = 256
+
+
+def _resolve_referred_table_by_case(
+    metadata: OpenMetadata,
+    schema_fqn: str,
+    referred_table_name: str,
+    schema_table_cache: OrderedDict[str, list[tuple[str, str]]] | None = None,
+) -> tuple[Table | None, str | None]:
+    """
+    Resolve a referred table case-insensitively within `schema_fqn` when an exact FQN
+    lookup misses (e.g. SQLite `REFERENCES country(id)` targeting table `Country`).
+    """
+    if schema_table_cache is not None and schema_fqn in schema_table_cache:
+        schema_table_cache.move_to_end(schema_fqn)
+        entries = schema_table_cache[schema_fqn]
+    else:
+        entries = [
+            (
+                model_str(table.name),
+                model_str(table.fullyQualifiedName) or f"{schema_fqn}.{model_str(table.name)}",
+            )
+            for table in metadata.list_all_entities(entity=Table, params={"databaseSchema": schema_fqn})
+            if table.name
+        ]
+        if schema_table_cache is not None:
+            schema_table_cache[schema_fqn] = entries
+            if len(schema_table_cache) > _SCHEMA_TABLE_CACHE_MAX_SIZE:
+                schema_table_cache.popitem(last=False)
+
+    matched_name = resolve_name(referred_table_name, (name for name, _ in entries))
+    if not matched_name or matched_name == referred_table_name:
+        return None, None
+    matched_fqn = next(table_fqn for name, table_fqn in entries if name == matched_name)
+    return metadata.get_by_name(entity=Table, fqn=matched_fqn), matched_fqn
 
 
 class ColumnAndReferredColumn(BaseModel):
@@ -429,6 +471,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
                         database_name=self.context.get().database,
                         schema_name=self.context.get().database_schema,
                         table_name=view_name,
+                        skip_es_search=True,
                     )
 
                     if filter_by_table(
@@ -499,6 +542,9 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         """
         return False, None  # By default the table will be a Regular Table
 
+    def should_preserve_table_type_when_partitioned(self, table_type: TableType) -> bool:
+        return table_type in (TableType.View, TableType.MaterializedView)
+
     def yield_tag(self, schema_name: str) -> Iterable[Either[OMetaTagAndClassification]]:
         """
         We don't have a generic source implementation for handling tags.
@@ -542,6 +588,10 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         override this. The list is source-managed: it is recomputed from the
         source on every run and replaces whatever is stored.
         """
+
+    def prepare_table_request(self, request: CreateTableRequest) -> CreateTableRequest:
+        """Finalize catalog identity after physical metadata extraction."""
+        return request
 
     def yield_table(self, table_name_and_type: tuple[str, TableType]) -> Iterable[Either[CreateTableRequest]]:
         """
@@ -626,14 +676,13 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
             is_partitioned, partition_details = self.get_table_partition_details(
                 table_name=table_name, schema_name=schema_name, inspector=self.inspector
             )
-            if is_partitioned and table_type not in (
-                TableType.View,
-                TableType.MaterializedView,
-            ):
-                table_request.tableType = TableType.Partitioned.value
             if is_partitioned:
+                if not self.should_preserve_table_type_when_partitioned(table_type):
+                    # Preserve the existing string value; direct assignment does not run Pydantic enum coercion.
+                    table_request.tableType = TableType.Partitioned.value  # pyright: ignore[reportAttributeAccessIssue]
                 table_request.tablePartition = partition_details
 
+            table_request = self.prepare_table_request(table_request)
             yield Either(right=table_request)
 
             # Register the request that we'll handle during the deletion checks
@@ -655,6 +704,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         db_name: str,
         columns: list[Column],
         add_to_global: bool = True,
+        schema_table_cache: OrderedDict[str, list[tuple[str, str]]] | None = None,
     ):
         """
         Method to prepare the foreign constraints
@@ -662,10 +712,20 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
         database_name = (column.get("referred_database") if supports_database else None) or self.context.get().database  # pyright: ignore[reportAttributeAccessIssue]
 
         referred_schema = column.get("referred_schema") or schema_name
-        referred_table_fqn = (
-            f"{self.context.get().database_service}.{database_name}.{referred_schema}.{column.get('referred_table')}"
-        )
+        referred_table_name = column.get("referred_table")
+        schema_fqn = f"{self.context.get().database_service}.{database_name}.{referred_schema}"  # pyright: ignore[reportAttributeAccessIssue]
+        referred_table_fqn = f"{schema_fqn}.{referred_table_name}"
         referred_table = self.metadata.get_by_name(entity=Table, fqn=referred_table_fqn)
+        if referred_table is None and not add_to_global and referred_table_name:
+            resolved_table, resolved_fqn = _resolve_referred_table_by_case(
+                self.metadata,
+                schema_fqn,
+                referred_table_name,
+                schema_table_cache=schema_table_cache,
+            )
+            if resolved_table is not None and resolved_fqn is not None:
+                referred_table = resolved_table
+                referred_table_fqn = resolved_fqn
         referred_columns = (
             resolve_column_names(column["referred_columns"], referred_table.columns) if referred_table else None
         )
@@ -687,6 +747,14 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
                     table_name,
                     column["referred_columns"],
                     referred_table_fqn,
+                )
+            else:
+                logger.warning(
+                    "Skipping foreign key of [%s.%s]: referred table [%s] doesn't match a unique table in [%s]",
+                    schema_name,
+                    table_name,
+                    referred_table_name,
+                    schema_fqn,
                 )
             return None
         referred_column_fqns = []
@@ -843,6 +911,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
                 continue
             grouped.setdefault(table_fqn, []).append(foreign_table)
 
+        schema_table_cache: OrderedDict[str, list[tuple[str, str]]] = OrderedDict()
         for table_fqn, foreign_table_list in grouped.items():
             try:
                 # tableConstraints is not a default field: without it the table comes back with
@@ -862,6 +931,7 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
                         foreign_table.db_name,  # pyright: ignore[reportArgumentType]
                         table.columns,
                         False,
+                        schema_table_cache=schema_table_cache,
                     )
                     if foreign_constraint:
                         foreign_constraints.append(foreign_constraint)

@@ -19,6 +19,7 @@ import {
   formatEtaLong,
   formatEtaShort,
   getEtaInfo,
+  isAgentActive,
 } from './agents.utils';
 
 const baseAgent: Agent = {
@@ -42,6 +43,19 @@ const baseAgent: Agent = {
 const agentWithStatus = (status: AgentStatus): Agent => ({
   ...baseAgent,
   status,
+});
+
+describe('isAgentActive', () => {
+  it.each<[AgentStatus | undefined, boolean]>([
+    ['running', true],
+    ['queued', true],
+    ['success', false],
+    ['failed', false],
+    ['none', false],
+    [undefined, false],
+  ])('should report a %s agent as active: %s', (status, expected) => {
+    expect(isAgentActive(status)).toBe(expected);
+  });
 });
 
 describe('canRunAgent', () => {

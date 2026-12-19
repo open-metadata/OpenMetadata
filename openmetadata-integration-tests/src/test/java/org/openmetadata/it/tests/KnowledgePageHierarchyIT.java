@@ -19,22 +19,30 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.ws.rs.core.Response;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
+import java.util.stream.StreamSupport;
 import org.apache.http.client.HttpResponseException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.schema.api.data.CreatePage;
 import org.openmetadata.schema.entity.data.Article;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageHierarchy;
 import org.openmetadata.schema.entity.data.PageType;
 import org.openmetadata.schema.entity.teams.Team;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
@@ -43,6 +51,7 @@ import org.openmetadata.sdk.test.util.RestClient;
 import org.openmetadata.sdk.test.util.SdkClients;
 import org.openmetadata.sdk.test.util.TestNamespace;
 import org.openmetadata.sdk.test.util.TestNamespaceExtension;
+import org.openmetadata.service.Entity;
 
 /**
  * Verifies that the Knowledge Center hierarchy listing path populates the {@code parent} reference
@@ -61,8 +70,68 @@ public class KnowledgePageHierarchyIT {
   private static final String PARENT_FIELD = "parent";
   private static final String RELATED_ENTITIES_FIELD = "relatedEntities";
   private static final String ORGANIZATION_NAME = "Organization";
+  private static final String PII_SENSITIVE = "PII.Sensitive";
   // A search-index-only pseudo-type: it has no entity repository, so resolving it throws.
   private static final String NO_REPOSITORY_TYPE = "tableColumn";
+  private static final String PAGE_SEARCH_INDEX = "knowledge_page_search_index";
+
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.PAGE, PAGE_SEARCH_INDEX})
+  void testPageSearchMatchesQuestionAndPreservesLuceneSyntax(String index, TestNamespace ns)
+      throws Exception {
+    String topic = ns.prefix("vacation_" + index);
+    String question = "What are the " + topic + " options?";
+    Page page =
+        createPage(RestClient.admin(), buildCreateRequest(topic, null).withDisplayName(question));
+
+    await()
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              assertPageSearchMatch(index, question, page, true);
+              assertPageSearchMatch(
+                  index, question.substring(0, question.length() - 1), page, true);
+              assertPageSearchMatch(index, "name:" + topic + "*", page, true);
+            });
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.PAGE, PAGE_SEARCH_INDEX})
+  void testPageWildcardSearchMatchesPartialTitleOnly(String index, TestNamespace ns)
+      throws Exception {
+    Page page =
+        createPage(
+            RestClient.admin(),
+            buildCreateRequest(ns.prefix("wildcard_" + index), null)
+                .withDisplayName("Compass calibration")
+                .withDescription("Hydrangeas grow near the trail."));
+    await()
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              assertPageSearchMatch(index, "hydrangeas", page, true);
+              assertPageSearchMatch(index, "*mpas*", page, true);
+              assertPageSearchMatch(index, "*rangea*", page, false);
+            });
+  }
+
+  private void assertPageSearchMatch(String index, String query, Page page, boolean expected)
+      throws Exception {
+    String response =
+        SdkClients.adminClient().search().query(query).index(index).size(10).execute();
+    JsonNode hits = JsonUtils.readTree(response).path("hits").path("hits");
+    assertTrue(hits.isArray(), () -> "Missing hits array: " + response);
+    boolean matched =
+        StreamSupport.stream(hits.spliterator(), false)
+            .map(hit -> hit.path("_source").path("fullyQualifiedName").asText())
+            .anyMatch(page.getFullyQualifiedName()::equals);
+    assertEquals(
+        expected,
+        matched,
+        () -> "Unexpected page match for " + index + " query " + query + ": " + response);
+  }
 
   private Page createPage(RestClient rest, CreatePage request) throws HttpResponseException {
     return rest.create(KC_PATH, request, Page.class);
@@ -236,6 +305,33 @@ public class KnowledgePageHierarchyIT {
         listedPage.getRelatedEntities().stream()
             .anyMatch(ref -> resolvableRef.getId().equals(ref.getId())),
         "Resolvable related entities must still be returned alongside the skipped one");
+  }
+
+  @Test
+  void testHierarchyListsOnlyPagesTheCallerMayView(TestNamespace ns) throws HttpResponseException {
+    RestClient admin = RestClient.admin();
+    Page shown = createPage(admin, buildCreateRequest(ns.prefix("shownPage"), null));
+    TagLabel sensitive =
+        new TagLabel()
+            .withTagFQN(PII_SENSITIVE)
+            .withSource(TagLabel.TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL)
+            .withState(TagLabel.State.CONFIRMED);
+    Page hidden =
+        createPage(
+            admin, buildCreateRequest(ns.prefix("hiddenPage"), null).withTags(List.of(sensitive)));
+    User user =
+        DenyPolicyPrincipals.userDeniedWhen(
+            ns.shortPrefix("kc_view"),
+            Entity.PAGE,
+            MetadataOperation.VIEW_BASIC,
+            "matchAnyTag('" + PII_SENSITIVE + "')");
+
+    ResultList<PageHierarchy> hierarchy =
+        listHierarchy(RestClient.forUser(user.getEmail(), new String[] {}));
+
+    assertTrue(containsTopLevelId(hierarchy, shown.getId()));
+    assertFalse(containsTopLevelId(hierarchy, hidden.getId()));
   }
 
   @Test

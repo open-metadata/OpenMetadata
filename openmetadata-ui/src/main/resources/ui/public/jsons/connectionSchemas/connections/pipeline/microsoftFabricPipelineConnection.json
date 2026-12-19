@@ -50,6 +50,11 @@
       "type": "string",
       "default": "https://login.microsoftonline.com/"
     },
+    "apiEndpoint": {
+      "title": "API Endpoint",
+      "description": "Microsoft Fabric REST API base URL. Change it only for a workspace with workspace-level private link.",
+      "type": "string"
+    },
     "pipelineFilterPattern": {
       "description": "Regex to only include/exclude pipelines that matches the pattern.",
       "title": "Default Pipeline Filter Pattern",

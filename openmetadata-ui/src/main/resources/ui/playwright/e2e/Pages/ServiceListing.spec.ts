@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import test, { expect, Page } from '@playwright/test';
+import { startCase } from 'lodash';
 import { getServiceSearchIndexMappings } from '../../constant/service';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { ApiServiceClass } from '../../support/entity/service/ApiServiceClass';
@@ -38,17 +39,15 @@ const serviceCell = (page: Page, name: string) =>
     .or(page.getByRole('cell', { name }));
 
 // The Type column filter is a TableV2 column filter: TableV2 wraps the
-// dropdown body in `data-testid="filter-dropdown"` (the `ant-table-filter-dropdown`
-// prefixCls it passes is ignored by ColumnFilter, so that class never renders).
-// The checkbox is matched by its input value (getByLabel is unreliable under CI).
+// dropdown body in `data-testid="filter-dropdown"`. ColumnFilter renders core
+// checkboxes labelled with the start-cased value; the visible label is clicked
+// because the checkbox input itself is visually hidden.
 // Clicking a checkbox calls confirm() → applies the filter and closes the dropdown.
 const toggleServiceTypeFilter = async (page: Page, serviceType: string) => {
   await page.getByTestId('filter-icon').click();
   const dropdown = page.getByTestId('filter-dropdown');
   await expect(dropdown).toBeVisible();
-  await dropdown
-    .locator(`.ant-checkbox-wrapper:has(input[value="${serviceType}"])`)
-    .click();
+  await dropdown.getByText(startCase(serviceType), { exact: true }).click();
 };
 
 test.describe('Service Listing', () => {
@@ -118,6 +117,10 @@ test.describe('Service Listing', () => {
     await settingClick(page, GlobalSettingOptions.DATABASES);
   });
 
+  // Kept: the browser test (Services.browser.test.tsx) checks the page sends
+  // the serviceType terms, but no Java IT checks a service index returns the
+  // services of a picked type (SearchResourceIT#testSearchFilterByServiceType
+  // searches the data-asset index and asserts only that hits exist).
   test('should render the service listing page', async ({ page }) => {
     const serviceTypes = [
       databaseService1.entity.serviceType,
@@ -186,6 +189,8 @@ test.describe('Service Listing', () => {
     ).not.toBeVisible();
   });
 
+  // Kept: the browser test checks the page sends the name.keyword wildcard,
+  // but no Java IT checks a service index finds a service by it.
   test('should send wildcard query_filter on name and displayName when searching', async ({
     page,
   }) => {
@@ -231,6 +236,8 @@ test.describe('Service Listing', () => {
     await expect(serviceCell(page, databaseService2.entity.name)).toBeVisible();
   });
 
+  // Kept: that the service index matches a display name is the server's, and
+  // no Java IT searches a service index by it.
   test('should find service when searching by displayName', async ({
     page,
   }) => {
@@ -251,6 +258,8 @@ test.describe('Service Listing', () => {
     ).not.toHaveCount(0);
   });
 
+  // Kept: the browser test checks each list searches its own index, but no
+  // Java IT checks each *Service index finds a service by its name.
   test('service listing pages should use the correct search index for search', async ({
     page,
   }) => {

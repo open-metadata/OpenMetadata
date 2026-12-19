@@ -20,14 +20,14 @@ import { FQN_SEPARATOR_CHAR } from '../../../../constants/char.constants';
 import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
 import { useFqn } from '../../../../hooks/useFqn';
 import {
-  getCustomizePageCategories,
+  getCustomizePageCategoryCards,
   getCustomizePageOptions,
 } from '../../../../utils/Persona/PersonaUtils';
 import { getCustomizePagePath } from '../../../../utils/RouterUtils';
 import SettingItemCard from '../../SettingItemCard/SettingItemCard.component';
 
 export const CustomizeUI = () => {
-  const categories = useMemo(() => getCustomizePageCategories(), []);
+  const categories = useMemo(() => getCustomizePageCategoryCards(), []);
   const navigate = useNavigate();
   const location = useCustomLocation();
   const { fqn: personaFQN } = useFqn();
@@ -69,10 +69,15 @@ export const CustomizeUI = () => {
   return (
     <Grid
       className="layout-row layout-grid bg-grey"
+      data-testid="customize-ui-options"
       style={getLayoutGutter(16, 16)}>
-      {items.map((value) => (
+      {items.map((value, index) => (
         <Grid.Item className="layout-column" key={value.key} span={8}>
-          <SettingItemCard data={value} onClick={handleCustomizeItemClick} />
+          <SettingItemCard
+            data={value}
+            index={index}
+            onClick={handleCustomizeItemClick}
+          />
         </Grid.Item>
       ))}
     </Grid>

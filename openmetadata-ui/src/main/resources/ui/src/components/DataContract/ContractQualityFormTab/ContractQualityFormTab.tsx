@@ -11,15 +11,18 @@
  *  limitations under the License.
  */
 
-import { Button, Dropdown } from '@openmetadata/ui-core-components';
+import { Box, Button, Card, Dropdown } from '@openmetadata/ui-core-components';
 import {
   ChevronDown,
+  ClipboardCheck,
+  NoSearch,
   Plus as PlusIcon,
 } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { toLower } from 'lodash';
-import { lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { INITIAL_PAGING_VALUE } from '../../../constants/constants';
 import {
   DEFAULT_SORT_ORDER,
   TEST_CASE_STATUS_LABELS,
@@ -40,6 +43,9 @@ import { ContractTestTypeLabelMap } from '../../../utils/DataContract/DataContra
 import { generateEntityLink } from '../../../utils/TablePureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
+import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
+import NoFilteredResultsPlaceholder from '../../common/EmptyPlaceholder/NoFilteredResultsPlaceholder';
+import NoSearchResultsPlaceholder from '../../common/EmptyPlaceholder/NoSearchResultsPlaceholder';
 import { PagingHandlerParams } from '../../common/NextPrevious/NextPrevious.interface';
 import StatusBadge from '../../common/StatusBadge/StatusBadge.component';
 import { StatusType } from '../../common/StatusBadge/StatusBadge.interface';
@@ -69,14 +75,38 @@ export const ContractQualityFormTab: React.FC<{
     prevLabel?: string;
     isNextVisible?: boolean;
   };
-}> = ({ selectedQuality, onChange, onNext, onPrev, buttonProps }) => {
+}> = ({
+  selectedQuality,
+  onChange,
+  onNext,
+  onPrev,
+  initialValues,
+  buttonProps,
+}) => {
   const [testType, setTestType] = useState<TestCaseType>(TestCaseType.all);
+  const [searchValue, setSearchValue] = useState('');
   const [allTestCases, setAllTestCases] = useState<TestCase[]>([]);
   const { data: table } = useGenericContext<TableType>();
   const [isTestsLoading, setIsTestsLoading] = useState<boolean>(false);
   const [selectedKeys, setSelectedKeys] = useState<string[]>(
     selectedQuality ?? []
   );
+
+  // The test-case list is server-paged, searchable and filterable, so a
+  // selected test case is often not in `allTestCases`. Its reference is
+  // resolved from what was already known about it: first the references
+  // emitted for the current selection (picked on another page or before a
+  // search), then the saved contract (off-page, filtered-out or deleted test
+  // cases). Rebuilding from `allTestCases` alone would strip those selections
+  // down to a bare `{ id, type }` or drop them.
+  const storedRefsById = useMemo(
+    () =>
+      new Map(
+        (initialValues?.qualityExpectations ?? []).map((q) => [q.id ?? '', q])
+      ),
+    [initialValues?.qualityExpectations]
+  );
+  const selectedRefsById = useRef<Map<string, EntityReference>>(new Map());
   const [isTestCaseDrawerOpen, setIsTestCaseDrawerOpen] =
     useState<boolean>(false);
   const {
@@ -98,6 +128,7 @@ export const ContractQualityFormTab: React.FC<{
     try {
       const { data, paging } = await getListTestCaseBySearch({
         ...DEFAULT_SORT_ORDER,
+        ...(searchValue && { q: searchValue }),
         ...params,
         testCaseType: testType,
         fields: [TabSpecificField.TEST_CASE_RESULT],
@@ -137,8 +168,9 @@ export const ContractQualityFormTab: React.FC<{
 
   const handleTestCaseSubmit = useCallback(() => {
     handleCloseTestCaseDrawer();
+    handlePageChange(INITIAL_PAGING_VALUE);
     fetchAllTests();
-  }, [handleCloseTestCaseDrawer, fetchAllTests]);
+  }, [handleCloseTestCaseDrawer, handlePageChange, fetchAllTests]);
 
   const columns: ColumnsType<TestCase> = useMemo(
     () => [
@@ -166,12 +198,19 @@ export const ContractQualityFormTab: React.FC<{
     []
   );
 
+  const isFiltered = Boolean(searchValue) || testType !== TestCaseType.all;
+  const EmptyStatePlaceholder = searchValue
+    ? NoSearchResultsPlaceholder
+    : NoFilteredResultsPlaceholder;
+  // Nothing to narrow down until the table has at least one test.
+  const hasNoTests = !isFiltered && allTestCases.length === 0;
+
   const paginationProps = useMemo(
     () => ({
       currentPage,
       showPagination,
       isLoading: isTestsLoading,
-      isNumberBased: false,
+      isNumberBased: true,
       pageSize,
       paging,
       pagingHandler: handleTestPageChange,
@@ -189,17 +228,26 @@ export const ContractQualityFormTab: React.FC<{
   );
 
   const handleSelection = (selectedRowKeys: string[]) => {
-    const qualityExpectations = selectedRowKeys.map((id) => {
-      const testCase = allTestCases.find((test) => test.id === id);
+    const pageTestCasesById = new Map(
+      allTestCases.map((testCase) => [testCase.id ?? '', testCase])
+    );
+    const qualityExpectations: EntityReference[] = selectedRowKeys.map((id) => {
+      const testCase = pageTestCasesById.get(id);
 
-      return {
-        description: testCase?.description,
-        name: testCase?.name,
-        id: testCase?.id,
-        type: EntityType.TEST_CASE,
-      } as EntityReference;
+      return testCase
+        ? {
+            description: testCase.description,
+            name: testCase.name,
+            id,
+            type: EntityType.TEST_CASE,
+          }
+        : selectedRefsById.current.get(id) ??
+            storedRefsById.get(id) ?? { id, type: EntityType.TEST_CASE };
     });
 
+    selectedRefsById.current = new Map(
+      qualityExpectations.map((reference) => [reference.id, reference])
+    );
     onChange({
       qualityExpectations,
     });
@@ -207,7 +255,7 @@ export const ContractQualityFormTab: React.FC<{
 
   useEffect(() => {
     fetchAllTests();
-  }, [testType]);
+  }, [testType, pageSize]);
 
   return (
     <ContractFormStep
@@ -227,57 +275,86 @@ export const ContractQualityFormTab: React.FC<{
       title={t('label.quality')}
       onNext={onNext}
       onPrev={onPrev}>
-      <div className="contract-form-content-container">
-        <Table
-          columns={columns}
-          customPaginationProps={paginationProps}
-          dataSource={allTestCases}
-          extraTableFilters={
-            <Dropdown.Root>
-              <Button
-                color="secondary"
-                iconTrailing={<ChevronDown size={14} />}
-                size="sm">
-                {t('label.filter-plural')}
-              </Button>
-              <Dropdown.Popover className="tw:w-auto">
-                <Dropdown.Menu
-                  aria-label={t('label.filter-plural')}
-                  selectedKeys={[testType]}
-                  onAction={(key) => setTestType(key as TestCaseType)}>
-                  {Object.entries(ContractTestTypeLabelMap).map(
-                    ([key, label]) => (
-                      <Dropdown.Item id={key} key={key} label={label} />
-                    )
-                  )}
-                </Dropdown.Menu>
-              </Dropdown.Popover>
-            </Dropdown.Root>
-          }
-          loading={isTestsLoading}
-          pagination={false}
-          rowKey="id"
-          rowSelection={{
-            selectedRowKeys: selectedKeys,
-            onChange: (selectedRowKeys) => {
-              setSelectedKeys(selectedRowKeys as string[]);
-              handleSelection(selectedRowKeys as string[]);
-            },
-          }}
-          searchProps={{
-            placeholder: t('label.search-by-type', {
-              type: t('label.name'),
-            }),
-            onSearch: (value) => {
-              fetchAllTests({
-                offset: 0,
-                limit: pageSize,
-                q: value,
-              });
-            },
-          }}
-        />
-      </div>
+      <Card className="contract-form-content-container">
+        <Card.Content>
+          <Box direction="col" gap={6}>
+            <Table
+              columns={columns}
+              customPaginationProps={paginationProps}
+              dataSource={allTestCases}
+              extraTableFilters={
+                <Dropdown.Root>
+                  <Button
+                    color="secondary"
+                    data-testid="quality-filter-button"
+                    iconTrailing={ChevronDown}
+                    isDisabled={hasNoTests}
+                    size="sm">
+                    {t('label.filter-plural')}
+                  </Button>
+                  <Dropdown.Popover className="tw:w-auto">
+                    <Dropdown.Menu
+                      aria-label={t('label.filter-plural')}
+                      selectedKeys={[testType]}
+                      onAction={(key) => {
+                        handlePageChange(INITIAL_PAGING_VALUE);
+                        setTestType(key as TestCaseType);
+                      }}>
+                      {Object.entries(ContractTestTypeLabelMap).map(
+                        ([key, label]) => (
+                          <Dropdown.Item id={key} key={key} label={label} />
+                        )
+                      )}
+                    </Dropdown.Menu>
+                  </Dropdown.Popover>
+                </Dropdown.Root>
+              }
+              loading={isTestsLoading}
+              locale={{
+                emptyText: isFiltered ? (
+                  <EmptyStatePlaceholder
+                    description={t(
+                      'message.check-spelling-or-try-shorter-term'
+                    )}
+                    icon={<NoSearch className="tw:text-secondary" />}
+                    title={t('label.no-matching-result-plural')}
+                  />
+                ) : (
+                  <NoDataPlaceholder
+                    icon={<ClipboardCheck className="tw:text-fg-quaternary" />}
+                    title={t('label.no-entity-available', {
+                      entity: t('label.test-case-plural'),
+                    })}
+                  />
+                ),
+              }}
+              pagination={false}
+              rowKey="id"
+              rowSelection={{
+                selectedRowKeys: selectedKeys,
+                onChange: (selectedRowKeys) => {
+                  setSelectedKeys(selectedRowKeys as string[]);
+                  handleSelection(selectedRowKeys as string[]);
+                },
+                preserveSelectedRowKeys: true, // Preserve selections across page changes
+              }}
+              searchProps={{
+                placeholder: t('label.search-by-type', {
+                  type: t('label.name'),
+                }),
+                onSearch: (value) => {
+                  setSearchValue(value);
+                  handlePageChange(INITIAL_PAGING_VALUE);
+                  fetchAllTests({
+                    offset: 0,
+                    q: value,
+                  });
+                },
+              }}
+            />
+          </Box>
+        </Card.Content>
+      </Card>
 
       <TestCaseFormDrawer
         open={isTestCaseDrawerOpen}

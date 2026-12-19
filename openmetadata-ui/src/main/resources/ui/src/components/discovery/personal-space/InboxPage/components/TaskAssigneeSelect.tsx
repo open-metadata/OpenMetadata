@@ -159,7 +159,10 @@ const TaskAssigneeSelect: React.FC<TaskAssigneeSelectProps> = ({
       }}
       onSearchChange={debouncedFetch}>
       {(item) => (
-        <Autocomplete.Item id={String(item.id)} key={item.id}>
+        <Autocomplete.Item
+          id={String(item.id)}
+          key={item.id}
+          textValue={item.label}>
           <div className="tw:flex tw:items-center tw:gap-2">
             <ProfilePicture
               matchRingToFill

@@ -10,6 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import {
+  settingsHashOptions,
+  SettingsNavigateOptions,
+} from '../../../../../../utils/SettingsHistory.utils';
 
 import { Box, Toggle, Typography } from '@openmetadata/ui-core-components';
 import { Hint, Sliders02 } from '@openmetadata/ui-core-components/icons';
@@ -20,6 +24,7 @@ import { useApplicationStore } from '../../../../../../hooks/useApplicationStore
 import { useSettingsHash } from '../../../../../../hooks/useSettingsHash';
 import { EXTENSION_POINTS } from '../../../../../../utils/extensionPoints';
 import GlossarySettings from '../../../../../governance/glossary/GlossarySettings';
+import { ResourcePlayer } from '../../../../../Learning/ResourcePlayer/ResourcePlayerModal.component';
 import { useApplicationsProvider } from '../../../../../Settings/Applications/ApplicationsProvider/ApplicationsProvider';
 import type { ProfileHeaderOverride } from '../../profileNavConfig';
 import AppModeSettings from './AppModeSettings';
@@ -51,17 +56,21 @@ import {
   getPageHeader,
   getVisiblePlatformSettingsPages,
   hashSubPathToView,
+  toSettingsHistoryView,
   viewToSubPath,
 } from './PlatformSettings.utils';
 import PlatformSettingsLanding from './PlatformSettingsLanding';
 import ProfilerSettings from './ProfilerSettings';
 import ProfilerSettingsForm from './ProfilerSettingsForm';
 import EntitySearchSettings from './search/EntitySearchSettings';
+import FieldValueBoostForm from './search/FieldValueBoostForm';
 import SearchSettingsView from './search/SearchSettingsView';
 import TableSchemaSettings from './TableSchemaSettings';
 import TableSchemaSettingsForm from './TableSchemaSettingsForm';
 import ThemeSettings from './ThemeSettings';
 import ThemeSettingsForm from './ThemeSettingsForm';
+import TimeFormatSettings from './TimeFormatSettings';
+import TimeFormatSettingsForm from './TimeFormatSettingsForm';
 
 interface PlatformSettingsPanelProps {
   onHeaderChange?: (override: ProfileHeaderOverride | null) => void;
@@ -82,10 +91,19 @@ const VIEW_PAGES: Partial<
   'brand-url': (props) => <BrandUrlSettings {...props} />,
   lineage: (props) => <LineageSettings {...props} />,
   'data-asset-rules': () => <DataAssetRulesSettings />,
-  'learning-resources': (props) => <LearningResourcesSettings {...props} />,
+  'learning-resources': (props) =>
+    props.itemId ? (
+      <ResourcePlayer
+        className="tw:overflow-hidden tw:rounded-xl tw:border tw:border-secondary"
+        resourceId={props.itemId}
+      />
+    ) : (
+      <LearningResourcesSettings {...props} />
+    ),
   'app-mode': (props) => <AppModeSettings {...props} />,
   'table-schema': (props) => <TableSchemaSettings {...props} />,
-  glossary: () => <GlossarySettings className="tw:p-0" />,
+  'time-format': (props) => <TimeFormatSettings {...props} />,
+  glossary: () => <GlossarySettings embedded />,
   search: (props) =>
     props.itemId ? (
       <EntitySearchSettings {...props} />
@@ -111,6 +129,8 @@ const FORM_PAGES: Partial<
   'learning-resources': (props) => <LearningResourceSettingsForm {...props} />,
   'app-mode': (props) => <AppModeSettingsForm {...props} />,
   'table-schema': (props) => <TableSchemaSettingsForm {...props} />,
+  'time-format': (props) => <TimeFormatSettingsForm {...props} />,
+  search: (props) => <FieldValueBoostForm {...props} />,
 };
 
 const isFormView = (view: PlatformSettingsView) =>
@@ -138,6 +158,11 @@ const PlatformSettingsPanel = ({
   );
   const [showHint, setShowHint] = useState(false);
   const [pageActions, setPageActions] = useState<ReactNode>();
+  // Per-page state that survives the page unmounting while one of its items or
+  // forms is open, so returning restores it; cleared when the panel closes.
+  const [savedPageStates, setSavedPageStates] = useState<
+    Partial<Record<string, unknown>>
+  >({});
 
   const view = useMemo(
     () =>
@@ -153,10 +178,32 @@ const PlatformSettingsPanel = ({
       : undefined;
   const showsForm = isFormView(view);
 
+  const activePageId = view.type === 'page' ? view.page : undefined;
+  const savePageState = useCallback(
+    (state: unknown) => {
+      if (activePageId) {
+        setSavedPageStates((prev) => ({ ...prev, [activePageId]: state }));
+      }
+    },
+    [activePageId]
+  );
+
+  // Opening a view pushes so Back returns to it; leaving an editor (Save or
+  // Cancel) replaces, so Back never reopens a submitted form
+  // (ADR:2026-11-12-settings-modal-views-push-history-only-when-the-user-opens-them).
   const onNavigate = useCallback(
-    (next: PlatformSettingsView) =>
-      setHash(PLATFORM_SETTINGS_HASH_TAB, viewToSubPath(next)),
-    [setHash]
+    (next: PlatformSettingsView, options?: SettingsNavigateOptions) =>
+      setHash(
+        PLATFORM_SETTINGS_HASH_TAB,
+        viewToSubPath(next),
+        undefined,
+        settingsHashOptions(
+          toSettingsHistoryView(view),
+          toSettingsHistoryView(next),
+          options
+        )
+      ),
+    [setHash, view]
   );
 
   useEffect(() => {
@@ -232,6 +279,8 @@ const PlatformSettingsPanel = ({
         showHint,
         onNavigate,
         itemId: view.itemId,
+        savedState: savedPageStates[view.page],
+        onSaveState: savePageState,
       });
     }
 
@@ -239,6 +288,8 @@ const PlatformSettingsPanel = ({
       itemId: view.itemId,
       onNavigate,
       onSetHeaderActions: setPageActions,
+      savedState: savedPageStates[view.page],
+      onSaveState: savePageState,
     };
     const ContributedPage = activePage?.component;
 

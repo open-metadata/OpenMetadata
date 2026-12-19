@@ -11,10 +11,18 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
-import { MemoryRouter } from 'react-router-dom';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { useParams } from 'react-router-dom';
+import { EntityTabs } from '../../../enums/entity.enum';
 import { containerVersionMockProps } from '../../../mocks/ContainerVersion.mock';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import ContainerVersion from './ContainerVersion.component';
+
+// Chip styles are looked up through React Query; these tests do not cover
+// chip styling and render without a QueryClientProvider.
+jest.mock('../../../hooks/governance/domain/useDomainStyles', () => ({
+  useDomainStyles: jest.fn().mockReturnValue(new Map()),
+}));
 
 const mockNavigate = jest.fn();
 
@@ -72,12 +80,16 @@ jest.mock(
   })
 );
 
+afterEach(() => {
+  (useParams as jest.Mock).mockReturnValue({ tab: 'container' });
+});
+
 describe('ContainerVersion tests', () => {
   it('Should render component properly if not loading', async () => {
     await act(async () => {
-      render(<ContainerVersion {...containerVersionMockProps} />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <ContainerVersion {...containerVersionMockProps} />
+      );
     });
 
     const dataAssetsVersionHeader = screen.getByText('DataAssetsVersionHeader');
@@ -99,11 +111,8 @@ describe('ContainerVersion tests', () => {
 
   it('Should display Loader if isVersionLoading is true', async () => {
     await act(async () => {
-      render(
-        <ContainerVersion {...containerVersionMockProps} isVersionLoading />,
-        {
-          wrapper: MemoryRouter,
-        }
+      renderWithQueryClient(
+        <ContainerVersion {...containerVersionMockProps} isVersionLoading />
       );
     });
 
@@ -128,9 +137,9 @@ describe('ContainerVersion tests', () => {
 
   it('Should update url on click of tab', async () => {
     await act(async () => {
-      render(<ContainerVersion {...containerVersionMockProps} />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <ContainerVersion {...containerVersionMockProps} />
+      );
     });
 
     const customPropertyTabLabel = screen.getByText(
@@ -147,26 +156,52 @@ describe('ContainerVersion tests', () => {
       '/container/s3_storage_sample.departments.finance.expenditures/versions/0.3/custom_properties'
     );
   });
+
+  it('Should follow the tab route param when it changes without a remount', () => {
+    (useParams as jest.Mock).mockReturnValue({
+      tab: EntityTabs.CUSTOM_PROPERTIES,
+    });
+    const { rerender } = renderWithQueryClient(
+      <ContainerVersion {...containerVersionMockProps} />
+    );
+
+    expect(
+      screen.getByRole('tab', { name: 'label.custom-property-plural' })
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('CustomPropertyTable')).toBeInTheDocument();
+
+    (useParams as jest.Mock).mockReturnValue({ tab: 'container' });
+    rerender(<ContainerVersion {...containerVersionMockProps} />);
+
+    expect(screen.getByRole('tab', { name: 'label.schema' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.queryByText('CustomPropertyTable')).not.toBeInTheDocument();
+  });
 });
 
 describe('ContainerVersion ViewCustomFields permission', () => {
+  beforeEach(() => {
+    (useParams as jest.Mock).mockReturnValue({
+      tab: EntityTabs.CUSTOM_PROPERTIES,
+    });
+  });
+
   const mockCustomPropertyTable = jest.requireMock(
     '../../common/CustomPropertyTable/CustomPropertyTable'
   ).CustomPropertyTable;
 
   const renderWithViewCustomFields = (viewCustomFields: boolean) => {
-    render(
+    renderWithQueryClient(
       <ContainerVersion
         {...containerVersionMockProps}
         entityPermissions={{
           ...containerVersionMockProps.entityPermissions,
           ViewCustomFields: viewCustomFields,
         }}
-      />,
-      { wrapper: MemoryRouter }
+      />
     );
-
-    fireEvent.click(screen.getByText('label.custom-property-plural'));
   };
 
   beforeEach(() => {

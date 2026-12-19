@@ -10,9 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { expect } from '@playwright/test';
+import { expect, Request } from '@playwright/test';
 import { get } from 'lodash';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import { GlobalSettingOptions } from '../../constant/settings';
 import { SidebarItem } from '../../constant/sidebar';
 import { ContainerClass } from '../../support/entity/ContainerClass';
@@ -24,16 +25,23 @@ import { SearchIndexClass } from '../../support/entity/SearchIndexClass';
 import { TableClass } from '../../support/entity/TableClass';
 import { TopicClass } from '../../support/entity/TopicClass';
 import { performAdminLogin } from '../../utils/admin';
-import { redirectToHomePage, toastNotification } from '../../utils/common';
+import {
+  clickOutside,
+  getApiContext,
+  redirectToHomePage,
+  selectOptionWithRetry,
+  toastNotification,
+} from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import {
-  activateColumnLayer,
   applyPipelineFromModal,
   connectEdgeBetweenNodesViaAPI,
-  editLineage,
-  editLineageClick,
   fillLineageConfigForm,
+  performCollapse,
+  performExpand,
   performZoomOut,
+  verifyColumnLayerActive,
+  verifyExpandHandleHover,
   verifyNodePresent,
   verifyPipelineDataInDrawer,
   visitLineageTab,
@@ -128,6 +136,73 @@ test.describe.serial(
       await redirectToHomePage(page);
     });
 
+    // Kept: the browser test checks the page sends the stored settings back
+    // whole, but no Java IT checks the server keeps graphPerformanceConfig
+    // after a PUT (SystemResourceIT#test_updateLineageSettings asserts only the
+    // depths).
+    test('Saving the lineage config keeps the settings the form does not edit', async ({
+      page,
+    }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const settingsUrl = '/api/v1/system/settings/lineageSettings';
+      const stored = await (await apiContext.get(settingsUrl)).json();
+      // A value the form cannot produce, so only a save that keeps the field
+      // can leave it in place.
+      await apiContext.put('/api/v1/system/settings', {
+        data: {
+          config_type: 'lineageSettings',
+          config_value: {
+            ...stored.config_value,
+            graphPerformanceConfig: {
+              ...stored.config_value.graphPerformanceConfig,
+              cacheTTLSeconds: 600,
+            },
+          },
+        },
+      });
+      // An upgraded instance may store no graphPerformanceConfig, and the
+      // server fills the schema defaults on write, so compare against what it kept.
+      const seeded = await (await apiContext.get(settingsUrl)).json();
+      const graphPerformanceConfig = seeded.config_value.graphPerformanceConfig;
+
+      expect(graphPerformanceConfig.cacheTTLSeconds).toBe(600);
+
+      try {
+        // Compare against what the server returns, not what was sent: a
+        // database upgraded from before 1.12 has no graphPerformanceConfig, so
+        // the partial one sent above comes back with the schema defaults.
+        const { graphPerformanceConfig } = (
+          await (await apiContext.get(settingsUrl)).json()
+        ).config_value;
+
+        expect(graphPerformanceConfig.cacheTTLSeconds).toBe(600);
+
+        await settingClick(page, GlobalSettingOptions.LINEAGE_CONFIG);
+        await page.getByTestId('field-upstream').fill('2');
+        const saveRes = page.waitForResponse(
+          (response) =>
+            response.url().endsWith('/api/v1/system/settings') &&
+            response.request().method() === 'PUT'
+        );
+        await page.getByTestId('save-button').click();
+        expect((await saveRes).ok()).toBeTruthy();
+
+        const saved = await (await apiContext.get(settingsUrl)).json();
+
+        expect(saved.config_value.upstreamDepth).toBe(2);
+        expect(saved.config_value.graphPerformanceConfig).toEqual(
+          graphPerformanceConfig
+        );
+      } finally {
+        await apiContext.put('/api/v1/system/settings', { data: stored });
+        await afterAction();
+      }
+    });
+
+    // Kept: the browser test covers the form and what the canvas asks for, but
+    // no Java IT checks that /lineage/getLineage, the endpoint the canvas reads,
+    // stops at the requested depth (LineageResourceIT#testLineageDepth reads
+    // the database-backed /lineage/{type}/{id}).
     test('Verify global lineage config', async ({ page }) => {
       test.slow(true);
 
@@ -178,10 +253,7 @@ test.describe.serial(
 
         await expect(mlModelNode).not.toBeVisible();
 
-        await activateColumnLayer(page);
-        await expect
-          .poll(() => new URL(page.url()).searchParams.get('lineageBand'))
-          .toBe('FIELD');
+        await verifyColumnLayerActive(page);
       });
 
       await test.step('Update global lineage config and verify lineage for entity layer', async () => {
@@ -217,6 +289,38 @@ test.describe.serial(
         await expect(searchIndexNode).not.toBeVisible();
       });
 
+      await test.step('Verify Upstream and Downstream expand collapse buttons', async () => {
+        await redirectToHomePage(page);
+        await dashboard.visitEntityPage(page);
+        await visitLineageTab(page);
+        const closeIcon = page.getByTestId('entity-panel-close-icon');
+        if (await closeIcon.isVisible()) {
+          await closeIcon.click();
+        }
+        await performZoomOut(page);
+        await verifyNodePresent(page, topic);
+        await verifyNodePresent(page, mlModel);
+
+        await verifyExpandHandleHover(page, mlModel, false);
+        await clickOutside(page);
+        await verifyExpandHandleHover(page, topic, true);
+
+        await performExpand(page, mlModel, false, searchIndex);
+        await performExpand(page, searchIndex, false, container);
+        await performExpand(page, container, false, metric);
+        await performExpand(page, topic, true, table);
+
+        await performZoomOut(page);
+
+        await performCollapse(page, mlModel, false, [
+          searchIndex,
+          container,
+          metric,
+        ]);
+        await performZoomOut(page);
+        await performCollapse(page, dashboard, true, [table, topic]);
+      });
+
       await test.step('Reset global lineage config and verify lineage', async () => {
         await settingClick(page, GlobalSettingOptions.LINEAGE_CONFIG);
         await fillLineageConfigForm(page, {
@@ -237,31 +341,67 @@ test.describe.serial(
       });
     });
 
-    test('Verify lineage time filter availability across tabs', async ({
-      page,
-    }) => {
-      await table.visitEntityPage(page);
-      await visitLineageTab(page);
-      await verifyNodePresent(page, table);
+    test(
+      'Verify lineage time filter and tab switch reuse loaded graph',
+      migratedTo.browser(
+        'src/test/browser/settings/LineageSettings.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await table.visitEntityPage(page);
+        await visitLineageTab(page);
+        await verifyNodePresent(page, table);
 
-      await expect(page.getByTestId('lineage-time-filter')).not.toBeVisible();
+        const lineageTimeFilteredResponse = page.waitForResponse((response) => {
+          const url = new URL(response.url());
 
-      const lineageTabPanel = page.getByRole('tabpanel', { name: 'Lineage' });
+          return (
+            url.pathname.endsWith('/api/v1/lineage/getLineage') &&
+            url.searchParams.has('startTime') &&
+            url.searchParams.has('endTime')
+          );
+        });
 
-      await lineageTabPanel
-        .getByRole('tab', { name: 'Impact Analysis' })
-        .click();
-      await expect(page).toHaveURL(/mode=impact_analysis/);
-      await waitForAllLoadersToDisappear(page);
-      await expect(page.getByTestId('lineage-time-filter')).toBeVisible();
+        await page.getByTestId('lineage-time-filter').click();
+        await page.getByRole('menuitemradio', { name: 'Last 7 days' }).click();
 
-      await lineageTabPanel.getByRole('tab', { name: 'Lineage' }).click();
-      await expect(page).not.toHaveURL(/mode=impact_analysis/);
-      await waitForAllLoadersToDisappear(page);
-      await expect(page.getByTestId('lineage-time-filter')).not.toBeVisible();
-      await verifyNodePresent(page, table);
-    });
+        const response = await lineageTimeFilteredResponse;
+        const responseUrl = new URL(response.url());
+        const startTime = responseUrl.searchParams.get('startTime');
+        const endTime = responseUrl.searchParams.get('endTime');
 
+        expect(Number(startTime)).toBeLessThan(Number(endTime));
+        await expect(page.getByTestId('lineage-time-filter')).toContainText(
+          'Last 7 days'
+        );
+
+        const isLineageFetchRequest = (request: Request) => {
+          const url = new URL(request.url());
+
+          return url.pathname.endsWith('/api/v1/lineage/getLineage');
+        };
+
+        const lineageTabPanel = page.getByRole('tabpanel', { name: 'Lineage' });
+
+        await lineageTabPanel
+          .getByRole('tab', { name: 'Impact Analysis' })
+          .click();
+        await expect(page).toHaveURL(/mode=impact_analysis/);
+        await waitForAllLoadersToDisappear(page);
+
+        const lineageFetchAfterViewSwitch = page
+          .waitForRequest(isLineageFetchRequest, { timeout: 1000 })
+          .then(() => true)
+          .catch(() => false);
+
+        await lineageTabPanel.getByRole('tab', { name: 'Lineage' }).click();
+        await expect(page).not.toHaveURL(/mode=impact_analysis/);
+        expect(await lineageFetchAfterViewSwitch).toBe(false);
+      }
+    );
+
+    // Kept: the browser test covers how each view mode draws the pipeline, but
+    // no Java IT checks the server keeps pipelineViewMode after a PUT
+    // (SystemResourceIT#test_updateLineageSettings asserts only the depths).
     test('Verify lineage settings for PipelineViewMode as Edge', async ({
       page,
       dataStewardPage,
@@ -271,9 +411,10 @@ test.describe.serial(
       await page.getByTestId('preferences').click();
       await page.getByTestId('preferences.lineageConfig').click();
 
-      await page.getByTestId('field-pipeline-view-mode').click();
-
-      await page.getByTitle('Edge').filter({ visible: true }).click();
+      await selectOptionWithRetry(
+        page.getByTestId('field-pipeline-view-mode').getByRole('button'),
+        page.getByRole('option', { name: 'Edge', exact: true })
+      );
       const lineageSettingUpdate = page.waitForResponse(
         '/api/v1/system/settings'
       );
@@ -282,11 +423,9 @@ test.describe.serial(
 
       await table.visitEntityPage(dataStewardPage);
       await visitLineageTab(dataStewardPage);
-      await editLineage(dataStewardPage);
 
       // Select pipeline from Modal
       await applyPipelineFromModal(dataStewardPage, table, topic, pipeline);
-      await editLineageClick(dataStewardPage);
       await waitForAllLoadersToDisappear(dataStewardPage);
       await verifyPipelineDataInDrawer(
         dataStewardPage,
@@ -309,8 +448,10 @@ test.describe.serial(
       ).toBeVisible({ timeout: 10000 });
 
       // update pipeline view mode to Node
-      await page.getByTestId('field-pipeline-view-mode').click();
-      await page.getByTitle('Node').filter({ visible: true }).click();
+      await selectOptionWithRetry(
+        page.getByTestId('field-pipeline-view-mode').getByRole('button'),
+        page.getByRole('option', { name: 'Node', exact: true })
+      );
       const settingsUpdate = page.waitForResponse('/api/v1/system/settings');
       await page.getByTestId('save-button').click();
       await settingsUpdate;
@@ -330,6 +471,100 @@ test.describe.serial(
           `lineage-node-${pipeline.entityResponseData.fullyQualifiedName}`
         )
       ).toBeVisible();
+    });
+
+    // ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag
+    // Kept: the browser test covers the layer matching, which runs in the
+    // client, but no Java IT checks the server keeps architectureLayers after a
+    // PUT (SystemResourceIT#test_updateLineageSettings asserts only the depths).
+    test('Architecture Layer overlay tags nodes with their layer by FQN pattern or tag', async ({
+      page,
+    }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const settingsUrl = '/api/v1/system/settings/lineageSettings';
+      const stored = await (await apiContext.get(settingsUrl)).json();
+      const tableFqn = table.entityResponseData.fullyQualifiedName ?? '';
+      const topicFqn = topic.entityResponseData.fullyQualifiedName ?? '';
+
+      try {
+        // The topic gets its layer from a tag, as dbt-tagged assets do.
+        await topic.patch({
+          apiContext,
+          patchData: [
+            {
+              op: 'add',
+              path: '/tags',
+              value: [
+                {
+                  tagFQN: 'PII.Sensitive',
+                  source: 'Classification',
+                  labelType: 'Manual',
+                  state: 'Confirmed',
+                },
+              ],
+            },
+          ],
+        });
+        // Lineage nodes come from the search index, which takes the tag a
+        // moment later.
+        await expect
+          .poll(
+            async () =>
+              JSON.stringify(
+                await (
+                  await apiContext.get(
+                    `/api/v1/lineage/getLineage?fqn=${encodeURIComponent(
+                      tableFqn
+                    )}&type=table&upstreamDepth=0&downstreamDepth=1`
+                  )
+                ).json()
+              ).includes('PII.Sensitive'),
+            { timeout: 30_000 }
+          )
+          .toBe(true);
+
+        // The table feeds the topic, which sits two layers later: a skipped layer.
+        await apiContext.put('/api/v1/system/settings', {
+          data: {
+            config_type: 'lineageSettings',
+            config_value: {
+              ...stored.config_value,
+              architectureLayers: [
+                { name: 'bronze', fqnPatterns: [tableFqn] },
+                { name: 'silver', fqnPatterns: ['pw-no-such-asset.*'] },
+                { name: 'gold', tags: ['PII.Sensitive'] },
+              ],
+            },
+          },
+        });
+
+        // The layers are read when the app loads.
+        await redirectToHomePage(page);
+        await table.visitEntityPage(page);
+        await visitLineageTab(page);
+
+        await page.getByTestId('lineage-layer-btn').click();
+        const architectureLayer = page.getByTestId(
+          'lineage-layer-architecture-btn'
+        );
+        await architectureLayer.click();
+        await expect(architectureLayer).toHaveAttribute('data-selected');
+        await clickOutside(page);
+
+        await expect(
+          page
+            .getByTestId(`lineage-node-${tableFqn}`)
+            .getByTestId('architecture-layer-tag')
+        ).toHaveText('bronze');
+        await expect(
+          page
+            .getByTestId(`lineage-node-${topicFqn}`)
+            .getByTestId('architecture-layer-tag')
+        ).toHaveText('gold');
+      } finally {
+        await apiContext.put('/api/v1/system/settings', { data: stored });
+        await afterAction();
+      }
     });
   }
 );

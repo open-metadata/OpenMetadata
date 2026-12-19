@@ -39,6 +39,41 @@ describe('SettingItemCard', () => {
     expect(screen.getByText('Test Icon')).toBeInTheDocument();
   });
 
+  it('should use iconClassName over the grid colour for the tile', () => {
+    render(
+      <SettingItemCard
+        data={{
+          ...mockData,
+          icon: ({ className }) => <svg className={className}>Glyph</svg>,
+          iconClassName: 'tw:bg-utility-pink-50',
+        }}
+        index={0}
+        onClick={mockOnClick}
+      />
+    );
+
+    const glyph = screen.getByText('Glyph');
+
+    expect(glyph).toHaveClass('tw:size-8');
+    expect(glyph.parentElement).toHaveClass('tw:bg-utility-pink-50');
+    expect(glyph.parentElement).not.toHaveClass('tw:bg-utility-purple-50');
+  });
+
+  it('should pick the tile colour from the grid position by default', () => {
+    render(
+      <SettingItemCard
+        data={{ ...mockData, icon: () => <svg>Glyph</svg> }}
+        index={1}
+        onClick={mockOnClick}
+      />
+    );
+
+    expect(screen.getByText('Glyph').parentElement).toHaveClass(
+      'tw:bg-utility-pink-50',
+      'tw:rounded-[28px]'
+    );
+  });
+
   it('should render label in case no category', () => {
     render(
       <SettingItemCard

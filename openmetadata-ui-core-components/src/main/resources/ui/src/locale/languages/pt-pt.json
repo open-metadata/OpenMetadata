@@ -13,15 +13,18 @@
     "current-page": "Página atual",
     "date-range-picker": "Seletor de intervalo de datas",
     "delete": "Eliminar",
+    "deleted": "Eliminado",
     "edit": "Editar",
     "edit-assignees": "Editar responsáveis",
     "expand-navigation-menu": "Expandir menu de navegação",
     "field-documentation": "Documentação do campo",
     "hidden-breadcrumbs": "Migalhas de pão ocultas",
+    "inherited": "Herdado",
     "loading": "A carregar…",
+    "next": "Seguinte",
     "next-page": "Ir para a próxima página",
     "no-data-found": "Nenhum dado encontrado",
-    "no-owners": "Sem proprietários",
+    "no-entity-found": "Nenhum resultado para {{entity}}",
     "none-selected": "Nenhum selecionado",
     "ok": "Confirmar",
     "open-menu": "Abrir menu",
@@ -29,11 +32,14 @@
     "page": "Página",
     "pagination": "Paginação",
     "pagination-navigation": "Navegação de paginação",
+    "previous": "Anterior",
     "previous-page": "Ir para a página anterior",
     "records": "Registos",
+    "remove": "Remover",
     "remove-entity": "Remover {{entity}}",
     "remove-filter": "Remover filtro",
     "search": "Pesquisar",
+    "select": "Selecionar",
     "select-all": "Selecionar tudo",
     "select-date": "Selecionar data",
     "select-dates": "Selecionar datas",
@@ -41,6 +47,10 @@
     "show-count-more": "Mostrar mais {{count}}",
     "show-hidden-breadcrumbs": "Mostrar migalhas de pão ocultas",
     "today": "Hoje",
-    "tree-select": "Seleção em árvore"
+    "tree-select": "Seleção em árvore",
+    "view-more": "Ver mais"
+  },
+  "message": {
+    "no-access-to-asset": "Não tem acesso a este ativo"
   }
 }

@@ -28,6 +28,10 @@ export interface ContextFile {
      */
     contentType?: string;
     /**
+     * Data products this file is part of.
+     */
+    dataProducts?: EntityReference[];
+    /**
      * When true indicates the entity has been soft deleted.
      */
     deleted?: boolean;
@@ -100,6 +104,11 @@ export interface ContextFile {
      */
     name: string;
     /**
+     * Whether this file was processed but its memories were never extracted, so it shows as Not
+     * processed. Computed on read and never stored.
+     */
+    neverExtracted?: boolean;
+    /**
      * Owners of this file.
      */
     owners?: EntityReference[];
@@ -115,6 +124,10 @@ export interface ContextFile {
      * Current processing state after upload.
      */
     processingStatus?: ProcessingStatus;
+    /**
+     * Data assets this file is about. Lists the file on those assets' pages.
+     */
+    relatedEntities?: EntityReference[];
     /**
      * Who can see this file, beyond its owners. Absent means the file follows ordinary policy,
      * which is how every file added before this field behaved; Private restricts it to its
@@ -224,7 +237,7 @@ export interface FieldChange {
 }
 
 /**
- * Domains this file belongs to.
+ * Data products this file is part of.
  *
  * This schema defines the EntityReferenceList type used for referencing an entity.
  * EntityReference is used for capturing relationships from one entity to another. For

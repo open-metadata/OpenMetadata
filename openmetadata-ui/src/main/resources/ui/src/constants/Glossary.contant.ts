@@ -19,6 +19,7 @@ export const GLOSSARY_TERM_TABLE_COLUMNS_KEYS = {
   DESCRIPTION: 'description',
   REVIEWERS: 'reviewers',
   SYNONYMS: 'synonyms',
+  PROPERTIES: 'properties',
   OWNERS: 'owners',
   STATUS: 'status',
   ACTIONS: 'actions',
@@ -28,6 +29,7 @@ export const DEFAULT_VISIBLE_COLUMNS = [
   GLOSSARY_TERM_TABLE_COLUMNS_KEYS.DESCRIPTION,
   GLOSSARY_TERM_TABLE_COLUMNS_KEYS.OWNERS,
   GLOSSARY_TERM_TABLE_COLUMNS_KEYS.STATUS,
+  GLOSSARY_TERM_TABLE_COLUMNS_KEYS.PROPERTIES,
 ];
 
 export const STATIC_VISIBLE_COLUMNS = [
@@ -47,6 +49,3 @@ export const GLOSSARY_TERM_STATUS_OPTIONS = [
     text: status,
   })),
 ];
-
-export const GLOSSARY_TERM_APPROVAL_WORKFLOW_DEFINITION_NAME =
-  'GlossaryTermApprovalWorkflow';

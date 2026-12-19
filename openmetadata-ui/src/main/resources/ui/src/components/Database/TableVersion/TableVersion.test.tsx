@@ -11,15 +11,24 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen } from '@testing-library/react';
+import { useParams } from 'react-router-dom';
+import { EntityTabs } from '../../../enums/entity.enum';
 import { Column } from '../../../generated/entity/data/table';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
 import {
   mockTableData,
   tableVersionMockProps,
 } from '../../../mocks/TableVersion.mock';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import VersionTable from '../../Entity/VersionTable/VersionTable.component';
 import TableVersion from './TableVersion.component';
+
+// Chip styles are looked up through React Query; these tests do not cover
+// chip styling and render without a QueryClientProvider.
+jest.mock('../../../hooks/governance/domain/useDomainStyles', () => ({
+  useDomainStyles: jest.fn().mockReturnValue(new Map()),
+}));
 
 const mockNavigate = jest.fn();
 
@@ -77,6 +86,10 @@ jest.mock(
   })
 );
 
+afterEach(() => {
+  (useParams as jest.Mock).mockReturnValue({ tab: 'tables' });
+});
+
 describe('TableVersion tests', () => {
   beforeEach(() => {
     (VersionTable as jest.Mock).mockClear();
@@ -84,7 +97,7 @@ describe('TableVersion tests', () => {
 
   it('Should render component properly if not loading', async () => {
     await act(async () => {
-      render(<TableVersion {...tableVersionMockProps} />);
+      renderWithQueryClient(<TableVersion {...tableVersionMockProps} />);
     });
 
     const dataAssetsVersionHeader = screen.getByText('DataAssetsVersionHeader');
@@ -106,7 +119,9 @@ describe('TableVersion tests', () => {
 
   it('Should display Loader if isVersionLoading is true', async () => {
     await act(async () => {
-      render(<TableVersion {...tableVersionMockProps} isVersionLoading />);
+      renderWithQueryClient(
+        <TableVersion {...tableVersionMockProps} isVersionLoading />
+      );
     });
 
     const loader = screen.getByText('Loader');
@@ -130,7 +145,7 @@ describe('TableVersion tests', () => {
 
   it('Should update url on click of tab', async () => {
     await act(async () => {
-      render(<TableVersion {...tableVersionMockProps} />);
+      renderWithQueryClient(<TableVersion {...tableVersionMockProps} />);
     });
 
     const customPropertyTabLabel = screen.getByText(
@@ -150,7 +165,7 @@ describe('TableVersion tests', () => {
 
   it('Should use historical columns from currentVersionData, not live API columns', async () => {
     await act(async () => {
-      render(<TableVersion {...tableVersionMockProps} />);
+      renderWithQueryClient(<TableVersion {...tableVersionMockProps} />);
     });
 
     expect(VersionTable as jest.Mock).toHaveBeenCalled();
@@ -192,12 +207,16 @@ describe('TableVersion tests', () => {
       },
     };
 
-    let rerender: ReturnType<typeof render>['rerender'] = (_ui) => {
+    let rerender: ReturnType<typeof renderWithQueryClient>['rerender'] = (
+      _ui
+    ) => {
       throw new Error('rerender not initialized');
     };
 
     await act(async () => {
-      ({ rerender } = render(<TableVersion {...tableVersionMockProps} />));
+      ({ rerender } = renderWithQueryClient(
+        <TableVersion {...tableVersionMockProps} />
+      ));
     });
 
     await act(async () => {
@@ -216,10 +235,39 @@ describe('TableVersion tests', () => {
     expect(receivedColumns.some((col) => col.name === 'shop_id')).toBe(false);
   });
 
+  it('Should follow the tab route param when it changes without a remount', () => {
+    (useParams as jest.Mock).mockReturnValue({
+      tab: EntityTabs.CUSTOM_PROPERTIES,
+    });
+    const { rerender } = renderWithQueryClient(
+      <TableVersion {...tableVersionMockProps} />
+    );
+
+    expect(
+      screen.getByRole('tab', { name: 'label.custom-property-plural' })
+    ).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('CustomPropertyTable')).toBeInTheDocument();
+
+    (useParams as jest.Mock).mockReturnValue({ tab: 'tables' });
+    rerender(<TableVersion {...tableVersionMockProps} />);
+
+    expect(screen.getByRole('tab', { name: 'label.schema' })).toHaveAttribute(
+      'aria-selected',
+      'true'
+    );
+    expect(screen.queryByText('CustomPropertyTable')).not.toBeInTheDocument();
+  });
+
   describe('ViewCustomFields Permission Tests', () => {
+    beforeEach(() => {
+      (useParams as jest.Mock).mockReturnValue({
+        tab: EntityTabs.CUSTOM_PROPERTIES,
+      });
+    });
+
     it('should render custom properties tab when ViewCustomFields is true', async () => {
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <TableVersion
             {...tableVersionMockProps}
             entityPermissions={{
@@ -236,14 +284,12 @@ describe('TableVersion tests', () => {
 
       expect(customPropertyTabLabel).toBeInTheDocument();
 
-      fireEvent.click(customPropertyTabLabel);
-
       expect(screen.getByText('CustomPropertyTable')).toBeInTheDocument();
     });
 
     it('should render custom properties tab when ViewCustomFields is false', async () => {
       await act(async () => {
-        render(
+        renderWithQueryClient(
           <TableVersion
             {...tableVersionMockProps}
             entityPermissions={{
@@ -259,8 +305,6 @@ describe('TableVersion tests', () => {
       );
 
       expect(customPropertyTabLabel).toBeInTheDocument();
-
-      fireEvent.click(customPropertyTabLabel);
 
       expect(screen.getByText('CustomPropertyTable')).toBeInTheDocument();
     });

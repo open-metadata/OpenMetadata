@@ -11,14 +11,18 @@
  *  limitations under the License.
  */
 
-import { ArrowLeftOutlined, ArrowRightOutlined } from '@ant-design/icons';
 import {
   BreadcrumbItemType,
   Breadcrumbs,
 } from '@openmetadata/ui-core-components';
-import { ReactComponent as ColumnIcon } from '../../assets/svg/entity/column.svg';
-import { ReactComponent as TableIcon } from '../../assets/svg/ic-table-new.svg';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Column,
+  Table,
+} from '@openmetadata/ui-core-components/icons';
 import { EImpactLevel } from '../../components/LineageTable/LineageTable.interface';
+import { DEFAULT_DOMAIN_VALUE } from '../../constants/constants';
 import { EntityType } from '../../enums/entity.enum';
 import { NodeData } from '../../interface/lineage.interface';
 import i18n from '../i18next/LocalUtil';
@@ -27,13 +31,13 @@ export const LINEAGE_IMPACT_OPTIONS = [
   {
     label: i18n.t('label.asset-level'),
     key: EImpactLevel.TableLevel,
-    icon: TableIcon,
+    icon: Table,
     entityType: EntityType.TABLE,
   },
   {
     label: i18n.t('label.column-level'),
     key: EImpactLevel.ColumnLevel,
-    icon: ColumnIcon,
+    icon: Column,
     entityType: EntityType.TABLE_COLUMN,
   },
 ];
@@ -42,12 +46,12 @@ export const LINEAGE_DEPENDENCY_OPTIONS = [
   {
     label: 'Direct',
     key: 'direct',
-    icon: <ArrowRightOutlined />,
+    icon: <ArrowRight className="tw:shrink-0" size={14} />,
   },
   {
     label: 'Indirect',
     key: 'indirect',
-    icon: <ArrowLeftOutlined />,
+    icon: <ArrowLeft className="tw:shrink-0" size={14} />,
   },
 ];
 
@@ -60,8 +64,29 @@ export const renderTruncatedPath = (path: string) => {
     .split('>')
     .map((label, index) => ({ id: String(index), label: label.trim() }));
 
-  return <Breadcrumbs items={items} maxItems={2} size="xs" type="text" />;
+  return (
+    // first + … + last at 80px each fits the summary panel's lineage card.
+    <Breadcrumbs
+      items={items}
+      maxItemWidth={80}
+      maxItems={2}
+      size="xs"
+      type="text"
+    />
+  );
 };
+
+/**
+ * The domain the lineage graph is scoped to: the active domain of a
+ * domain-restricted user, or none.
+ */
+export const getLineageDomainScope = (
+  isDomainRestricted: boolean,
+  activeDomain: string
+): string | undefined =>
+  isDomainRestricted && activeDomain !== DEFAULT_DOMAIN_VALUE
+    ? activeDomain
+    : undefined;
 
 export const addBaseNodeDepthToNodes = (
   baseNodeDepth: number,

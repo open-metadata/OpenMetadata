@@ -11,16 +11,22 @@
  *  limitations under the License.
  */
 
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createInstance } from 'i18next';
 import { HelmetProvider } from 'react-helmet-async';
 import { I18nextProvider } from 'react-i18next';
-import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { MemoryRouter } from 'react-router-dom';
+import { EntityType } from '../../../../enums/entity.enum';
 import { Category, Type } from '../../../../generated/entity/type';
 import english from '../../../../locale/languages/en-us.json';
 import {
-  addPropertyToEntity,
   getTypeByFQN,
   getTypeListByCategory,
 } from '../../../../rest/metadataTypeAPI';
@@ -37,6 +43,13 @@ const stringType: Type = {
   description: 'String field type',
   category: Category.Field,
 };
+const dateType: Type = {
+  id: '3a2f1d6e-8c4b-4f5a-9e7d-2b1c0a9f8e7d',
+  name: 'date-cp',
+  displayName: 'Date',
+  description: 'Date field type',
+  category: Category.Field,
+};
 const tableType: Type = {
   id: '153a0c07-6480-404e-990b-555a42c8a7b5',
   name: 'table',
@@ -45,17 +58,23 @@ const tableType: Type = {
 };
 const invalidNameMessage = String.raw`Name must start with a letter or number. Invalid characters: " * : ^ $ \ < > & ~ /`;
 const i18n = createInstance();
+const getNameInput = () =>
+  within(screen.getByTestId('custom-property-name')).getByRole('textbox');
 
-const renderForm = (element = <AddCustomProperty open />) => {
+const mockOnSubmit = jest.fn();
+const mockOnClose = jest.fn();
+const drawerProps = {
+  open: true,
+  entityType: EntityType.TABLE,
+  onClose: mockOnClose,
+  onSubmit: mockOnSubmit,
+};
+
+const renderForm = (element = <AddCustomProperty {...drawerProps} />) => {
   render(
     <HelmetProvider>
       <I18nextProvider i18n={i18n}>
-        <MemoryRouter initialEntries={['/properties', '/properties/table/add']}>
-          <Routes>
-            <Route element={<div>Custom properties</div>} path="/properties" />
-            <Route element={element} path="/properties/:entityType/add" />
-          </Routes>
-        </MemoryRouter>
+        <MemoryRouter>{element}</MemoryRouter>
       </I18nextProvider>
     </HelmetProvider>
   );
@@ -105,6 +124,7 @@ describe('AddCustomProperty form validation', () => {
   });
 
   beforeEach(() => {
+    jest.clearAllMocks();
     (
       getTypeByFQN as jest.MockedFunction<typeof getTypeByFQN>
     ).mockResolvedValue(tableType);
@@ -114,9 +134,6 @@ describe('AddCustomProperty form validation', () => {
       data: [stringType],
       paging: { total: 1 },
     });
-    (
-      addPropertyToEntity as jest.MockedFunction<typeof addPropertyToEntity>
-    ).mockImplementation(async (_entityTypeId, property) => property);
   });
 
   it.each([
@@ -137,12 +154,12 @@ describe('AddCustomProperty form validation', () => {
     renderForm();
     await fillRequiredFields(user);
 
-    fireEvent.change(screen.getByTestId('name'), { target: { value: name } });
+    fireEvent.change(getNameInput(), { target: { value: name } });
     fireEvent.submit(screen.getByTestId('custom-property-form'));
 
     expect(await screen.findByText(invalidNameMessage)).toBeVisible();
     expect(screen.getByTestId('create-button')).toBeDisabled();
-    expect(addPropertyToEntity).not.toHaveBeenCalled();
+    expect(mockOnSubmit).not.toHaveBeenCalled();
   });
 
   it('rejects a name longer than 256 characters', async () => {
@@ -150,7 +167,7 @@ describe('AddCustomProperty form validation', () => {
     renderForm();
     await fillRequiredFields(user);
 
-    fireEvent.change(screen.getByTestId('name'), {
+    fireEvent.change(getNameInput(), {
       target: { value: 'a'.repeat(257) },
     });
     fireEvent.submit(screen.getByTestId('custom-property-form'));
@@ -159,7 +176,7 @@ describe('AddCustomProperty form validation', () => {
       await screen.findByText('Name size must be between 1 and 256')
     ).toBeVisible();
     expect(screen.getByTestId('create-button')).toBeDisabled();
-    expect(addPropertyToEntity).not.toHaveBeenCalled();
+    expect(mockOnSubmit).not.toHaveBeenCalled();
   });
 
   it('requires a name before submitting', async () => {
@@ -171,7 +188,7 @@ describe('AddCustomProperty form validation', () => {
 
     expect(await screen.findByText('Name is required')).toBeVisible();
     expect(screen.getByTestId('create-button')).toBeDisabled();
-    expect(addPropertyToEntity).not.toHaveBeenCalled();
+    expect(mockOnSubmit).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -187,7 +204,7 @@ describe('AddCustomProperty form validation', () => {
       renderForm();
       await fillRequiredFields(user);
 
-      const nameInput = screen.getByTestId('name');
+      const nameInput = getNameInput();
       fireEvent.change(nameInput, { target: { value: 'invalid:name' } });
       fireEvent.submit(screen.getByTestId('custom-property-form'));
 
@@ -200,9 +217,9 @@ describe('AddCustomProperty form validation', () => {
       });
       await user.click(screen.getByTestId('create-button'));
 
-      expect(await screen.findByText('Custom properties')).toBeVisible();
-      expect(addPropertyToEntity).toHaveBeenCalledTimes(1);
-      expect(addPropertyToEntity).toHaveBeenCalledWith(tableType.id, {
+      await waitFor(() => expect(mockOnSubmit).toHaveBeenCalledTimes(1));
+
+      expect(mockOnSubmit).toHaveBeenCalledWith({
         name,
         description: '<p>A custom property description</p>',
         propertyType: { id: stringType.id, type: 'type' },
@@ -210,25 +227,81 @@ describe('AddCustomProperty form validation', () => {
     }
   );
 
-  it('returns to the property list without saving when cancelled', async () => {
+  it('rejects a name already used on the entity type, ignoring case', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderForm(
+      <AddCustomProperty
+        {...drawerProps}
+        typeDetail={{
+          ...tableType,
+          customProperties: [
+            {
+              name: 'priority',
+              description: '',
+              propertyType: { id: stringType.id ?? '', type: 'type' },
+            },
+          ],
+        }}
+      />
+    );
+    await fillRequiredFields(user);
+
+    fireEvent.change(getNameInput(), { target: { value: 'PRIORITY' } });
+    fireEvent.submit(screen.getByTestId('custom-property-form'));
+
+    expect(
+      await screen.findByText('Custom Property with this name already exists.')
+    ).toBeVisible();
+    expect(mockOnSubmit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [EntityType.TABLE_COLUMN, 'Table Column'],
+    [EntityType.TOPIC_FIELD, 'Schema Field'],
+  ])('shows which child a %s property applies to', (entityType, appliesTo) => {
+    renderForm(<AddCustomProperty {...drawerProps} entityType={entityType} />);
+
+    expect(screen.getByTestId('applies-to')).toHaveTextContent(appliesTo);
+  });
+
+  it('shows no applies-to badge for an entity-level property', () => {
+    renderForm(
+      <AddCustomProperty {...drawerProps} entityType={EntityType.TABLE} />
+    );
+
+    expect(screen.queryByTestId('applies-to')).not.toBeInTheDocument();
+  });
+
+  it('uses the entity type the caller passes instead of fetching it', () => {
+    renderForm(<AddCustomProperty {...drawerProps} typeDetail={tableType} />);
+
+    expect(getTypeByFQN).not.toHaveBeenCalled();
+  });
+
+  it('requires a format for a date property', async () => {
+    (
+      getTypeListByCategory as jest.MockedFunction<typeof getTypeListByCategory>
+    ).mockResolvedValue({ data: [stringType, dateType], paging: { total: 2 } });
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    renderForm();
+
+    fireEvent.change(getNameInput(), { target: { value: 'releaseDate' } });
+    await user.click(screen.getByRole('button', { name: /Type/ }));
+    await user.click(await screen.findByRole('option', { name: 'Date' }));
+    fireEvent.submit(screen.getByTestId('custom-property-form'));
+
+    expect(await screen.findByText('Format is required')).toBeVisible();
+    expect(mockOnSubmit).not.toHaveBeenCalled();
+  });
+
+  it('closes without saving when cancelled', async () => {
     const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
     renderForm();
 
     await user.click(screen.getByTestId('cancel-button'));
 
-    expect(await screen.findByText('Custom properties')).toBeVisible();
-    expect(addPropertyToEntity).not.toHaveBeenCalled();
-  });
+    await waitFor(() => expect(mockOnClose).toHaveBeenCalledTimes(1));
 
-  // Omitting `open` renders the page layout, which has its own footer
-  // (back-button) instead of the drawer's cancel-button.
-  it('goes back without saving from the page layout', async () => {
-    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
-    renderForm(<AddCustomProperty />);
-
-    await user.click(screen.getByTestId('back-button'));
-
-    expect(await screen.findByText('Custom properties')).toBeVisible();
-    expect(addPropertyToEntity).not.toHaveBeenCalled();
+    expect(mockOnSubmit).not.toHaveBeenCalled();
   });
 });

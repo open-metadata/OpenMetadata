@@ -157,38 +157,125 @@ export interface FieldChange {
 
 export interface WorkflowConfiguration {
     /**
+     * If True, tasks created by this workflow are assigned to the owners of the entity they are
+     * about (for incidents, the test case owners). Defaults to True when not set.
+     */
+    autoAssignOwners?: boolean;
+    lifecycle?:        LifecycleConfiguration;
+    /**
      * If True, all the stage status will be stored in the database.
      */
     storeStageStatus: boolean;
 }
 
 /**
- * Governance Workflow Edge.
+ * Optional presentation metadata for guided lifecycle workflows. Executable nodes and edges
+ * remain authoritative; editors must verify that the metadata compiles to the saved graph
+ * before editing it as stages.
  */
-export interface EdgeDefinition {
+export interface LifecycleConfiguration {
+    entityType: EntityType;
+    gates:      LifecycleGate[];
     /**
-     * Defines if the edge will follow a path depending on the source node result.
+     * Moves besides the onboarding path, from the stages each one lists or from any stage, to
+     * any stage, made when a user requests them and their approvers approve.
      */
-    condition?: string;
-    /**
-     * Element from which the edge will start.
-     */
-    from: string;
-    /**
-     * Element on which the edge will end.
-     */
-    to: string;
+    transitions?: LifecycleTransition[];
+    version:      number;
+}
+
+export enum EntityType {
+    DataProduct = "dataProduct",
+    Domain = "domain",
+    Glossary = "glossary",
+    GlossaryTerm = "glossaryTerm",
+    Metric = "metric",
 }
 
 /**
- * Owners of this workflow definition.
+ * A stage of the guided lifecycle: the fields and conditions an asset needs before it can
+ * leave the stage, and who is asked to complete them.
+ */
+export interface LifecycleGate {
+    /**
+     * Fields the asset must fill in before it can leave the stage.
+     */
+    checks: LifecycleFieldCheck[];
+    /**
+     * JSON Logic condition the asset must also meet before it can leave the stage.
+     */
+    conditions?: string;
+    stage:       EntityStatus;
+    /**
+     * Who is asked to fill in the missing fields or get the conditions met. Without it the
+     * stage holds the asset and asks no one
+     * (ADR:2026-10-15-a-lifecycle-stage-asks-for-its-missing-metadata-in-one-task).
+     */
+    task?: Task;
+}
+
+/**
+ * A field the asset must fill in before it can leave the gate's stage.
+ */
+export interface LifecycleFieldCheck {
+    field: string;
+    /**
+     * Number and boolean fields accept zero and false as filled-in values.
+     */
+    valueType?: ValueType;
+}
+
+/**
+ * Number and boolean fields accept zero and false as filled-in values.
+ */
+export enum ValueType {
+    Boolean = "boolean",
+    Number = "number",
+}
+
+/**
+ * General lifecycle stage for entities that reference this vocabulary. Specialized entities
+ * can declare their own status schema and lifecycle policy. Entity types without an
+ * entityStatus property have no lifecycle. When a create request omits the stage, the
+ * server assigns the entity type's initial stage.
  *
- * This schema defines the EntityReferenceList type used for referencing an entity.
+ * The stage the asset moves to.
+ */
+export enum EntityStatus {
+    Approved = "Approved",
+    Archived = "Archived",
+    Deprecated = "Deprecated",
+    Draft = "Draft",
+    InReview = "In Review",
+    Rejected = "Rejected",
+    Unprocessed = "Unprocessed",
+}
+
+/**
+ * Who is asked to fill in the missing fields or get the conditions met. Without it the
+ * stage holds the asset and asks no one
+ * (ADR:2026-10-15-a-lifecycle-stage-asks-for-its-missing-metadata-in-one-task).
+ */
+export interface Task {
+    assignees:   Assignees;
+    candidates?: EntityReference[];
+}
+
+export enum Assignees {
+    Candidates = "candidates",
+    Owners = "owners",
+    Reviewers = "reviewers",
+}
+
+/**
+ * This schema defines the EntityReference type used for referencing an entity.
  * EntityReference is used for capturing relationships from one entity to another. For
  * example, a table has an attribute called database of type EntityReference that captures
  * the relationship of a table `belongs to a` database.
  *
- * This schema defines the EntityReference type used for referencing an entity.
+ * Owners of this workflow definition.
+ *
+ * This schema defines the EntityReferenceList type used for referencing an entity.
  * EntityReference is used for capturing relationships from one entity to another. For
  * example, a table has an attribute called database of type EntityReference that captures
  * the relationship of a table `belongs to a` database.
@@ -234,6 +321,90 @@ export interface EntityReference {
      * `dashboardService`...
      */
     type: string;
+}
+
+/**
+ * A move the lifecycle makes between two of its stages: a step of its onboarding path made
+ * on request, or a move besides that path such as In Review to Rejected, Rejected back to
+ * Draft, or any stage to Deprecated.
+ */
+export interface LifecycleTransition {
+    /**
+     * Who approves the move. A transition always names approvers, and its request is a status
+     * update task assigned to them.
+     */
+    approval?: Approval;
+    /**
+     * JSON Logic condition the asset must meet: a request for the move is refused until it
+     * holds.
+     */
+    conditions?: string;
+    /**
+     * Stages the move is made from. Empty or absent means any stage other than the one it moves
+     * to.
+     */
+    from?: EntityStatus[];
+    /**
+     * This transition is a step of the onboarding path that the lifecycle makes on request
+     * instead of automatically. The path's own stage holds the asset until the request is
+     * approved.
+     */
+    onPath?: boolean;
+    /**
+     * The stage the asset moves to.
+     */
+    to: EntityStatus;
+    /**
+     * onRequest waits until a user requests the move, which its conditions must allow and its
+     * approvers approve. Moves made once conditions are met are steps of the onboarding path.
+     */
+    trigger: TriggerEnum;
+}
+
+/**
+ * Who approves the move. A transition always names approvers, and its request is a status
+ * update task assigned to them.
+ */
+export interface Approval {
+    /**
+     * Groups of the asset asked to approve.
+     */
+    assignees?: Assignee[];
+    /**
+     * Specific users and teams asked in addition to the groups.
+     */
+    candidates?: EntityReference[];
+}
+
+export enum Assignee {
+    Owners = "owners",
+    Reviewers = "reviewers",
+}
+
+/**
+ * onRequest waits until a user requests the move, which its conditions must allow and its
+ * approvers approve. Moves made once conditions are met are steps of the onboarding path.
+ */
+export enum TriggerEnum {
+    OnRequest = "onRequest",
+}
+
+/**
+ * Governance Workflow Edge.
+ */
+export interface EdgeDefinition {
+    /**
+     * Defines if the edge will follow a path depending on the source node result.
+     */
+    condition?: string;
+    /**
+     * Element from which the edge will start.
+     */
+    from: string;
+    /**
+     * Element on which the edge will end.
+     */
+    to: string;
 }
 
 export interface TriggerObject {

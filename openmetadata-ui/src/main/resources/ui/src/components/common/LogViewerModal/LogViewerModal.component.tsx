@@ -22,7 +22,6 @@ import {
   AlignLeft,
   ArrowDown,
   ChevronDownDouble,
-  Copy01,
   Download01,
   File02,
   Maximize01,
@@ -43,14 +42,18 @@ import {
 } from 'react';
 import { Dialog as AriaDialog } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
-import { useClipboard } from '../../../hooks/useClipBoard';
+import CopyButton from '../CopyButton/CopyButton';
 import Loader from '../Loader/Loader';
 import './log-viewer-modal.less';
 import {
   LogViewerModalProps,
   LogViewerScrollValues,
 } from './LogViewerModal.interface';
-import { formatLogPart } from './LogViewerModal.utils';
+import {
+  countPrependedLines,
+  formatLogPart,
+  SCROLL_BOTTOM_THRESHOLD_PX,
+} from './LogViewerModal.utils';
 import LogViewerToolbarToggle from './LogViewerToolbarToggle.component';
 import { useLogAutoFollow } from './useLogAutoFollow';
 
@@ -99,6 +102,7 @@ const LogViewerSearchBox: FunctionComponent<LogViewerSearchBoxProps> = ({
         aria-label={t('label.search-entity', {
           entity: t('label.log-lowercase-plural'),
         })}
+        autoComplete="off"
         className="lvm-search-input"
         data-testid="log-viewer-search"
         placeholder={t('label.search-entity', {
@@ -109,33 +113,6 @@ const LogViewerSearchBox: FunctionComponent<LogViewerSearchBoxProps> = ({
         onChange={onSearchChange}
       />
     </div>
-  );
-};
-
-interface LogViewerCopyButtonProps {
-  hasCopied: boolean;
-  onCopy: () => void;
-}
-
-const LogViewerCopyButton: FunctionComponent<LogViewerCopyButtonProps> = ({
-  hasCopied,
-  onCopy,
-}) => {
-  const { t } = useTranslation();
-
-  return (
-    <Tooltip
-      delay={500}
-      placement="top"
-      title={hasCopied ? t('label.copied') : t('label.copy')}>
-      <TooltipTrigger
-        className="lvm-copy-button"
-        data-testid="log-viewer-copy"
-        onPress={onCopy}>
-        <Copy01 aria-hidden className="lvm-copy-icon" />
-        <span>{hasCopied ? t('label.copied') : t('label.copy')}</span>
-      </TooltipTrigger>
-    </Tooltip>
   );
 };
 
@@ -175,8 +152,7 @@ interface LogViewerHeaderActionsProps {
   query: string;
   matchCount: number;
   enableCopy: boolean;
-  hasCopied: boolean;
-  onCopyToClipBoard: () => void;
+  copyValue: string;
   followTail: boolean;
   toggleFollow: () => void;
   handleJumpToEnd: () => void;
@@ -201,8 +177,7 @@ const LogViewerHeaderActions: FunctionComponent<
   query,
   matchCount,
   enableCopy,
-  hasCopied,
-  onCopyToClipBoard,
+  copyValue,
   followTail,
   toggleFollow,
   handleJumpToEnd,
@@ -232,7 +207,11 @@ const LogViewerHeaderActions: FunctionComponent<
         </span>
       )}
       {enableCopy && (
-        <LogViewerCopyButton hasCopied={hasCopied} onCopy={onCopyToClipBoard} />
+        <CopyButton
+          label={t('label.copy')}
+          testId="log-viewer-copy"
+          value={copyValue}
+        />
       )}
       {isLive && (
         <LogViewerToolbarToggle
@@ -464,6 +443,9 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
     onLoadMore,
     hasMore = false,
     loadingMore = false,
+    onLoadOlder,
+    hasOlder = false,
+    loadingOlder = false,
     downloading = false,
     logs,
     mode = 'static',
@@ -499,8 +481,6 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
   const hasFooter = Boolean(
     status || resolvedTotalLines !== undefined || runId || lastRun
   );
-
-  const { hasCopied, onCopyToClipBoard } = useClipboard(resolvedLogs);
 
   const query = searchText.trim().toLowerCase();
 
@@ -556,6 +536,78 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
   // live-run concept — a static run keeps honouring the prop as before.
   const resolvedFollow = isLive ? followTail : follow;
 
+  // A static log paged from its newest lines opens at its end. At the top the
+  // user would see the oldest of those lines, and scrolling up from there fires
+  // no scroll event, so older pages could never be asked for. Deferred a tick:
+  // LazyLog counts the lines of new text after this effect has run.
+  const openedAtEndRef = useRef(false);
+
+  useEffect(() => {
+    if (!open || !logs) {
+      openedAtEndRef.current = false;
+
+      return;
+    }
+    if (!onLoadOlder || isLive || loading || openedAtEndRef.current) {
+      return;
+    }
+    const id = setTimeout(() => {
+      openedAtEndRef.current = true;
+      scrollToEnd();
+    }, 0);
+
+    return () => clearTimeout(id);
+  }, [open, logs, loading, isLive, onLoadOlder, scrollToEnd]);
+
+  // The log as it was when an older page was requested. Kept until the page
+  // lands, so the view can be moved down by exactly the lines that arrived above
+  // it instead of jumping to the top.
+  const prependAnchorRef = useRef<{ previous: string; sawLoading: boolean }>();
+
+  useEffect(() => {
+    const anchor = prependAnchorRef.current;
+    if (!anchor) {
+      return;
+    }
+    if (loadingOlder) {
+      anchor.sawLoading = true;
+
+      return;
+    }
+    const added = countPrependedLines(anchor.previous, logs);
+    if (added > 0) {
+      prependAnchorRef.current = undefined;
+      // Deferred for the same reason as opening at the end: scrolling before
+      // LazyLog has counted the new lines leaves the view on line 1.
+      setTimeout(() => {
+        markViewerScroll();
+        lazyLogRef.current?.listRef?.current?.scrollToIndex(added);
+      }, 0);
+    } else if (anchor.sawLoading) {
+      // The load ended without adding anything above (it failed, or there was
+      // nothing older); release the anchor so the next scroll can try again.
+      prependAnchorRef.current = undefined;
+    }
+  }, [logs, loadingOlder, markViewerScroll]);
+
+  const loadOlderAtTop = useCallback(
+    (scrollTop: number) => {
+      const canLoadOlder =
+        scrollTop < SCROLL_BOTTOM_THRESHOLD_PX && hasOlder && !loadingOlder;
+
+      if (
+        canLoadOlder &&
+        !query &&
+        onLoadOlder &&
+        prependAnchorRef.current === undefined
+      ) {
+        prependAnchorRef.current = { previous: logs, sawLoading: false };
+        onLoadOlder();
+      }
+    },
+    [hasOlder, loadingOlder, query, onLoadOlder, logs]
+  );
+
   const handleScroll = useCallback(
     (scrollValues: LogViewerScrollValues) => {
       const { isBottom } = trackScroll(scrollValues);
@@ -565,8 +617,10 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
       if (canLoadMore && !query && onLoadMore) {
         onLoadMore();
       }
+
+      loadOlderAtTop(scrollValues.scrollTop);
     },
-    [trackScroll, hasMore, loadingMore, query, onLoadMore]
+    [trackScroll, hasMore, loadingMore, query, onLoadMore, loadOlderAtTop]
   );
 
   const handleJumpToEnd = useCallback(() => {
@@ -636,6 +690,7 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
                 </span>
               </div>
               <LogViewerHeaderActions
+                copyValue={resolvedLogs}
                 downloading={downloading}
                 enableCopy={enableCopy}
                 enableSearch={enableSearch}
@@ -643,7 +698,6 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
                 handleJumpToEnd={handleJumpToEnd}
                 handleToggleFullScreen={handleToggleFullScreen}
                 handleToggleWrap={handleToggleWrap}
-                hasCopied={hasCopied}
                 isFullScreen={isFullScreen}
                 isLive={isLive}
                 isReconnecting={isReconnecting}
@@ -654,7 +708,6 @@ const LogViewerModal: FunctionComponent<LogViewerModalProps> = (props) => {
                 toggleFollow={toggleFollow}
                 wrap={wrap}
                 onClose={onClose}
-                onCopyToClipBoard={() => onCopyToClipBoard(resolvedLogs)}
                 onDownload={onDownload}
                 onSearchChange={handleSearchChange}
               />

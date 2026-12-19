@@ -12,6 +12,7 @@
  */
 import {
   Alert,
+  Box,
   Button,
   Card,
   FieldProp,
@@ -23,9 +24,13 @@ import {
   getField,
   HelperTextType,
   useFieldDoc,
-  useFieldDocRegistry,
 } from '@openmetadata/ui-core-components';
-import { Edit01 } from '@openmetadata/ui-core-components/icons';
+import {
+  Column,
+  Dimension,
+  Edit01,
+  Table as TableIcon,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import cryptoRandomString from 'crypto-random-string-with-promisify-polyfill';
 import { debounce, isEmpty, snakeCase } from 'lodash';
@@ -40,14 +45,12 @@ import {
 } from 'react';
 import { UseFormReturn, useWatch } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import { ReactComponent as DimensionIcon } from '../../../../assets/svg/data-observability/dimension.svg';
-import { ReactComponent as ColumnIcon } from '../../../../assets/svg/entity/column.svg';
-import { ReactComponent as TableIcon } from '../../../../assets/svg/ic-table-test.svg';
 import {
   AGGREGATE_PAGE_SIZE_LARGE,
   MAX_NAME_LENGTH,
   PAGE_SIZE_LARGE,
 } from '../../../../constants/constants';
+import { COMPACT_RICH_TEXT_EDITOR_CLASS } from '../../../../constants/DataQuality.constants';
 import { TEST_CASE_NAME_REGEX } from '../../../../constants/regex.constants';
 import { TEST_CASE_FORM } from '../../../../constants/service-guide.constant';
 import { useLimitStore } from '../../../../context/LimitsProvider/useLimitsStore';
@@ -65,6 +68,8 @@ import {
 } from '../../../../generated/tests/testDefinition';
 import { useThresholdProfilerConfig } from '../../../../hooks/observability/data-quality/useThresholdProfilerConfig';
 import { useDataQualityDimensions } from '../../../../hooks/useDataQualityDimensions';
+import { useFormFieldDocs } from '../../../../hooks/useFormFieldDocs';
+import { useSeedFirstFieldDoc } from '../../../../hooks/useSeedFirstFieldDoc';
 import { TableSearchSource } from '../../../../interface/search.interface';
 import testCaseClassBase from '../../../../pages/IncidentManager/IncidentManagerDetailPage/TestCaseClassBase';
 import { getIngestionPipelines } from '../../../../rest/ingestionPipelineAPI';
@@ -79,7 +84,6 @@ import {
   convertSearchSourceToTable,
   getServiceTypeForTestDefinition,
 } from '../../../../utils/DataQuality/DataQualityPureUtils';
-import { loadFormFieldDocs } from '../../../../utils/DataQuality/FormFieldDocs';
 import { getDimensionSelectOptions } from '../../../../utils/DataQualityDimensionUtils';
 import { getEntityName } from '../../../../utils/EntityNameUtils';
 import { ensureComboboxMenuOpen } from '../../../../utils/formPureUtils';
@@ -87,6 +91,8 @@ import {
   DIMENSION_FAILURE_POLICY_PARAM,
   getThresholdPreviewTarget,
   MIN_ROWS_PER_DIMENSION_PARAM,
+  THRESHOLD_PARAM,
+  THRESHOLD_UNIT_PARAM,
 } from '../../../../utils/observability/data-quality/testCaseThreshold.utils';
 import { unwrapSelectValues } from '../../../../utils/ParameterForm/ParameterFieldsUtils';
 import { getDerivedPermissionFlags } from '../../../../utils/PermissionDerivation';
@@ -189,43 +195,28 @@ const getIsDimensionalTest = (
     ? !isEmpty(unwrapSelectValues(dimensionColumns))
     : testLevel === TestLevel.COLUMN_DIMENSION;
 
-// A dynamic assertion learns the bounds, which hides the parameter inputs, but
-// the dimension roll-up still applies to the learned bounds.
-const getShowDimensionPolicyOnly = (
-  showParameterFields: boolean,
-  isDimensionalTest: boolean,
-  definition: TestDefinition | undefined
-): boolean =>
-  !showParameterFields &&
-  isDimensionalTest &&
-  Boolean(
-    definition?.parameterDefinition?.some(
-      (param) => param.name === DIMENSION_FAILURE_POLICY_PARAM
-    )
-  );
+/**
+ * Parameters that still apply to a learned bound. Ingestion widens bounds by
+ * the failure threshold downstream of bound resolution (`thresholds.py`: the
+ * widening "has to hold in both cases" — static or dynamic), and the dimension
+ * roll-up acts on the learned bounds the same way it acts on static ones. So a
+ * dynamic assertion hides only the static-bound inputs; these stay editable.
+ */
+const DYNAMIC_ASSERTION_PARAMS = [
+  THRESHOLD_PARAM,
+  THRESHOLD_UNIT_PARAM,
+  ...DIMENSION_ROLL_UP_PARAMS,
+];
+
+// Dynamic-assertion mode renders only `DYNAMIC_ASSERTION_PARAMS`, which
+// `ParameterFields` intersects with the definition's declared parameters — the
+// result is empty for a definition that declares none of them.
+const getShowDynamicParams = (
+  hasParameterDefinition: boolean,
+  useDynamicAssertionValue: unknown
+): boolean => hasParameterDefinition && useDynamicAssertionValue === true;
 
 // ─── Sub-sections (kept in-file: JSX helpers for the large form body) ─────────
-
-const DimensionPolicyOnlyField: FC<{
-  show: boolean;
-  definition?: TestDefinition;
-  form: UseFormReturn<FormValues>;
-  table?: Table;
-  fieldDocs: Record<string, string>;
-}> = ({ show, definition, form, table, fieldDocs }) =>
-  show && definition ? (
-    <ParameterFields
-      isDimensionalTest
-      definition={definition}
-      form={form}
-      onlyParams={DIMENSION_ROLL_UP_PARAMS}
-      table={table}
-      testDefinitionDoc={getFieldDoc(
-        fieldDocs[definition.name ?? ''],
-        definition.description
-      )}
-    />
-  ) : null;
 
 const TestLevelAndTableCard: FC<{
   isEditMode: boolean;
@@ -259,40 +250,42 @@ const TestLevelAndTableCard: FC<{
     (isEditMode && selectedTestLevel === TestLevel.COLUMN);
 
   return (
-    <Card className="form-card-section" data-testid="select-table-card">
-      <Card.Content className="tw:flex tw:flex-col tw:gap-4">
-        {!isEditMode && (
-          <div id="root/testLevel" {...testLevelDoc}>
-            <FormField control={form.control} name="testLevel">
-              {({ field }) => (
-                <>
-                  <FormItemLabel
-                    required
-                    label={t('message.select-test-level')}
-                  />
-                  <SelectionCardGroup
-                    layout="vertical"
-                    options={testLevelOptions}
-                    value={field.value}
-                    onChange={(value) => {
-                      field.onChange(value);
-                      handleActiveField('root/testLevel');
-                    }}
-                  />
-                </>
-              )}
-            </FormField>
-          </div>
-        )}
+    <Card className="tw:mb-5" data-testid="select-table-card">
+      <Card.Content>
+        <Box direction="col" gap={4}>
+          {!isEditMode && (
+            <div id="root/testLevel" {...testLevelDoc}>
+              <FormField control={form.control} name="testLevel">
+                {({ field }) => (
+                  <>
+                    <FormItemLabel
+                      required
+                      label={t('message.select-test-level')}
+                    />
+                    <SelectionCardGroup
+                      layout="vertical"
+                      options={testLevelOptions}
+                      value={field.value}
+                      onChange={(value) => {
+                        field.onChange(value);
+                        handleActiveField('root/testLevel');
+                      }}
+                    />
+                  </>
+                )}
+              </FormField>
+            </div>
+          )}
 
-        {getField(selectedTableField)}
+          {getField(selectedTableField)}
 
-        {selectedTestLevel === TestLevel.COLUMN &&
-          getField(selectedColumnField)}
+          {selectedTestLevel === TestLevel.COLUMN &&
+            getField(selectedColumnField)}
 
-        {showDimensionFields && getField(dimensionColumnsField)}
+          {showDimensionFields && getField(dimensionColumnsField)}
 
-        {showDimensionFields && getField(topDimensionsField)}
+          {showDimensionFields && getField(topDimensionsField)}
+        </Box>
       </Card.Content>
     </Card>
   );
@@ -305,8 +298,11 @@ const CustomQueryToggle: FC<{
 }> = ({ isCustomQuery, t, handleCustomQueryToggle }) => (
   <div
     className={classNames(
-      'custom-test-type-container d-flex items-center',
-      isCustomQuery ? 'justify-between' : 'justify-end'
+      'tw:flex tw:items-center',
+      // Without its own label the toggle overlays the Select Test Type label row.
+      isCustomQuery
+        ? 'tw:justify-between'
+        : 'tw:absolute tw:inset-x-4 tw:top-4 tw:z-1 tw:justify-end'
     )}>
     {isCustomQuery && <FormItemLabel label={t('label.test-type')} />}
     <Button
@@ -340,7 +336,7 @@ const TestTypeCard: FC<{
   dataQualityDimensionField: FieldProp;
   thresholdPreview: ReactNode;
   isDimensionalTest: boolean;
-  showDimensionPolicyOnly: boolean;
+  showDynamicParams: boolean;
 }> = ({
   isEditMode,
   selectedTestLevel,
@@ -361,63 +357,64 @@ const TestTypeCard: FC<{
   dataQualityDimensionField,
   thresholdPreview,
   isDimensionalTest,
-  showDimensionPolicyOnly,
+  showDynamicParams,
 }) => (
   <Card
-    className="form-card-section test-type-card test-type-section"
+    className="test-type-card test-type-section tw:mb-5"
     data-testid="test-type-card">
-    <Card.Content className="tw:flex tw:flex-col tw:gap-4">
-      {!isEditMode && selectedTestLevel === TestLevel.TABLE && (
-        <CustomQueryToggle
-          handleCustomQueryToggle={handleCustomQueryToggle}
-          isCustomQuery={isCustomQuery}
-          t={t}
-        />
-      )}
-
-      {!isCustomQuery && getField(testTypeField)}
-
-      {additionalFields.map((field) => (
-        <div key={field.name}>{getField(field)}</div>
-      ))}
-
-      {showParameterFields && selectedTestDefinition && (
-        <div
-          className="parameter-fields-wrapper"
-          onFocusCapture={() =>
-            handleActiveField(
-              selectedTestType
-                ? `root/${selectedTestType}`
-                : ROOT_TEST_TYPE_PATH
-            )
-          }>
-          <ParameterFields
-            definition={selectedTestDefinition}
-            form={form}
-            isDimensionalTest={isDimensionalTest}
-            table={selectedTableData}
-            testDefinitionDoc={getFieldDoc(
-              fieldDocs[selectedTestDefinition.name ?? ''],
-              selectedTestDefinition.description
-            )}
+    <Card.Content>
+      <Box direction="col" gap={4}>
+        {!isEditMode && selectedTestLevel === TestLevel.TABLE && (
+          <CustomQueryToggle
+            handleCustomQueryToggle={handleCustomQueryToggle}
+            isCustomQuery={isCustomQuery}
+            t={t}
           />
-          {thresholdPreview}
-        </div>
-      )}
+        )}
 
-      <DimensionPolicyOnlyField
-        definition={selectedTestDefinition}
-        fieldDocs={fieldDocs}
-        form={form}
-        show={showDimensionPolicyOnly}
-        table={selectedTableData}
-      />
+        {!isCustomQuery && getField(testTypeField)}
 
-      {isComputeRowCountFieldVisible && getField(computeRowCountField)}
+        {additionalFields.map((field) => (
+          <div key={field.name}>{getField(field)}</div>
+        ))}
 
-      {/* Shown in the parameter-only drawer too: the dimension is edited from the parameter box on
+        {/* In dynamic-assertion mode the definition is still rendered, but
+        ParameterFields filters it down to DYNAMIC_ASSERTION_PARAMS — only the
+        threshold and the dimension roll-up, which survive bound learning. */}
+        {(showParameterFields || showDynamicParams) &&
+          selectedTestDefinition && (
+            <div
+              className="tw:space-y-6"
+              onFocusCapture={() =>
+                handleActiveField(
+                  selectedTestType
+                    ? `root/${selectedTestType}`
+                    : ROOT_TEST_TYPE_PATH
+                )
+              }>
+              <ParameterFields
+                definition={selectedTestDefinition}
+                form={form}
+                isDimensionalTest={isDimensionalTest}
+                onlyParams={
+                  showParameterFields ? undefined : DYNAMIC_ASSERTION_PARAMS
+                }
+                table={selectedTableData}
+                testDefinitionDoc={getFieldDoc(
+                  fieldDocs[selectedTestDefinition.name ?? ''],
+                  selectedTestDefinition.description
+                )}
+              />
+              {thresholdPreview}
+            </div>
+          )}
+
+        {isComputeRowCountFieldVisible && getField(computeRowCountField)}
+
+        {/* Shown in the parameter-only drawer too: the dimension is edited from the parameter box on
         the test case result page. */}
-      {getField(dataQualityDimensionField)}
+        {getField(dataQualityDimensionField)}
+      </Box>
     </Card.Content>
   </Card>
 );
@@ -444,65 +441,68 @@ const TestDetailsCard: FC<{
   glossaryTermsDoc,
 }) => (
   <Card
-    className="form-card-section test-details-section"
+    className="test-details-section tw:mb-5"
     data-testid="test-details-card">
-    <Card.Content className="tw:flex tw:flex-col tw:gap-4">
-      {getField(testNameField)}
+    <Card.Content>
+      <Box direction="col" gap={4}>
+        {getField(testNameField)}
 
-      {isEditMode && getField(displayNameField)}
+        {isEditMode && getField(displayNameField)}
 
-      <FormField control={form.control} name="description">
-        {({ field }) => (
-          <div
-            className="tw:flex tw:flex-col tw:gap-1"
-            data-testid="description"
-            id="root/description"
-            {...descriptionDoc}>
-            <FormItemLabel label={t('label.description')} />
-            <RichTextEditor
-              initialValue={field.value ?? ''}
-              onFocus={() => handleActiveField('root/description')}
-              onTextChange={field.onChange}
-            />
-          </div>
-        )}
-      </FormField>
+        <FormField control={form.control} name="description">
+          {({ field }) => (
+            <div
+              className="tw:flex tw:flex-col tw:gap-1"
+              data-testid="description"
+              id="root/description"
+              {...descriptionDoc}>
+              <FormItemLabel label={t('label.description')} />
+              <RichTextEditor
+                className={COMPACT_RICH_TEXT_EDITOR_CLASS}
+                initialValue={field.value ?? ''}
+                onFocus={() => handleActiveField('root/description')}
+                onTextChange={field.onChange}
+              />
+            </div>
+          )}
+        </FormField>
 
-      <FormField control={form.control} name="tags">
-        {({ field }) => (
-          <div data-testid="tags-selector" id="root/tags" {...tagsDoc}>
-            <TagSelector
-              className="tw:w-full"
-              data-testid="tags-input"
-              label={t('label.tag-plural')}
-              placeholder={t('label.select-field', {
-                field: t('label.tag-plural'),
-              })}
-              value={field.value ?? []}
-              onChange={field.onChange}
-            />
-          </div>
-        )}
-      </FormField>
+        <FormField control={form.control} name="tags">
+          {({ field }) => (
+            <div data-testid="tags-selector" id="root/tags" {...tagsDoc}>
+              <TagSelector
+                className="tw:w-full"
+                data-testid="tags-input"
+                label={t('label.tag-plural')}
+                placeholder={t('label.select-field', {
+                  field: t('label.tag-plural'),
+                })}
+                value={field.value ?? []}
+                onChange={field.onChange}
+              />
+            </div>
+          )}
+        </FormField>
 
-      <FormField control={form.control} name="glossaryTerms">
-        {({ field }) => (
-          <div
-            data-testid="glossary-terms-selector"
-            id="root/glossaryTerms"
-            {...glossaryTermsDoc}>
-            <TagSuggestion
-              label={t('label.glossary-term-plural')}
-              placeholder={t('label.select-field', {
-                field: t('label.glossary-term-plural'),
-              })}
-              tagType={TagSource.Glossary}
-              value={field.value ?? []}
-              onChange={field.onChange}
-            />
-          </div>
-        )}
-      </FormField>
+        <FormField control={form.control} name="glossaryTerms">
+          {({ field }) => (
+            <div
+              data-testid="glossary-terms-selector"
+              id="root/glossaryTerms"
+              {...glossaryTermsDoc}>
+              <TagSuggestion
+                label={t('label.glossary-term-plural')}
+                placeholder={t('label.select-field', {
+                  field: t('label.glossary-term-plural'),
+                })}
+                tagType={TagSource.Glossary}
+                value={field.value ?? []}
+                onChange={field.onChange}
+              />
+            </div>
+          )}
+        </FormField>
+      </Box>
     </Card.Content>
   </Card>
 );
@@ -527,7 +527,11 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
   const [selectedTableData, setSelectedTableData] = useState<Table | undefined>(
     table
   );
-  const [tablesCache, setTablesCache] = useState<TablesCache>(new Map());
+  // A ref, not state: nothing renders from it, and a refresh must not re-run
+  // the effects that load the selected table and reset its fields. Picking a
+  // table clears the combobox filter, whose debounced search lands after the
+  // column may already be picked.
+  const tablesCacheRef = useRef<TablesCache>(new Map());
   const [tableOptions, setTableOptions] = useState<FormSelectItem[]>([]);
   const [isTableLoading, setIsTableLoading] = useState(false);
 
@@ -543,22 +547,7 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
   const [currentColumnType, setCurrentColumnType] = useState<string>();
   const [isCustomQuery, setIsCustomQuery] = useState(false);
 
-  // Per-field "Form Hint" text is sourced from the same TestCaseForm.md that
-  // backs the classic documentation panel, so the popover and the doc panel
-  // stay in sync and we don't duplicate the copy as translation strings.
-  const [fieldDocs, setFieldDocs] = useState<Record<string, string>>({});
-  useEffect(() => {
-    let cancelled = false;
-    loadFormFieldDocs(TEST_CASE_FORM).then((docs) => {
-      if (!cancelled) {
-        setFieldDocs(docs);
-      }
-    });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const fieldDocs = useFormFieldDocs(TEST_CASE_FORM);
 
   const [existingTestCases, setExistingTestCases] = useState<string[]>([]);
   const [canCreatePipeline, setCanCreatePipeline] = useState(false);
@@ -570,8 +559,7 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
   // Dimensions are entities managed in Settings > Preferences > Data Quality; the shared hook
   // owns the fetch so this form, the test definition form and the test case filters all list the
   // same set and degrade the same way.
-  const { dimensions: dataQualityDimensions, isLoading: isDimensionsLoading } =
-    useDataQualityDimensions();
+  const { dimensions: dataQualityDimensions } = useDataQualityDimensions();
 
   const testLevelFieldValue = useWatch({
     control: form.control,
@@ -687,13 +675,13 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
         description: t('label.test-applied-on-entity', {
           entity: t('label.column-lowercase'),
         }),
-        icon: <ColumnIcon />,
+        icon: <Column size={24} />,
       },
       {
         value: TestLevel.COLUMN_DIMENSION,
         label: t('label.dimension-level'),
         description: t('label.column-with-dimension'),
-        icon: <DimensionIcon />,
+        icon: <Dimension />,
         isBeta: true,
       },
     ],
@@ -810,21 +798,17 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
           trackTotalHits: true,
         });
 
-        setTablesCache((prev) => {
-          const newCache = new Map(prev);
-          response.hits.hits.forEach((hit) => {
-            const source = hit._source as TableSearchSource;
-            newCache.set(source.fullyQualifiedName ?? source.name, source);
-            while (newCache.size > TABLES_CACHE_MAX_SIZE) {
-              const oldestKey = newCache.keys().next().value;
-              if (oldestKey === undefined) {
-                break;
-              }
-              newCache.delete(oldestKey);
+        const cache = tablesCacheRef.current;
+        response.hits.hits.forEach((hit) => {
+          const source = hit._source as TableSearchSource;
+          cache.set(source.fullyQualifiedName ?? source.name, source);
+          while (cache.size > TABLES_CACHE_MAX_SIZE) {
+            const oldestKey = cache.keys().next().value;
+            if (oldestKey === undefined) {
+              break;
             }
-          });
-
-          return newCache;
+            cache.delete(oldestKey);
+          }
         });
 
         setTableOptions(
@@ -920,7 +904,7 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
 
   useEffect(() => {
     if (selectedTableFqn) {
-      const cachedTableData = tablesCache.get(selectedTableFqn);
+      const cachedTableData = tablesCacheRef.current.get(selectedTableFqn);
       if (cachedTableData) {
         setSelectedTableData(convertSearchSourceToTable(cachedTableData));
       } else {
@@ -937,14 +921,7 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
       form.setValue('dimensionColumns', undefined);
       form.setValue('topDimensions', undefined);
     }
-  }, [
-    selectedTableFqn,
-    table,
-    tablesCache,
-    fetchSelectedTableData,
-    form,
-    isEditMode,
-  ]);
+  }, [selectedTableFqn, table, fetchSelectedTableData, form, isEditMode]);
 
   useEffect(() => {
     // Edit mode prefills dimensionColumns/topDimensions via
@@ -959,25 +936,27 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
   useEffect(() => {
     if (selectedTestLevel) {
       fetchTestDefinitions();
-      // Edit mode prefills testTypeId (and selectedColumn) via
-      // form.reset(buildEditDefaults(...)); testLevel is disabled there, so
-      // this effect only fires from that prefill and must not wipe it.
-      // Clearing the derived definition/type here also unmounts the params
-      // section whenever fetchTestDefinitions' identity changes (it depends on
-      // selectedTableData, which loads async on edit open) — making the params
-      // flicker. In edit mode these stay as prefilled and are re-derived by the
-      // [selectedTestTypeFqn, testDefinitions] effect.
-      if (!isEditMode) {
-        form.setValue('testTypeId', undefined as never);
-        if (selectedTestLevel === TestLevel.TABLE) {
-          form.setValue('selectedColumn', undefined as never);
-        }
-        setSelectedTestDefinition(undefined);
-        setSelectedTestType(undefined);
-        setIsCustomQuery(false);
-      }
     }
-  }, [selectedTestLevel, fetchTestDefinitions, form, isEditMode]);
+  }, [selectedTestLevel, fetchTestDefinitions]);
+
+  // Reset the picked type only when the level or the table changes. Keying it
+  // on fetchTestDefinitions' identity wiped a type picked before the selected
+  // table's details finished loading, unmounting its params mid-fill. Edit
+  // mode prefills testTypeId (and selectedColumn) via
+  // form.reset(buildEditDefaults(...)) with level and table disabled, so this
+  // only fires from that prefill and must not wipe it.
+  useEffect(() => {
+    if (!selectedTestLevel || isEditMode) {
+      return;
+    }
+    form.setValue('testTypeId', undefined as never);
+    if (selectedTestLevel === TestLevel.TABLE) {
+      form.setValue('selectedColumn', undefined as never);
+    }
+    setSelectedTestDefinition(undefined);
+    setSelectedTestType(undefined);
+    setIsCustomQuery(false);
+  }, [selectedTestLevel, selectedTableFqn, form, isEditMode]);
 
   useEffect(() => {
     if (
@@ -1120,16 +1099,16 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
   const isComputeRowCountFieldVisible = Boolean(
     selectedTestDefinition?.supportsRowLevelPassedFailed
   );
+  const hasParameterDefinition = Boolean(
+    selectedTestDefinition?.parameterDefinition
+  );
   const showParameterFields = getShowParameterFields(
-    Boolean(selectedTestDefinition?.parameterDefinition),
+    hasParameterDefinition,
     useDynamicAssertionValue
   );
-  // A dynamic assertion learns the bounds, which hides the parameter inputs,
-  // but the dimension roll-up still applies to the learned bounds.
-  const showDimensionPolicyOnly = getShowDimensionPolicyOnly(
-    showParameterFields,
-    isDimensionalTest,
-    selectedTestDefinition
+  const showDynamicParams = getShowDynamicParams(
+    hasParameterDefinition,
+    useDynamicAssertionValue
   );
 
   useEffect(() => {
@@ -1376,7 +1355,6 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
     }),
     props: {
       'data-testid': 'data-quality-dimension',
-      isLoading: isDimensionsLoading,
       options: dataQualityDimensionOptions,
       onItemInserted: () => setIsDimensionManuallyEdited(true),
       onItemCleared: () => setIsDimensionManuallyEdited(true),
@@ -1487,29 +1465,10 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
     doc: getFieldDoc(fieldDocs.description, t('message.doc-field-description')),
   });
 
-  // Seed the hint panel with the first field actually on screen so it isn't
-  // empty on open and never points at a field the current mode hides (edit
-  // hides the test-level card; params-only edit hides the table/column
-  // selectors). A field's doc registers even when the field is not rendered
-  // (the useFieldDoc hooks are called unconditionally), so query the DOM for
-  // the first rendered `data-field-doc` anchor rather than the registry.
-  // Focusing any field replaces it as usual.
-  const { setActive: setActiveFieldDoc, entries: fieldDocEntries } =
-    useFieldDocRegistry();
+  // Seeds from the DOM, so edit mode (no test-level card) and params-only
+  // edit (no table/column selectors) open on a field that is actually shown.
   const formBodyRef = useRef<HTMLDivElement>(null);
-  const hasSeededFieldDocRef = useRef(false);
-  useEffect(() => {
-    if (hasSeededFieldDocRef.current) {
-      return;
-    }
-    const firstFieldName = formBodyRef.current
-      ?.querySelector('[data-field-doc]')
-      ?.getAttribute('data-field-doc');
-    if (firstFieldName) {
-      setActiveFieldDoc(firstFieldName);
-      hasSeededFieldDocRef.current = true;
-    }
-  }, [fieldDocEntries, setActiveFieldDoc]);
+  useSeedFirstFieldDoc(formBodyRef);
 
   const tableProfilerConfig = useThresholdProfilerConfig(
     selectedTestDefinition,
@@ -1530,13 +1489,13 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
 
   return (
     <div
-      className="test-case-form-v1 drawer-mode test-case-form-body"
+      className="test-case-form-v1 test-case-form-body tw:relative"
       data-testid="test-case-form-v1"
       ref={formBodyRef}
       onFocusCapture={handleFieldActivation}
       onPointerDownCapture={handleFieldActivation}>
       {errorMessage && (
-        <div className="floating-error-alert">
+        <div className="tw:sticky tw:top-0 tw:z-10">
           <Alert
             closable
             title={t('label.error')}
@@ -1580,7 +1539,7 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
         selectedTestDefinition={selectedTestDefinition}
         selectedTestLevel={selectedTestLevel}
         selectedTestType={selectedTestType}
-        showDimensionPolicyOnly={showDimensionPolicyOnly}
+        showDynamicParams={showDynamicParams}
         showParameterFields={showParameterFields}
         t={t}
         testTypeField={testTypeField}

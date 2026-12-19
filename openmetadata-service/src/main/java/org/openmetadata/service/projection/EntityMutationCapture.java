@@ -209,8 +209,17 @@ public final class EntityMutationCapture implements CaptureDecorator {
           handle, source, (List<?>) arguments[4], (List<?>) arguments[3]);
       case DELETE -> prepareDeletes(handle, source, List.of(arguments[1].toString()));
       case DELETE_BATCH -> prepareDeletes(
-          handle, source, ((List<?>) arguments[1]).stream().map(Object::toString).toList());
+          handle, source, batchIds(arguments).stream().map(Object::toString).toList());
     };
+  }
+
+  /** The ids a batch delete binds; its other arguments are names rendered into the statement. */
+  private static List<?> batchIds(final Object[] arguments) {
+    return Arrays.stream(arguments)
+        .filter(List.class::isInstance)
+        .map(argument -> (List<?>) argument)
+        .findFirst()
+        .orElseThrow(() -> new IllegalStateException("A batch delete binds a list of ids"));
   }
 
   private List<EntityMutation> prepareBatch(

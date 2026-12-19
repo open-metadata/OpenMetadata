@@ -16,6 +16,7 @@ package org.openmetadata.mcp.tools;
 import java.io.IOException;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.type.MetadataOperation;
@@ -27,62 +28,93 @@ import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.agent.AgentSparqlException;
 import org.openmetadata.service.rdf.agent.AgentSparqlService;
 import org.openmetadata.service.resources.rdf.RdfQueryResourceContext;
+import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
-import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 
-abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
+/** Shared authorization, RDF readiness and admission guards for graph tools. */
+public abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
 
   private final Supplier<RdfRepository> repositorySupplier;
-  protected final Supplier<RdfProjectionState> projectionStateSupplier;
+  protected final Function<AccessScope, RdfProjectionState> projectionStateResolver;
 
   protected RdfMcpTool() {
     this(RdfRepository::getInstanceOrNull);
   }
 
   protected RdfMcpTool(Supplier<RdfRepository> repositorySupplier) {
-    this(repositorySupplier, RdfProjectionStateResolver::resolveConfigured);
+    this(repositorySupplier, RdfProjectionStateResolver::resolveConfiguredForScope);
   }
 
   protected RdfMcpTool(
       Supplier<RdfRepository> repositorySupplier,
       Supplier<RdfProjectionState> projectionStateSupplier) {
+    this(repositorySupplier, scope -> projectionStateSupplier.get());
+    Objects.requireNonNull(projectionStateSupplier);
+  }
+
+  protected RdfMcpTool(
+      Supplier<RdfRepository> repositorySupplier,
+      Function<AccessScope, RdfProjectionState> projectionStateResolver) {
     this.repositorySupplier = Objects.requireNonNull(repositorySupplier);
-    this.projectionStateSupplier = Objects.requireNonNull(projectionStateSupplier);
+    this.projectionStateResolver = Objects.requireNonNull(projectionStateResolver);
   }
 
   protected final RdfRepository repository() {
-    RdfRepository repository = repositorySupplier.get();
-    if (repository == null || !repository.isEnabled()) {
+    RdfRepository repository = repositoryOrNull();
+    if (repository == null) {
       throw new RdfNotEnabledException();
     }
     return repository;
   }
 
+  /** Returns null if this deployment has no enabled RDF repository. */
+  protected final RdfRepository repositoryOrNull() {
+    RdfRepository repository = repositorySupplier.get();
+    return repository == null || !repository.isEnabled() ? null : repository;
+  }
+
   /**
-   * Non-admin reads wait for a {@code READY} projection, the rule {@code sparql_query} gets through
-   * {@link AgentSparqlService}, so a half-rebuilt graph is never presented as the answer.
-   * Administrators read the graph as it is, as they do through {@code sparql_query}. Call it after
-   * {@link #repository()}, so a deployment without RDF is reported first.
+   * Requires a ready projection for the resolved non-admin caller.
+   *
+   * @deprecated Use {@link #guardedGraphRead} to check readiness around the scoped read.
    */
+  @Deprecated
   protected final void requireReadyProjectionForNonAdmin(
       final CatalogSecurityContext securityContext) {
-    if (!isAdministrator(securityContext)) {
+    requireReadyProjection(callerScope(securityContext));
+  }
+
+  /**
+   * Resolves the authenticated caller's administrator status.
+   *
+   * @deprecated Use {@link #callerScope} and carry that scope through the graph read.
+   */
+  @Deprecated
+  protected static boolean isAdministrator(final CatalogSecurityContext securityContext) {
+    return !callerScope(securityContext).requiresUserPolicyPushdown();
+  }
+
+  private void requireReadyProjection(final AccessScope scope) {
+    if (scope.requiresUserPolicyPushdown()) {
       try {
-        AgentSparqlService.requireReadyProjection(projectionStateSupplier);
+        AgentSparqlService.requireReadyProjection(() -> projectionStateResolver.apply(scope));
       } catch (AgentSparqlException failure) {
         throw AgentSparqlToolErrors.toToolException(failure);
       }
     }
   }
 
-  /**
-   * Resolves the caller the way {@code Authorizer#authorizeAdmin} does, so administrator status has
-   * one definition. The permission check already ran, so this only picks what the caller gets.
-   */
-  protected static boolean isAdministrator(final CatalogSecurityContext securityContext) {
-    return DefaultAuthorizer.getSubjectContext(securityContext).isAdmin();
+  protected static AccessScope callerScope(final CatalogSecurityContext securityContext) {
+    if (securityContext == null
+        || securityContext.getUserPrincipal() == null
+        || McpToolParameters.isBlank(securityContext.getUserPrincipal().getName())) {
+      throw new AuthorizationException("An authenticated principal is required");
+    }
+    return AccessScope.forSecurityContext(securityContext);
   }
 
   @Override
@@ -92,7 +124,7 @@ abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
       final Map<String, Object> params)
       throws IOException {
     authorize(authorizer, securityContext, params);
-    return executeAuthorized(securityContext, params);
+    return executeAuthorized(authorizer, securityContext, params);
   }
 
   /**
@@ -105,6 +137,11 @@ abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
       final Authorizer authorizer,
       final CatalogSecurityContext securityContext,
       final Map<String, Object> params) {
+    authorizeSparql(authorizer, securityContext);
+  }
+
+  public static void authorizeSparql(
+      final Authorizer authorizer, final CatalogSecurityContext securityContext) {
     authorizer.authorize(
         securityContext,
         new OperationContext(Entity.RDF, MetadataOperation.EXECUTE_SPARQL_QUERY),
@@ -121,26 +158,43 @@ abstract class RdfMcpTool<T> implements TypedMcpTool<T> {
    */
   protected final <R> R guardedRead(
       final CatalogSecurityContext securityContext, final Supplier<R> read) {
-    return SparqlQueryExecutionGuard.shared().execute(guardKey(securityContext), read);
+    return SparqlQueryExecutionGuard.shared()
+        .execute(guardKey(securityContext), ImpersonationContext.propagateResult(read));
   }
 
-  /**
-   * Per-principal key for the admission guard, tolerating a context with no principal.
-   *
-   * <p>{@link CommonUtils#principal} dereferences the principal directly, so a context without one
-   * throws NPE inside the guard. Unauthenticated callers share one stripe: rate-limited together
-   * rather than each getting a private allowance.
-   */
+  /** Keys admission by principal, with a shared fallback for direct guarded reads. */
   private static String guardKey(final CatalogSecurityContext securityContext) {
     return securityContext == null || securityContext.getUserPrincipal() == null
         ? "anonymous"
         : securityContext.getUserPrincipal().getName();
   }
 
+  /** Checks non-admin projection readiness around the read, as the agent SPARQL service does. */
+  protected final <R> R guardedGraphRead(
+      final CatalogSecurityContext securityContext,
+      final AccessScope scope,
+      final Supplier<R> read) {
+    requireReadyProjection(scope);
+    R result = guardedRead(securityContext, read);
+    requireReadyProjection(scope);
+    return result;
+  }
+
+  /** Gives composed tools the caller's authorizer for downstream operations. */
+  protected T executeAuthorized(
+      final Authorizer authorizer,
+      final CatalogSecurityContext securityContext,
+      final Map<String, Object> params)
+      throws IOException {
+    return executeAuthorized(securityContext, params);
+  }
+
   /** Runs after {@link #authorize}. */
-  protected abstract T executeAuthorized(
+  protected T executeAuthorized(
       final CatalogSecurityContext securityContext, final Map<String, Object> params)
-      throws IOException;
+      throws IOException {
+    throw new UnsupportedOperationException(getClass().getSimpleName() + " has no RDF operation.");
+  }
 
   @Override
   public final T execute(

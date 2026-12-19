@@ -13,6 +13,8 @@
 
 import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { LOGIN_FAILED_ERROR } from '../../../constants/Auth.constants';
+import { showErrorToast } from '../../../utils/ToastUtils';
 import BasicAuthProvider, { useBasicAuth } from './BasicAuthProvider';
 
 const mockBasicAuthSignIn = jest.fn().mockResolvedValue({});
@@ -45,6 +47,12 @@ jest.mock('../../../utils/SwTokenStorageUtils', () => ({
 
 jest.mock('../../../utils/WebAnalyticsSessionUtils', () => ({
   resetWebAnalyticSession: jest.fn(),
+}));
+
+const mockToastDismiss = jest.fn();
+
+jest.mock('@openmetadata/ui-core-components', () => ({
+  toast: { dismiss: (key: string) => mockToastDismiss(key) },
 }));
 
 jest.mock('../../../utils/ToastUtils', () => ({
@@ -105,5 +113,72 @@ describe('BasicAuthProvider handleLogin', () => {
     const password = 'Test§123£';
 
     expect(await login(password)).not.toBe(btoa(password));
+  });
+});
+
+describe('BasicAuthProvider failed login', () => {
+  const LOCKED_OUT =
+    'Failed Login Attempts Exceeded. Use Forgot Password or retry after some time.';
+
+  const failLoginWith = async (data?: Record<string, unknown>) => {
+    mockBasicAuthSignIn.mockRejectedValueOnce({
+      response: { status: 401, data },
+    });
+    await login('Passw0rd!');
+    await waitFor(() => expect(showErrorToast).toHaveBeenCalled());
+  };
+
+  // Regression for open-metadata/openmetadata-collate#4719: the login servlet
+  // reports a lockout as `error`, which was dropped in favour of the generic
+  // invalid-credentials text, so a locked-out user was told their password was
+  // wrong.
+  it('should show the error the login servlet reports', async () => {
+    await failLoginWith({ error: LOCKED_OUT });
+
+    expect(showErrorToast).toHaveBeenCalledWith(LOCKED_OUT);
+  });
+
+  it('should show the message the REST API reports', async () => {
+    await failLoginWith({ code: 401, message: LOCKED_OUT });
+
+    expect(showErrorToast).toHaveBeenCalledWith(LOCKED_OUT);
+  });
+
+  it('should fall back to the generic message when the server sends none', async () => {
+    await failLoginWith();
+
+    expect(showErrorToast).toHaveBeenCalledWith(LOGIN_FAILED_ERROR);
+  });
+
+  // A retry replaces the previous attempt's error, so the lockout notice is not
+  // hidden under the "invalid username or password" toasts left by earlier tries.
+  it('should replace the previous error toast on a retry', async () => {
+    (showErrorToast as jest.Mock).mockReturnValueOnce('first-toast');
+    mockBasicAuthSignIn
+      .mockRejectedValueOnce({ response: { status: 401, data: {} } })
+      .mockRejectedValueOnce({
+        response: { status: 401, data: { error: LOCKED_OUT } },
+      });
+    render(
+      <BasicAuthProvider>
+        <LoginTrigger password="Passw0rd!" />
+      </BasicAuthProvider>
+    );
+    const button = screen.getByRole('button', { name: 'login' });
+
+    await userEvent.click(button, { advanceTimers: jest.advanceTimersByTime });
+    await waitFor(() =>
+      expect(showErrorToast).toHaveBeenCalledWith(LOGIN_FAILED_ERROR)
+    );
+
+    expect(mockToastDismiss).not.toHaveBeenCalled();
+
+    await userEvent.click(button, { advanceTimers: jest.advanceTimersByTime });
+
+    await waitFor(() =>
+      expect(showErrorToast).toHaveBeenCalledWith(LOCKED_OUT)
+    );
+
+    expect(mockToastDismiss).toHaveBeenCalledWith('first-toast');
   });
 });

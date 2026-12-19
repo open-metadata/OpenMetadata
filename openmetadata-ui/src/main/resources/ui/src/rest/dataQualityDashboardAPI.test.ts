@@ -10,7 +10,6 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-/* eslint-disable max-len */
 import { IncidentTimeMetricsType } from '../enums/DataQuality.enum';
 import { EntityType } from '../enums/entity.enum';
 import { TestCaseType } from '../enums/TestSuite.enum';
@@ -27,6 +26,7 @@ import {
   fetchCountOfIncidentStatusTypeByDays,
   fetchEntityCoveredWithDQ,
   fetchIncidentTimeMetrics,
+  fetchTestCaseResultByTestSuiteId,
   fetchTestCaseStatusMetricsByDays,
   fetchTestCaseSummary,
   fetchTestCaseSummaryByDimension,
@@ -34,6 +34,7 @@ import {
   fetchTotalEntityCount,
 } from './dataQualityDashboardAPI';
 import { batchedDataQualityReport } from './dataQualityReportBatcher';
+import { getDataQualityReport } from './testAPI';
 jest.mock('./testAPI', () => ({
   getDataQualityReport: jest.fn(),
 }));
@@ -52,6 +53,55 @@ jest.mock('../utils/DataQuality/DataQualityPureUtils', () => ({
 }));
 
 describe('dataQualityDashboardAPI', () => {
+  describe('fetchTestCaseResultByTestSuiteId', () => {
+    it('should request more than the default entity buckets and include tests without results', async () => {
+      await fetchTestCaseResultByTestSuiteId('suite-id');
+
+      expect(getDataQualityReport).toHaveBeenLastCalledWith({
+        index: 'testCase',
+        q: JSON.stringify({
+          query: {
+            bool: {
+              must: [
+                {
+                  bool: {
+                    should: [
+                      {
+                        nested: {
+                          path: 'testSuites',
+                          query: { term: { 'testSuites.id': 'suite-id' } },
+                        },
+                      },
+                      { term: { 'testSuite.id': 'suite-id' } },
+                    ],
+                  },
+                },
+                { term: { deleted: false } },
+              ],
+            },
+          },
+        }),
+        aggregationQuery:
+          'bucketName=entityLinks:aggType=terms:field=entityFQN&size=10000,bucketName=status_counts:aggType=terms:field=testCaseResult.testCaseStatus&missing=notrun',
+      });
+    });
+
+    it('should preserve the optional result status filter', async () => {
+      await fetchTestCaseResultByTestSuiteId(
+        'suite-id',
+        TestCaseStatus.Success
+      );
+
+      const params = (getDataQualityReport as jest.Mock).mock.calls.slice(
+        -1
+      )[0][0];
+
+      expect(JSON.parse(params.q).query.bool.must).toContainEqual({
+        term: { 'testCaseResult.testCaseStatus': TestCaseStatus.Success },
+      });
+    });
+  });
+
   describe('fetchTotalEntityCount', () => {
     it('should exclude column-only test case filters from the table count query', async () => {
       const filters = {
@@ -91,7 +141,7 @@ describe('dataQualityDashboardAPI', () => {
           },
         }),
         index: 'table',
-        aggregationQuery: `bucketName=count:aggType=cardinality:field=fullyQualifiedName`,
+        aggregationQuery: `bucketName=count:aggType=value_count:field=fullyQualifiedName`,
         domain: undefined,
       });
     });
@@ -126,7 +176,7 @@ describe('dataQualityDashboardAPI', () => {
           },
         }),
         index: 'table',
-        aggregationQuery: `bucketName=count:aggType=cardinality:field=fullyQualifiedName`,
+        aggregationQuery: `bucketName=count:aggType=value_count:field=fullyQualifiedName`,
       });
     });
 
@@ -163,7 +213,7 @@ describe('dataQualityDashboardAPI', () => {
           },
         }),
         index: 'table',
-        aggregationQuery: `bucketName=count:aggType=cardinality:field=fullyQualifiedName`,
+        aggregationQuery: `bucketName=count:aggType=value_count:field=fullyQualifiedName`,
       });
     });
 
@@ -200,7 +250,7 @@ describe('dataQualityDashboardAPI', () => {
           },
         }),
         index: 'table',
-        aggregationQuery: `bucketName=count:aggType=cardinality:field=fullyQualifiedName`,
+        aggregationQuery: `bucketName=count:aggType=value_count:field=fullyQualifiedName`,
       });
     });
 
@@ -256,7 +306,7 @@ describe('dataQualityDashboardAPI', () => {
           },
         }),
         index: 'table',
-        aggregationQuery: `bucketName=count:aggType=cardinality:field=fullyQualifiedName`,
+        aggregationQuery: `bucketName=count:aggType=value_count:field=fullyQualifiedName`,
       });
     });
 
@@ -272,7 +322,7 @@ describe('dataQualityDashboardAPI', () => {
           },
         }),
         index: 'table',
-        aggregationQuery: `bucketName=count:aggType=cardinality:field=fullyQualifiedName`,
+        aggregationQuery: `bucketName=count:aggType=value_count:field=fullyQualifiedName`,
       });
     });
   });
@@ -901,7 +951,11 @@ describe('dataQualityDashboardAPI', () => {
 
   describe('fetchCountOfIncidentStatusTypeByDays', () => {
     it('should call getDataQualityReport with correct query when no filters are provided', async () => {
-      const status = TestCaseResolutionStatusTypes.ACK;
+      const status = [
+        TestCaseResolutionStatusTypes.New,
+        TestCaseResolutionStatusTypes.ACK,
+        TestCaseResolutionStatusTypes.Assigned,
+      ];
 
       await fetchCountOfIncidentStatusTypeByDays(status);
 
@@ -910,7 +964,7 @@ describe('dataQualityDashboardAPI', () => {
           query: {
             bool: {
               must: [
-                { term: { testCaseResolutionStatusType: status } },
+                { terms: { testCaseResolutionStatusType: status } },
                 {
                   range: {
                     timestamp: {
@@ -930,7 +984,7 @@ describe('dataQualityDashboardAPI', () => {
     });
 
     it('should call getDataQualityReport with correct query when ownerFqn is provided', async () => {
-      const status = TestCaseResolutionStatusTypes.Assigned;
+      const status = [TestCaseResolutionStatusTypes.Assigned];
       const filters = { ownerFqn: 'owner1' };
       (buildMustEsFilterForOwner as jest.Mock).mockReturnValueOnce({
         term: {
@@ -946,7 +1000,7 @@ describe('dataQualityDashboardAPI', () => {
           query: {
             bool: {
               must: [
-                { term: { testCaseResolutionStatusType: status } },
+                { terms: { testCaseResolutionStatusType: status } },
                 {
                   range: {
                     timestamp: {
@@ -971,7 +1025,7 @@ describe('dataQualityDashboardAPI', () => {
     });
 
     it('should call getDataQualityReport with correct query when tags and tier are provided', async () => {
-      const status = TestCaseResolutionStatusTypes.New;
+      const status = [TestCaseResolutionStatusTypes.New];
       const filters = { tags: ['tag1'], tier: ['tier1'] };
       const tagsFilter = {
         nested: {
@@ -1001,7 +1055,7 @@ describe('dataQualityDashboardAPI', () => {
           query: {
             bool: {
               must: [
-                { term: { testCaseResolutionStatusType: status } },
+                { terms: { testCaseResolutionStatusType: status } },
                 {
                   range: {
                     timestamp: {
@@ -1023,7 +1077,7 @@ describe('dataQualityDashboardAPI', () => {
     });
 
     it('should call getDataQualityReport with correct query when all filters are provided', async () => {
-      const status = TestCaseResolutionStatusTypes.Resolved;
+      const status = [TestCaseResolutionStatusTypes.Resolved];
       const filters = { ownerFqn: 'owner1', tags: ['tag1'], tier: ['tier1'] };
       const ownerFilter = {
         term: {
@@ -1060,7 +1114,7 @@ describe('dataQualityDashboardAPI', () => {
           query: {
             bool: {
               must: [
-                { term: { testCaseResolutionStatusType: status } },
+                { terms: { testCaseResolutionStatusType: status } },
                 {
                   range: {
                     timestamp: {
@@ -1083,7 +1137,7 @@ describe('dataQualityDashboardAPI', () => {
     });
 
     it('should call getDataQualityReport with correct query when date range is provided', async () => {
-      const status = TestCaseResolutionStatusTypes.Resolved;
+      const status = [TestCaseResolutionStatusTypes.Resolved];
       const filters = { startTs: 1729073964962, endTs: 1729678764965 };
 
       await fetchCountOfIncidentStatusTypeByDays(status, filters);
@@ -1093,7 +1147,7 @@ describe('dataQualityDashboardAPI', () => {
           query: {
             bool: {
               must: [
-                { term: { testCaseResolutionStatusType: status } },
+                { terms: { testCaseResolutionStatusType: status } },
                 {
                   range: {
                     timestamp: {

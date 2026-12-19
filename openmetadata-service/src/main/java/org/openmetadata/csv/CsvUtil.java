@@ -25,6 +25,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.apache.commons.csv.CSVFormat;
@@ -36,6 +37,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.csv.CsvFile;
 import org.openmetadata.schema.type.csv.CsvHeader;
+import org.openmetadata.service.resources.tags.TagLabelUtil;
 
 public final class CsvUtil {
   public static final String SEPARATOR = ",";
@@ -45,6 +47,9 @@ public final class CsvUtil {
   public static final String LINE_SEPARATOR = "\r\n";
 
   public static final String INTERNAL_ARRAY_SEPARATOR = "|";
+
+  private static final String FORMULA_TRIGGERS = "=+-@\t\r";
+  private static final String FORMULA_ESCAPE = "'";
 
   private CsvUtil() {
     // Utility class hides the constructor
@@ -59,10 +64,37 @@ public final class CsvUtil {
         Builder.create(CSVFormat.DEFAULT).setHeader(headers.toArray(new String[0])).build();
     try (CSVPrinter printer = new CSVPrinter(writer, csvFormat)) {
       for (List<String> csvRecord : listOrEmpty(csvFile.getRecords())) {
-        printer.printRecord(csvRecord);
+        printer.printRecord(csvRecord.stream().map(CsvUtil::neutralizeFormula).toList());
       }
     }
     return writer.toString();
+  }
+
+  /**
+   * Prefix cells a spreadsheet would evaluate as a formula with a quote (e.g. "=HYPERLINK(..)"
+   * becomes "'=HYPERLINK(..)"). A value already shaped like an escaped one (e.g. "'=x") gets one
+   * more quote, so {@link #restoreFormula} gives every value back unchanged on import.
+   */
+  public static String neutralizeFormula(String value) {
+    return isFormulaLike(value) ? FORMULA_ESCAPE + value : value;
+  }
+
+  public static String restoreFormula(String value) {
+    boolean escaped =
+        value != null && value.startsWith(FORMULA_ESCAPE) && isFormulaLike(value.substring(1));
+    return escaped ? value.substring(1) : value;
+  }
+
+  // A formula trigger, possibly behind leading quotes (e.g. "=x", "'=x", "''=x").
+  private static boolean isFormulaLike(String value) {
+    if (value == null) {
+      return false;
+    }
+    int index = 0;
+    while (index < value.length() && value.startsWith(FORMULA_ESCAPE, index)) {
+      index++;
+    }
+    return index < value.length() && FORMULA_TRIGGERS.indexOf(value.charAt(index)) >= 0;
   }
 
   /** Get headers from CsvHeaders */
@@ -292,7 +324,7 @@ public final class CsvUtil {
                     tagLabel ->
                         tagLabel.getSource().equals(TagLabel.TagSource.CLASSIFICATION)
                             && !tagLabel.getTagFQN().split("\\.")[0].equals("Tier")
-                            && !tagLabel.getLabelType().equals(TagLabel.LabelType.DERIVED))
+                            && !TagLabelUtil.isSystemGenerated(tagLabel))
                 .map(TagLabel::getTagFQN)
                 .collect(Collectors.joining(FIELD_SEPARATOR)));
 
@@ -307,7 +339,12 @@ public final class CsvUtil {
                 .filter(
                     tagLabel ->
                         tagLabel.getSource().equals(TagLabel.TagSource.GLOSSARY)
-                            && !tagLabel.getTagFQN().split("\\.")[0].equals("Tier"))
+                            && !tagLabel.getTagFQN().split("\\.")[0].equals("Tier")
+                            // A DERIVED label -- inherited from a parent or implied by a term -- is
+                            // not the entity's own. Exporting it and re-importing would store it as
+                            // MANUAL in tag_usage, pinning a label that should vanish with its
+                            // source.
+                            && !TagLabelUtil.isSystemGenerated(tagLabel))
                 .map(TagLabel::getTagFQN)
                 .collect(Collectors.joining(FIELD_SEPARATOR)));
 
@@ -416,6 +453,8 @@ public final class CsvUtil {
       return formatTimeInterval(valueMap);
     } else if (isTableType(valueMap)) {
       return formatTableRows(valueMap);
+    } else if (isHyperlink(valueMap)) {
+      return formatHyperlink(valueMap);
     }
 
     return valueMap.toString();
@@ -443,6 +482,19 @@ public final class CsvUtil {
 
   private static boolean isTimeInterval(Map<String, Object> valueMap) {
     return valueMap.containsKey("start") && valueMap.containsKey("end");
+  }
+
+  private static boolean isHyperlink(Map<String, Object> valueMap) {
+    return valueMap.containsKey("url")
+        && Set.of("url", "displayText").containsAll(valueMap.keySet());
+  }
+
+  /** ADR:2026-12-04-a-csv-writes-a-hyperlink-as-its-url-then-its-display-text */
+  private static String formatHyperlink(Map<String, Object> valueMap) {
+    Object displayText = valueMap.get("displayText");
+    return displayText == null || displayText.toString().isBlank()
+        ? String.valueOf(valueMap.get("url"))
+        : valueMap.get("url") + INTERNAL_ARRAY_SEPARATOR + displayText;
   }
 
   private static boolean isTableType(Map<String, Object> valueMap) {

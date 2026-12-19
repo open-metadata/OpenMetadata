@@ -10,40 +10,31 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import Icon from '@ant-design/icons';
 import {
   ButtonUtility,
   Divider,
+  Input,
+  Select,
   SelectPopover,
-  Tooltip,
 } from '@openmetadata/ui-core-components';
-import { Input, Select } from 'antd';
-import classNames from 'classnames';
-import { debounce, isEmpty, isString } from 'lodash';
-import Qs from 'qs';
 import {
-  ReactNode,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+  Search,
+  Suggestions02,
+  SuggestionsActive as IconSuggestionsActive,
+  XCircle,
+} from '@openmetadata/ui-core-components/icons';
+import classNames from 'classnames';
+import { debounce, isString } from 'lodash';
+import Qs from 'qs';
+import { KeyboardEvent, useCallback, useMemo, useRef, useState } from 'react';
 import { useInteractOutside } from 'react-aria';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useShallow } from 'zustand/react/shallow';
-import { ReactComponent as IconCloseCircleOutlined } from '../../assets/svg/close-circle-outlined.svg';
-import { ReactComponent as DropDownIcon } from '../../assets/svg/drop-down.svg';
-import { ReactComponent as IconSuggestionsActive } from '../../assets/svg/ic-suggestions-active.svg';
-import { ReactComponent as IconSuggestionsBlue } from '../../assets/svg/ic-suggestions-blue.svg';
-import { ReactComponent as IconSearch } from '../../assets/svg/search.svg';
-import { TOUR_SEARCH_TERM } from '../../constants/constants';
-import { useTourProvider } from '../../context/TourProvider/TourProvider';
-import { CurrentTourPageType } from '../../enums/tour.enum';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import useCustomLocation from '../../hooks/useCustomLocation/useCustomLocation';
-import { useSearchStore } from '../../hooks/useSearchStore';
+import { useNlqSearchToggle } from '../../hooks/useNlqSearchToggle';
+import { ExploreSearchIndex } from '../../interface/discovery/explore.interface';
 import { addToRecentSearched } from '../../utils/RecentActivityUtils';
 import {
   getExplorePath,
@@ -55,9 +46,9 @@ import SearchOptions from '../AppBar/SearchOptions';
 import Suggestions from '../AppBar/Suggestions';
 import './global-search-bar.less';
 
-// Pure helpers pulled out of the component body so the branches they need
-// (parsing the querystring, deciding whether to show search content) don't
-// accumulate in the component's own cyclomatic complexity.
+// Pure helper pulled out of the component body so the branches it needs
+// (parsing the querystring) don't accumulate in the component's own
+// cyclomatic complexity.
 const parseSearchQueryFromLocationSearch = (search: string): string => {
   const parsedQueryString = Qs.parse(
     search.startsWith('?') ? search.substring(1) : search
@@ -66,23 +57,22 @@ const parseSearchQueryFromLocationSearch = (search: string): string => {
   return isString(parsedQueryString.search) ? parsedQueryString.search : '';
 };
 
-const getShouldShowSearchContent = (
-  isTourOpen: boolean,
-  searchValue: string,
-  isNLPActive: boolean
-): boolean => !isTourOpen && (Boolean(searchValue) || isNLPActive);
+// The "All" criteria is an empty string, which react-aria cannot use as a key.
+const ALL_SEARCH_CRITERIA_KEY = 'all';
 
 export const GlobalSearchBar = () => {
   const tabsInfo = searchClassBase.getTabsInfo();
-  const { searchCriteria, updateSearchCriteria, currentUser } =
-    useApplicationStore(
-      useShallow((state) => ({
-        searchCriteria: state.searchCriteria,
-        updateSearchCriteria: state.updateSearchCriteria,
-        currentUser: state.currentUser,
-      }))
-    );
-  const { isNLPEnabled, isNLPActive, setNLPActive, initNLP } = useSearchStore();
+  const { searchCriteria, updateSearchCriteria } = useApplicationStore(
+    useShallow((state) => ({
+      searchCriteria: state.searchCriteria,
+      updateSearchCriteria: state.updateSearchCriteria,
+    }))
+  );
+  const {
+    isEnabled: isNLPEnabled,
+    isActive: isNLPActive,
+    toggle: toggleNLP,
+  } = useNlqSearchToggle();
   const searchContainerRef = useRef<HTMLDivElement>(null);
   const { t, i18n } = useTranslation();
   const [isSearchBlur, setIsSearchBlur] = useState<boolean>(true);
@@ -91,42 +81,36 @@ export const GlobalSearchBar = () => {
   const pathname = location.pathname;
   const [isSearchBoxOpen, setIsSearchBoxOpen] = useState<boolean>(false);
   const navigate = useNavigate();
-  const { isTourOpen, updateTourPage, updateTourSearch } = useTourProvider();
   const searchQuery = parseSearchQueryFromLocationSearch(location.search);
   const [searchValue, setSearchValue] = useState<string>(searchQuery);
-
-  const renderSearchDropdown = useCallback(
-    (originNode: ReactNode) => (
-      <div data-testid="global-search-select-dropdown">{originNode}</div>
-    ),
-    []
-  );
 
   const entitiesSelect = useMemo(
     () => (
       <Select
-        defaultActiveFirstOption
-        bordered={false}
-        className="global-search-select"
+        borderless
+        aria-label={t('label.search-index')}
         data-testid="global-search-selector"
-        dropdownRender={renderSearchDropdown}
-        listHeight={300}
-        popupClassName="global-search-select-menu"
-        size="small"
-        suffixIcon={<DropDownIcon width={12} />}
-        value={searchCriteria}
-        onChange={updateSearchCriteria}>
+        popoverClassName="tw:w-50"
+        value={searchCriteria || ALL_SEARCH_CRITERIA_KEY}
+        onChange={(key) =>
+          key !== null &&
+          updateSearchCriteria(
+            key === ALL_SEARCH_CRITERIA_KEY
+              ? ''
+              : (String(key) as ExploreSearchIndex)
+          )
+        }>
         {searchClassBase.getGlobalSearchOptions().map(({ value, label }) => (
-          <Select.Option
+          <Select.Item
             data-testid={`global-search-select-option-${label}`}
-            key={value}
-            value={value}>
-            {label}
-          </Select.Option>
+            id={value || ALL_SEARCH_CRITERIA_KEY}
+            key={value || ALL_SEARCH_CRITERIA_KEY}
+            label={label}
+          />
         ))}
       </Select>
     ),
-    [searchCriteria, i18n.language, renderSearchDropdown]
+    [searchCriteria, i18n.language, t, updateSearchCriteria]
   );
 
   const handleSelectOption = useCallback((text: string) => {
@@ -152,24 +136,22 @@ export const GlobalSearchBar = () => {
   ]);
 
   const searchHandler = (value: string) => {
-    if (!isTourOpen) {
-      setIsSearchBoxOpen(false);
-      addToRecentSearched(value);
+    setIsSearchBoxOpen(false);
+    addToRecentSearched(value);
 
-      const defaultTab: string =
-        searchCriteria !== '' ? tabsInfo[searchCriteria].path : '';
+    const defaultTab: string =
+      searchCriteria !== '' ? tabsInfo[searchCriteria].path : '';
 
-      navigate(
-        getExplorePath({
-          tab: defaultTab,
-          search: value,
-          isPersistFilters: true,
-          extraParameters: {
-            sort: '_score',
-          },
-        })
-      );
-    }
+    navigate(
+      getExplorePath({
+        tab: defaultTab,
+        search: value,
+        isPersistFilters: true,
+        extraParameters: {
+          sort: '_score',
+        },
+      })
+    );
   };
 
   const handleClear = () => {
@@ -179,14 +161,9 @@ export const GlobalSearchBar = () => {
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleKeyDown = (e: KeyboardEvent) => {
     const target = e.target as HTMLInputElement;
     if (e.key === 'Enter') {
-      if (isTourOpen && searchValue === TOUR_SEARCH_TERM) {
-        updateTourPage(CurrentTourPageType.EXPLORE_PAGE);
-        updateTourSearch('');
-      }
-
       searchHandler(target.value);
     }
   };
@@ -197,24 +174,10 @@ export const GlobalSearchBar = () => {
 
   const handleSearchChange = (value: string) => {
     setSearchValue(value);
-    if (isTourOpen) {
-      updateTourSearch(value);
-    } else {
-      value ? setIsSearchBoxOpen(true) : setIsSearchBoxOpen(false);
-    }
+    setIsSearchBoxOpen(Boolean(value));
   };
 
-  useEffect(() => {
-    if (!isEmpty(currentUser)) {
-      initNLP();
-    }
-  }, [currentUser]);
-
-  const shouldShowSearchContent = getShouldShowSearchContent(
-    isTourOpen,
-    searchValue,
-    isNLPActive
-  );
+  const shouldShowSearchContent = Boolean(searchValue) || isNLPActive;
 
   const renderNlpToggle = () => {
     if (!isNLPEnabled) {
@@ -223,21 +186,17 @@ export const GlobalSearchBar = () => {
 
     return (
       <>
-        <Tooltip
-          arrow
-          title={
+        <ButtonUtility
+          data-testid="nlp-suggestions-button"
+          icon={isNLPActive ? IconSuggestionsActive : Suggestions02}
+          size="xs"
+          tooltip={
             isNLPActive
               ? t('message.natural-language-search-active')
               : t('label.use-natural-language-search')
-          }>
-          <ButtonUtility
-            color="tertiary"
-            data-testid="nlp-suggestions-button"
-            icon={isNLPActive ? IconSuggestionsActive : IconSuggestionsBlue}
-            size="xs"
-            onClick={() => setNLPActive(!isNLPActive)}
-          />
-        </Tooltip>
+          }
+          onClick={toggleNLP}
+        />
         <Divider
           className="h-5 tw:mx-2 tw:self-center"
           orientation="vertical"
@@ -279,29 +238,28 @@ export const GlobalSearchBar = () => {
       />
     );
 
+  const searchIconClassName = classNames({
+    'tw:*:data-icon:text-utility-brand-600': !isSearchBlur,
+  });
+
   const renderSearchIcon = () =>
     searchValue ? (
-      <Icon
-        alt="icon-cancel"
-        className={classNames('align-middle', {
-          'text-primary': !isSearchBlur,
-        })}
-        component={IconCloseCircleOutlined}
+      <ButtonUtility
+        className={searchIconClassName}
         data-testid="cancel-icon"
-        style={{ fontSize: '16px' }}
+        icon={XCircle}
+        size="xs"
+        tooltip={t('label.clear')}
         onClick={handleClear}
       />
     ) : (
-      <Icon
-        alt="icon-search"
-        className={classNames('align-middle', {
-          'text-color': isSearchBlur,
-          'text-primary': !isSearchBlur,
-        })}
-        component={IconSearch}
+      <ButtonUtility
+        className={searchIconClassName}
         data-testid="search-icon"
-        style={{ fontSize: '16px' }}
-        onClick={(e) => {
+        icon={Search}
+        size="sm"
+        tooltip={t('label.search')}
+        onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
           e.preventDefault();
           e.stopPropagation();
           handleOnClick();
@@ -316,27 +274,28 @@ export const GlobalSearchBar = () => {
       ref={searchContainerRef}>
       {renderNlpToggle()}
       <Input
+        borderless
+        aria-label={t('label.search-for-type', {
+          type: t('label.data-asset-plural'),
+        })}
         autoComplete="off"
-        bordered={false}
-        className="rounded-4 appbar-search"
-        data-testid="searchBox"
+        className="tw:flex-1"
         id="searchBox"
+        inputDataTestId="searchBox"
         placeholder={t('label.search-for-type', {
           type: t('label.data-asset-plural'),
         })}
-        type="text"
         value={searchValue}
         onBlur={() => {
           setIsSearchBlur(true);
         }}
-        onChange={(e) => {
-          const { value } = e.target;
+        onChange={(value) => {
           debounceOnSearch(value);
           handleSearchChange(value);
         }}
-        onClick={() => setIsSearchBoxOpen(true)}
         onFocus={() => {
           setIsSearchBlur(false);
+          setIsSearchBoxOpen(true);
         }}
         onKeyDown={handleKeyDown}
       />

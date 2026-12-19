@@ -17,6 +17,10 @@ import {
   Toggle,
   Typography,
 } from '@openmetadata/ui-core-components';
+import {
+  ArrowLeft,
+  MessageChatSquare,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { isUndefined } from 'lodash';
@@ -25,30 +29,32 @@ import {
   Fragment,
   lazy,
   RefObject,
-  useCallback,
   useEffect,
-  useRef,
+  useMemo,
   useState,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import { observerOptions } from '../../../constants/Mydata.constants';
-import { ERROR_PLACEHOLDER_TYPE } from '../../../enums/common.enum';
 import { EntityType } from '../../../enums/entity.enum';
-import { FeedFilter } from '../../../enums/mydata.enum';
-import { Paging } from '../../../generated/type/paging';
+import { Conversation } from '../../../generated/entity/feed/conversation';
+import { useCloseOnNavigation } from '../../../hooks/useCloseOnNavigation';
 import { useElementInView } from '../../../hooks/useElementInView';
-import {
-  createConversation,
-  listConversations,
-} from '../../../rest/conversationsAPI';
+import { createConversation } from '../../../rest/conversationsAPI';
 import { TaskStatusGroup } from '../../../rest/tasksAPI';
 import { getEntityFQN, getEntityType } from '../../../utils/FeedUtilsPure';
+import { getTaskEntityType } from '../../../utils/TaskUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
+import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../common/Loader/Loader';
-import ActivityFeedCardNew from '../ActivityFeedCardNew/ActivityFeedcardNew.component';
+import FeedItemDetail from '../ActivityFeedPanel/FeedItemDetail';
 import FeedPanelBodyV1New from '../ActivityFeedPanel/FeedPanelBodyV1New';
 import { useActivityFeedProvider } from '../ActivityFeedProvider/ActivityFeedProvider';
+import {
+  useFeedConversations,
+  useFeedTasks,
+  useLoadMoreWhenInView,
+} from '../ActivityFeedProvider/useFeedLists';
 import { ActivityThreadPanelBodyProp } from './ActivityThreadPanel.interface';
 
 const TaskTabNew = withSuspenseFallback(
@@ -59,10 +65,6 @@ const TaskTabNew = withSuspenseFallback(
   )
 );
 
-const ErrorPlaceHolder = withSuspenseFallback(
-  lazy(() => import('../../common/ErrorWithPlaceholder/ErrorPlaceHolder'))
-);
-
 const FeedPanelHeader = withSuspenseFallback(
   lazy(() => import('../ActivityFeedPanel/FeedPanelHeader'))
 );
@@ -71,89 +73,54 @@ const TaskFeedCardFromTask = withSuspenseFallback(
   lazy(() => import('../TaskFeedCard/TaskFeedCardFromTask.component'))
 );
 
-const ActivityFeedEditor = withSuspenseFallback(
-  lazy(() => import('../ActivityFeedEditor/ActivityFeedEditor'))
+const CommentComposer = withSuspenseFallback(
+  lazy(() => import('../../common/CommentComposer/CommentComposer'))
 );
 
 const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
   threadLink,
   onCancel,
   className,
-  showHeader = true,
   view,
 }) => {
   const { t } = useTranslation();
   const {
-    entityThread: conversations,
-    entityPaging,
-    getTaskData,
-    loading,
-    refreshActivityFeed,
     selectedTask,
     selectedThread: selectedConversation,
     setActiveTask,
     setActiveThread: setActiveConversation,
-    tasks,
   } = useActivityFeedProvider();
   const [showNewConversation, setShowNewConversation] = useState(false);
-  const [paging, setPaging] = useState<Paging>({} as Paging);
-  const [isConversationLoading, setIsConversationLoading] = useState(false);
   const [taskStatusGroup, setTaskStatusGroup] = useState<TaskStatusGroup>(
     TaskStatusGroup.Open
   );
   const [elementRef, isInView] = useElementInView(observerOptions);
-  const conversationsRef = useRef(conversations);
+  useCloseOnNavigation(onCancel);
 
   const isTaskType = view === 'tasks';
   const isConversationType = view === 'conversations';
   const isTaskClosed = taskStatusGroup === TaskStatusGroup.Closed;
 
-  const getPanelData = useCallback(
-    async (after?: string) => {
-      if (isTaskType) {
-        await getTaskData?.(
-          FeedFilter.ALL,
-          after,
-          (threadLink ? getEntityType(threadLink) : undefined) as EntityType,
-          threadLink ? getEntityFQN(threadLink) : undefined,
-          taskStatusGroup
-        );
-
-        return;
-      }
-
-      setIsConversationLoading(true);
-      try {
-        const response = await listConversations({
-          after,
-          entityLink: threadLink,
-        });
-        refreshActivityFeed(
-          after
-            ? [...conversationsRef.current, ...response.data]
-            : response.data
-        );
-        setPaging(response.paging);
-      } catch (error) {
-        showErrorToast(
-          error as AxiosError,
-          t('server.entity-fetch-error', {
-            entity: t('label.conversation-plural-lowercase'),
-          })
-        );
-      } finally {
-        setIsConversationLoading(false);
-      }
-    },
-    [
-      getTaskData,
-      isTaskType,
-      refreshActivityFeed,
-      taskStatusGroup,
-      threadLink,
-      t,
-    ]
+  const taskList = useFeedTasks({
+    entityType: (threadLink ? getEntityType(threadLink) : undefined) as
+      | EntityType
+      | undefined,
+    fqn: threadLink ? getEntityFQN(threadLink) : undefined,
+    taskStatusGroup,
+    enabled: isTaskType,
+  });
+  const conversationParams = useMemo(
+    () => ({ entityLink: threadLink }),
+    [threadLink]
   );
+  const conversationList = useFeedConversations(conversationParams, {
+    enabled: !isTaskType,
+    entityLabel: t('label.conversation-lowercase-plural'),
+  });
+  const { items: tasks } = taskList;
+  const { items: conversations } = conversationList;
+  const activeList = isTaskType ? taskList : conversationList;
+  const isListLoading = activeList.isBusy;
 
   const onPostConversation = async (message: string) => {
     try {
@@ -161,7 +128,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
         about: threadLink,
         message,
       });
-      refreshActivityFeed([conversation, ...conversations]);
+      conversationList.prepend(conversation);
       setShowNewConversation(false);
     } catch (error) {
       showErrorToast(
@@ -179,10 +146,6 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
   };
 
   useEffect(() => {
-    conversationsRef.current = conversations;
-  }, [conversations]);
-
-  useEffect(() => {
     const escapeKeyHandler = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         onCancel?.();
@@ -195,27 +158,11 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
 
   useEffect(() => {
     setActiveConversation(undefined);
-    getPanelData();
-  }, [getPanelData, setActiveConversation]);
+  }, [isTaskType, taskStatusGroup, threadLink, setActiveConversation]);
 
-  useEffect(() => {
-    const currentPaging = isTaskType ? entityPaging : paging;
-    const currentLoading = isTaskType ? loading : isConversationLoading;
-    if (isInView && currentPaging?.after && !currentLoading) {
-      getPanelData(currentPaging.after);
-    }
-  }, [
-    entityPaging,
-    getPanelData,
-    isConversationLoading,
-    isInView,
-    isTaskType,
-    loading,
-    paging,
-  ]);
+  useLoadMoreWhenInView(activeList, isInView);
 
-  const hasNoConversations =
-    conversations.length === 0 && !isConversationLoading;
+  const hasNoConversations = conversations.length === 0 && !isListLoading;
 
   const newConversationHandler =
     conversations.length > 0 && isUndefined(selectedConversation)
@@ -237,9 +184,7 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
           {t('label.back')}
         </Button>
         <TaskTabNew
-          entityType={
-            (selectedTask.about?.type as EntityType) ?? EntityType.TABLE
-          }
+          entityType={getTaskEntityType(selectedTask) ?? EntityType.TABLE}
           hasGlossaryReviewer={false}
           owners={[]}
           task={selectedTask}
@@ -248,29 +193,34 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
     );
   };
 
-  const renderActiveConversationView = () => (
+  const renderActiveConversationView = (conversation: Conversation) => (
     <Fragment>
-      <Button className="tw:mb-3" color="link-color" size="xs" onClick={onBack}>
+      <Button
+        className="tw:mb-3"
+        color="link-gray"
+        data-testid="thread-back"
+        iconLeading={ArrowLeft}
+        size="sm"
+        onClick={onBack}>
         {t('label.back')}
       </Button>
-      <ActivityFeedCardNew
-        isForFeedTab
-        isOpenInDrawer
-        showThread
-        feed={selectedConversation}
-      />
+      <FeedItemDetail feed={conversation} />
     </Fragment>
   );
 
   const renderTaskList = () =>
-    tasks.length === 0 && !loading ? (
-      <ErrorPlaceHolder className="mt-24" type={ERROR_PLACEHOLDER_TYPE.CUSTOM}>
-        <Typography as="p">
-          {isTaskClosed
-            ? t('message.no-closed-task')
-            : t('message.no-open-task')}
-        </Typography>
-      </ErrorPlaceHolder>
+    tasks.length === 0 && !isListLoading ? (
+      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+        <NoDataPlaceholder
+          data-testid="no-data-placeholder"
+          icon={<MessageChatSquare />}
+          title={
+            isTaskClosed
+              ? t('message.no-closed-task')
+              : t('message.no-open-task')
+          }
+        />
+      </div>
     ) : (
       <div className={classNames(className, 'd-flex flex-col gap-3')}>
         {tasks.map((task) => (
@@ -279,18 +229,20 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
             isActive={selectedTask?.id === task.id}
             key={task.id}
             task={task}
-            onAfterClose={() => getPanelData()}
+            onAfterClose={taskList.refetch}
             onTaskClick={setActiveTask}
           />
         ))}
       </div>
     );
 
+  // No isForFeedTab on the cards: Reply then opens the conversation here, as
+  // a click on the card does, rather than in a second drawer.
   const renderConversationList = () => (
     <div className={classNames(className, 'd-flex flex-col gap-3')}>
       {conversations.map((conversation) => (
         <FeedPanelBodyV1New
-          isForFeedTab
+          isThreadPanel
           feed={conversation}
           isActive={false}
           key={conversation.id}
@@ -301,23 +253,20 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
   );
 
   const renderListView = () => {
-    const isListLoading = isTaskType ? loading : isConversationLoading;
-
     return (
       <Fragment>
         {(showNewConversation || hasNoConversations) && isConversationType && (
           <Box
             inline
             align="stretch"
-            className="layout-space w-full"
+            className="layout-space w-full tw:mb-4"
             direction="col"
             gap={2}
             itemClassName="layout-space-item">
             <Typography as="p">{t('message.new-conversation')}</Typography>
-            <ActivityFeedEditor
+            <CommentComposer
               // Shown on demand (new conversation, or an empty panel just
-              // opened), so it takes focus as it did before FeedEditor stopped
-              // focusing itself on mount.
+              // opened), so it takes focus.
               focused
               placeHolder={t('message.enter-a-field', {
                 field: t('label.message-lowercase'),
@@ -343,8 +292,9 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
     if (isTaskType && !isUndefined(selectedTask)) {
       return renderActiveTaskView();
     }
-    if (!isUndefined(selectedConversation)) {
-      return renderActiveConversationView();
+    // A conversation picked for this panel shows only on its own tab.
+    if (isConversationType && !isUndefined(selectedConversation)) {
+      return renderActiveConversationView(selectedConversation);
     }
 
     return renderListView();
@@ -353,10 +303,9 @@ const ActivityThreadPanelBody: FC<ActivityThreadPanelBodyProp> = ({
   return (
     <Fragment>
       <div id="thread-panel-body">
-        {showHeader && isConversationType && (
+        {isConversationType && (
           <FeedPanelHeader
-            entityLink={selectedConversation?.about ?? threadLink}
-            noun={t('label.conversation-plural')}
+            hideCloseIcon
             onCancel={() => onCancel?.()}
             onShowNewConversation={newConversationHandler}
           />

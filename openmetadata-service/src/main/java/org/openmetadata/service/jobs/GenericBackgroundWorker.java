@@ -12,12 +12,14 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 
 @Slf4j
 public class GenericBackgroundWorker implements Managed {
@@ -37,9 +39,12 @@ public class GenericBackgroundWorker implements Managed {
   // live server.
   private static final long HEARTBEAT_SECONDS = 60L;
 
+  private static final Set<GenericBackgroundWorker> ACTIVE_WORKERS = ConcurrentHashMap.newKeySet();
+
   private final JobDAO jobDao;
   private final JobHandlerRegistry handlerRegistry;
   private final Semaphore workerSlots = new Semaphore(WORKER_POOL_SIZE);
+  private final Semaphore wakeSignal = new Semaphore(0);
   private final AtomicInteger memoryJobsInFlight = new AtomicInteger();
   // Bounded by WORKER_POOL_SIZE — a job is added when claimed and removed when it finishes.
   private final Set<Long> inFlightJobIds = ConcurrentHashMap.newKeySet();
@@ -61,7 +66,28 @@ public class GenericBackgroundWorker implements Managed {
     heartbeatScheduler = createHeartbeatScheduler();
     pollerThread = new Thread(this::runWorker, "background-job-poller");
     pollerThread.setDaemon(true);
-    pollerThread.start();
+    ACTIVE_WORKERS.add(this);
+    try {
+      pollerThread.start();
+    } catch (final Throwable failure) {
+      ACTIVE_WORKERS.remove(this);
+      throw failure;
+    }
+  }
+
+  // Wakes idle pollers on this node so newly enqueued jobs run without waiting for the 10s poll
+  // timeout. Cross-node jobs are still picked up by the periodic poll
+  // (ADR:2026-12-19-background-workers-wake-on-enqueue-after-commit-and-initial-reads).
+  public static void notifyJobEnqueued() {
+    for (final GenericBackgroundWorker worker : ACTIVE_WORKERS) {
+      worker.wake();
+    }
+  }
+
+  void wake() {
+    if (wakeSignal.availablePermits() == 0) {
+      wakeSignal.release();
+    }
   }
 
   private ScheduledExecutorService createHeartbeatScheduler() {
@@ -81,6 +107,15 @@ public class GenericBackgroundWorker implements Managed {
   // that reports no progress for a while — the gather phase of a large recursive
   // export, say — would look orphaned and be failed out from under itself.
   private void heartbeatInFlightJobs() {
+    try {
+      touchInFlightJobs();
+    } catch (Throwable failure) {
+      // A scheduled task that throws is never run again, so an Error must not escape.
+      logSurvivedFailure("Failed to heartbeat background jobs", failure);
+    }
+  }
+
+  private void touchInFlightJobs() {
     long now = System.currentTimeMillis();
     for (Long jobId : inFlightJobIds) {
       try {
@@ -94,6 +129,8 @@ public class GenericBackgroundWorker implements Managed {
   @Override
   public void stop() {
     running = false;
+    ACTIVE_WORKERS.remove(this);
+    wake();
     if (heartbeatScheduler != null) {
       heartbeatScheduler.shutdownNow();
     }
@@ -135,28 +172,47 @@ public class GenericBackgroundWorker implements Managed {
   private void runWorker() {
     int backoff = INITIAL_BACKOFF_SECONDS;
 
-    while (running) {
-      try {
-        boolean dispatched = pollAndDispatch();
-        if (dispatched) {
-          backoff = INITIAL_BACKOFF_SECONDS; // Reset backoff after successful dispatch
-        }
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        running = false;
-      } catch (Exception e) {
-        LOG.error("Unexpected error in background job worker: {}", e.getMessage(), e);
-        backoff = Math.min(backoff * 5, MAX_BACKOFF_SECONDS); // Exponential backoff with max limit
+    try {
+      while (running) {
         try {
-          sleep(backoff);
-        } catch (InterruptedException interruptedException) {
+          boolean dispatched = pollAndDispatch();
+          if (dispatched) {
+            backoff = INITIAL_BACKOFF_SECONDS; // Reset backoff after successful dispatch
+          }
+        } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
           running = false;
+        } catch (Throwable failure) {
+          // Nothing restarts this thread, so an Error (an OutOfMemoryError, say) must not end it.
+          logSurvivedFailure("Unexpected error in background job worker", failure);
+          backoff =
+              Math.min(backoff * 5, MAX_BACKOFF_SECONDS); // Exponential backoff with max limit
+          backOff(backoff);
         }
       }
+    } finally {
+      ACTIVE_WORKERS.remove(this);
     }
 
     LOG.info("Background job worker terminated successfully.");
+  }
+
+  private void backOff(final int seconds) {
+    try {
+      sleep(seconds);
+    } catch (InterruptedException interruptedException) {
+      Thread.currentThread().interrupt();
+      running = false;
+    }
+  }
+
+  private static void logSurvivedFailure(final String message, final Throwable failure) {
+    try {
+      LOG.error("{}: {}", message, failure.getMessage(), failure);
+    } catch (Throwable loggingFailure) {
+      // Logging allocates and can fail again while the heap is exhausted. Dropping this line is
+      // better than letting the error end the thread that called us.
+    }
   }
 
   // Claims at most one PENDING job and hands it to the pool. Holds a worker
@@ -167,20 +223,19 @@ public class GenericBackgroundWorker implements Managed {
     workerSlots.acquire();
     boolean slotHandedToTask = false;
     try {
-      if (!running) {
-        return false;
-      }
-      Optional<BackgroundJob> jobOpt = jobDao.fetchPendingJob(memoryJobsInFlight.get() == 0);
-      if (running && jobOpt.isPresent() && jobDao.claimPendingJob(jobOpt.get().getId()) > 0) {
-        BackgroundJob job = jobOpt.get();
-        if (isMemoryJob(job)) {
-          memoryJobsInFlight.incrementAndGet();
+      if (running) {
+        // Drain before querying so any wake() fired after fetchPendingJob() starts is preserved
+        // and prevents awaitJobOrTimeout() from sleeping past a newly committed job.
+        wakeSignal.drainPermits();
+        Optional<BackgroundJob> jobOpt = jobDao.fetchPendingJob(memoryJobsInFlight.get() == 0);
+        if (running && jobOpt.isPresent() && jobDao.claimPendingJob(jobOpt.get().getId()) > 0) {
+          BackgroundJob job = jobOpt.get();
+          handOff(job);
+          slotHandedToTask = true;
+          dispatched = true;
+        } else if (jobOpt.isEmpty()) {
+          awaitJobOrTimeout(NO_JOB_SLEEP_SECONDS);
         }
-        workerPool.submit(() -> runClaimedJob(job));
-        slotHandedToTask = true;
-        dispatched = true;
-      } else if (jobOpt.isEmpty()) {
-        sleep(NO_JOB_SLEEP_SECONDS);
       }
       // A present-but-unclaimed job was taken by another worker/server; loop
       // again immediately to pick up the next pending job.
@@ -192,13 +247,33 @@ public class GenericBackgroundWorker implements Managed {
     return dispatched;
   }
 
+  private void awaitJobOrTimeout(final int seconds) throws InterruptedException {
+    wakeSignal.tryAcquire(seconds, TimeUnit.SECONDS);
+  }
+
+  // Counts a memory job before submitting so the next poll sees it, and takes the count back if
+  // the hand-off fails; the poller survives that failure and a stuck count would block memory jobs.
+  private void handOff(final BackgroundJob job) {
+    final boolean memoryJob = isMemoryJob(job);
+    if (memoryJob) {
+      memoryJobsInFlight.incrementAndGet();
+    }
+    try {
+      workerPool.submit(() -> PerRequestContextCleaner.runInCleanContext(() -> runClaimedJob(job)));
+    } catch (Throwable failure) {
+      if (memoryJob) {
+        memoryJobsInFlight.decrementAndGet();
+      }
+      throw failure;
+    }
+  }
+
   private void runClaimedJob(BackgroundJob job) {
     inFlightJobIds.add(job.getId());
     try {
       processJob(job);
     } catch (Exception e) {
-      LOG.error("Background Job {} failed with unexpected error", job.getId(), e);
-      jobDao.updateJobStatus(job.getId(), BackgroundJob.Status.FAILED);
+      failUnlessLeftForRecovery(job, e, () -> markJobAsFailedUnexpectedly(job, e));
     } finally {
       inFlightJobIds.remove(job.getId());
       if (isMemoryJob(job)) {
@@ -209,10 +284,8 @@ public class GenericBackgroundWorker implements Managed {
   }
 
   private boolean isMemoryJob(BackgroundJob job) {
-    // Collate can load an older generated JobType enum while running this worker.
-    return job.getJobType() == BackgroundJob.JobType.CONTEXT_MEMORY_EXTRACTION
-        || (job.getJobType() != null
-            && JobDAO.ONTOLOGY_MEMORY_DERIVATION_JOB_TYPE.equals(job.getJobType().name()));
+    return BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION.equals(job.getJobType())
+        || BackgroundJobTypes.MEMORY_GLOSSARY_DERIVATION.equals(job.getJobType());
   }
 
   private void processJob(BackgroundJob job) {
@@ -231,9 +304,45 @@ public class GenericBackgroundWorker implements Managed {
         sendJobStatusUpdate(job);
       }
     } catch (BackgroundJobException e) {
-      markJobAsFailed(job, e);
-      sendJobStatusUpdate(job);
+      failUnlessLeftForRecovery(job, e, () -> markJobAsFailedAndNotify(job, e));
     }
+  }
+
+  private void failUnlessLeftForRecovery(BackgroundJob job, Exception failure, Runnable fail) {
+    if (isLeftForRecovery(job, failure)) {
+      LOG.info(
+          "Background Job {} ended during a server stop and is left RUNNING for recovery: {}",
+          job.getId(),
+          ExceptionUtils.getRootCauseMessage(failure));
+    } else {
+      fail.run();
+    }
+  }
+
+  // A stop leaves a memory extraction job RUNNING, as a crash would, for the stale-job reaper to
+  // requeue. Other types are still marked FAILED, which Collate's admin-ops jobs depend on.
+  // ADR:2026-11-09-a-server-stop-leaves-memory-extraction-for-recovery
+  static boolean isLeftForRecovery(BackgroundJob job, Throwable failure) {
+    return RECOVERED_AFTER_STOP.contains(job.getJobType())
+        && Interruptions.isStopInterruption(failure);
+  }
+
+  // A stopped inherited-change fan-out page or assignee refresh is requeued too, so it goes on
+  // after a restart.
+  private static final Set<String> RECOVERED_AFTER_STOP =
+      Set.of(
+          BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION,
+          BackgroundJobTypes.INHERITED_CHANGE_FAN_OUT,
+          BackgroundJobTypes.DERIVED_ASSIGNEE_REFRESH);
+
+  private void markJobAsFailedAndNotify(BackgroundJob job, BackgroundJobException e) {
+    markJobAsFailed(job, e);
+    sendJobStatusUpdate(job);
+  }
+
+  private void markJobAsFailedUnexpectedly(BackgroundJob job, Exception e) {
+    LOG.error("Background Job {} failed with unexpected error", job.getId(), e);
+    jobDao.updateJobStatus(job.getId(), BackgroundJob.Status.FAILED);
   }
 
   private void markJobAsCompleted(BackgroundJob job) {

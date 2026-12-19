@@ -13,7 +13,6 @@
 import { isEmpty, isEqual, isUndefined } from 'lodash';
 import { FQN_SEPARATOR_CHAR } from '../constants/char.constants';
 import { EntityField } from '../constants/Feeds.constants';
-import { TASK_SANITIZE_VALUE_REGEX } from '../constants/regex.constants';
 import { EntityType, FqnPart } from '../enums/entity.enum';
 import type { APIEndpoint } from '../generated/entity/data/apiEndpoint';
 import type { Chart } from '../generated/entity/data/chart';
@@ -36,9 +35,9 @@ import type {
   Option,
 } from '../pages/TasksPage/TasksPage.interface';
 import { getEntityName } from './EntityNameUtils';
-import { ENTITY_LINK_SEPARATOR } from './EntityPureUtils';
 import { getPartialNameFromTableFQN } from './FqnUtils';
 import { getOwnHandler } from './RecordUtils';
+import { getTaskFieldNames } from './TaskFieldPathUtils';
 
 type EntityColumns = Column[] | PipelineTask[] | MlFeature[] | Field[];
 
@@ -150,21 +149,6 @@ export const getColumnObjectByPath = (
   );
 };
 
-const TASK_FIELD_CONTAINER_MAP: Record<string, string> = {
-  'messageSchema.schemaFields': 'messageSchema',
-  'dataModel.columns': 'dataModel',
-  'requestSchema.schemaFields': 'requestSchema',
-  'responseSchema.schemaFields': 'responseSchema',
-};
-
-export const getNormalizedTaskFieldContainer = (field?: string | null) => {
-  if (!field) {
-    return undefined;
-  }
-
-  return TASK_FIELD_CONTAINER_MAP[field] ?? field;
-};
-
 export const getTaskFieldColumns = (
   entityType: EntityType,
   entityData: EntityData,
@@ -182,46 +166,6 @@ export const getTaskFieldColumns = (
     default:
       return getEntityColumnsDetails(entityType, entityData);
   }
-};
-
-export const getFormattedTaskFieldValue = (value?: string | null) => {
-  if (!value) {
-    return undefined;
-  }
-
-  if (!value.includes('.') || /^".*"$/.test(value)) {
-    return value;
-  }
-
-  return `"${value}"`;
-};
-
-export const getDescriptionTaskFieldPath = (
-  field?: string | null,
-  value?: string | null
-) => {
-  const container = getNormalizedTaskFieldContainer(field);
-  const formattedValue = getFormattedTaskFieldValue(value);
-
-  if (!container || !formattedValue) {
-    return EntityField.DESCRIPTION;
-  }
-
-  return `${container}${ENTITY_LINK_SEPARATOR}${formattedValue}${ENTITY_LINK_SEPARATOR}description`;
-};
-
-export const getTagTaskFieldPath = (
-  field?: string | null,
-  value?: string | null
-) => {
-  const container = getNormalizedTaskFieldContainer(field);
-  const formattedValue = getFormattedTaskFieldValue(value);
-
-  if (!container || !formattedValue) {
-    return undefined;
-  }
-
-  return `${container}.${formattedValue}`;
 };
 
 export const getEntityTaskDetails = (
@@ -330,10 +274,6 @@ export const getEntityTableName = (
   name: string,
   entityData: EntityData
 ): string => {
-  if (name.includes('.')) {
-    return name;
-  }
-
   const finder = getOwnHandler(ENTITY_TABLE_NAME_FINDERS, entityType);
   if (!finder) {
     return name;
@@ -361,11 +301,17 @@ export const getTaskMessage = ({
   field: string | null;
   startMessage: string;
 }) => {
-  const sanitizeValue = value?.replaceAll(TASK_SANITIZE_VALUE_REGEX, '') ?? '';
+  // The task name must not carry the quotes of a dotted name: the server
+  // rejects a task whose name contains a double quote. Only a top-level field
+  // is looked up for its display name, so a nested path such as address.city
+  // never matches a top-level column literally named "address.city".
+  const fieldNames = getTaskFieldNames(value);
+  const fieldName =
+    fieldNames.length === 1
+      ? getEntityTableName(entityType, fieldNames[0], entityData)
+      : fieldNames.join(FQN_SEPARATOR_CHAR);
 
-  const entityColumnsName = field
-    ? `${field}/${getEntityTableName(entityType, sanitizeValue, entityData)}`
-    : '';
+  const entityColumnsName = field ? `${field}/${fieldName}` : '';
 
   return `${startMessage} for ${entityType} ${getEntityName(
     entityData

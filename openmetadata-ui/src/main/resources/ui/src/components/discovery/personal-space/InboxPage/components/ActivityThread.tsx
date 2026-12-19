@@ -13,7 +13,6 @@
 
 import {
   Box,
-  Button,
   ButtonUtility,
   Skeleton,
   Typography,
@@ -25,15 +24,11 @@ import { compare } from 'fast-json-patch';
 import { isEmpty } from 'lodash';
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import ActivityFeedEditorNew from '../../../../../components/ActivityFeed/ActivityFeedEditor/ActivityFeedEditorNew';
 import Reactions from '../../../../../components/ActivityFeed/Reactions/Reactions';
 import DeleteModal from '../../../../../components/common/DeleteModal/DeleteModal';
 import ProfilePicture from '../../../../../components/common/ProfilePicture/ProfilePicture';
 import RichTextEditorPreviewerV1 from '../../../../../components/common/RichTextEditor/RichTextEditorPreviewerV1';
-import {
-  ReactionOperation,
-  ReactionsVariant,
-} from '../../../../../enums/reactions.enum';
+import { ReactionOperation } from '../../../../../enums/reactions.enum';
 import { ConversationReply } from '../../../../../generated/entity/feed/conversation';
 import { Access } from '../../../../../generated/entity/policies/accessControl/resourcePermission';
 import { Reaction, ReactionType } from '../../../../../generated/type/reaction';
@@ -47,27 +42,17 @@ import {
 } from '../../../../../rest/conversationsAPI';
 import { getEntityName } from '../../../../../utils/EntityNameUtils';
 import {
+  canDeleteFeedPost,
   getFrontEndFormat,
-  MarkdownToHTMLConverter,
 } from '../../../../../utils/FeedUtilsPure';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
+import CommentComposer, {
+  CommentEditForm,
+} from '../../../../common/CommentComposer/CommentComposer';
 import { formatActivityTime, INBOX_MESSAGE_CLASS } from '../inbox.utils';
+import { useConfirmDelete } from '../useConfirmDelete';
 import { useFeedDeleteAccess } from '../useFeedDeleteAccess';
 import AuthorPopover from './AuthorPopover';
-import InboxCommentComposer from './InboxCommentComposer';
-
-// Admins bypass policy evaluation server-side. ConditionalAllow → author
-// only: exact for the default isOwner() rule; an approximation for other
-// conditional rules, since the blanket permissions endpoint never evaluates
-// conditions (see useFeedDeleteAccess). The backend re-authorizes on click.
-const canDeleteReply = (
-  isAdmin: boolean,
-  deleteAccess: Access | undefined,
-  isAuthor: boolean
-) =>
-  isAdmin ||
-  deleteAccess === Access.Allow ||
-  (deleteAccess === Access.ConditionalAllow && isAuthor);
 
 interface ReplyReactionsProps {
   reactions?: Reaction[];
@@ -90,7 +75,6 @@ const ReplyReactions = ({
     )}>
     <Reactions
       reactions={reactions ?? []}
-      variant={ReactionsVariant.Pill}
       onReactionSelect={onReactionSelect}
     />
   </Box>
@@ -123,15 +107,9 @@ const ReplyRow = ({
     getEntityName(user) || reply.author?.displayName || authorLogin;
   const isAuthor =
     Boolean(currentUser?.name) && authorLogin === currentUser?.name;
-  const canDelete = canDeleteReply(
-    Boolean(currentUser?.isAdmin),
-    deleteAccess,
-    isAuthor
-  );
+  const canDelete = canDeleteFeedPost(currentUser, deleteAccess, reply.author);
 
   const [isEditing, setIsEditing] = useState(false);
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   const handleEditSave = useCallback(
     async (message: string) => {
@@ -150,19 +128,12 @@ const ReplyRow = ({
     [reply, threadId, onChanged]
   );
 
-  const handleDelete = useCallback(async () => {
-    setIsDeleting(true);
-    try {
+  const { requestDelete, modalProps } = useConfirmDelete(
+    useCallback(async () => {
       await deleteConversationReply(threadId, reply.id);
       onChanged();
-    } catch (error) {
-      showErrorToast(error as AxiosError);
-    } finally {
-      // Close on failure too — retry clicks stack identical error toasts.
-      setShowDeleteDialog(false);
-      setIsDeleting(false);
-    }
-  }, [reply.id, threadId, onChanged]);
+    }, [reply.id, threadId, onChanged])
+  );
 
   const handleReaction = useCallback(
     async (reactionType: ReactionType, operation: ReactionOperation) => {
@@ -208,46 +179,32 @@ const ReplyRow = ({
               gap={1}>
               {isAuthor && (
                 <ButtonUtility
-                  color="tertiary"
                   data-testid="edit-message"
-                  icon={<Edit01 height={16} width={16} />}
-                  size="xs"
+                  icon={Edit01}
+                  size="lg"
                   tooltip={t('label.edit')}
                   onClick={() => setIsEditing(true)}
                 />
               )}
               {canDelete && (
                 <ButtonUtility
-                  color="tertiary"
                   data-testid="delete-message"
-                  icon={<Trash01 height={16} width={16} />}
-                  size="xs"
+                  icon={Trash01}
+                  size="lg"
                   tooltip={t('label.delete')}
-                  onClick={() => setShowDeleteDialog(true)}
+                  onClick={requestDelete}
                 />
               )}
             </Box>
           )}
         </Box>
         {isEditing ? (
-          <Box data-testid="edit-message-editor" direction="col" gap={2}>
-            <ActivityFeedEditorNew
-              focused
-              defaultValue={MarkdownToHTMLConverter.makeHtml(
-                getFrontEndFormat(reply.message)
-              )}
-              onSave={handleEditSave}
-            />
-            <Box align="center" className="tw:justify-end">
-              <Button
-                color="link-gray"
-                data-testid="cancel-edit-message"
-                size="sm"
-                onPress={() => setIsEditing(false)}>
-                {t('label.cancel')}
-              </Button>
-            </Box>
-          </Box>
+          <CommentEditForm
+            message={reply.message}
+            testId="edit-message"
+            onCancel={() => setIsEditing(false)}
+            onSave={handleEditSave}
+          />
         ) : (
           <RichTextEditorPreviewerV1
             className={classNames(INBOX_MESSAGE_CLASS, 'tw:text-sm')}
@@ -262,11 +219,8 @@ const ReplyRow = ({
 
       <DeleteModal
         entityTitle={t('label.comment')}
-        isDeleting={isDeleting}
         message={t('message.confirm-delete-message')}
-        open={showDeleteDialog}
-        onCancel={() => setShowDeleteDialog(false)}
-        onDelete={handleDelete}
+        {...modalProps}
       />
     </Box>
   );
@@ -313,7 +267,7 @@ const ActivityThread = ({
           />
         ))
       )}
-      <InboxCommentComposer
+      <CommentComposer
         focused={focusComposer}
         placeHolder={t('label.reply-in-conversation')}
         onSave={onReply}

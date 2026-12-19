@@ -37,7 +37,7 @@ jest.mock('axios', () => ({
 }));
 
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
-  Tag: jest.fn(() => null),
+  Tag01: jest.fn(() => null),
 }));
 
 const makeRawResult = (fqn: string): RawTagResult => ({
@@ -98,6 +98,71 @@ describe('useClassificationTreeData', () => {
       labelType: LabelType.Manual,
       state: State.Confirmed,
     });
+  });
+
+  it('names the classification and the FQN of same-named tags', async () => {
+    const withClassification = (fqn: string, classification: string) => ({
+      ...makeRawResult(fqn),
+      data: {
+        name: fqn.split('.').pop(),
+        classification: { name: classification, type: 'classification' },
+      },
+    });
+    (tagClassBase.getTags as jest.Mock).mockResolvedValue({
+      data: [
+        withClassification('SecurityLevel.Confidential', 'SecurityLevel'),
+        withClassification('SourceLabel.Confidential', 'SourceLabel'),
+      ],
+    });
+    const { result } = renderHook(() => useClassificationTreeData());
+
+    const { nodes } = await result.current({ searchTerm: 'confidential' });
+
+    expect(
+      nodes.map(({ label, description, title }) => ({
+        label,
+        description,
+        title,
+      }))
+    ).toEqual([
+      {
+        label: 'Confidential',
+        description: 'SecurityLevel',
+        title: 'SecurityLevel.Confidential',
+      },
+      {
+        label: 'Confidential',
+        description: 'SourceLabel',
+        title: 'SourceLabel.Confidential',
+      },
+    ]);
+  });
+
+  it('pages through tags with the page number as the cursor', async () => {
+    const firstPage = Array.from({ length: 10 }, (_, i) =>
+      makeRawResult(`Cls.Tag${i}`)
+    );
+    (tagClassBase.getTags as jest.Mock)
+      .mockResolvedValueOnce({ data: firstPage, paging: { total: 12 } })
+      .mockResolvedValueOnce({
+        data: [makeRawResult('Cls.Tag10'), makeRawResult('Cls.Tag11')],
+        paging: { total: 12 },
+      });
+    const { result } = renderHook(() => useClassificationTreeData());
+
+    const first = await result.current({ searchTerm: 'tag' });
+
+    expect(first).toEqual(
+      expect.objectContaining({ hasMore: true, nextCursor: '2', total: 12 })
+    );
+
+    const second = await result.current({ searchTerm: 'tag', after: '2' });
+
+    expect(tagClassBase.getTags).toHaveBeenLastCalledWith('tag', 2);
+    expect(second.nodes).toHaveLength(2);
+    expect(second).toEqual(
+      expect.objectContaining({ hasMore: false, nextCursor: undefined })
+    );
   });
 
   it('uses searchTerm when provided', async () => {

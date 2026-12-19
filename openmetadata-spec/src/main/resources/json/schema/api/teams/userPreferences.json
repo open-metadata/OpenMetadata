@@ -11,10 +11,13 @@
       "$ref": "../../type/basic.json#/definitions/uuid"
     },
     "preferences": {
-      "description": "List of typed per-user UI preferences (e.g. appMode). Each entry is a discriminated union keyed by `type`.",
+      "description": "List of typed per-user UI preferences (e.g. appMode, aiModeIntroVideo). Each entry is a discriminated union keyed by `type`.",
       "type": "array",
       "items": {
-        "oneOf": [{ "$ref": "./preferences/appModePreference.json" }]
+        "oneOf": [
+          { "$ref": "./preferences/appModePreference.json" },
+          { "$ref": "./preferences/aiModeIntroVideoPreference.json" }
+        ]
       },
       "default": []
     },

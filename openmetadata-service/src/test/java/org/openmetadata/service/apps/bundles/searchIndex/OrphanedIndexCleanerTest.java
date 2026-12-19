@@ -4,10 +4,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -16,16 +18,18 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.search.IndexMapping;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.search.IndexManagementClient.IndexStats;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
 
 class OrphanedIndexCleanerTest {
 
-  private final OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner(Set::of);
+  private final OrphanedIndexCleaner cleaner = new OrphanedIndexCleaner();
   private final SearchClient searchClient = mock(SearchClient.class);
 
   @Test
@@ -63,19 +67,86 @@ class OrphanedIndexCleanerTest {
   }
 
   @Test
-  void aStagedIndexARunStillWritesToIsNotAnOrphan() {
+  void aStagedIndexAnUnfinishedJobIsBuildingIsNotAnOrphanHoweverOld() {
     long oldTimestamp = System.currentTimeMillis() - (31L * 60 * 1000);
-    String stillRebuilding = "table_rebuild_" + oldTimestamp;
-    String abandoned = "user_rebuild_" + oldTimestamp;
-    when(searchClient.listIndicesByPrefix("")).thenReturn(Set.of(stillRebuilding, abandoned));
-    when(searchClient.getAliases(stillRebuilding)).thenReturn(Set.of());
-    when(searchClient.getAliases(abandoned)).thenReturn(Set.of());
+    String building = "table_search_index_rebuild_" + oldTimestamp;
+    String leftover = "user_search_index_rebuild_" + oldTimestamp;
+    when(searchClient.listIndicesByPrefix("")).thenReturn(Set.of(building, leftover));
+    when(searchClient.getAliases(leftover)).thenReturn(Set.of());
+    CollectionDAO collectionDAO =
+        daoWithUnfinishedJobs(jobRecord("RUNNING", "{\"table\":\"" + building + "\"}"));
 
-    List<OrphanedIndexCleaner.OrphanedIndex> orphaned =
-        new OrphanedIndexCleaner(() -> Set.of(stillRebuilding))
-            .findOrphanedRebuildIndices(searchClient);
+    OrphanedIndexCleaner.CleanupResult result =
+        new OrphanedIndexCleaner(collectionDAO).cleanupOrphanedIndices(searchClient);
 
-    assertEquals(List.of(abandoned), orphaned.stream().map(index -> index.indexName()).toList());
+    assertEquals(List.of(leftover), result.deletedIndices());
+    verify(searchClient, never()).deleteIndex(building);
+  }
+
+  @Test
+  void noRebuildIndexIsDeletedWhileAJobHasNotRecordedItsStagedIndexes() {
+    long oldTimestamp = System.currentTimeMillis() - (31L * 60 * 1000);
+    when(searchClient.listIndicesByPrefix(""))
+        .thenReturn(Set.of("table_search_index_rebuild_" + oldTimestamp));
+    CollectionDAO collectionDAO = daoWithUnfinishedJobs(jobRecord("INITIALIZING", null));
+
+    OrphanedIndexCleaner.CleanupResult result =
+        new OrphanedIndexCleaner(collectionDAO).cleanupOrphanedIndices(searchClient);
+
+    assertEquals(0, result.found());
+    verify(searchClient, never()).deleteIndex(anyString());
+  }
+
+  @Test
+  void noRebuildIndexIsDeletedWhenUnfinishedJobsCannotBeRead() {
+    long oldTimestamp = System.currentTimeMillis() - (31L * 60 * 1000);
+    when(searchClient.listIndicesByPrefix(""))
+        .thenReturn(Set.of("table_search_index_rebuild_" + oldTimestamp));
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    CollectionDAO.SearchIndexJobDAO jobDAO = mock(CollectionDAO.SearchIndexJobDAO.class);
+    when(collectionDAO.searchIndexJobDAO()).thenReturn(jobDAO);
+    when(jobDAO.findByStatuses(anyList())).thenThrow(new IllegalStateException("db down"));
+
+    OrphanedIndexCleaner.CleanupResult result =
+        new OrphanedIndexCleaner(collectionDAO).cleanupOrphanedIndices(searchClient);
+
+    assertEquals(0, result.found());
+    verify(searchClient, never()).deleteIndex(anyString());
+  }
+
+  private static CollectionDAO daoWithUnfinishedJobs(
+      CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord... jobs) {
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    CollectionDAO.SearchIndexJobDAO jobDAO = mock(CollectionDAO.SearchIndexJobDAO.class);
+    when(collectionDAO.searchIndexJobDAO()).thenReturn(jobDAO);
+    when(jobDAO.findByStatuses(
+            List.of("INITIALIZING", "READY", "RUNNING", "PROMOTING", "STOPPING")))
+        .thenReturn(List.of(jobs));
+    return collectionDAO;
+  }
+
+  private static CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord jobRecord(
+      String status, String stagedIndexMapping) {
+    long now = System.currentTimeMillis();
+    return new CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord(
+        UUID.randomUUID().toString(),
+        status,
+        "{}",
+        null,
+        stagedIndexMapping,
+        10,
+        0,
+        0,
+        0,
+        "{}",
+        "admin",
+        now,
+        now,
+        null,
+        now,
+        null,
+        null,
+        1);
   }
 
   @Test
@@ -248,6 +319,28 @@ class OrphanedIndexCleanerTest {
     assertEquals(0, cleaner.detachOrphanedIndexesFromAliases(repository));
 
     assertEquals(Set.of(staged), aliases.get("all"));
+  }
+
+  @Test
+  void detachesAPromotedRebuildOfARemovedEntityType() {
+    // A 1.12 cluster that ever reindexed serves aiAgent from ai_agent_search_index_rebuild_<millis>
+    // under a cluster alias. That name never ends in _search_index, so it used to slip past the
+    // sweep and keep 500-ing zero-hit non-admin searches through `all` after the upgrade.
+    SearchRepository repository = aiApplicationOnlyRepository();
+    when(repository.getClusterAlias()).thenReturn("prod");
+    String live = "prod_ai_application_search_index_rebuild_1792390274099";
+    String orphan = "prod_ai_agent_search_index_rebuild_1792283401518";
+    Map<String, Set<String>> aliases =
+        stubAliasTable(
+            Map.of(
+                "prod_all", Set.of(live, orphan),
+                "prod_aiApplication", Set.of(live),
+                "prod_dataAssetEmbeddings", Set.of(live)));
+
+    assertEquals(1, cleaner.detachOrphanedIndexesFromAliases(repository));
+
+    assertEquals(Set.of(live), aliases.get("prod_all"));
+    assertEquals(Set.of(live), aliases.get("prod_aiApplication"));
   }
 
   @Test

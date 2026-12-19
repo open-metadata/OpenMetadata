@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import {
-  Button,
+  ButtonUtility,
   FieldProp,
   FieldTypes,
   FormItemLabel,
@@ -61,13 +61,13 @@ export const TABLE2_KEY_COLUMNS = 'table2.keyColumns';
 export const KEY_COLUMNS = 'keyColumns';
 export const USE_COLUMNS = 'useColumns';
 
-const NUMERIC_DATA_TYPES = [
+const NUMERIC_DATA_TYPES = new Set([
   TestDataType.Number,
   TestDataType.Int,
   TestDataType.Decimal,
   TestDataType.Double,
   TestDataType.Float,
-];
+]);
 
 const paramFieldName = (name: string): string =>
   `params.${sanitizeParamName(name)}`;
@@ -160,12 +160,12 @@ const ColumnArrayField: React.FC<ColumnArrayFieldProps> = ({
           required={data.required}
           tooltip={data.description}
         />
-        <Button
-          aria-label={t('label.add-entity', { entity: label })}
+        <ButtonUtility
+          color="primary"
           data-testid={`add-${data.name}`}
-          disabled={disabled}
-          iconLeading={Plus}
-          size="xs"
+          icon={Plus}
+          isDisabled={disabled}
+          tooltip={t('label.add-entity', { entity: label })}
           onClick={() => append({ value: undefined } as never)}
         />
       </div>
@@ -198,12 +198,13 @@ const ColumnArrayField: React.FC<ColumnArrayFieldProps> = ({
               },
             } as FieldProp)}
           </div>
-          <Button
+          <ButtonUtility
             color="tertiary-destructive"
             data-testid={`remove-${data.name}-${index}`}
-            disabled={disabled}
-            iconLeading={Trash01}
-            size="xs"
+            icon={Trash01}
+            isDisabled={disabled}
+            size="sm"
+            tooltip={t('label.remove')}
             onClick={() => remove(index)}
           />
         </div>
@@ -402,7 +403,7 @@ const TableDiffFields: React.FC<TableDiffFieldsProps> = ({
       };
     }
 
-    if (data.dataType && NUMERIC_DATA_TYPES.includes(data.dataType)) {
+    if (data.dataType && NUMERIC_DATA_TYPES.has(data.dataType)) {
       return { ...baseField, type: FieldTypes.NUMBER };
     }
 

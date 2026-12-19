@@ -12,14 +12,11 @@
  */
 
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { SIZE } from '../../../../enums/common.enum';
 import { LandingPageWidgetKeys } from '../../../../enums/CustomizablePage.enum';
 import EmptyWidgetPlaceholder from './EmptyWidgetPlaceholder';
 import { EmptyWidgetPlaceholderProps } from './EmptyWidgetPlaceholder.interface';
 
 const mockProps: EmptyWidgetPlaceholderProps = {
-  iconHeight: SIZE.MEDIUM,
-  iconWidth: SIZE.MEDIUM,
   widgetKey: LandingPageWidgetKeys.ACTIVITY_FEED,
   handleOpenAddWidgetModal: jest.fn(),
   handlePlaceholderWidgetKey: jest.fn(),
@@ -30,13 +27,7 @@ const mockProps: EmptyWidgetPlaceholderProps = {
 describe('EmptyWidgetPlaceholder component', () => {
   it('EmptyWidgetPlaceholder should render properly', async () => {
     await act(async () => {
-      render(
-        <EmptyWidgetPlaceholder
-          {...mockProps}
-          iconHeight={undefined}
-          iconWidth={undefined}
-        />
-      );
+      render(<EmptyWidgetPlaceholder {...mockProps} />);
     });
 
     expect(
@@ -44,7 +35,6 @@ describe('EmptyWidgetPlaceholder component', () => {
     ).toBeInTheDocument();
     expect(screen.getByTestId('drag-widget-button')).toBeInTheDocument();
     expect(screen.getByTestId('remove-widget-button')).toBeInTheDocument();
-    expect(screen.getByTestId('no-data-image')).toBeInTheDocument();
     expect(
       screen.getByText('message.adding-new-entity-is-easy-just-give-it-a-spin')
     ).toBeInTheDocument();

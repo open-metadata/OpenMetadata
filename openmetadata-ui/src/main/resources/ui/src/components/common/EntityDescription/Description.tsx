@@ -11,10 +11,21 @@
  *  limitations under the License.
  */
 
-import { Box, Divider, Typography } from '@openmetadata/ui-core-components';
+import {
+  Box,
+  ButtonUtility,
+  Divider,
+  Typography,
+} from '@openmetadata/ui-core-components';
+import {
+  Edit01,
+  MessageChatSquare,
+  MessagePlusSquare,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { lazy, ReactNode, useCallback, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { ENTITY_DESCRIPTION_MAX_PREVIEW_CHARACTERS } from '../../../constants/constants';
 import { EntityField } from '../../../constants/Feeds.constants';
 import { Domain } from '../../../generated/entity/domains/domain';
 import { useFqn } from '../../../hooks/useFqn';
@@ -31,17 +42,7 @@ import { useGenericContext } from '../../Customization/GenericProvider/GenericCo
 import { useSuggestionsContext } from '../../Suggestions/SuggestionsProvider/SuggestionsProvider';
 import SuggestionsSlider from '../../Suggestions/SuggestionsSlider/SuggestionsSlider';
 import DescriptionSourceBadge from '../DescriptionSourceBadge/DescriptionSourceBadge';
-import {
-  CommentIconButton,
-  EditIconButton,
-  RequestIconButton,
-} from '../IconButtons/EditIconButton';
 import RichTextEditorPreviewerV1 from '../RichTextEditor/RichTextEditorPreviewerV1';
-import {
-  WidgetCommentButton,
-  WidgetEditButton,
-  WidgetRequestButton,
-} from '../WidgetActionButton/WidgetActionButton';
 import { DescriptionProps } from './Description.interface';
 import { EntityAttachmentProvider } from './EntityAttachmentProvider/EntityAttachmentProvider';
 
@@ -150,18 +151,11 @@ const Description = ({
         ? handleUpdateDescription
         : handleRequestDescription;
 
-      button = isWidgetHeader ? (
-        <WidgetRequestButton
+      button = (
+        <ButtonUtility
           data-testid="request-description"
-          title={requestLabel}
-          onClick={handleRequest}
-        />
-      ) : (
-        <RequestIconButton
-          newLook
-          data-testid="request-description"
-          size="small"
-          title={requestLabel}
+          icon={MessagePlusSquare}
+          tooltip={requestLabel}
           onClick={handleRequest}
         />
       );
@@ -173,7 +167,6 @@ const Description = ({
     entityType,
     handleUpdateDescription,
     handleRequestDescription,
-    isWidgetHeader,
   ]);
 
   const editDescriptionLabel = t('label.edit-entity', {
@@ -186,33 +179,19 @@ const Description = ({
       entity: t('label.conversation'),
     });
     const openThread = () => onThreadLinkSelect?.(entityLink);
-    const editButton = isWidgetHeader ? (
-      <WidgetEditButton
+    const editButton = (
+      <ButtonUtility
         data-testid="edit-description"
-        title={editDescriptionLabel}
-        onClick={handleEditDescription}
-      />
-    ) : (
-      <EditIconButton
-        newLook
-        data-testid="edit-description"
-        size="small"
-        title={editDescriptionLabel}
+        icon={Edit01}
+        tooltip={editDescriptionLabel}
         onClick={handleEditDescription}
       />
     );
-    const commentButton = isWidgetHeader ? (
-      <WidgetCommentButton
+    const commentButton = (
+      <ButtonUtility
         data-testid="description-thread"
-        title={threadLabel}
-        onClick={openThread}
-      />
-    ) : (
-      <CommentIconButton
-        newLook
-        data-testid="description-thread"
-        size="small"
-        title={threadLabel}
+        icon={MessageChatSquare}
+        tooltip={threadLabel}
         onClick={openThread}
       />
     );
@@ -226,7 +205,6 @@ const Description = ({
     );
   }, [
     editDescriptionLabel,
-    isWidgetHeader,
     isReadOnly,
     isVersionView,
     hasEditAccess,
@@ -263,6 +241,7 @@ const Description = ({
           enableSeeMoreVariant={!removeBlur}
           isDescriptionExpanded={isDescriptionExpanded}
           markdown={description}
+          maxLength={ENTITY_DESCRIPTION_MAX_PREVIEW_CHARACTERS}
         />
       )
     );

@@ -14,14 +14,17 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
+import static org.openmetadata.service.util.EntityUtil.objectMatch;
 
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.type.EntityReference;
@@ -34,7 +37,12 @@ import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.ontology.OntologyChangeApplicationService;
+import org.openmetadata.service.ontology.OntologyChangeEvidenceView;
 import org.openmetadata.service.ontology.OntologyChangeSetValidator;
+import org.openmetadata.service.ontology.OntologyDraftNarrowing;
+import org.openmetadata.service.ontology.OntologyPackCatalog;
+import org.openmetadata.service.ontology.OntologyPackInstallations;
 import org.openmetadata.service.resources.ontology.OntologyChangeSetResource;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
@@ -42,6 +50,12 @@ import org.openmetadata.service.util.RestUtil.PutResponse;
 
 @Repository
 public class OntologyChangeSetRepository extends EntityRepository<OntologyChangeSet> {
+  private static final String OPERATIONS_FIELD = "operations";
+  private static final List<StoredParentReference<OntologyChangeSet>> STORED_PARENT_REFERENCES =
+      List.of(
+          new StoredParentReference<>(
+              OntologyChangeSet::getOntology, OntologyChangeSet::setOntology));
+
   private static final String UPDATE_FIELDS =
       "operations,undoCursor,state,reviewTask,applicationResult";
 
@@ -55,13 +69,40 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
         UPDATE_FIELDS);
   }
 
-  public List<OntologyChangeSet> findOpenBySourceMemoryId(final UUID memoryId) {
-    return daoCollection
-        .ontologyChangeSetDAO()
-        .findOpenBySourceMemoryId(memoryId.toString(), Relationship.DERIVED_FROM.ordinal())
-        .stream()
-        .map(json -> JsonUtils.readValue(json, OntologyChangeSet.class))
-        .toList();
+  @Override
+  protected EntityReference getParentReference(final OntologyChangeSet entity) {
+    return entity.getOntology();
+  }
+
+  @Override
+  protected String getInheritableFields(final String parentType) {
+    return Entity.ONTOLOGY.equals(parentType) ? "owners" : super.getInheritableFields(parentType);
+  }
+
+  @Override
+  public EntityInterface<?> getParentEntity(final OntologyChangeSet entity, final String fields) {
+    return entity.getOntology() == null
+        ? null
+        : Entity.getEntity(entity.getOntology(), fields, Include.ALL);
+  }
+
+  @Override
+  protected void applyInheritance(
+      final OntologyChangeSet entity, final Fields fields, final EntityInterface<?> parent) {
+    if (entity.getOntology() != null) {
+      inheritOwners(entity, fields, parent);
+    } else {
+      super.applyInheritance(entity, fields, parent);
+    }
+  }
+
+  /**
+   * The schema masks {@code operations} so that no change event holds them. A version of the draft
+   * is its content, and the resource that serves it asks the draft read right.
+   */
+  @Override
+  protected List<String> getMaskedFieldsShownInHistory() {
+    return List.of(OPERATIONS_FIELD);
   }
 
   @Override
@@ -81,10 +122,19 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
       entity.setUpdatedAt(System.currentTimeMillis());
     }
     OntologyChangeSetValidator.normalizeAndValidate(entity);
+    if (!update) {
+      OntologyPackInstallations.requireCurrent(OntologyPackCatalog.bundled(), entity);
+    }
     // Discarding must always succeed: a draft whose glossary was deleted, or whose planned
     // glossary has since been created elsewhere, would otherwise be impossible to clean up.
     if (entity.getState() != OntologyChangeSetState.DISCARDED) {
-      entity.setGlossaries(validateGlossaries(entity, update));
+      if (entity.getOntology() != null) {
+        entity.setOntology(
+            Entity.getEntityReferenceById(
+                Entity.ONTOLOGY, entity.getOntology().getId(), Include.NON_DELETED));
+      } else {
+        entity.setGlossaries(validateGlossaries(entity, update));
+      }
     }
     validateStateResult(entity);
   }
@@ -107,7 +157,7 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
       final OntologyChangeSet changeSet, final EntityReference reference, final boolean update) {
     final Glossary planned = plannedGlossary(changeSet, reference.getId());
     if (planned == null) {
-      return requireEditableGlossary(reference).getEntityReference();
+      return resolveGlossary(reference).getEntityReference();
     }
     if (!planned.getFullyQualifiedName().equals(reference.getFullyQualifiedName())
         || !planned.getName().equals(planned.getFullyQualifiedName())) {
@@ -143,17 +193,6 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
         .orElse(null);
   }
 
-  private static Glossary requireEditableGlossary(final EntityReference reference) {
-    final Glossary glossary = resolveGlossary(reference);
-    final boolean isReadOnly =
-        glossary.getOntologyConfiguration() != null
-            && Boolean.TRUE.equals(glossary.getOntologyConfiguration().getReadOnly());
-    if (isReadOnly) {
-      throw new BadRequestException("Reference ontology '" + glossary.getName() + "' is read-only");
-    }
-    return glossary;
-  }
-
   private static Glossary resolveGlossary(final EntityReference reference) {
     if (reference.getId() != null) {
       return Entity.getEntity(Entity.GLOSSARY, reference.getId(), "", Include.NON_DELETED);
@@ -181,7 +220,15 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
 
   @Override
   public void storeRelationships(final OntologyChangeSet entity) {
-    for (final EntityReference glossary : entity.getGlossaries()) {
+    if (entity.getOntology() != null) {
+      addRelationship(
+          entity.getOntology().getId(),
+          entity.getId(),
+          Entity.ONTOLOGY,
+          Entity.ONTOLOGY_CHANGE_SET,
+          Relationship.CONTAINS);
+    }
+    for (final EntityReference glossary : listOrEmpty(entity.getGlossaries())) {
       // A glossary the draft plans to create does not exist yet; it is linked once applied.
       if (plannedGlossary(entity, glossary.getId()) == null) {
         storeGlossaryRelationship(entity, glossary);
@@ -240,9 +287,16 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
       final List<OntologyChangeOperation> operations,
       final int undoCursor) {
     final OntologyChangeSet updated = editableCopy(id);
+    final List<OntologyChangeOperation> stored = updated.getOperations();
     updated.setOperations(operations);
     updated.setUndoCursor(undoCursor);
-    return persist(uriInfo, updated, user);
+    return persist(
+        uriInfo,
+        updated,
+        user,
+        () ->
+            OntologyDraftNarrowing.requireNoLostClasses(
+                updated, stored, OntologyChangeApplicationService::declaredConcepts));
   }
 
   public PutResponse<OntologyChangeSet> moveCursor(
@@ -268,7 +322,17 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
 
   private PutResponse<OntologyChangeSet> persist(
       final UriInfo uriInfo, final OntologyChangeSet updated, final String user) {
+    return persist(uriInfo, updated, user, () -> {});
+  }
+
+  // The check runs once the replacement is validated, so a malformed set reports its own error.
+  private PutResponse<OntologyChangeSet> persist(
+      final UriInfo uriInfo,
+      final OntologyChangeSet updated,
+      final String user,
+      final Runnable requirement) {
     prepareInternal(updated, true);
+    requirement.run();
     return createOrUpdate(uriInfo, updated, user);
   }
 
@@ -336,7 +400,12 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
 
     @Override
     public void entitySpecificUpdate(final boolean consolidatingChanges) {
-      if (!original.getGlossaries().equals(updated.getGlossaries())) {
+      if (!listOrEmpty(original.getGlossaries()).equals(listOrEmpty(updated.getGlossaries()))
+          || !Objects.equals(
+              original.getOntology() == null ? null : original.getOntology().getId(),
+              updated.getOntology() == null ? null : updated.getOntology().getId())
+          || !Objects.equals(original.getBaseWorkingRevision(), updated.getBaseWorkingRevision())
+          || !Objects.equals(original.getSourcePack(), updated.getSourcePack())) {
         throw new BadRequestException("Ontology change set scope is immutable");
       }
       if (updated.getState() == OntologyChangeSetState.APPLIED
@@ -351,12 +420,37 @@ public class OntologyChangeSetRepository extends EntityRepository<OntologyChange
             Entity.CONTEXT_MEMORY);
         storeSourceMemoryRelationships(updated);
       }
-      recordChange("operations", original.getOperations(), updated.getOperations(), true);
+      recordOperations();
       recordChange("undoCursor", original.getUndoCursor(), updated.getUndoCursor());
       recordChange("state", original.getState(), updated.getState());
       recordChange("reviewTask", original.getReviewTask(), updated.getReviewTask());
       recordChange(
           "applicationResult", original.getApplicationResult(), updated.getApplicationResult());
     }
+
+    /**
+     * A recorded change is read with every version and travels in change events, and neither has a
+     * single reader to decide the tables of the evidence for. So it holds the operations without
+     * their evidence, and an edit that changes evidence alone is stored without a new version.
+     */
+    private void recordOperations() {
+      recordChange(
+          OPERATIONS_FIELD,
+          OntologyChangeEvidenceView.withoutEvidence(original.getOperations()),
+          OntologyChangeEvidenceView.withoutEvidence(updated.getOperations()),
+          true);
+      recordChange(
+          OPERATIONS_FIELD,
+          original.getOperations(),
+          updated.getOperations(),
+          false,
+          objectMatch,
+          false);
+    }
+  }
+
+  @Override
+  protected List<StoredParentReference<OntologyChangeSet>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 }

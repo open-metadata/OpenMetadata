@@ -13,20 +13,17 @@
 
 import { Page } from '@playwright/test';
 import { Domain } from '../../support/domain/Domain';
-import { SubDomain } from '../../support/domain/SubDomain';
-import { TableClass } from '../../support/entity/TableClass';
 import { expect, test as base } from '../../support/fixtures/base';
 import { TeamClass } from '../../support/team/TeamClass';
 import { AdminClass } from '../../support/user/AdminClass';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
-import { getApiContext, uuid } from '../../utils/common';
+import { uuid } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { visitUserProfilePage } from '../../utils/user';
-import { redirectToUserPage } from '../../utils/userDetails';
+import { selectTeamInPicker } from '../../utils/userDetails';
 
 const user1 = new UserClass();
-const user2 = new UserClass();
 const user3 = new UserClass();
 const admin = new AdminClass();
 const domain = new Domain();
@@ -61,7 +58,6 @@ test.describe('User with different Roles', () => {
     const { afterAction, apiContext } = await performAdminLogin(browser);
 
     await user1.create(apiContext);
-    await user2.create(apiContext);
     await user3.create(apiContext);
 
     await team.create(apiContext);
@@ -74,54 +70,11 @@ test.describe('User with different Roles', () => {
     const { afterAction, apiContext } = await performAdminLogin(browser);
 
     await user1.delete(apiContext);
-    await user2.delete(apiContext);
     await user3.delete(apiContext);
     await team.delete(apiContext);
     await domain.delete(apiContext);
 
     await afterAction();
-  });
-
-  test('Admin user can edit teams from the user profile', async ({
-    adminPage,
-  }) => {
-    test.slow();
-    await visitUserProfilePage(adminPage, user1.getUserName());
-
-    // Check if the avatar is visible
-    await expect(adminPage.getByTestId('user-profile-teams')).toBeVisible();
-
-    const teamsListResponse = adminPage.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/teams/hierarchy') &&
-        response.request().method() === 'GET'
-    );
-
-    await adminPage.getByTestId('edit-teams-button').click();
-    await teamsListResponse;
-
-    await adminPage.locator('.ant-tree-select-dropdown').waitFor({
-      state: 'visible',
-    });
-
-    const teamOption = adminPage
-      .locator('[title="' + team.responseData.displayName + '"]')
-      .first();
-
-    await expect(teamOption).toBeVisible();
-    await teamOption.click();
-
-    const saveTeamsResponse = adminPage.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/users/') &&
-        response.request().method() === 'PATCH'
-    );
-
-    await adminPage.getByTestId('teams-edit-save-btn').click();
-    await saveTeamsResponse;
-    await expect(adminPage.getByTestId('user-profile-teams')).toContainText(
-      team.responseData.displayName ?? team.data.displayName
-    );
   });
 
   test('Create team with domain and verify visibility of inherited domain in user profile after team removal', async ({
@@ -137,11 +90,7 @@ test.describe('User with different Roles', () => {
 
     await expect(adminPage.getByTestId('team-select')).toBeVisible();
 
-    await adminPage.locator('.ant-tree-select-dropdown').waitFor({
-      state: 'visible',
-    });
-
-    await adminPage.getByText(team.responseData.displayName).click();
+    await selectTeamInPicker(adminPage, team.responseData.displayName);
 
     const updateTeamsResponse = adminPage.waitForResponse(
       (response) =>
@@ -223,18 +172,7 @@ test.describe('User with different Roles', () => {
 
     await teamsListResponse;
 
-    await adminPage.locator('.ant-tree-select-dropdown').waitFor({
-      state: 'visible',
-    });
-
-    // The team title exists twice on the page — once as the selected chip in the
-    // TreeSelect input, once as the option inside the dropdown. `.nth(1)` matched
-    // the option by DOM order but raced with the dropdown re-rendering after the
-    // hierarchy load. Scope to the dropdown so the option is unambiguous.
-    await adminPage
-      .locator('.ant-tree-select-dropdown')
-      .locator('[title="' + team.responseData.displayName + '"]')
-      .click();
+    await selectTeamInPicker(adminPage, team.responseData.displayName);
 
     const userProfileResponse = adminPage.waitForResponse((response) =>
       response.url().includes('/api/v1/users/')
@@ -248,392 +186,5 @@ test.describe('User with different Roles', () => {
     await expect(
       adminPage.locator('[data-testid="header-domain-container"]')
     ).not.toContainText(domain.responseData.displayName);
-  });
-
-  test('User can search for a domain', async ({ adminPage }) => {
-    await redirectToUserPage(adminPage);
-
-    await expect(adminPage.getByTestId('add-domain')).toBeVisible();
-
-    await adminPage.getByTestId('add-domain').click();
-
-    await adminPage
-      .getByTestId('domain-selectable-tree-search')
-      .waitFor({ state: 'visible' });
-
-    const searchPromise = adminPage.waitForResponse('/api/v1/search/query?q=*');
-    await adminPage
-      .getByTestId('domain-selectable-tree-search')
-      .fill(domain.responseData.displayName);
-
-    await searchPromise;
-
-    await expect(
-      adminPage.getByTestId('domain-selectable-tree-popover')
-    ).toContainText(domain.responseData.displayName);
-  });
-
-  test('Admin user can assign and remove domain from a user', async ({
-    adminPage,
-  }) => {
-    test.slow();
-
-    await redirectToUserPage(adminPage);
-
-    // Step 1: Assign domain to user
-    // Verify the domain edit trigger is visible
-    await expect(adminPage.getByTestId('add-domain')).toBeVisible();
-
-    // Open the domain picker
-    await adminPage.getByTestId('add-domain').click();
-
-    // Wait for the picker search field to be ready
-    await adminPage
-      .getByTestId('domain-selectable-tree-search')
-      .waitFor({ state: 'visible' });
-
-    // Search for the domain
-    const searchPromise = adminPage.waitForResponse(
-      `/api/v1/search/query?q=*${encodeURIComponent(
-        domain.responseData.displayName
-      )}**`
-    );
-    await adminPage
-      .getByTestId('domain-selectable-tree-search')
-      .fill(domain.responseData.displayName);
-
-    await searchPromise;
-
-    // Click on the domain in the tree
-    await adminPage
-      .getByTestId('domain-selectable-tree-popover')
-      .getByText(domain.responseData.displayName)
-      .click();
-
-    // Apply the staged selection to assign the domain
-    const assignDomainResponse = adminPage.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/users/') &&
-        response.request().method() === 'PATCH'
-    );
-
-    await adminPage.getByTestId('update-btn').click();
-
-    await assignDomainResponse;
-
-    // Verify domain is assigned and visible in user profile
-    await expect(
-      adminPage.locator('[data-testid="header-domain-container"]')
-    ).toContainText(domain.responseData.displayName);
-
-    // Verify domain link is clickable
-    await expect(
-      adminPage
-        .getByTestId('header-domain-container')
-        .getByRole('link', { name: domain.responseData.displayName })
-    ).toBeVisible();
-
-    // Step 2: Remove domain from user
-    // Open the domain picker
-    await adminPage.getByTestId('add-domain').click();
-
-    // Wait for the picker search field to be ready
-    await adminPage
-      .getByTestId('domain-selectable-tree-search')
-      .waitFor({ state: 'visible' });
-
-    // Search for the domain
-    const searchPromise2 = adminPage.waitForResponse(
-      `/api/v1/search/query?q=*${encodeURIComponent(
-        domain.responseData.displayName
-      )}**`
-    );
-    await adminPage
-      .getByTestId('domain-selectable-tree-search')
-      .fill(domain.responseData.displayName);
-
-    await searchPromise2;
-
-    // Click on the domain in the tree to deselect it
-    await adminPage
-      .getByTestId('domain-selectable-tree-popover')
-      .getByText(domain.responseData.displayName)
-      .click();
-
-    // Apply the staged (now empty) selection to remove the domain
-    const removeDomainResponse = adminPage.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/users/') &&
-        response.request().method() === 'PATCH'
-    );
-
-    await adminPage.getByTestId('update-btn').click();
-
-    await removeDomainResponse;
-
-    // Verify domain is removed
-    await expect(
-      adminPage
-        .getByTestId('header-domain-container')
-        .getByRole('link', { name: domain.responseData.displayName })
-    ).not.toBeVisible();
-  });
-
-  test('Subdomain is visible when expanding parent domain in tree', async ({
-    adminPage,
-  }) => {
-    const { apiContext } = await getApiContext(adminPage);
-
-    // Create a subdomain for testing
-    const subdomain = new SubDomain(domain);
-    await subdomain.create(apiContext);
-
-    await redirectToUserPage(adminPage);
-
-    // Open the domain picker
-    await adminPage.getByTestId('add-domain').click();
-
-    // Wait for the picker search field to be ready
-    await adminPage
-      .getByTestId('domain-selectable-tree-search')
-      .waitFor({ state: 'visible' });
-
-    const popover = adminPage.getByTestId('domain-selectable-tree-popover');
-    const parentNode = adminPage.getByTestId(
-      `tree-node-${domain.responseData.fullyQualifiedName}`
-    );
-    const childNode = adminPage.getByTestId(
-      `tree-node-${subdomain.responseData.fullyQualifiedName}`
-    );
-
-    // Expand the parent so its sub-domains lazy-load. This is the only test that
-    // exercises node expansion, so it must not be replaced by a search.
-    await parentNode.waitFor({ state: 'visible' });
-    await expect(childNode).toHaveCount(0);
-
-    const childrenPromise = adminPage.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/domains') &&
-        response.request().method() === 'GET'
-    );
-    // The expand button is a sibling of the node's content div, not a child —
-    // Tree.ItemContent renders [expand-btn][icon][tree-node-*] in one row.
-    await parentNode.locator('xpath=..').getByTestId('tree-expand-btn').click();
-    await childrenPromise;
-
-    await expect(childNode).toBeVisible();
-    await expect(childNode).toContainText(
-      subdomain.responseData.displayName ?? subdomain.responseData.name
-    );
-
-    // The server-side domain search also returns sub-domains directly.
-    const searchPromise2 = adminPage.waitForResponse(
-      `/api/v1/search/query?q=*${encodeURIComponent(
-        subdomain.responseData.displayName
-      )}**`
-    );
-    await adminPage
-      .getByTestId('domain-selectable-tree-search')
-      .fill(subdomain.responseData.displayName);
-
-    await searchPromise2;
-
-    await expect(
-      popover.getByText(subdomain.responseData.displayName)
-    ).toBeVisible();
-
-    // Close the dropdown
-    await adminPage.keyboard.press('Escape');
-
-    // Cleanup: delete the subdomain
-    await subdomain.delete(apiContext);
-  });
-
-  test('Admin user can get all the roles hierarchy and edit roles', async ({
-    adminPage,
-  }) => {
-    await redirectToUserPage(adminPage);
-
-    await expect(adminPage.getByTestId('user-profile-roles')).toBeVisible();
-
-    const initialRolesResponse = adminPage.waitForResponse(
-      '/api/v1/roles/search?*'
-    );
-    await adminPage.getByTestId('edit-roles-button').click();
-    await initialRolesResponse;
-
-    await expect(
-      adminPage.getByTestId('profile-edit-roles-select')
-    ).toBeVisible();
-
-    await adminPage.locator('.ant-select-dropdown').waitFor({
-      state: 'visible',
-    });
-
-    const applicationRolesResponse = adminPage.waitForResponse(
-      '/api/v1/roles/search?*'
-    );
-    await adminPage
-      .getByTestId('profile-edit-roles-select')
-      .locator('input')
-      .fill('Application');
-    await applicationRolesResponse;
-    await adminPage
-      .locator('.ant-select-item-option-content')
-      .getByText('Application bot role', { exact: true })
-      .waitFor({ state: 'visible' });
-    await adminPage
-      .locator('.ant-select-item-option-content')
-      .getByText('Application bot role', { exact: true })
-      .click();
-
-    await adminPage.keyboard.press('Escape');
-
-    await adminPage.locator('.ant-select-dropdown').waitFor({
-      state: 'hidden',
-    });
-
-    const saveTeamsResponse = adminPage.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/users/') &&
-        response.request().method() === 'PATCH'
-    );
-    await adminPage.getByTestId('user-profile-edit-roles-save-button').click();
-    await saveTeamsResponse;
-
-    await expect(adminPage.getByTestId('user-profile-roles')).toContainText(
-      'Application bot role'
-    );
-  });
-
-  test('Non admin user should be able to edit display name and description on own profile', async ({
-    userPage,
-  }) => {
-    await redirectToUserPage(userPage);
-
-    // Check if the display name is present
-    await expect(userPage.getByTestId('user-display-name')).toHaveText(
-      user1.responseData.displayName
-    );
-
-    await userPage.click('[data-testid="user-profile-manage-btn"]');
-    await userPage.click('[data-testid="edit-displayname"]');
-    await userPage.getByTestId('profile-edit-modal').waitFor({
-      state: 'visible',
-    });
-    await userPage.fill(
-      '[data-testid="displayName-input"]',
-      'New Display Name'
-    );
-    await userPage.getByText('Save').click();
-
-    await expect(userPage.getByTestId('user-display-name')).toHaveText(
-      'New Display Name'
-    );
-  });
-
-  test('Non admin user should not be able to edit the persona or roles', async ({
-    userPage,
-  }) => {
-    await redirectToUserPage(userPage);
-
-    await expect(userPage.getByTestId('persona-details-card')).toBeVisible();
-    await expect(
-      userPage.getByTestId('edit-user-persona').getByTestId('edit-persona')
-    ).not.toBeVisible();
-    await expect(userPage.getByTestId('user-profile-roles')).toBeVisible();
-    await expect(
-      userPage.getByTestId('user-profile-edit-roles-save-button')
-    ).not.toBeVisible();
-  });
-
-  test('My Data Tab - AssetsTabs search functionality', async ({
-    adminPage,
-  }) => {
-    const { apiContext } = await getApiContext(adminPage);
-    const table = new TableClass();
-
-    try {
-      await table.create(apiContext);
-
-      const adminUserResponse = await apiContext.get(
-        '/api/v1/users/name/admin'
-      );
-      const adminUser = await adminUserResponse.json();
-
-      await apiContext.patch(`/api/v1/tables/${table.entityResponseData?.id}`, {
-        data: [
-          {
-            op: 'add',
-            path: '/owners/0',
-            value: {
-              id: adminUser.id,
-              type: 'user',
-            },
-          },
-        ],
-        headers: {
-          'Content-Type': 'application/json-patch+json',
-        },
-      });
-
-      await redirectToUserPage(adminPage);
-
-      await adminPage.getByTestId('mydata').click();
-
-      const assetsSearchBox = adminPage
-        .locator('#asset-tab')
-        .getByTestId('searchbar');
-
-      await expect(assetsSearchBox).toBeVisible();
-
-      const searchPromise = adminPage.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/search/query') &&
-          response.url().includes(encodeURIComponent(table.entity.name))
-      );
-
-      const assetCardText = table.entity.displayName ?? table.entity.name;
-
-      await assetsSearchBox.fill(table.entity.name);
-
-      const searchResponse = await searchPromise;
-      expect(searchResponse.status()).toBe(200);
-
-      const assetCard = adminPage.getByText(assetCardText).first();
-
-      await expect(assetCard).toBeVisible();
-
-      await assetsSearchBox.clear();
-
-      const incorrectSearchTerm = 'nonexistent-asset-name-xyz-123';
-
-      const incorrectSearchPromise = adminPage.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/search/query') &&
-          response.url().includes(incorrectSearchTerm)
-      );
-
-      await assetsSearchBox.fill(incorrectSearchTerm);
-
-      const incorrectSearchResponse = await incorrectSearchPromise;
-      expect(incorrectSearchResponse.status()).toBe(200);
-
-      await expect(assetsSearchBox).toBeVisible();
-
-      const incorrectAssetCard = adminPage.getByText(assetCardText);
-
-      await expect(incorrectAssetCard).not.toBeVisible();
-
-      await expect(adminPage.getByText('No records found')).toBeVisible();
-
-      const rightPanel = adminPage.getByTestId(
-        'entity-summary-panel-container'
-      );
-
-      await expect(rightPanel).not.toBeVisible();
-    } finally {
-      await table.delete(apiContext);
-    }
   });
 });

@@ -12,11 +12,8 @@
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
+import { AxiosError } from 'axios';
 import { ReactNode } from 'react';
-import {
-  TourContext,
-  TourProviderContextProps,
-} from '../../../context/TourProvider/TourProvider';
 import { Table } from '../../../generated/entity/data/table';
 import { getContractByEntityId } from '../../../rest/contractAPI';
 import { getListTestCaseIncidentStatus } from '../../../rest/incidentManagerAPI';
@@ -59,20 +56,13 @@ const ASSET_HEALTH_APIS = [
   getTestCaseExecutionSummary,
 ];
 
-const createWrapper = (isTourPage: boolean) => {
+const createWrapper = () => {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const tourContext = {
-    isTourPage,
-  } as Partial<TourProviderContextProps> as TourProviderContextProps;
 
   return ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={queryClient}>
-      <TourContext.Provider value={tourContext}>
-        {children}
-      </TourContext.Provider>
-    </QueryClientProvider>
+    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
   );
 };
 
@@ -83,7 +73,7 @@ describe('useAssetHealth', () => {
 
   it('fetches every health signal for a real table', async () => {
     const { result } = renderHook(() => useAssetHealth(TABLE), {
-      wrapper: createWrapper(false),
+      wrapper: createWrapper(),
     });
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
@@ -91,14 +81,52 @@ describe('useAssetHealth', () => {
     ASSET_HEALTH_APIS.forEach((api) => expect(api).toHaveBeenCalled());
   });
 
-  it('fetches nothing for the tour mock table', () => {
+  it('reads an asset without a contract as the create row, not an error', async () => {
+    (getContractByEntityId as jest.Mock).mockRejectedValueOnce(
+      new AxiosError('Not found', '404', undefined, undefined, {
+        status: 404,
+      } as AxiosError['response'])
+    );
+
     const { result } = renderHook(() => useAssetHealth(TABLE), {
-      wrapper: createWrapper(true),
+      wrapper: createWrapper(),
     });
 
-    expect(result.current.isLoading).toBe(false);
-    expect(result.current.rows).toHaveLength(4);
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    ASSET_HEALTH_APIS.forEach((api) => expect(api).not.toHaveBeenCalled());
+    expect(result.current.isError).toBe(false);
+  });
+
+  it('keeps the other rows when the user may not read the contract', async () => {
+    (getContractByEntityId as jest.Mock).mockRejectedValueOnce(
+      new AxiosError('Forbidden', '403', undefined, undefined, {
+        status: 403,
+      } as AxiosError['response'])
+    );
+
+    const { result } = renderHook(() => useAssetHealth(TABLE), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.isError).toBe(false);
+    expect(result.current.rows).toHaveLength(4);
+  });
+
+  it('reports a contract that fails to load as an error, not as no contract', async () => {
+    (getContractByEntityId as jest.Mock).mockRejectedValueOnce(
+      new AxiosError('Server error', '500', undefined, undefined, {
+        status: 500,
+      } as AxiosError['response'])
+    );
+
+    const { result } = renderHook(() => useAssetHealth(TABLE), {
+      wrapper: createWrapper(),
+    });
+
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    expect(result.current.isError).toBe(true);
   });
 });

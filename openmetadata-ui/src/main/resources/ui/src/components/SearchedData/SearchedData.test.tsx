@@ -16,12 +16,10 @@ import {
   getAllByTestId,
   getByTestId,
   getByText,
-  queryByTestId,
   render,
 } from '@testing-library/react';
 import { type PropsWithChildren } from 'react';
 import { MemoryRouter } from 'react-router';
-import { MAX_RESULT_HITS } from '../../constants/explore.constants';
 import { TAG_CONSTANT } from '../../constants/Tag.constants';
 import { SearchIndex } from '../../enums/search.enum';
 import SearchedData from './SearchedData';
@@ -131,12 +129,11 @@ jest.mock('../common/NextPrevious/NextPrevious', () => {
   return jest.fn().mockReturnValue(<p>Pagination</p>);
 });
 
-jest.mock('../common/ErrorWithPlaceholder/ErrorPlaceHolderES', () => {
-  return jest.fn().mockReturnValue(<p>ErrorPlaceHolderES</p>);
+jest.mock('./SearchEmptyState/SearchEmptyState', () => {
+  return jest.fn().mockReturnValue(<p>SearchEmptyState</p>);
 });
 
 const MOCK_PROPS = {
-  isFilterSelected: false,
   isSummaryPanelVisible: false,
   currentPage: 0,
   data: mockData,
@@ -230,7 +227,7 @@ describe('Test SearchedData Component', () => {
     expect(getByText(container, /hello world/i)).toBeInTheDocument();
   });
 
-  it('ErrorPlaceHolderES component should display if there is no data', () => {
+  it('SearchEmptyState component should display if there is no data', () => {
     const { container } = render(
       <SearchedData {...MOCK_PROPS} data={[]} totalValue={0} />,
       {
@@ -238,7 +235,7 @@ describe('Test SearchedData Component', () => {
       }
     );
 
-    expect(getByText(container, /ErrorPlaceHolderES/i)).toBeInTheDocument();
+    expect(getByText(container, /SearchEmptyState/i)).toBeInTheDocument();
   });
 
   it('Component should render highlights', () => {
@@ -252,50 +249,5 @@ describe('Test SearchedData Component', () => {
     expect(getByTestId(container, 'matches-stats')).toHaveTextContent(
       'label.matches:1 label.in-lowercase Name,1 label.in-lowercase Display Name'
     );
-  });
-
-  it('Should not show result count when showResultCount is false', () => {
-    const { container } = render(
-      <SearchedData {...MOCK_PROPS} isFilterSelected showResultCount={false} />,
-      { wrapper: TestWrapper }
-    );
-
-    expect(
-      queryByTestId(container, 'search-results-count')
-    ).not.toBeInTheDocument();
-  });
-
-  it('Should show result count when showResultCount is true and isFilterSelected is true', () => {
-    const { container } = render(
-      <SearchedData
-        {...MOCK_PROPS}
-        isFilterSelected
-        showResultCount
-        totalValue={42}
-      />,
-      { wrapper: TestWrapper }
-    );
-
-    const countEl = getByTestId(container, 'search-results-count');
-
-    expect(countEl).toBeInTheDocument();
-    expect(countEl).toHaveTextContent('42 results');
-  });
-
-  it('Should show "About X results" when totalValue equals MAX_RESULT_HITS', () => {
-    const { container } = render(
-      <SearchedData
-        {...MOCK_PROPS}
-        isFilterSelected
-        showResultCount
-        totalValue={MAX_RESULT_HITS}
-      />,
-      { wrapper: TestWrapper }
-    );
-
-    const countEl = getByTestId(container, 'search-results-count');
-
-    expect(countEl).toBeInTheDocument();
-    expect(countEl).toHaveTextContent(`${MAX_RESULT_HITS} results`);
   });
 });

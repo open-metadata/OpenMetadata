@@ -11,20 +11,27 @@
  *  limitations under the License.
  */
 
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { OperationPermission } from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { DefaultColumnOrder } from '../../../generated/api/configuration/appConfiguration';
 import { Column } from '../../../generated/entity/data/container';
 import { Table } from '../../../generated/entity/data/table';
+import { usePersistentStorage } from '../../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { MOCK_TABLE } from '../../../mocks/TableData.mock';
+import { getTypeByFQN } from '../../../rest/metadataTypeAPI';
 import {
   getTableColumnsByFQN,
   searchTableColumnsByFQN,
+  updateTableColumn,
 } from '../../../rest/tableAPI';
+import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import { DEFAULT_ENTITY_PERMISSION } from '../../../utils/PermissionsUtils';
 import { getAllTags } from '../../../utils/TableTags/TableTags.utils';
+import { showErrorToast } from '../../../utils/ToastUtils';
+import { useGenericContext } from '../../Customization/GenericProvider/GenericContext';
 import SchemaTable from './SchemaTable.component';
 
 const mockTableConstraints = [
@@ -162,6 +169,77 @@ jest.mock('../../../rest/tableAPI', () => ({
   updateTableColumn: jest.fn(),
 }));
 
+const mockColumnCustomProperties = [
+  {
+    name: 'businessOwner',
+    displayName: 'Business Owner',
+    description: 'Who owns this column from a business perspective.',
+    propertyType: {
+      id: 'string-type-id',
+      type: 'type',
+      name: 'string',
+      fullyQualifiedName: 'string',
+    },
+  },
+  {
+    name: 'piiCategory',
+    description: 'PII classification.',
+    propertyType: {
+      id: 'string-type-id',
+      type: 'type',
+      name: 'string',
+      fullyQualifiedName: 'string',
+    },
+  },
+];
+
+jest.mock('../../../rest/metadataTypeAPI', () => ({
+  getTypeByFQN: jest.fn().mockImplementation(() =>
+    Promise.resolve({
+      name: 'tableColumn',
+      customProperties: mockColumnCustomProperties,
+    })
+  ),
+}));
+
+jest.mock('../../../utils/ToastUtils', () => ({
+  ...jest.requireActual('../../../utils/ToastUtils'),
+  showErrorToast: jest.fn(),
+}));
+
+jest.mock('./ColumnCustomPropertyCell', () => ({
+  ColumnCustomPropertyCell: jest
+    .fn()
+    .mockImplementation(
+      ({ property, record, hasEditPermissions, onExtensionUpdate }) => (
+        <div data-testid={`property-value-${property.name}`}>
+          <span data-testid="property-cell-value">
+            {String(record.extension?.[property.name] ?? '')}
+          </span>
+          {hasEditPermissions && (
+            <>
+              <button
+                data-testid={`property-cell-save-${property.name}`}
+                onClick={() =>
+                  onExtensionUpdate(record, {
+                    ...record.extension,
+                    [property.name]: 'updated',
+                  })
+                }>
+                save
+              </button>
+              <button
+                data-testid={`property-cell-clear-${property.name}`}
+                onClick={() => onExtensionUpdate(record, undefined)}>
+                clear
+              </button>
+            </>
+          )}
+        </div>
+      )
+    ),
+}));
+
 jest.mock('../../../utils/FqnUtils', () => ({
   getPartialNameFromTableFQN: jest.fn().mockImplementation((value) => value),
 }));
@@ -295,10 +373,6 @@ jest.mock('../../Modals/EntityNameModal/EntityNameModal.component', () => {
   return jest.fn().mockReturnValue(<p>EntityNameModal</p>);
 });
 
-jest.mock('../../common/ErrorWithPlaceholder/FilterTablePlaceHolder', () => {
-  return jest.fn().mockReturnValue(<p>FilterTablePlaceHolder</p>);
-});
-
 jest.mock('../../../utils/TagsUtils', () => ({
   getAllTagsList: jest.fn(() => Promise.resolve([])),
   getTagsHierarchy: jest.fn().mockReturnValue([]),
@@ -346,6 +420,9 @@ jest.mock('../../../utils/RouterUtils', () => ({
   getEntityDetailsPath: jest
     .fn()
     .mockImplementation((_entityType, fqn) => `/table/${fqn}`),
+  getEntityDetailsUrl: jest
+    .fn()
+    .mockImplementation((_entityType, fqn) => `http://localhost/table/${fqn}`),
 }));
 
 jest.mock('../../../utils/TableColumn.util', () => ({
@@ -400,7 +477,11 @@ describe('Test EntityTable Component', () => {
 
     try {
       await act(async () => {
-        render(<SchemaTable />, { wrapper: MemoryRouter });
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
       expect(getTableColumnsByFQN).toHaveBeenCalledWith(
@@ -420,16 +501,18 @@ describe('Test EntityTable Component', () => {
 
   it('Initially, Table should load', async () => {
     await act(async () => {
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
     });
 
     expect(getTableColumnsByFQN).toHaveBeenCalledWith(
       MOCK_TABLE.fullyQualifiedName,
       {
         fields: 'tags,customMetrics,extension',
-        limit: 50,
+        limit: 15,
         offset: 0,
         sortBy: 'name',
         sortOrder: 'asc',
@@ -445,16 +528,18 @@ describe('Test EntityTable Component', () => {
 
   it('Should render tags and description components', async () => {
     await act(async () => {
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
     });
 
     expect(getTableColumnsByFQN).toHaveBeenCalledWith(
       MOCK_TABLE.fullyQualifiedName,
       {
         fields: 'tags,customMetrics,extension',
-        limit: 50,
+        limit: 15,
         offset: 0,
         sortBy: 'name',
         sortOrder: 'asc',
@@ -477,9 +562,11 @@ describe('Test EntityTable Component', () => {
     });
 
     await act(async () => {
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
     });
 
     expect(getAllTags).toHaveBeenCalledWith(mockColumns);
@@ -493,18 +580,175 @@ describe('Test EntityTable Component', () => {
     });
 
     await act(async () => {
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
     });
 
     const entityTable = await screen.findByTestId('entity-table');
 
     expect(entityTable).toBeInTheDocument();
 
-    const emptyPlaceholder = screen.getByText('FilterTablePlaceHolder');
+    const emptyPlaceholder = screen.getByTestId(
+      /(no-data|permission-error|search-error|create-error|assign-error)-placeholder/
+    );
 
     expect(emptyPlaceholder).toBeInTheDocument();
+  });
+
+  it('should not re-merge the loaded page when table columns are unchanged', async () => {
+    (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
+      data: mockColumns,
+      paging: { total: mockColumns.length },
+    });
+    const setDisplayedColumns = mockGenericContextProps.setDisplayedColumns;
+    setDisplayedColumns.mockClear();
+
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findAllByTestId('column-name')).toHaveLength(3);
+
+    // setDisplayedColumns mirrors every tableColumns update. A mount-time merge or a
+    // deep-compare sync would publish a second, re-merged page here.
+    const loadedPageUpdates = setDisplayedColumns.mock.calls.filter(
+      ([columns]: [Column[]]) => columns.length > 0
+    );
+
+    expect(loadedPageUpdates).toHaveLength(1);
+  });
+
+  it('should apply column edits from the table context to the loaded page', async () => {
+    (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
+      data: mockColumns,
+      paging: { total: mockColumns.length },
+    });
+    const { rerender } = renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
+
+    expect(await screen.findAllByTestId('column-name')).toHaveLength(3);
+    expect(screen.queryByTestId('column-display-name')).not.toBeInTheDocument();
+
+    // Built once so the reference stays stable across renders, like the React Query cache.
+    const editedContext = {
+      ...mockGenericContextProps,
+      data: {
+        ...mockGenericContextProps.data,
+        columns: mockColumns.map((col) =>
+          col.name === 'comments'
+            ? { ...col, displayName: 'Edited Comments' }
+            : col
+        ),
+      },
+    };
+    (useGenericContext as jest.Mock).mockImplementation(() => editedContext);
+
+    try {
+      rerender(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
+
+      expect(
+        await screen.findByTestId('column-display-name')
+      ).toHaveTextContent('Edited Comments');
+    } finally {
+      (useGenericContext as jest.Mock).mockImplementation(
+        () => mockGenericContextProps
+      );
+    }
+  });
+
+  describe('column test summary', () => {
+    const renderWithTable = async (table: Table) => {
+      (useGenericContext as jest.Mock).mockImplementation(() => ({
+        ...mockGenericContextProps,
+        data: table,
+      }));
+      await act(async () => {
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
+      });
+
+      expect(await screen.findByTestId('entity-table')).toBeInTheDocument();
+    };
+
+    afterEach(() => {
+      (useGenericContext as jest.Mock).mockImplementation(
+        () => mockGenericContextProps
+      );
+    });
+
+    it('should not request a summary when the table has no test suite', async () => {
+      const { testSuite: _testSuite, ...tableWithoutSuite } =
+        mockGenericContextProps.data;
+
+      await renderWithTable(tableWithoutSuite as Table);
+
+      expect(getTestCaseExecutionSummary).not.toHaveBeenCalled();
+    });
+
+    it("should request the summary of the table's own test suite", async () => {
+      await renderWithTable({
+        ...mockGenericContextProps.data,
+        testSuite: { id: 'table-suite-id', type: 'testSuite' },
+      });
+
+      expect(getTestCaseExecutionSummary).toHaveBeenCalledWith(
+        'table-suite-id'
+      );
+    });
+
+    it('should request the new summary when the table switches test suite', async () => {
+      const withSuite = (id: string) => ({
+        ...mockGenericContextProps,
+        data: {
+          ...mockGenericContextProps.data,
+          testSuite: { id, type: 'testSuite' },
+        },
+      });
+      (useGenericContext as jest.Mock).mockImplementation(() =>
+        withSuite('first-suite-id')
+      );
+      const { rerender } = renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
+
+      expect(await screen.findByTestId('entity-table')).toBeInTheDocument();
+
+      (useGenericContext as jest.Mock).mockImplementation(() =>
+        withSuite('second-suite-id')
+      );
+      await act(async () => {
+        rerender(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
+      });
+
+      expect(getTestCaseExecutionSummary).toHaveBeenNthCalledWith(
+        1,
+        'first-suite-id'
+      );
+      expect(getTestCaseExecutionSummary).toHaveBeenLastCalledWith(
+        'second-suite-id'
+      );
+    });
   });
 
   it('should render column name only if displayName is not present', async () => {
@@ -512,9 +756,11 @@ describe('Test EntityTable Component', () => {
       data: mockColumns,
       paging: { total: mockColumns.length },
     });
-    render(<SchemaTable />, {
-      wrapper: MemoryRouter,
-    });
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
 
     const columnNames = await screen.findAllByTestId('column-name');
 
@@ -530,9 +776,11 @@ describe('Test EntityTable Component', () => {
       data: columnsWithDisplayName,
       paging: { total: columnsWithDisplayName.length },
     });
-    render(<SchemaTable />, {
-      wrapper: MemoryRouter,
-    });
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
 
     const columnDisplayName = await screen.findAllByTestId(
       'column-display-name'
@@ -551,9 +799,11 @@ describe('Test EntityTable Component', () => {
       ...MOCK_TABLE,
       columns: columnsWithDisplayName,
     } as Table;
-    render(<SchemaTable />, {
-      wrapper: MemoryRouter,
-    });
+    renderWithQueryClient(
+      <MemoryRouter>
+        <SchemaTable />
+      </MemoryRouter>
+    );
 
     expect(
       screen.queryByTestId('edit-displayName-button')
@@ -567,9 +817,11 @@ describe('Test EntityTable Component', () => {
     });
 
     await act(async () => {
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
     });
 
     const copyButtons = await screen.findAllByTestId('copy-column-link-button');
@@ -595,9 +847,11 @@ describe('Test EntityTable Component', () => {
     });
 
     await act(async () => {
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
     });
 
     const copyButtons = await screen.findAllByTestId('copy-column-link-button');
@@ -624,9 +878,11 @@ describe('Test EntityTable Component', () => {
       } as Table;
 
       await act(async () => {
-        render(<SchemaTable />, {
-          wrapper: MemoryRouter,
-        });
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
       const entityTable = await screen.findByTestId('entity-table');
@@ -661,9 +917,11 @@ describe('Test EntityTable Component', () => {
       } as Table;
 
       await act(async () => {
-        render(<SchemaTable />, {
-          wrapper: MemoryRouter,
-        });
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
       });
 
       expect(mockColumnsWithNested[1].children).toBeDefined();
@@ -700,9 +958,11 @@ describe('Test EntityTable Component', () => {
         EditAll: true,
       } as OperationPermission;
 
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
 
       expect(
         await screen.findAllByTestId('edit-displayName-button')
@@ -724,15 +984,243 @@ describe('Test EntityTable Component', () => {
         EditDisplayName: false,
       };
 
-      render(<SchemaTable />, {
-        wrapper: MemoryRouter,
-      });
+      renderWithQueryClient(
+        <MemoryRouter>
+          <SchemaTable />
+        </MemoryRouter>
+      );
 
       await screen.findAllByTestId('column-name');
 
       expect(
         screen.queryByTestId('edit-displayName-button')
       ).not.toBeInTheDocument();
+    });
+  });
+
+  describe('column-level custom property columns', () => {
+    const columnsWithExtension = mockColumns.map((column, index) => ({
+      ...column,
+      extension: { businessOwner: `owner-${index}` },
+    }));
+
+    const setSelectedTableColumns = (selected: string[]) => {
+      useApplicationStore.setState({
+        currentUser: { id: 'test-user-id', name: 'test-user' },
+      } as never);
+      usePersistentStorage.setState({
+        preferences: {
+          'test-user': {
+            selectedEntityTableColumns: { table: selected },
+          },
+        },
+      } as never);
+    };
+
+    beforeEach(() => {
+      (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
+        data: columnsWithExtension,
+        paging: { total: columnsWithExtension.length },
+      });
+      mockGenericContextProps.data = {
+        ...MOCK_TABLE,
+        columns: columnsWithExtension,
+      } as Table;
+    });
+
+    afterEach(() => {
+      mockGenericContextProps.permissions = DEFAULT_ENTITY_PERMISSION;
+      mockGenericContextProps.data = {
+        ...MOCK_TABLE,
+        columns: mockColumns,
+        tableConstraints: mockTableConstraints,
+      } as Table;
+      (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
+        data: mockColumns,
+        paging: { total: mockColumns.length },
+      });
+      useApplicationStore.setState({ currentUser: undefined } as never);
+      usePersistentStorage.setState({ preferences: {} } as never);
+    });
+
+    it('does not fetch the column type when the user cannot view custom fields', async () => {
+      await act(async () => {
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
+      });
+
+      await screen.findAllByTestId('column-name');
+
+      expect(getTypeByFQN).not.toHaveBeenCalled();
+      expect(screen.queryByText('Business Owner')).not.toBeInTheDocument();
+    });
+
+    it('shows an error toast and no property columns when the column type cannot be fetched', async () => {
+      const error = new Error('type fetch failed');
+      mockGenericContextProps.permissions = {
+        ...DEFAULT_ENTITY_PERMISSION,
+        ViewCustomFields: true,
+      };
+      setSelectedTableColumns([
+        'description',
+        'columnCustomProperty.businessOwner',
+      ]);
+      (getTypeByFQN as jest.Mock).mockRejectedValueOnce(error);
+
+      await act(async () => {
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
+      });
+
+      expect(await screen.findAllByTestId('column-name')).toHaveLength(
+        columnsWithExtension.length
+      );
+
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(error));
+
+      expect(getTypeByFQN).toHaveBeenCalledWith('tableColumn');
+      expect(screen.queryByText('Business Owner')).not.toBeInTheDocument();
+    });
+
+    it('fetches the column type but keeps property columns hidden by default', async () => {
+      mockGenericContextProps.permissions = {
+        ...DEFAULT_ENTITY_PERMISSION,
+        ViewCustomFields: true,
+      };
+
+      await act(async () => {
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
+      });
+
+      await screen.findAllByTestId('column-name');
+
+      expect(getTypeByFQN).toHaveBeenCalledWith('tableColumn');
+      expect(screen.queryByText('Business Owner')).not.toBeInTheDocument();
+      expect(screen.queryByText('piiCategory')).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId('property-value-businessOwner')
+      ).not.toBeInTheDocument();
+    });
+
+    it('renders one toggleable column per property and shows only the selected ones', async () => {
+      mockGenericContextProps.permissions = {
+        ...DEFAULT_ENTITY_PERMISSION,
+        ViewCustomFields: true,
+      };
+      setSelectedTableColumns([
+        'description',
+        'dataTypeDisplay',
+        'columnCustomProperty.businessOwner',
+      ]);
+
+      await act(async () => {
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
+      });
+
+      expect(await screen.findByText('Business Owner')).toBeInTheDocument();
+      expect(screen.queryByText('piiCategory')).not.toBeInTheDocument();
+
+      const cells = await screen.findAllByTestId(
+        'property-value-businessOwner'
+      );
+
+      expect(cells).toHaveLength(columnsWithExtension.length);
+      expect(screen.getByText('owner-0')).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('property-value-piiCategory')
+      ).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId('property-cell-save-businessOwner')
+      ).not.toBeInTheDocument();
+    });
+
+    it('updates the column extension inline when the user can edit custom fields', async () => {
+      mockGenericContextProps.permissions = {
+        ...DEFAULT_ENTITY_PERMISSION,
+        ViewCustomFields: true,
+        EditCustomFields: true,
+      };
+      setSelectedTableColumns([
+        'description',
+        'columnCustomProperty.businessOwner',
+      ]);
+      (updateTableColumn as jest.Mock).mockResolvedValue({
+        ...columnsWithExtension[0],
+        extension: { businessOwner: 'updated' },
+      });
+
+      await act(async () => {
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
+      });
+
+      const saveButtons = await screen.findAllByTestId(
+        'property-cell-save-businessOwner'
+      );
+
+      await act(async () => {
+        fireEvent.click(saveButtons[0]);
+      });
+
+      expect(updateTableColumn).toHaveBeenCalledWith(
+        columnsWithExtension[0].fullyQualifiedName,
+        { extension: { businessOwner: 'updated' } }
+      );
+      expect(await screen.findByText('updated')).toBeInTheDocument();
+    });
+
+    it('sends an empty extension when the last property value is cleared', async () => {
+      mockGenericContextProps.permissions = {
+        ...DEFAULT_ENTITY_PERMISSION,
+        ViewCustomFields: true,
+        EditCustomFields: true,
+      };
+      setSelectedTableColumns([
+        'description',
+        'columnCustomProperty.businessOwner',
+      ]);
+      (updateTableColumn as jest.Mock).mockResolvedValue({
+        ...columnsWithExtension[0],
+        extension: {},
+      });
+
+      await act(async () => {
+        renderWithQueryClient(
+          <MemoryRouter>
+            <SchemaTable />
+          </MemoryRouter>
+        );
+      });
+
+      const clearButtons = await screen.findAllByTestId(
+        'property-cell-clear-businessOwner'
+      );
+
+      await act(async () => {
+        fireEvent.click(clearButtons[0]);
+      });
+
+      expect(updateTableColumn).toHaveBeenCalledWith(
+        columnsWithExtension[0].fullyQualifiedName,
+        { extension: {} }
+      );
     });
   });
 });

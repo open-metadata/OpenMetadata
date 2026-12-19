@@ -19,6 +19,7 @@ import i18n from '../../../../utils/i18next/LocalUtil';
 export const COLUMN_TAG_FIELD = 'columnTags';
 export const COLUMN_GLOSSARY_FIELD = 'columnGlossaryTerms';
 
+export const MAX_EARLY_SOCKET_MESSAGES = 100;
 export const RECENTLY_UPDATED_HIGHLIGHT_DURATION_MS = 1000;
 
 export const MAX_REFETCH_CHAIN_PAGES = 25;
@@ -40,22 +41,22 @@ export const ADDITIONAL_FILTER_KEYS = [
 
 export const COLUMN_GRID_FILTERS: ExploreQuickFilterField[] = [
   {
-    label: i18n.t('label.service'),
+    label: 'label.service',
     key: EntityFields.SERVICE,
     hideCounts: true,
   },
   {
-    label: i18n.t('label.service-type'),
+    label: 'label.service-type',
     key: EntityFields.SERVICE_TYPE,
     hideCounts: true,
   },
   {
-    label: i18n.t('label.domain-plural'),
+    label: 'label.domain-plural',
     key: EntityFields.DOMAINS,
     hideCounts: true,
   },
   {
-    label: i18n.t('label.asset-type'),
+    label: 'label.asset-type',
     key: EntityFields.ENTITY_TYPE,
     hideCounts: true,
     hideSearchBar: true,
@@ -68,19 +69,19 @@ export const COLUMN_GRID_FILTERS: ExploreQuickFilterField[] = [
     ],
   },
   {
-    label: i18n.t('label.tag-plural'),
+    label: 'label.tag-plural',
     key: COLUMN_TAG_FIELD,
     hideCounts: true,
     searchKey: 'columns.tags.tagFQN',
   },
   {
-    label: i18n.t('label.glossary-term-plural'),
+    label: 'label.glossary-term-plural',
     key: COLUMN_GLOSSARY_FIELD,
     hideCounts: true,
     searchKey: 'columns.tags.tagFQN',
   },
   {
-    label: i18n.t('label.metadata-status'),
+    label: 'label.metadata-status',
     hideCounts: true,
     hideSearchBar: true,
     key: 'metadataStatus',

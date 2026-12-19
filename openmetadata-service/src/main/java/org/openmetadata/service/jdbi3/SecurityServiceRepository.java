@@ -139,7 +139,7 @@ public class SecurityServiceRepository
   public String exportToCsv(
       String name, String user, boolean recursive, CsvExportProgressCallback callback)
       throws IOException {
-    SecurityService securityService = getByName(null, name, EntityUtil.Fields.EMPTY_FIELDS);
+    SecurityService securityService = getByName(null, name, getFields("owners,tags,domains"));
     return new SecurityServiceCsv(securityService, user)
         .exportCsv(List.of(securityService), callback);
   }
@@ -204,7 +204,11 @@ public class SecurityServiceRepository
       SecurityService newSecurityService;
       try {
         newSecurityService =
-            Entity.getEntityByName(Entity.SECURITY_SERVICE, serviceName, "*", Include.NON_DELETED);
+            Entity.getEntityByName(
+                Entity.SECURITY_SERVICE,
+                serviceName,
+                fieldsForWriteBack(Entity.SECURITY_SERVICE),
+                Include.NON_DELETED);
       } catch (EntityNotFoundException ex) {
         // SecurityService not found, it will be created with Import
         newSecurityService =
@@ -238,6 +242,7 @@ public class SecurityServiceRepository
       addField(
           recordList,
           entity.getDomains() == null
+                  || entity.getDomains().isEmpty()
                   || Boolean.TRUE.equals(entity.getDomains().get(0).getInherited())
               ? ""
               : entity.getDomains().get(0).getFullyQualifiedName());

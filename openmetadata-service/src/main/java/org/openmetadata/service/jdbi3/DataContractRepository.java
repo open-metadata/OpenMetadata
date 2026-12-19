@@ -18,6 +18,7 @@ import static org.openmetadata.schema.type.EventType.ENTITY_CREATED;
 import static org.openmetadata.schema.type.EventType.ENTITY_UPDATED;
 import static org.openmetadata.service.Entity.ADMIN_USER_NAME;
 
+import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.Response;
 import java.time.Clock;
 import java.util.ArrayList;
@@ -43,6 +44,7 @@ import org.openmetadata.schema.api.services.ingestionPipelines.CreateIngestionPi
 import org.openmetadata.schema.api.tests.CreateTestSuite;
 import org.openmetadata.schema.entity.data.DataContract;
 import org.openmetadata.schema.entity.data.LatestResult;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.data.TermsOfUse;
 import org.openmetadata.schema.entity.datacontract.ContractValidation;
 import org.openmetadata.schema.entity.datacontract.DataContractResult;
@@ -54,7 +56,9 @@ import org.openmetadata.schema.entity.datacontract.SlaValidation;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
+import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
+import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.metadataIngestion.LogLevels;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
 import org.openmetadata.schema.metadataIngestion.TestSuitePipeline;
@@ -76,12 +80,13 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
+import org.openmetadata.service.datacontract.odcs.ODCSPreservedFields;
 import org.openmetadata.service.datacontract.sla.ContractSlaValidator;
 import org.openmetadata.service.datacontract.sla.TableRefreshHistoryLoader;
+import org.openmetadata.service.events.ChangeEvents;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.DataContractValidationException;
 import org.openmetadata.service.exception.EntityNotFoundException;
-import org.openmetadata.service.formatter.util.FormatterUtil;
 import org.openmetadata.service.resources.data.DataContractResource;
 import org.openmetadata.service.resources.dqtests.TestSuiteMapper;
 import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineMapper;
@@ -98,11 +103,13 @@ import org.openmetadata.service.util.ValidatorUtil;
 @Slf4j
 @Repository
 public class DataContractRepository extends EntityRepository<DataContract> {
+  private static final List<StoredParentReference<DataContract>> STORED_PARENT_REFERENCES =
+      List.of(new StoredParentReference<>(DataContract::getEntity, DataContract::setEntity, true));
 
   private static final String DATA_CONTRACT_UPDATE_FIELDS =
-      "entity,owners,reviewers,entityStatus,schema,qualityExpectations,contractUpdates,semantics,termsOfUse,security,sla,latestResult,extension,odcsQualityRules,odcsElementExtensions";
+      "entity,owners,reviewers,entityStatus,schema,qualityExpectations,contractUpdates,semantics,termsOfUse,security,sla,latestResult,extension,odcsQualityRules,odcsElementExtensions,odcsPreservedFields";
   private static final String DATA_CONTRACT_PATCH_FIELDS =
-      "entity,owners,reviewers,entityStatus,schema,qualityExpectations,contractUpdates,semantics,termsOfUse,security,sla,latestResult,extension,odcsQualityRules,odcsElementExtensions";
+      "entity,owners,reviewers,entityStatus,schema,qualityExpectations,contractUpdates,semantics,termsOfUse,security,sla,latestResult,extension,odcsQualityRules,odcsElementExtensions,odcsPreservedFields";
 
   public static final String RESULT_EXTENSION = "dataContract.dataContractResult";
   public static final String RESULT_SCHEMA = "dataContractResult";
@@ -114,6 +121,37 @@ public class DataContractRepository extends EntityRepository<DataContract> {
   // deleteLogicalTestSuite walks the suite's tests and pipelines, so both have to be hydrated
   // before it runs.
   private static final String TEST_SUITE_LIFECYCLE_FIELDS = "tests,pipelines";
+  private static final Set<String> SUPPORTED_ENTITY_TYPES =
+      Set.of(
+          Entity.TABLE,
+          Entity.STORED_PROCEDURE,
+          Entity.DATABASE,
+          Entity.DATABASE_SCHEMA,
+          Entity.DASHBOARD,
+          Entity.CHART,
+          Entity.DASHBOARD_DATA_MODEL,
+          Entity.PIPELINE,
+          Entity.TOPIC,
+          Entity.SEARCH_INDEX,
+          Entity.API_COLLECTION,
+          Entity.API_ENDPOINT,
+          Entity.API,
+          Entity.API_SERVICE,
+          Entity.METRIC,
+          Entity.MLMODEL,
+          Entity.CONTAINER,
+          Entity.DIRECTORY,
+          Entity.FILE,
+          Entity.SPREADSHEET,
+          Entity.WORKSHEET,
+          Entity.DATA_PRODUCT);
+  // Statuses an own contract has before anyone reviews it: Draft for the empty contract validation
+  // stores, Unprocessed for a plain create.
+  private static final Set<EntityStatus> UNREVIEWED_STATUSES =
+      Set.of(EntityStatus.DRAFT, EntityStatus.UNPROCESSED);
+  // data_contract_entity.name is varchar(256).
+  private static final int MAX_CONTRACT_NAME_LENGTH = 256;
+  private static final int NAME_HASH_LENGTH = 8;
 
   private final TestSuiteMapper testSuiteMapper = new TestSuiteMapper();
   private final IngestionPipelineMapper ingestionPipelineMapper;
@@ -146,6 +184,7 @@ public class DataContractRepository extends EntityRepository<DataContract> {
                 Entity.getEntity(
                     Entity.TABLE, table.getId(), "columns,lifeCycle", Include.NON_DELETED),
             new TableRefreshHistoryLoader(daoCollection.profilerDataTimeSeriesDao(), clock));
+    supportsSearch = true;
   }
 
   @Override
@@ -179,6 +218,12 @@ public class DataContractRepository extends EntityRepository<DataContract> {
       validateEntityReference(requestedRef);
       dataContract.setCreatedAt(dataContract.getUpdatedAt());
       dataContract.setCreatedBy(dataContract.getUpdatedBy());
+      // A new contract has no result or history yet, and is never a virtual inherited one. Its
+      // suite reference is kept for createOrUpdateDataContractTestSuite to check: a PUT that
+      // creates runs prepare twice, and the first pass has already made the contract's own suite.
+      dataContract.setLatestResult(null);
+      dataContract.setContractUpdates(null);
+      dataContract.setInherited(null);
     }
 
     // Store the entity's own reference, not what the request sent (often only id and type), so
@@ -235,8 +280,25 @@ public class DataContractRepository extends EntityRepository<DataContract> {
   @Override
   protected void postUpdate(DataContract original, DataContract updated) {
     super.postUpdate(original, updated);
-
+    unlinkForeignTestSuite(original, updated);
     postCreateOrUpdate(updated);
+    if (isNoLongerInherited(original, updated)) {
+      DataContractInheritedResultsCleanup.removeInBackground(updated);
+    }
+  }
+
+  @Override
+  protected void postDelete(DataContract entity, boolean hardDelete) {
+    super.postDelete(entity, hardDelete);
+    if (entity.getEntityStatus() == EntityStatus.APPROVED) {
+      DataContractInheritedResultsCleanup.removeInBackground(entity);
+    }
+  }
+
+  // A parent contract that leaves Approved is no longer inherited by its assets.
+  private static boolean isNoLongerInherited(DataContract original, DataContract updated) {
+    return original.getEntityStatus() == EntityStatus.APPROVED
+        && updated.getEntityStatus() != EntityStatus.APPROVED;
   }
 
   /**
@@ -264,12 +326,65 @@ public class DataContractRepository extends EntityRepository<DataContract> {
    */
   @Override
   protected void hardDeleteAdditionalChildren(UUID id, String updatedBy) {
-    deleteContractTestSuite(findContractTestSuite(find(id, Include.ALL)), updatedBy);
+    deleteContractTestSuite(findContractTestSuite(find(id, Include.ALL), Include.ALL), updatedBy);
   }
 
-  private TestSuite findContractTestSuite(DataContract dataContract) {
-    return Entity.getEntityOrNull(
-        dataContract.getTestSuite(), TEST_SUITE_LIFECYCLE_FIELDS, Include.ALL);
+  /**
+   * A contract's suite is always named after the contract's id, so a reference to any other suite
+   * is never followed. ADR:2026-10-26-a-data-contract-only-acts-on-the-test-suite-named-after-it
+   */
+  static boolean isOwnSuite(DataContract dataContract, TestSuite testSuite) {
+    return testSuite != null && getTestSuiteName(dataContract).equals(testSuite.getName());
+  }
+
+  /** The suite this contract owns, or null. */
+  private TestSuite findContractTestSuite(DataContract dataContract, Include include) {
+    TestSuite testSuite =
+        Entity.getEntityOrNull(dataContract.getTestSuite(), TEST_SUITE_LIFECYCLE_FIELDS, include);
+    return isOwnSuite(dataContract, testSuite) ? testSuite : null;
+  }
+
+  /** The suite this contract stores a reference to but does not own, or null. */
+  private TestSuite findForeignTestSuite(DataContract dataContract) {
+    TestSuite referenced = Entity.getEntityOrNull(dataContract.getTestSuite(), "", Include.ALL);
+    return referenced != null && !isOwnSuite(dataContract, referenced) ? referenced : null;
+  }
+
+  /**
+   * Drops a stored reference to a suite this contract does not own. The contract then gets a suite
+   * of its own if it has expectations; {@link #unlinkForeignTestSuite} removes the old link.
+   */
+  private void releaseForeignTestSuite(DataContract dataContract) {
+    TestSuite foreign = findForeignTestSuite(dataContract);
+    if (foreign != null) {
+      LOG.warn(
+          "Data contract {} referenced test suite {}, which belongs to another contract; "
+              + "releasing it",
+          dataContract.getId(),
+          foreign.getId());
+      dataContract.setTestSuite(null);
+    }
+  }
+
+  /**
+   * Removes the link from a suite the contract used to reference but does not own, so that suite's
+   * runs stop writing this contract's results. Runs after the update, not in prepare(), because a
+   * PUT prepares before it authorizes. Follow, vote and result updates also reach postUpdate, so
+   * it acts only when this update dropped the reference.
+   */
+  private void unlinkForeignTestSuite(DataContract original, DataContract updated) {
+    boolean referenceDropped =
+        !Objects.equals(
+            EntityUtil.getId(original.getTestSuite()), EntityUtil.getId(updated.getTestSuite()));
+    TestSuite foreign = referenceDropped ? findForeignTestSuite(original) : null;
+    if (foreign != null) {
+      deleteRelationship(
+          foreign.getId(),
+          Entity.TEST_SUITE,
+          original.getId(),
+          Entity.DATA_CONTRACT,
+          Relationship.CONTAINS);
+    }
   }
 
   /**
@@ -288,7 +403,10 @@ public class DataContractRepository extends EntityRepository<DataContract> {
 
   private void postCreateOrUpdate(DataContract dataContract) {
     if (!nullOrEmpty(dataContract.getQualityExpectations())) {
-      TestSuite testSuite = getOrCreateTestSuite(dataContract);
+      // Find, never create: prepare() makes the suite and stores its reference. A result update
+      // reaches here without prepare(), and a suite created now would not be stored on the
+      // contract, so its next update would fail creating a suite with the same name.
+      TestSuite testSuite = findContractTestSuite(dataContract, Include.NON_DELETED);
       // Write the reverse edge testSuite -> dataContract BEFORE any pipeline work so a
       // pipeline-service outage cannot leave the contract without its reverse link.
       // TestSuiteRepository.onTestSuiteExecutionComplete guards on
@@ -299,32 +417,48 @@ public class DataContractRepository extends EntityRepository<DataContract> {
       }
       // Create the ingestion pipeline only if needed
       if (testSuite != null && nullOrEmpty(testSuite.getPipelines())) {
-        IngestionPipeline pipeline = createIngestionPipeline(testSuite);
-        EntityReference pipelineRef =
-            Entity.getEntityReference(
-                new EntityReference().withId(pipeline.getId()).withType(Entity.INGESTION_PIPELINE),
-                Include.NON_DELETED);
-        testSuite.setPipelines(List.of(pipelineRef));
-        TestSuiteRepository testSuiteRepository =
-            (TestSuiteRepository) Entity.getEntityRepository(Entity.TEST_SUITE);
-        testSuiteRepository.createOrUpdate(null, testSuite, ADMIN_USER_NAME);
-        if (!pipeline.getDeployed()) {
-          // Deploy is best-effort at creation time: a pipeline-service outage or misconfiguration
-          // must not block contract creation nor lose the reverse relationship written above.
-          // The user can re-deploy via /validate later.
-          try {
-            prepareAndDeployIngestionPipeline(pipeline, testSuite);
-          } catch (RuntimeException e) {
-            // Narrow to RuntimeException: deployPipeline throws
-            // IngestionPipelineDeploymentException (WebServiceException) on transport failures
-            // and NPE when the pipeline client is not wired (test harness). Both are recoverable
-            // at /validate time. Checked exceptions still propagate.
-            LOG.warn(
-                "Failed to deploy DQ pipeline for data contract {}: {}",
-                dataContract.getFullyQualifiedName(),
-                e.getMessage());
-          }
-        }
+        attachPipeline(testSuite, new AirflowConfig(), dataContract.getFullyQualifiedName());
+      }
+    }
+  }
+
+  /**
+   * Gives a test suite that has no pipeline one that runs on {@code scheduleInterval}, a cron
+   * expression, and deploys it. Deploying is best-effort, as for a data contract, and this path
+   * runs in the repository, so the limits that a resource enforces on a request to create a
+   * pipeline do not apply to it. A suite that has a pipeline is left as it is.
+   */
+  public void ensureScheduledPipeline(TestSuite testSuite, String scheduleInterval) {
+    if (nullOrEmpty(testSuite.getPipelines())) {
+      attachPipeline(
+          testSuite,
+          new AirflowConfig().withScheduleInterval(scheduleInterval),
+          testSuite.getFullyQualifiedName());
+    }
+  }
+
+  private void attachPipeline(TestSuite testSuite, AirflowConfig schedule, String owner) {
+    IngestionPipeline pipeline = createIngestionPipeline(testSuite, schedule);
+    EntityReference pipelineRef =
+        Entity.getEntityReference(
+            new EntityReference().withId(pipeline.getId()).withType(Entity.INGESTION_PIPELINE),
+            Include.NON_DELETED);
+    testSuite.setPipelines(List.of(pipelineRef));
+    TestSuiteRepository testSuiteRepository =
+        (TestSuiteRepository) Entity.getEntityRepository(Entity.TEST_SUITE);
+    testSuiteRepository.createOrUpdate(null, testSuite, ADMIN_USER_NAME);
+    if (!pipeline.getDeployed()) {
+      // Deploy is best-effort at creation time: a pipeline-service outage or misconfiguration
+      // must not block the write that asked for the pipeline, nor lose the reverse relationship
+      // a data contract wrote before it. A data contract can re-deploy via /validate later.
+      try {
+        prepareAndDeployIngestionPipeline(pipeline, testSuite);
+      } catch (RuntimeException e) {
+        // Narrow to RuntimeException: deployPipeline throws
+        // IngestionPipelineDeploymentException (WebServiceException) on transport failures
+        // and NPE when the pipeline client is not wired (test harness). Both are recoverable
+        // at /validate time. Checked exceptions still propagate.
+        LOG.warn("Failed to deploy DQ pipeline for {}: {}", owner, e.getMessage());
       }
     }
   }
@@ -462,9 +596,11 @@ public class DataContractRepository extends EntityRepository<DataContract> {
       }
     }
     if (!nullOrEmpty(dataContract.getReviewers())) {
-      for (EntityReference reviewer : dataContract.getReviewers()) {
-        Entity.getEntityReferenceById(reviewer.getType(), reviewer.getId(), Include.NON_DELETED);
-      }
+      List<EntityReference> reviewersToValidate =
+          dataContract.getReviewers().stream()
+              .map(ref -> JsonUtils.deepCopy(ref, EntityReference.class))
+              .collect(Collectors.toList());
+      EntityRepository.validateReviewers(reviewersToValidate);
     }
   }
 
@@ -754,30 +890,28 @@ public class DataContractRepository extends EntityRepository<DataContract> {
    * Checks if the given entity type is supported for data contracts.
    */
   public boolean isEntityTypeSupported(String entityType) {
-    return Set.of(
-            Entity.TABLE,
-            Entity.STORED_PROCEDURE,
-            Entity.DATABASE,
-            Entity.DATABASE_SCHEMA,
-            Entity.DASHBOARD,
-            Entity.CHART,
-            Entity.DASHBOARD_DATA_MODEL,
-            Entity.PIPELINE,
-            Entity.TOPIC,
-            Entity.SEARCH_INDEX,
-            Entity.API_COLLECTION,
-            Entity.API_ENDPOINT,
-            Entity.API,
-            Entity.API_SERVICE,
-            Entity.METRIC,
-            Entity.MLMODEL,
-            Entity.CONTAINER,
-            Entity.DIRECTORY,
-            Entity.FILE,
-            Entity.SPREADSHEET,
-            Entity.WORKSHEET,
-            Entity.DATA_PRODUCT)
-        .contains(entityType);
+    return SUPPORTED_ENTITY_TYPES.contains(entityType);
+  }
+
+  /** Whether {@code target} names, by type and id, an entity of a type a contract can govern. */
+  public static boolean isSupportedTarget(EntityReference target) {
+    return target != null
+        && target.getId() != null
+        && target.getType() != null
+        && SUPPORTED_ENTITY_TYPES.contains(target.getType());
+  }
+
+  /**
+   * A contract has no domain of its own, so policies decide it in the current domains of the entity
+   * it governs (ADR:2026-11-27-a-data-contract-is-in-the-domains-of-the-entity-it-governs).
+   */
+  public static List<EntityReference> getGovernedEntityDomains(DataContract dataContract) {
+    EntityReference target = dataContract.getEntity();
+    EntityInterface<?> governed =
+        isSupportedTarget(target)
+            ? Entity.getEntityOrNull(target, Entity.FIELD_DOMAINS, Include.ALL)
+            : null;
+    return governed == null ? null : governed.getDomains();
   }
 
   /**
@@ -797,6 +931,8 @@ public class DataContractRepository extends EntityRepository<DataContract> {
     return Entity.TABLE.equals(entityType);
   }
 
+  private static final String FIELD_TEST_SUITE = "testSuite";
+
   public static String getTestSuiteName(DataContract dataContract) {
     return dataContract.getId().toString();
   }
@@ -806,6 +942,7 @@ public class DataContractRepository extends EntityRepository<DataContract> {
       if (update) { // If we're running an update, fetch the existing test suite information
         restoreExistingDataContract(dataContract);
       }
+      releaseForeignTestSuite(dataContract);
 
       // If we don't have quality expectations or a test suite, we don't need to create one
       if (nullOrEmpty(dataContract.getQualityExpectations())
@@ -815,7 +952,8 @@ public class DataContractRepository extends EntityRepository<DataContract> {
 
       // If we had a test suite from older tests, but we removed them, we can delete the suite
       if (nullOrEmpty(dataContract.getQualityExpectations())) {
-        deleteContractTestSuite(findContractTestSuite(dataContract), dataContract.getUpdatedBy());
+        deleteContractTestSuite(
+            findContractTestSuite(dataContract, Include.ALL), dataContract.getUpdatedBy());
         dataContract.setTestSuite(null);
         return null;
       }
@@ -838,15 +976,13 @@ public class DataContractRepository extends EntityRepository<DataContract> {
     }
   }
 
+  // Include.ALL, as the upsert itself uses: a PUT on a soft-deleted contract restores it under its
+  // own id, so it must keep that contract's suite rather than make one named after a fresh id.
   private void restoreExistingDataContract(DataContract dataContract) {
     setFullyQualifiedName(dataContract);
     Optional<DataContract> existing =
         getByNameOrNull(
-            null,
-            dataContract.getFullyQualifiedName(),
-            Fields.EMPTY_FIELDS,
-            Include.NON_DELETED,
-            false);
+            null, dataContract.getFullyQualifiedName(), Fields.EMPTY_FIELDS, Include.ALL, false);
     dataContract.setTestSuite(existing.map(DataContract::getTestSuite).orElse(null));
     dataContract.setLatestResult(existing.map(DataContract::getLatestResult).orElse(null));
     dataContract.setId(existing.map(DataContract::getId).orElse(dataContract.getId()));
@@ -886,36 +1022,66 @@ public class DataContractRepository extends EntityRepository<DataContract> {
     TestSuiteRepository testSuiteRepository =
         (TestSuiteRepository) Entity.getEntityRepository(Entity.TEST_SUITE);
 
-    // Check if test suite already exists
+    // A non-null reference can point to a suite that was soft-deleted via the DQ API without
+    // clearing DataContract.testSuite; returning null would NPE in updateTestSuiteTests.
     if (contractHasTestSuite(dataContract)) {
-      return Entity.getEntityOrNull(
-          dataContract.getTestSuite(), TEST_SUITE_LIFECYCLE_FIELDS, Include.NON_DELETED);
-    } else {
-      // Create new test suite
-      LOG.debug(
-          "Test suite [{}] not found when initializing the Data Contract, creating a new one",
-          testSuiteName);
-      CreateTestSuite createTestSuite =
-          new CreateTestSuite()
-              .withName(testSuiteName)
-              .withDisplayName("Data Contract - " + dataContract.getName())
-              .withDescription("Logical test suite for Data Contract: " + dataContract.getName())
-              .withDataContract(
-                  new EntityReference()
-                      .withId(dataContract.getId())
-                      .withFullyQualifiedName(dataContract.getFullyQualifiedName())
-                      .withType(Entity.DATA_CONTRACT));
-      TestSuite newTestSuite = testSuiteMapper.createToEntity(createTestSuite, ADMIN_USER_NAME);
-      return testSuiteRepository.create(null, newTestSuite);
+      TestSuite existing = findContractTestSuite(dataContract, Include.NON_DELETED);
+      if (existing != null) {
+        return existing;
+      }
+      TestSuite softDeleted = findContractTestSuite(dataContract, Include.ALL);
+      if (softDeleted != null) {
+        // Restore (not re-create): entity tables have a UNIQUE constraint on fqnHash and the
+        // soft-deleted row keeps it, so a fresh insert would collide with the dangling reference.
+        LOG.info(
+            "Test suite {} referenced by data contract {} is soft-deleted; restoring it so the "
+                + "contract update can proceed",
+            softDeleted.getId(),
+            dataContract.getId());
+        testSuiteRepository.restoreEntity(dataContract.getUpdatedBy(), softDeleted.getId());
+        return Entity.getEntityOrNull(
+            dataContract.getTestSuite(), TEST_SUITE_LIFECYCLE_FIELDS, Include.NON_DELETED);
+      }
+      LOG.warn(
+          "Test suite {} referenced by data contract {} no longer exists; creating a new suite to "
+              + "replace the reference",
+          dataContract.getTestSuite(),
+          dataContract.getId());
     }
+    // Create new test suite
+    LOG.debug(
+        "Test suite [{}] not found when initializing the Data Contract, creating a new one",
+        testSuiteName);
+    CreateTestSuite createTestSuite =
+        new CreateTestSuite()
+            .withName(testSuiteName)
+            .withDisplayName("Data Contract - " + dataContract.getName())
+            .withDescription("Logical test suite for Data Contract: " + dataContract.getName())
+            .withDataContract(
+                new EntityReference()
+                    .withId(dataContract.getId())
+                    .withFullyQualifiedName(dataContract.getFullyQualifiedName())
+                    .withType(Entity.DATA_CONTRACT));
+    TestSuite newTestSuite = testSuiteMapper.createToEntity(createTestSuite, ADMIN_USER_NAME);
+    return testSuiteRepository.create(null, newTestSuite);
   }
 
   private Boolean contractHasTestSuite(DataContract dataContract) {
     return dataContract.getTestSuite() != null;
   }
 
+  /** A basic suite tests one entity, which its pipeline names. */
+  private static TestSuitePipeline testSuitePipeline(TestSuite testSuite) {
+    TestSuitePipeline config = new TestSuitePipeline();
+    if (Boolean.TRUE.equals(testSuite.getBasic()) && testSuite.getBasicEntityReference() != null) {
+      config.setEntityFullyQualifiedName(
+          testSuite.getBasicEntityReference().getFullyQualifiedName());
+    }
+    return config;
+  }
+
   // Prepare the Ingestion Pipeline from the test suite that will handle the execution
-  private IngestionPipeline createIngestionPipeline(TestSuite testSuite) {
+  private IngestionPipeline createIngestionPipeline(TestSuite testSuite, AirflowConfig schedule) {
     IngestionPipelineRepository pipelineRepository =
         (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE);
 
@@ -926,9 +1092,9 @@ public class DataContractRepository extends EntityRepository<DataContract> {
             .withPipelineType(PipelineType.TEST_SUITE)
             .withService(
                 new EntityReference().withId(testSuite.getId()).withType(Entity.TEST_SUITE))
-            .withSourceConfig(new SourceConfig().withConfig(new TestSuitePipeline()))
+            .withSourceConfig(new SourceConfig().withConfig(testSuitePipeline(testSuite)))
             .withLoggerLevel(LogLevels.INFO)
-            .withAirflowConfig(new AirflowConfig());
+            .withAirflowConfig(schedule);
 
     IngestionPipeline pipeline =
         ingestionPipelineMapper.createToEntity(createPipeline, ADMIN_USER_NAME);
@@ -1015,6 +1181,20 @@ public class DataContractRepository extends EntityRepository<DataContract> {
   }
 
   /**
+   * {@code "<parent contract> - <asset>"}, cut to fit the name column. A hash of the full name keeps
+   * two long names that share a prefix apart.
+   */
+  static String resultsContractName(String parentContractName, String assetName) {
+    String name = "%s - %s".formatted(parentContractName, assetName);
+    return name.length() <= MAX_CONTRACT_NAME_LENGTH ? name : shortenedName(name);
+  }
+
+  private static String shortenedName(String name) {
+    String suffix = " - %s".formatted(EntityUtil.hash(name).substring(0, NAME_HASH_LENGTH));
+    return "%s%s".formatted(name.substring(0, MAX_CONTRACT_NAME_LENGTH - suffix.length()), suffix);
+  }
+
+  /**
    * Materialize an empty contract for an entity that currently only has an inherited contract.
    * This allows the entity to have its own contract to store validation results, while still
    * inheriting properties from the Data Product contract.
@@ -1025,8 +1205,7 @@ public class DataContractRepository extends EntityRepository<DataContract> {
    */
   public DataContract materializeInheritedContract(
       EntityInterface<?> entity, String dataProductContractName, String user) {
-    // Name format: "<Data Product Contract> - <entity name>"
-    String contractName = dataProductContractName + " - " + entity.getName();
+    String contractName = resultsContractName(dataProductContractName, entity.getName());
     String contractFqn = entity.getFullyQualifiedName() + ".contract";
 
     DataContract newContract =
@@ -1122,15 +1301,13 @@ public class DataContractRepository extends EntityRepository<DataContract> {
   }
 
   public void deployAndTriggerDQValidation(DataContract dataContract) {
-    if (dataContract.getTestSuite() == null) {
+    TestSuite testSuite = findContractTestSuite(dataContract, Include.NON_DELETED);
+    if (testSuite == null) {
       throw DataContractValidationException.byMessage(
           String.format(
               "Data contract %s does not have a test suite defined, cannot trigger DQ validation",
               dataContract.getFullyQualifiedName()));
     }
-    TestSuite testSuite =
-        Entity.getEntity(
-            dataContract.getTestSuite(), TEST_SUITE_LIFECYCLE_FIELDS, Include.NON_DELETED);
 
     if (nullOrEmpty(testSuite.getPipelines())) {
       throw DataContractValidationException.byMessage(
@@ -1142,6 +1319,7 @@ public class DataContractRepository extends EntityRepository<DataContract> {
     IngestionPipeline pipeline =
         Entity.getEntity(testSuite.getPipelines().get(0), "*", Include.NON_DELETED);
 
+    IngestionPipelineRepository.validateTestSuiteConfig(pipeline, testSuite);
     refreshDeployedPipelineBeforeRun(pipeline, testSuite);
     prepareAndRunIngestionPipeline(pipeline, testSuite);
   }
@@ -1395,7 +1573,7 @@ public class DataContractRepository extends EntityRepository<DataContract> {
   }
 
   public DataContractResult updateContractDQResults(
-      EntityReference contractReference, TestSuite testSuite) {
+      EntityReference contractReference, TestSuite testSuite, PipelineStatusType pipelineState) {
     DataContract dataContract =
         Entity.getEntity(contractReference, "entity,owners,reviewers", Include.NON_DELETED);
     if (dataContract == null) {
@@ -1412,11 +1590,7 @@ public class DataContractRepository extends EntityRepository<DataContract> {
 
     // Get the latest result or throw if none exists
     DataContractResult result = getLatestResult(dataContract);
-    QualityValidation validation = validateDQ(testSuite);
-
-    result.withQualityValidation(validation);
-
-    compileResult(result, ContractExecutionStatus.Success);
+    applyDQPipelineOutcome(result, testSuite, pipelineState);
     // Update the last result in the data contract
     addContractResult(dataContract, result);
 
@@ -1429,11 +1603,31 @@ public class DataContractRepository extends EntityRepository<DataContract> {
             .withResultId(result.getId()));
 
     ChangeEvent changeEvent =
-        FormatterUtil.getDataContractResultEvent(result, ADMIN_USER_NAME, ENTITY_UPDATED);
+        ChangeEvents.getDataContractResultEvent(result, ADMIN_USER_NAME, ENTITY_UPDATED);
     changeEvent.setEntity(JsonUtils.pojoToMaskedJson(dataContract));
     Entity.getCollectionDAO().changeEventDAO().insert(JsonUtils.pojoToJson(changeEvent));
 
     return result;
+  }
+
+  void applyDQPipelineOutcome(
+      DataContractResult result, TestSuite testSuite, PipelineStatusType pipelineState) {
+    if (didPipelineAbort(pipelineState)) {
+      // The test suite summary may carry results from an earlier run, so it is not trusted here.
+      result.withResult(
+          "DQ validation pipeline ended with status "
+              + pipelineState
+              + " before recording test results");
+      compileResult(result, ContractExecutionStatus.Aborted);
+    } else {
+      result.withQualityValidation(validateDQ(testSuite));
+      compileResult(result, ContractExecutionStatus.Success);
+    }
+  }
+
+  static boolean didPipelineAbort(PipelineStatusType pipelineState) {
+    return pipelineState == PipelineStatusType.FAILED
+        || pipelineState == PipelineStatusType.PARTIAL_SUCCESS;
   }
 
   public DataContractResult getLatestResult(DataContract dataContract) {
@@ -1481,16 +1675,28 @@ public class DataContractRepository extends EntityRepository<DataContract> {
       super(original, updated, operation, changeSource);
     }
 
+    /**
+     * prepare() sets testSuite itself, so it is compared whichever fields a PATCH names: a PATCH of
+     * other fields can still have replaced another contract's suite with this contract's own.
+     */
+    @Override
+    protected boolean shouldCompare(String fieldName) {
+      return FIELD_TEST_SUITE.equals(fieldName) || super.shouldCompare(fieldName);
+    }
+
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
       preserveUnspecifiedODCSPassthrough();
+      updated.setOdcsPreservedFields(
+          ODCSPreservedFields.bindNativeCustomProperties(
+              updated.getOdcsPreservedFields(), updated.getExtension()));
       compareAndUpdate(
           "latestResult",
           () ->
               recordChange("latestResult", original.getLatestResult(), updated.getLatestResult()));
       compareAndUpdate(
-          "testSuite",
-          () -> recordChange("testSuite", original.getTestSuite(), updated.getTestSuite()));
+          FIELD_TEST_SUITE,
+          () -> recordChange(FIELD_TEST_SUITE, original.getTestSuite(), updated.getTestSuite()));
       compareAndUpdate(
           "termsOfUse",
           () -> recordChange("termsOfUse", original.getTermsOfUse(), updated.getTermsOfUse()));
@@ -1515,6 +1721,13 @@ public class DataContractRepository extends EntityRepository<DataContract> {
                   "odcsElementExtensions",
                   original.getOdcsElementExtensions(),
                   updated.getOdcsElementExtensions()));
+      compareAndUpdate(
+          "odcsPreservedFields",
+          () ->
+              recordChange(
+                  "odcsPreservedFields",
+                  original.getOdcsPreservedFields(),
+                  updated.getOdcsPreservedFields()));
       // Preserve immutable creation fields
       updated.setCreatedAt(original.getCreatedAt());
       updated.setCreatedBy(original.getCreatedBy());
@@ -1532,6 +1745,9 @@ public class DataContractRepository extends EntityRepository<DataContract> {
       if (operation.isPut()) {
         if (updated.getOdcsQualityRules() == null) {
           updated.setOdcsQualityRules(original.getOdcsQualityRules());
+        }
+        if (updated.getOdcsPreservedFields() == null) {
+          updated.setOdcsPreservedFields(original.getOdcsPreservedFields());
         }
         if (updated.getOdcsElementExtensions() == null) {
           updated.setOdcsElementExtensions(original.getOdcsElementExtensions());
@@ -1590,7 +1806,10 @@ public class DataContractRepository extends EntityRepository<DataContract> {
 
   private void updateLatestResult(DataContract dataContract, DataContractResult result) {
     try {
-      DataContract updated = JsonUtils.deepCopy(dataContract, DataContract.class);
+      // Callers pass contracts loaded without owners/reviewers/extension. The updater diffs every
+      // patch field, so a field missing here would be recorded as deleted (#34343).
+      DataContract original = get(null, dataContract.getId(), getPatchFields());
+      DataContract updated = JsonUtils.deepCopy(original, DataContract.class);
       updated.setLatestResult(
           new LatestResult()
               .withTimestamp(result.getTimestamp())
@@ -1598,7 +1817,7 @@ public class DataContractRepository extends EntityRepository<DataContract> {
               .withMessage(result.getResult())
               .withResultId(result.getId()));
       EntityRepository.EntityUpdater entityUpdater =
-          getUpdater(dataContract, updated, EntityRepository.Operation.PATCH, null);
+          getUpdater(original, updated, EntityRepository.Operation.PATCH, null);
       entityUpdater.update();
     } catch (Exception e) {
       LOG.error(
@@ -1626,52 +1845,138 @@ public class DataContractRepository extends EntityRepository<DataContract> {
   }
 
   public DataContract getEffectiveDataContract(EntityInterface<?> entity) {
-    DataContract entityContract = getEntityDataContractSafely(entity);
+    return getEffectiveDataContract(entity, getEntityDataContractSafely(entity));
+  }
 
-    List<EntityReference> dataProducts = entity.getDataProducts();
-    if (nullOrEmpty(dataProducts)) {
-      return entityContract;
+  public DataContract getEffectiveDataContract(
+      EntityInterface<?> entity, DataContract entityContract) {
+    DataContract parentContract = getInheritableContract(entity);
+    return parentContract == null
+        ? entityContract
+        : applyParentContract(entity, entityContract, parentContract);
+  }
+
+  private DataContract applyParentContract(
+      EntityInterface<?> entity, DataContract entityContract, DataContract parentContract) {
+    return entityContract == null
+        ? inheritFromParentContract(entity, parentContract)
+        : mergeOwnContract(entityContract, parentContract);
+  }
+
+  /**
+   * An own contract with no terms of its own, such as the empty Draft one validation stores to hold
+   * an inheriting entity's results, enforces only the approved parent's terms, so it reads with the
+   * parent's status. A status someone set on it, such as Rejected or In Review, is kept. Without a
+   * description of its own it shows the parent's, as it does the parent's other unset terms.
+   */
+  private DataContract mergeOwnContract(DataContract entityContract, DataContract parentContract) {
+    DataContract merged = mergeContracts(entityContract, parentContract);
+    if (onlyHoldsInheritedTerms(entityContract)) {
+      merged.setEntityStatus(parentContract.getEntityStatus());
     }
+    if (nullOrEmpty(merged.getDescription())) {
+      merged.setDescription(parentContract.getDescription());
+    }
+    return merged;
+  }
 
-    // If entity belongs to multiple data products, we cannot determine which contract to inherit
-    // Return only the entity's own contract
-    if (dataProducts.size() > 1) {
+  /**
+   * Whether a stored contract only holds results: nobody has reviewed it and it adds no rules or
+   * terms of its own, like the contract validation stores for an asset that inherits one.
+   */
+  public static boolean holdsOnlyResults(DataContract contract) {
+    return onlyHoldsInheritedTerms(contract);
+  }
+
+  private static boolean onlyHoldsInheritedTerms(DataContract contract) {
+    return isUnreviewed(contract.getEntityStatus())
+        && !definesOwnRules(contract)
+        && !definesOwnTerms(contract);
+  }
+
+  private static boolean isUnreviewed(EntityStatus status) {
+    return status == null || UNREVIEWED_STATUSES.contains(status);
+  }
+
+  private static boolean definesOwnRules(DataContract contract) {
+    return !nullOrEmpty(contract.getSchema())
+        || !nullOrEmpty(contract.getSemantics())
+        || !nullOrEmpty(contract.getQualityExpectations())
+        || !nullOrEmpty(contract.getOdcsQualityRules())
+        || !nullOrEmpty(contract.getOdcsElementExtensions());
+  }
+
+  private static boolean definesOwnTerms(DataContract contract) {
+    return contract.getTermsOfUse() != null
+        || contract.getSecurity() != null
+        || contract.getSla() != null
+        || contract.getEffectiveFrom() != null
+        || contract.getEffectiveUntil() != null;
+  }
+
+  /**
+   * Whether {@code parentContract} is the one {@code entity} inherits. A table in a Data Product
+   * with an approved contract inherits that one, not its schema's.
+   */
+  public boolean isGovernedBy(EntityInterface<?> entity, DataContract parentContract) {
+    DataContract inherited = getInheritableContract(entity);
+    return inherited != null && inherited.getId().equals(parentContract.getId());
+  }
+
+  /** The approved parent contract {@code entity} inherits, if any. */
+  public Optional<DataContract> findInheritableContract(EntityInterface<?> entity) {
+    return Optional.ofNullable(getInheritableContract(entity));
+  }
+
+  /**
+   * The approved contract an entity inherits from: its Data Product's, else (for a table) its
+   * schema's, so one contract set on a schema governs every table under it.
+   */
+  private DataContract getInheritableContract(EntityInterface<?> entity) {
+    DataContract dataProductContract = getDataProductContract(entity);
+    return dataProductContract == null && entity instanceof Table table
+        ? loadApprovedContract(table.getDatabaseSchema())
+        : dataProductContract;
+  }
+
+  // An entity in several data products inherits from none of them: which one would be ambiguous.
+  private DataContract getDataProductContract(EntityInterface<?> entity) {
+    List<EntityReference> dataProducts = entity.getDataProducts();
+    boolean inSingleDataProduct = dataProducts != null && dataProducts.size() == 1;
+    if (!nullOrEmpty(dataProducts) && !inSingleDataProduct) {
       LOG.debug(
           "Entity {} belongs to {} data products. Skipping contract inheritance to avoid ambiguity.",
           entity.getId(),
           dataProducts.size());
-      return entityContract;
     }
-
-    DataContract dataProductContract = null;
-    EntityReference dataProductRef = dataProducts.get(0);
-    try {
-      dataProductContract = loadEntityDataContract(dataProductRef);
-      if (dataProductContract != null
-          && dataProductContract.getEntityStatus() != EntityStatus.APPROVED) {
-        dataProductContract = null;
-      }
-    } catch (Exception e) {
-      LOG.debug(
-          "No contract found for data product {}: {}", dataProductRef.getId(), e.getMessage());
-    }
-
-    if (dataProductContract == null) {
-      return entityContract;
-    }
-
-    if (entityContract == null) {
-      return inheritFromDataProductContract(entity, dataProductContract);
-    }
-
-    return mergeContracts(entityContract, dataProductContract);
+    return inSingleDataProduct ? loadApprovedContract(dataProducts.getFirst()) : null;
   }
 
-  private DataContract inheritFromDataProductContract(
-      EntityInterface<?> entity, DataContract dataProductContract) {
-    DataContract inherited = JsonUtils.deepCopy(dataProductContract, DataContract.class);
+  private DataContract loadApprovedContract(EntityReference parent) {
+    DataContract contract = parent == null ? null : loadContractOf(parent);
+    return contract != null && contract.getEntityStatus() == EntityStatus.APPROVED
+        ? contract
+        : null;
+  }
 
-    // Update the entity reference to point to the actual entity, not the data product
+  // A missing contract reads as null; only an unreadable stored contract is skipped, so a parent
+  // with corrupt JSON does not take its children's contracts down with it.
+  private DataContract loadContractOf(EntityReference parent) {
+    DataContract contract = null;
+    try {
+      contract = loadEntityDataContract(parent);
+    } catch (JsonParsingException e) {
+      LOG.warn(
+          "Unreadable contract for {} {}: {}", parent.getType(), parent.getId(), e.getMessage());
+    }
+    return contract;
+  }
+
+  private DataContract inheritFromParentContract(
+      EntityInterface<?> entity, DataContract parentContract) {
+    DataContract inherited = JsonUtils.deepCopy(parentContract, DataContract.class);
+
+    // Update the entity reference to point to the actual entity, not the parent
     inherited.setEntity(entity.getEntityReference());
 
     // Clear entity-specific fields that should not be inherited
@@ -1682,7 +1987,9 @@ public class DataContractRepository extends EntityRepository<DataContract> {
     // Clear execution-related fields - inherited contracts have no execution history
     inherited.setLatestResult(null);
     inherited.setContractUpdates(null);
-    inherited.setEntityStatus(EntityStatus.DRAFT);
+    // entityStatus stays the parent's: only an approved parent contract is inherited, and the copy
+    // is in force just as that contract is
+    // (ADR:2026-10-30-an-inherited-data-contract-carries-its-approved-parents-status).
 
     // Mark all fields as inherited
     if (inherited.getTermsOfUse() != null) {
@@ -1801,6 +2108,16 @@ public class DataContractRepository extends EntityRepository<DataContract> {
     storeReviewers(dataContract, dataContract.getReviewers());
   }
 
+  /**
+   * A PATCH keeps the entity the contract governs. That entity's domains decide who may write the
+   * contract, and a contract for another entity is a create, authorized against that entity's.
+   */
+  @Override
+  protected void validatePatch(DataContract original, DataContract updated, JsonPatch patch) {
+    super.validatePatch(original, updated, patch);
+    updated.setEntity(original.getEntity());
+  }
+
   @Override
   public void restorePatchAttributes(DataContract original, DataContract updated) {
     updated
@@ -1833,5 +2150,10 @@ public class DataContractRepository extends EntityRepository<DataContract> {
               + "and can only be removed by removing the entity from the Data Product or by creating "
               + "an entity-specific contract that overrides the inherited one.");
     }
+  }
+
+  @Override
+  protected List<StoredParentReference<DataContract>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 }

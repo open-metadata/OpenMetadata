@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.time.Duration;
 import java.util.List;
@@ -18,6 +19,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
@@ -33,6 +36,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityType;
+import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.fluent.Tables;
 import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
@@ -130,7 +134,7 @@ public class ChangeSummaryResourceIT {
     // Shared user accepts a column description suggestion
     Task suggestion1 =
         createSuggestionTask(
-            table.getFullyQualifiedName(), "table", "columns::name::description", "shared_user1");
+            table.getFullyQualifiedName(), "table", "columns.name.description", "shared_user1");
     awaitTaskReadyForWorkflowResolution(suggestion1.getId());
     applySuggestion(user1Client, suggestion1.getId().toString());
 
@@ -148,7 +152,7 @@ public class ChangeSummaryResourceIT {
     // Admin accepts a second suggestion with the SAME description
     Task suggestion2 =
         createSuggestionTask(
-            table.getFullyQualifiedName(), "table", "columns::name::description", "admin");
+            table.getFullyQualifiedName(), "table", "columns.name.description", "admin");
     awaitTaskReadyForWorkflowResolution(suggestion2.getId());
     applySuggestion(adminClient, suggestion2.getId().toString());
 
@@ -245,7 +249,7 @@ public class ChangeSummaryResourceIT {
         createSuggestionTask(
             table.getFullyQualifiedName(),
             "table",
-            "columns::name::description",
+            "columns.name.description",
             "Name column description by user1",
             "shared_user1");
     awaitTaskReadyForWorkflowResolution(suggestion1.getId());
@@ -256,7 +260,7 @@ public class ChangeSummaryResourceIT {
         createSuggestionTask(
             table.getFullyQualifiedName(),
             "table",
-            "columns::email::description",
+            "columns.email.description",
             "Email column description by admin",
             "admin");
     awaitTaskReadyForWorkflowResolution(suggestion2.getId());
@@ -282,7 +286,73 @@ public class ChangeSummaryResourceIT {
         "Expected email column changedBy to contain admin but was: " + emailChangedBy);
   }
 
+  /** Usage workflow lifeCycle PATCHes must not take over the description author (#37663). */
+  @Test
+  void testLifeCyclePatchesKeepDescriptionAuthor(TestNamespace ns) throws Exception {
+    Table table = createTestTableWithColumns(ns);
+    Table described =
+        SdkClients.botClient()
+            .tables()
+            .patch(table.getId(), jsonPatch("add", "/columns/1/description", "Customer name"));
+
+    patchLifeCycleAccessed(table, 1000L);
+    Table afterUsage = patchLifeCycleAccessed(table, 2000L);
+
+    assertEquals(described.getVersion(), afterUsage.getVersion());
+    assertEquals(described.getUpdatedBy(), afterUsage.getUpdatedBy());
+    assertEquals(described.getUpdatedAt(), afterUsage.getUpdatedAt());
+    Map<String, Object> nameEntry =
+        extractChangeSummary(getChangeSummary("table", table.getFullyQualifiedName()))
+            .get("columns.name.description");
+    assertNotNull(nameEntry, "Expected changeSummary entry for columns.name.description");
+    assertEquals(described.getUpdatedBy(), nameEntry.get("changedBy"));
+  }
+
+  /**
+   * A PATCH carrying {@code changeSource} records that source for each field it changes, which is
+   * what the UI's description source badge reads; a PATCH without one records a manual edit.
+   */
+  @ParameterizedTest
+  @EnumSource(
+      value = ChangeSource.class,
+      names = {"SUGGESTED", "AUTOMATED", "PROPAGATED", "MANUAL"})
+  void testPatchRecordsItsChangeSourceForDescriptionAndColumn(
+      final ChangeSource source, final TestNamespace ns) throws Exception {
+    final Table table = createTestTableWithColumns(ns);
+    final JsonNode patch =
+        MAPPER.valueToTree(
+            List.of(
+                Map.of("op", "add", "path", "/description", "value", "Table " + source),
+                Map.of(
+                    "op", "add", "path", "/columns/1/description", "value", "Column " + source)));
+    final RequestOptions options =
+        source == ChangeSource.MANUAL
+            ? RequestOptions.builder().build()
+            : RequestOptions.builder().queryParam("changeSource", source.value()).build();
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(HttpMethod.PATCH, "/v1/tables/" + table.getId(), patch, options);
+
+    final Map<String, Map<String, Object>> entries =
+        extractChangeSummary(getChangeSummary("table", table.getFullyQualifiedName()));
+    assertEquals(source.value(), entries.get("description").get("changeSource"));
+    assertEquals(source.value(), entries.get("columns.name.description").get("changeSource"));
+  }
+
   // --- Helper methods ---
+  private Table patchLifeCycleAccessed(Table table, long timestamp) {
+    Map<String, Object> lifeCycle = Map.of("accessed", Map.of("timestamp", timestamp));
+    return SdkClients.adminClient()
+        .tables()
+        .patch(table.getId(), jsonPatch("add", "/lifeCycle", lifeCycle));
+  }
+
+  private JsonNode jsonPatch(String op, String path, Object value) {
+    return MAPPER
+        .createArrayNode()
+        .add(MAPPER.valueToTree(Map.of("op", op, "path", path, "value", value)));
+  }
 
   private Table createTestTable(TestNamespace ns) {
     String shortId = ns.shortPrefix();

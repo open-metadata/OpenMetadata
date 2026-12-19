@@ -11,24 +11,28 @@
  *  limitations under the License.
  */
 
-import { CloseOutlined, RedoOutlined, SaveOutlined } from '@ant-design/icons';
 import type { Key } from '@openmetadata/ui-core-components';
 import {
   Box,
   Button,
+  ButtonUtility,
   Card,
   Toggle,
   Tree,
   Typography,
 } from '@openmetadata/ui-core-components';
-import { DotsGrid } from '@openmetadata/ui-core-components/icons';
+import {
+  RefreshCw01,
+  Save,
+  XClose,
+} from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { cloneDeep, isEqual } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import ErrorPlaceHolder from '../../components/common/ErrorWithPlaceholder/ErrorPlaceHolder';
+import NoDataPlaceholder from '../../components/common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../components/common/Loader/Loader';
 import { NavigationBlocker } from '../../components/common/NavigationBlocker/NavigationBlocker';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
@@ -40,6 +44,7 @@ import {
 } from '../../components/platform/ai-shell/Sidebar/appModeSidebar.constants';
 import {
   buildMainNavItems,
+  buildSubNavs,
   MORE_NAV_KEY,
 } from '../../components/platform/ai-shell/Sidebar/navConfig';
 import { FQN_SEPARATOR_CHAR } from '../../constants/char.constants';
@@ -55,11 +60,13 @@ import {
 } from '../../rest/DocStoreAPI';
 import { getPersonaByName } from '../../rest/PersonaAPI';
 import { getPersonaDetailsPath } from '../../utils/RouterUtils';
+import { getSettingsLink } from '../../utils/SettingsModalLinkUtils';
 import { showErrorToast, showSuccessToast } from '../../utils/ToastUtils';
-import '../SettingsNavigationPage/settings-navigation-page.less';
 import {
+  getModulesWithHiddenSubItems,
   getSidebarHiddenKeys,
   getSidebarNavigationItems,
+  getSidebarSubNavRows,
   getSidebarTreeData,
   moveSidebarNode,
   moveSidebarNodeToRoot,
@@ -69,8 +76,9 @@ import {
 
 /**
  * Persona-level customization editor for the AI (app-mode) sidebar: reorder
- * the top-level nav items, toggle their visibility, and move items in/out of
- * the "More" overflow group. Persists to the persona doc-store document under
+ * the top-level nav items, toggle their visibility and each module's sub-menu
+ * items, and move items in/out of the "More" overflow group. Persists to the
+ * persona doc-store document under
  * `data.askCollateSidebar`. Classic mode uses the sibling `/navigation` page.
  */
 const CustomizeAppModeSidebarPage = () => {
@@ -79,6 +87,11 @@ const CustomizeAppModeSidebarPage = () => {
   const { fqn: personaFqn } = useFqn();
   const modules = useAllAppModules();
   const items = useMemo(() => buildMainNavItems(modules), [modules]);
+  const subNavs = useMemo(() => buildSubNavs(modules), [modules]);
+  const subNavRows = useMemo(
+    () => getSidebarSubNavRows(items, subNavs),
+    [items, subNavs]
+  );
 
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -107,15 +120,19 @@ const CustomizeAppModeSidebarPage = () => {
           storedNavigation,
           APP_MODE_SIDEBAR_VISIBLE_ITEM_COUNT
         ),
-        getSidebarHiddenKeys(items, storedNavigation)
+        getSidebarHiddenKeys(items, storedNavigation),
+        subNavs
       ),
-    [items, storedNavigation]
+    [items, storedNavigation, subNavs]
   );
 
   const disableSave = useMemo(
     () =>
-      isEqual(baseline, getSidebarNavigationItems(items, treeData, hiddenKeys)),
-    [items, baseline, treeData, hiddenKeys]
+      isEqual(
+        baseline,
+        getSidebarNavigationItems(items, treeData, hiddenKeys, subNavs)
+      ),
+    [items, baseline, treeData, hiddenKeys, subNavs]
   );
 
   const initialize = useCallback(async () => {
@@ -174,7 +191,7 @@ const CustomizeAppModeSidebarPage = () => {
     }
 
     const timer = setTimeout(
-      () => navigate(getPersonaDetailsPath(personaFqn)),
+      () => navigate(getSettingsLink(getPersonaDetailsPath(personaFqn))),
       100
     );
 
@@ -193,7 +210,8 @@ const CustomizeAppModeSidebarPage = () => {
         [APP_MODE_SIDEBAR_CUSTOMIZATION_KEY]: getSidebarNavigationItems(
           items,
           treeData,
-          hiddenKeys
+          hiddenKeys,
+          subNavs
         ),
       };
 
@@ -233,7 +251,7 @@ const CustomizeAppModeSidebarPage = () => {
     } finally {
       setIsSaving(false);
     }
-  }, [docStoreDocument, items, treeData, hiddenKeys, t]);
+  }, [docStoreDocument, items, treeData, hiddenKeys, subNavs, t]);
 
   const handleReset = useCallback(() => {
     setTreeData(
@@ -243,7 +261,7 @@ const CustomizeAppModeSidebarPage = () => {
   }, [items]);
 
   const handleCancel = useCallback(() => {
-    navigate(getPersonaDetailsPath(personaFqn));
+    navigate(getSettingsLink(getPersonaDetailsPath(personaFqn)));
   }, [navigate, personaFqn]);
 
   const handleVisibilityToggle = useCallback(
@@ -284,21 +302,28 @@ const CustomizeAppModeSidebarPage = () => {
     setTreeData((prev) => moveSidebarNodeToRoot(prev, String(sourceKey)));
   }, []);
 
-  const renderTreeItem = (node: SidebarTreeNode) => {
+  // Sub-nav rows only toggle visibility and keep their module's order. React
+  // Aria requires a drag slot on every row of a drag-enabled Tree, so they get
+  // a disabled, hidden one. A mouse can still drag any row; `moveSidebarNode`
+  // ignores a sub-nav row's drop.
+  const renderTreeItem = (node: SidebarTreeNode, isSubNavRow = false) => {
     const Icon = node.navIcon;
+    const subRows = isSubNavRow ? [] : subNavRows.get(node.key) ?? [];
 
     return (
       <Tree.Item id={node.key} key={node.key} textValue={node.title}>
-        <Tree.ItemContent hasChildItems={Boolean(node.children?.length)}>
+        <Tree.ItemContent
+          hasChildItems={Boolean(node.children?.length || subRows.length)}>
           <Box
             align="center"
             className="tw:w-full tw:justify-between"
             direction="row">
             <Box align="center" direction="row" gap={2}>
-              <DotsGrid
-                aria-hidden
-                className="tw:size-4 tw:shrink-0 tw:cursor-grab tw:text-fg-quaternary"
+              <Tree.DragButton
+                aria-label={t('label.move')}
+                className={isSubNavRow ? 'tw:invisible' : undefined}
                 data-testid="ask-sidebar-drag-handle"
+                isDisabled={isSubNavRow}
               />
               {Icon && (
                 <Icon className="tw:text-fg-tertiary" height={20} width={20} />
@@ -315,6 +340,7 @@ const CustomizeAppModeSidebarPage = () => {
           </Box>
         </Tree.ItemContent>
         {node.children?.map((child) => renderTreeItem(child))}
+        {subRows.map((row) => renderTreeItem(row, true))}
       </Tree.Item>
     );
   };
@@ -324,7 +350,11 @@ const CustomizeAppModeSidebarPage = () => {
   }
 
   if (!hasPersona) {
-    return <ErrorPlaceHolder />;
+    return (
+      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+        <NoDataPlaceholder data-testid="no-data-placeholder" />
+      </div>
+    );
   }
 
   return (
@@ -360,7 +390,7 @@ const CustomizeAppModeSidebarPage = () => {
                   <Button
                     color="secondary"
                     data-testid="reset-button"
-                    iconLeading={<RedoOutlined />}
+                    iconLeading={RefreshCw01}
                     isDisabled={isSaving}
                     onPress={handleReset}>
                     {t('label.reset')}
@@ -368,19 +398,19 @@ const CustomizeAppModeSidebarPage = () => {
                   <Button
                     color="primary"
                     data-testid="save-button"
-                    iconLeading={<SaveOutlined />}
+                    iconLeading={Save}
                     isDisabled={disableSave}
                     isLoading={isSaving}
                     onPress={handleSave}>
                     {t('label.save')}
                   </Button>
-                  <Button
-                    aria-label={t('label.cancel')}
-                    color="secondary"
+                  <ButtonUtility
                     data-testid="cancel-button"
-                    iconLeading={<CloseOutlined />}
+                    icon={XClose}
                     isDisabled={isSaving}
-                    onPress={handleCancel}
+                    size="lg"
+                    tooltip={t('label.cancel')}
+                    onClick={handleCancel}
                   />
                 </Box>
               </Box>
@@ -392,7 +422,12 @@ const CustomizeAppModeSidebarPage = () => {
             <Card.Content>
               <Tree
                 aria-label={t('label.app-mode-sidebar')}
-                defaultExpandedKeys={new Set([MORE_NAV_KEY])}
+                defaultExpandedKeys={
+                  new Set([
+                    MORE_NAV_KEY,
+                    ...getModulesWithHiddenSubItems(subNavRows, hiddenKeys),
+                  ])
+                }
                 selectionMode="none"
                 onItemMove={handleItemMove}
                 onItemRootDrop={handleItemRootDrop}>

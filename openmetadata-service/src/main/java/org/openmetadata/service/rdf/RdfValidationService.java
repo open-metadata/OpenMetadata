@@ -24,6 +24,7 @@ import org.apache.jena.riot.Lang;
 import org.apache.jena.riot.RDFDataMgr;
 import org.apache.jena.riot.RiotException;
 import org.apache.jena.shacl.ValidationReport;
+import org.openmetadata.service.security.listaccess.AccessScope;
 
 /** Fetches an RDF scope, validates it with SHACL, and serializes the report. */
 public final class RdfValidationService {
@@ -44,11 +45,13 @@ public final class RdfValidationService {
     this.maxFullGraphTriples = maxFullGraphTriples;
   }
 
-  public ValidationResult validate(String requestedEntityUri, String requestedFormat) {
+  public ValidationResult validate(
+      String requestedEntityUri, String requestedFormat, AccessScope scope) {
+    Objects.requireNonNull(scope, "scope");
     ensureAvailable();
     String entityUri = validateEntityUri(requestedEntityUri);
     RdfSerializationFormat format = validationFormat(requestedFormat);
-    Model data = fetchData(entityUri);
+    Model data = fetchData(entityUri, scope);
     ValidationResult result;
     try {
       ValidationReport report = RdfShaclValidator.validate(data);
@@ -65,14 +68,14 @@ public final class RdfValidationService {
     }
   }
 
-  private Model fetchData(String entityUri) {
+  private Model fetchData(String entityUri, AccessScope scope) {
     ensureFullGraphWithinLimitBeforeFetch(entityUri);
     String query =
         entityUri == null ? fullGraphQuery(maxFullGraphTriples) : describeQuery(entityUri);
     try {
       String turtle =
           SparqlQueryLimits.requireBoundedOutput(
-              repository.executeSparqlQueryDirect(query, "turtle"));
+              repository.executeSparqlQueryDirect(query, "turtle", scope));
       return parseBoundedData(turtle, entityUri);
     } catch (RiotException exception) {
       throw new IllegalStateException("Unable to load RDF data for SHACL validation", exception);

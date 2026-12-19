@@ -15,10 +15,6 @@
  */
 export interface CreateGlossaryTerm {
     /**
-     * Typed properties governed by this ontology concept.
-     */
-    attributes?: OntologyAttribute[];
-    /**
      * Optional mappings to external concepts (e.g., SKOS alignments).
      */
     conceptMappings?: ConceptMapping[];
@@ -65,12 +61,18 @@ export interface CreateGlossaryTerm {
     /**
      * Fully qualified name of  the parent glossary term.
      */
-    parent?:   string;
-    provider?: ProviderType;
+    parent?: string;
     /**
-     * Data assets that physically realize this concept.
+     * Typed properties this term declares. Inheritable ones apply to every term below it.
      */
-    realizedIn?: AssetRealization[];
+    propertyDefinitions?: GlossaryTermProperty[];
+    /**
+     * Values this term stores, keyed by the name of a property the term has. A term stores only
+     * its own values; none are inherited. An empty list means no value and is removed before
+     * the term is stored.
+     */
+    propertyValues?: { [key: string]: string[] };
+    provider?:       ProviderType;
     /**
      * Link to a reference from an external glossary.
      */
@@ -95,74 +97,42 @@ export interface CreateGlossaryTerm {
 }
 
 /**
- * A typed attribute governed by an ontology concept.
+ * Mapping from an ontology term to an external concept.
  */
-export interface OntologyAttribute {
-    dataType: DataType;
+export interface ConceptMapping {
     /**
-     * Exact RDF datatype IRI preserved for ontology round trips.
+     * External concept IRI to map this ontology term to.
      */
-    datatypeIri?: string;
+    conceptIri: string;
     /**
-     * Ancestor concept that declares this attribute. Only set when `inherited` is true.
+     * Type of mapping used for the external concept alignment.
      */
-    declaringTerm?: EntityReference;
+    mappingType: ConceptMappingType;
     /**
-     * Human-readable meaning of the attribute.
+     * Optional external concept scheme IRI for the mapped concept.
      */
-    description?: string;
+    schemeIri?: string;
     /**
-     * Allowed values when dataType is ENUM.
+     * Optional source label or catalog for the external concept.
      */
-    enumValues?: string[];
-    /**
-     * Stable identifier used by drafts and version diffs.
-     */
-    id: string;
-    /**
-     * True when the attribute is contributed by an ancestor concept rather than declared on the
-     * concept itself. Only set on computed `effectiveAttributes`; never valid inside a
-     * concept's own `attributes`.
-     */
-    inherited?: boolean;
-    /**
-     * Canonical IRI of the OWL datatype property.
-     */
-    iri?: string;
-    /**
-     * Whether the attribute identifies instances of the concept.
-     */
-    isIdentifier: boolean;
-    /**
-     * Name of the attribute within its concept.
-     */
-    name: string;
-    /**
-     * Optional unit IRI or display symbol.
-     */
-    unit?: string;
+    source?: string;
 }
 
 /**
- * Supported value type for an ontology attribute.
+ * Type of mapping used for the external concept alignment.
+ *
+ * Type of mapping used to align this term with an external concept.
  */
-export enum DataType {
-    Boolean = "BOOLEAN",
-    Date = "DATE",
-    Decimal = "DECIMAL",
-    Enum = "ENUM",
-    Integer = "INTEGER",
-    String = "STRING",
+export enum ConceptMappingType {
+    BroadMatch = "BROAD_MATCH",
+    CloseMatch = "CLOSE_MATCH",
+    ExactMatch = "EXACT_MATCH",
+    NarrowMatch = "NARROW_MATCH",
+    RelatedMatch = "RELATED_MATCH",
+    SameAs = "SAME_AS",
 }
 
 /**
- * Ancestor concept that declares this attribute. Only set when `inherited` is true.
- *
- * This schema defines the EntityReference type used for referencing an entity.
- * EntityReference is used for capturing relationships from one entity to another. For
- * example, a table has an attribute called database of type EntityReference that captures
- * the relationship of a table `belongs to a` database.
- *
  * Owners of this glossary term.
  *
  * This schema defines the EntityReferenceList type used for referencing an entity.
@@ -170,7 +140,10 @@ export enum DataType {
  * example, a table has an attribute called database of type EntityReference that captures
  * the relationship of a table `belongs to a` database.
  *
- * Data asset realizing the concept.
+ * This schema defines the EntityReference type used for referencing an entity.
+ * EntityReference is used for capturing relationships from one entity to another. For
+ * example, a table has an attribute called database of type EntityReference that captures
+ * the relationship of a table `belongs to a` database.
  */
 export interface EntityReference {
     /**
@@ -216,39 +189,75 @@ export interface EntityReference {
 }
 
 /**
- * Mapping from an ontology term to an external concept.
+ * A typed property that a glossary declares for every term in it, or that a glossary term
+ * declares for itself and, when inheritable, for every term below it. See
+ * ADR:2026-11-12-glossary-terms-declare-their-own-properties-and-values.
  */
-export interface ConceptMapping {
+export interface GlossaryTermProperty {
     /**
-     * External concept IRI to map this ontology term to.
+     * Datatype of the property's values. It never changes after the property is declared.
      */
-    conceptIri: string;
+    datatype: GlossaryTermPropertyDatatype;
     /**
-     * Type of mapping used for the external concept alignment.
+     * What the property captures.
      */
-    mappingType: ConceptMappingType;
+    description?: string;
     /**
-     * Optional external concept scheme IRI for the mapped concept.
+     * Label shown for the property. It can change at any time.
      */
-    schemeIri?: string;
+    displayName?: string;
     /**
-     * Optional source label or catalog for the external concept.
+     * Entity types an `entityReference` property may name, such as `user`, `team` or `table`.
+     * Required for `entityReference` and rejected otherwise.
      */
-    source?: string;
+    entityTypes?: string[];
+    /**
+     * Allowed values of an `enum` property. Required for `enum` and rejected otherwise.
+     */
+    enumValues?: string[];
+    /**
+     * Term definitions only. When true, which is also the meaning of an absent flag, every term
+     * below the declaring term has the property. A glossary definition that carries it is
+     * rejected.
+     */
+    inheritable?: boolean;
+    /**
+     * When true the property holds up to 100 values. Allowed for `string`, `enum` and
+     * `entityReference` only.
+     */
+    multiValued?: boolean;
+    /**
+     * Name of the property. Values are keyed by it, so it never changes.
+     */
+    name: string;
+    /**
+     * When true every term the property applies to must hold a value, and the server refuses a
+     * write of a term that lacks one.
+     */
+    required?: boolean;
+    /**
+     * Display unit for the values. Nothing converts between units.
+     */
+    unit?: string;
 }
 
 /**
- * Type of mapping used for the external concept alignment.
+ * Datatype of the property's values. It never changes after the property is declared.
  *
- * Type of mapping used to align this term with an external concept.
+ * Datatype of a glossary term property. Values are stored as lexical strings and checked
+ * against the matching XSD datatype.
  */
-export enum ConceptMappingType {
-    BroadMatch = "BROAD_MATCH",
-    CloseMatch = "CLOSE_MATCH",
-    ExactMatch = "EXACT_MATCH",
-    NarrowMatch = "NARROW_MATCH",
-    RelatedMatch = "RELATED_MATCH",
-    SameAs = "SAME_AS",
+export enum GlossaryTermPropertyDatatype {
+    Boolean = "boolean",
+    Date = "date",
+    DateTime = "dateTime",
+    Decimal = "decimal",
+    EntityReference = "entityReference",
+    Enum = "enum",
+    Integer = "integer",
+    Markdown = "markdown",
+    String = "string",
+    URL = "url",
 }
 
 /**
@@ -261,53 +270,6 @@ export enum ProviderType {
     Automation = "automation",
     System = "system",
     User = "user",
-}
-
-/**
- * A data asset that physically realizes an ontology concept. Unlike a tag label, which
- * records that an asset merely references a concept, a realization records that the asset
- * stores the instances of the concept.
- */
-export interface AssetRealization {
-    /**
-     * Data asset realizing the concept.
-     */
-    asset: EntityReference;
-    /**
-     * Human-readable note about how the asset realizes the concept.
-     */
-    description?: string;
-    /**
-     * Stable identifier used by drafts and version diffs.
-     */
-    id?: string;
-    /**
-     * How this realization edge originated. Defaults to 'Manual'.
-     */
-    provenance?: Provenance;
-    role?:       RealizationRole;
-}
-
-/**
- * How this realization edge originated. Defaults to 'Manual'.
- *
- * How this relation edge originated.
- */
-export enum Provenance {
-    AISuggested = "AiSuggested",
-    Imported = "Imported",
-    Inferred = "Inferred",
-    Manual = "Manual",
-}
-
-/**
- * Role the asset plays in realizing the concept. At most one asset may be the primary store
- * of a concept.
- */
-export enum RealizationRole {
-    Derived = "DERIVED",
-    PrimaryStore = "PRIMARY_STORE",
-    Replica = "REPLICA",
 }
 
 export interface TermReference {

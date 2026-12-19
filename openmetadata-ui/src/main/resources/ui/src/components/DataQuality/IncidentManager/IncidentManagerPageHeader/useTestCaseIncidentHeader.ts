@@ -15,6 +15,8 @@ import { compare } from 'fast-json-patch';
 import { first, isEmpty, isUndefined, last } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { EntityType } from '../../../../enums/entity.enum';
+import { ResourceEntity } from '../../../../enums/permissions.enum';
+import { Operation } from '../../../../generated/entity/policies/policy';
 import {
   ChangeDescription,
   EntityReference,
@@ -25,7 +27,12 @@ import {
   TestCaseResolutionStatus,
   TestCaseResolutionStatusTypes,
 } from '../../../../generated/tests/testCaseResolutionStatus';
+import { useEntityPermissions } from '../../../../hooks/useEntityPermissions/useEntityPermissions';
 import { useEntityRules } from '../../../../hooks/useEntityRules';
+import {
+  getIncidentStateId,
+  useIncidentHistory,
+} from '../../../../hooks/useIncidentHistory';
 import { useTestCaseStore } from '../../../../pages/IncidentManager/IncidentManagerDetailPage/useTestCase.store';
 import {
   getIncidentTaskByStateId,
@@ -47,7 +54,7 @@ import { DEFAULT_ENTITY_PERMISSION } from '../../../../utils/PermissionsUtils';
 import { getTaskDisplayId } from '../../../../utils/TaskNavigationUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../../utils/useRequiredParams';
-import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
+import { useFeedActions } from '../../../ActivityFeed/ActivityFeedProvider/useFeedActions';
 
 export interface UseTestCaseIncidentHeaderProps {
   fetchTaskCount: () => void;
@@ -124,7 +131,7 @@ export const useTestCaseIncidentHeader = ({
   const {
     testCase: testCaseData,
     testCasePermission,
-    setTestCase,
+    mergeTestCase,
   } = useTestCaseStore();
 
   const isDeleted = Boolean(testCaseData?.deleted);
@@ -133,8 +140,22 @@ export const useTestCaseIncidentHeader = ({
     fqn: string;
     dimensionKey?: string;
   }>();
-  const { testCaseResolutionStatus, updateTestCaseIncidentStatus } =
-    useActivityFeedProvider();
+  const { fetchUpdatedTask } = useFeedActions();
+  const incidentTaskId = incidentTask?.id;
+  const incidentStateId = getIncidentStateId(incidentTask ?? undefined);
+  // Read only: the incident tab's task view loads the history.
+  const { statuses: testCaseResolutionStatus, addStatuses } =
+    useIncidentHistory(incidentStateId, false);
+
+  const publishIncidentStatus = useCallback(
+    (status: TestCaseResolutionStatus) => {
+      addStatuses([status]);
+      if (incidentTaskId) {
+        void fetchUpdatedTask(incidentTaskId);
+      }
+    },
+    [addStatuses, fetchUpdatedTask, incidentTaskId]
+  );
 
   const { ownerDisplayName, ownerRef } = useMemo(() => {
     // Owner diff styling belongs to the version page only; the live page
@@ -166,6 +187,15 @@ export const useTestCaseIncidentHeader = ({
     [testCaseData]
   );
 
+  // The incident APIs also accept EditTests/EditAll on the table under test
+  // (TestCaseResolutionStatusResource.buildEditAuthRequests), a grant the test
+  // case permission never reflects.
+  const { permissions: tablePermission } = useEntityPermissions(
+    ResourceEntity.TABLE,
+    tableFqn,
+    { enabled: Boolean(tableFqn) && !isVersionPage && !isDeleted }
+  );
+
   const handleSeverityUpdate = async (severity?: Severities) => {
     if (isDeleted || isUndefined(testCaseStatusData)) {
       return;
@@ -176,10 +206,7 @@ export const useTestCaseIncidentHeader = ({
     try {
       await updateTestCaseIncidentById(testCaseStatusData.id ?? '', patch);
       setTestCaseStatusData(updatedData);
-      updateTestCaseIncidentStatus([
-        ...testCaseResolutionStatus.slice(0, -1),
-        updatedData,
-      ]);
+      publishIncidentStatus(updatedData);
     } catch (error) {
       showErrorToast(error as AxiosError);
     }
@@ -188,9 +215,9 @@ export const useTestCaseIncidentHeader = ({
   const onIncidentStatusUpdate = useCallback(
     (data: TestCaseResolutionStatus) => {
       setTestCaseStatusData(data);
-      updateTestCaseIncidentStatus([...testCaseResolutionStatus, data]);
+      publishIncidentStatus(data);
     },
-    [testCaseResolutionStatus, updateTestCaseIncidentStatus]
+    [publishIncidentStatus]
   );
 
   // The task transition returns the task, not the resolution status the header
@@ -219,7 +246,9 @@ export const useTestCaseIncidentHeader = ({
       // would invite the user to repeat a transition the server has applied.
       let latest: TestCaseResolutionStatus | undefined;
       try {
-        const refreshed = await getListTestCaseIncidentByStateId(taskId);
+        const refreshed = await getListTestCaseIncidentByStateId(taskId, {
+          limit: 1,
+        });
         latest = refreshed?.data?.[0];
       } catch (error) {
         showErrorToast(error as AxiosError);
@@ -276,7 +305,7 @@ export const useTestCaseIncidentHeader = ({
 
   const fetchTestCaseResolution = async (id: string) => {
     try {
-      const { data } = await getListTestCaseIncidentByStateId(id);
+      const { data } = await getListTestCaseIncidentByStateId(id, { limit: 1 });
 
       return first(data);
     } catch {
@@ -291,12 +320,6 @@ export const useTestCaseIncidentHeader = ({
       return null;
     }
   };
-
-  // In task-first mode, stateId equals the task UUID (see
-  // IncidentTcrsSyncHandler). The pre-task-first code read from
-  // payload.testCaseResolutionStatusId, but that field doesn't exist
-  // in the new task system.
-  const incidentStateId = useMemo(() => incidentTask?.id, [incidentTask]);
 
   useEffect(() => {
     const status = last(testCaseResolutionStatus);
@@ -374,7 +397,7 @@ export const useTestCaseIncidentHeader = ({
     if (patch.length && testCaseData.id) {
       try {
         const updated = await updateTestCaseById(testCaseData.id, patch);
-        setTestCase(updated);
+        mergeTestCase(updated);
       } catch (error) {
         showErrorToast(error as AxiosError);
       }
@@ -389,13 +412,14 @@ export const useTestCaseIncidentHeader = ({
         }
       : {
           hasEditStatusPermission:
-            testCasePermission &&
-            getDerivedPermissionFlags(testCasePermission).canEditStatus,
+            (testCasePermission &&
+              getDerivedPermissionFlags(testCasePermission).canEditStatus) ||
+            getDerivedPermissionFlags(tablePermission).can(Operation.EditTests),
           hasEditOwnerPermission:
             testCasePermission &&
             getDerivedPermissionFlags(testCasePermission).canEditOwners,
         };
-  }, [testCasePermission, isVersionPage, isDeleted]);
+  }, [testCasePermission, tablePermission, isVersionPage, isDeleted]);
 
   const taskLinkInfo = useMemo(
     () =>
@@ -426,13 +450,14 @@ export const useTestCaseIncidentHeader = ({
     hasEditOwnerPermission,
     // testCasePermission is undefined until the store's fetch-owner populates it (out of
     // this file's scope); DEFAULT_ENTITY_PERMISSION (all-false) reproduces the old
-    // Boolean(testCasePermission?.EditAll) undefined/absent-is-false behavior.
+    // undefined/absent-is-false behavior. canEditDomains reads EditDomains, falling back
+    // to EditAll, to match how the server authorizes a domain change.
     hasEditDomainPermission:
       !isVersionPage &&
       getDerivedPermissionFlags(
         testCasePermission ?? DEFAULT_ENTITY_PERMISSION,
         isDeleted
-      ).canEditAll,
+      ).canEditDomains,
     canAddMultipleUserOwners: entityRules.canAddMultipleUserOwners,
     canAddMultipleTeamOwner: entityRules.canAddMultipleTeamOwner,
     handleSeverityUpdate,
