@@ -20,6 +20,9 @@ from metadata.data_quality.validations.column.pandas.columnRuleLibrarySqlExpress
 from metadata.data_quality.validations.column.sqlalchemy.columnRuleLibrarySqlExpressionValidator import (
     ColumnRuleLibrarySqlExpressionValidator as SQAValidator,
 )
+from metadata.data_quality.validations.mixins.failed_row_sampler_mixin import (
+    FAILED_ROW_SAMPLE_SIZE,
+)
 from metadata.data_quality.validations.table.base.tableRuleLibrarySqlExpressionValidator import (
     TableRuleLibrarySqlExpressionValidator as TableBaseValidator,
 )
@@ -569,3 +572,70 @@ def test_row_count_error_rolls_back_and_recovers(validator_class):
         physical.metadata.create_all(engine)
         session.execute(physical.insert(), {"amount": 1})
         assert validator._run_row_count() == 1
+
+
+@pytest.fixture
+def sqlite_column_rule():
+    """Build column rules over 120 SQLite rows, 80 of them negative, recording each statement sent"""
+    from sqlalchemy import Column, Integer, MetaData, Table, create_engine, event
+    from sqlalchemy.orm import Session
+
+    from metadata.profiler.processor.runner import QueryRunner
+
+    physical = Table("orders", MetaData(), Column("id", Integer), Column("amount", Integer))
+    engine = create_engine("sqlite://")
+    physical.metadata.create_all(engine)
+    statements = []
+    event.listen(engine, "before_cursor_execute", lambda *args: statements.append(args[2]))
+    with Session(engine) as session:
+        session.execute(physical.insert(), [{"id": i, "amount": -1 if i <= 80 else 1} for i in range(1, 121)])
+
+        def build(sql_expression: str) -> SQAValidator:
+            validator = SQAValidator.__new__(SQAValidator)
+            validator.runner = QueryRunner(session, None, physical)
+            parameter = Mock()
+            parameter.name, parameter.value = "limit", "0"
+            validator.test_case = Mock(
+                entityLink=Mock(root="<#E::table::svc.db.sch.orders::columns::amount>"), parameterValues=[parameter]
+            )
+            validator.runtime_params = Mock()
+            validator.runtime_params.test_definition.sqlExpression = _mock_sql_query(sql_expression)
+            statements.clear()
+            return validator
+
+        yield build, statements
+
+
+def test_rule_rows_are_counted_by_the_database(sqlite_column_rule):
+    build, statements = sqlite_column_rule
+    validator = build("SELECT id, {{ column_name }} FROM {{ table_name }} WHERE {{ column_name }} < {{ limit }}")
+
+    count = validator._run_results(validator.compile_sql_expression("amount", validator.get_table_name()))
+
+    assert count == 80
+    assert len(statements) == 1
+    assert statements[0].lower().startswith("select count(*)")
+
+
+def test_failed_rows_sample_is_limited_by_the_database(sqlite_column_rule):
+    build, statements = sqlite_column_rule
+    validator = build("SELECT id, {{ column_name }} FROM {{ table_name }} WHERE {{ column_name }} < {{ limit }}")
+
+    sample = validator.fetch_failed_rows_sample()
+
+    assert [column.root for column in sample.columns] == ["id", "amount"]
+    assert len(sample.rows) == FAILED_ROW_SAMPLE_SIZE
+    assert all(amount < 0 for _, amount in sample.rows)
+    assert len(statements) == 1
+    assert "LIMIT" in statements[0]
+
+
+@pytest.mark.parametrize("ending", [";\n", " -- rule note"])
+def test_rule_with_a_trailing_semicolon_or_comment_is_still_counted_and_sampled(sqlite_column_rule, ending):
+    build, _ = sqlite_column_rule
+    validator = build("SELECT * FROM {{ table_name }} WHERE {{ column_name }} < {{ limit }}" + ending)
+
+    count = validator._run_results(validator.compile_sql_expression("amount", validator.get_table_name()))
+
+    assert count == 80
+    assert len(validator.fetch_failed_rows_sample().rows) == FAILED_ROW_SAMPLE_SIZE

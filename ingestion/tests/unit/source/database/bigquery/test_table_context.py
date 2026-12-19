@@ -128,8 +128,10 @@ def sdk_engine(monkeypatch, request):
         if "missing_column" in query:
             raise BadRequest("Unrecognized name: missing_column")
         count = "count(" in query.lower()
+        # A column rule's count runs as COUNT(*) over the rule's rows; it matches the one failing row
+        rule_count = count and "rule_rows" in query.lower()
         schema = [SchemaField("count" if count else "amount", "INTEGER")]
-        rows = [{"f": [{"v": "2" if count else "-1"}]}]
+        rows = [{"f": [{"v": "1" if rule_count else "2" if count else "-1"}]}]
         return RowIterator(
             client=active,
             api_request=None,
