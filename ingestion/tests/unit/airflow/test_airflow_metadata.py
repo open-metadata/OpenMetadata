@@ -345,7 +345,9 @@ class TestYieldPipelineStatus:
             dag_id="test_dag",
             state="success",
             logical_date=logical_date,
+            queued_at=None,
             start_date=start_date,
+            end_date=None,
         )
 
     @patch(

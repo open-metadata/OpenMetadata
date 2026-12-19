@@ -267,6 +267,7 @@ import org.openmetadata.service.governance.approval.ApprovedApplication;
 import org.openmetadata.service.governance.approval.ChangeRequestService;
 import org.openmetadata.service.governance.approval.StagedChange;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
+import org.openmetadata.service.governance.workflows.LifecycleTransitionRuns;
 import org.openmetadata.service.governance.workflows.StageOwnership;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.ApprovedGlossaryTermGuard.HeldTerm;
@@ -290,6 +291,7 @@ import org.openmetadata.service.search.SearchListFilter;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.secrets.masker.MaskedFields;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
@@ -989,17 +991,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   protected abstract void storeRelationships(T entity);
 
   /**
-   * Helper method to batch delete relationships where entities are the "to" side.
-   * Wraps the DAO method for convenience.
+   * Batch-deletes the relationships where {@code toIds} are the "to" side ({@code fromEntity} null
+   * means any type), queueing each cleared live row for the graph to check again after the commit.
    */
   protected void deleteToMany(
       List<UUID> toIds, String toEntity, Relationship relationship, String fromEntity) {
-    if (toIds.isEmpty()) return;
     for (int i = 0; i < toIds.size(); i += RELATION_DELETE_BATCH_SIZE) {
-      List<String> idBatch =
-          toIds.subList(i, Math.min(i + RELATION_DELETE_BATCH_SIZE, toIds.size())).stream()
-              .map(UUID::toString)
-              .toList();
+      List<String> idBatch = idBatch(toIds, i);
+      List<EntityRelationship> cleared =
+          RdfUpdater.mirrorsRelationship(fromEntity, toEntity, relationship)
+              ? liveEdgesToMany(idBatch, toEntity, relationship, fromEntity)
+              : List.of();
       if (fromEntity != null) {
         daoCollection
             .relationshipDAO()
@@ -1007,21 +1009,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       } else {
         daoCollection.relationshipDAO().deleteToMany(idBatch, toEntity, relationship.ordinal());
       }
+      RdfUpdater.refreshRelationships(cleared);
     }
   }
 
   /**
-   * Helper method to batch delete relationships where entities are the "from" side.
-   * Wraps the DAO method for convenience.
+   * Batch-deletes the relationships where {@code fromIds} are the "from" side ({@code toEntity}
+   * null means any type), queueing each cleared live row for the graph to check again after the commit.
    */
   protected void deleteFromMany(
       List<UUID> fromIds, String fromEntity, Relationship relationship, String toEntity) {
-    if (fromIds.isEmpty()) return;
     for (int i = 0; i < fromIds.size(); i += RELATION_DELETE_BATCH_SIZE) {
-      List<String> idBatch =
-          fromIds.subList(i, Math.min(i + RELATION_DELETE_BATCH_SIZE, fromIds.size())).stream()
-              .map(UUID::toString)
-              .toList();
+      List<String> idBatch = idBatch(fromIds, i);
+      List<EntityRelationship> cleared =
+          RdfUpdater.mirrorsRelationship(fromEntity, toEntity, relationship)
+              ? liveEdgesFromMany(idBatch, fromEntity, relationship, toEntity)
+              : List.of();
       if (toEntity != null) {
         daoCollection
             .relationshipDAO()
@@ -1029,7 +1032,55 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       } else {
         daoCollection.relationshipDAO().deleteFromMany(idBatch, fromEntity, relationship.ordinal());
       }
+      RdfUpdater.refreshRelationships(cleared);
     }
+  }
+
+  private static List<String> idBatch(List<UUID> ids, int start) {
+    return ids.subList(start, Math.min(start + RELATION_DELETE_BATCH_SIZE, ids.size())).stream()
+        .map(UUID::toString)
+        .toList();
+  }
+
+  /** The batch queries leave the known end's type unfiltered, so it is checked here. */
+  private List<EntityRelationship> liveEdgesToMany(
+      List<String> toIds, String toEntity, Relationship relationship, String fromEntity) {
+    List<CollectionDAO.EntityRelationshipObject> rows =
+        fromEntity == null
+            ? daoCollection.relationshipDAO().findFromBatch(toIds, relationship.ordinal())
+            : daoCollection
+                .relationshipDAO()
+                .findFromBatch(toIds, relationship.ordinal(), fromEntity);
+    return rows.stream()
+        .filter(row -> toEntity.equals(row.getToEntity()))
+        .map(row -> relationshipEdge(row, relationship))
+        .toList();
+  }
+
+  private List<EntityRelationship> liveEdgesFromMany(
+      List<String> fromIds, String fromEntity, Relationship relationship, String toEntity) {
+    List<CollectionDAO.EntityRelationshipObject> rows =
+        toEntity == null
+            ? daoCollection
+                .relationshipDAO()
+                .findToBatchAllTypes(fromIds, relationship.ordinal(), Include.NON_DELETED)
+            : daoCollection
+                .relationshipDAO()
+                .findToBatch(fromIds, relationship.ordinal(), fromEntity, toEntity);
+    return rows.stream()
+        .filter(row -> fromEntity.equals(row.getFromEntity()))
+        .map(row -> relationshipEdge(row, relationship))
+        .toList();
+  }
+
+  private static EntityRelationship relationshipEdge(
+      CollectionDAO.EntityRelationshipObject row, Relationship relationship) {
+    return relationshipEdge(
+        UUID.fromString(row.getFromId()),
+        row.getFromEntity(),
+        UUID.fromString(row.getToId()),
+        row.getToEntity(),
+        relationship);
   }
 
   /**
@@ -1658,6 +1709,25 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         : List.of();
   }
 
+  /**
+   * Stages a user can request for this entity now: the on-request transitions that leave its stage
+   * in the lifecycle that owns it.
+   */
+  public List<String> getRequestableStages(T entity) {
+    List<String> requestable = List.of();
+    if (supportsEntityStatus && workflowsOwnEntityStatus) {
+      requestable =
+          stageOwnership.requestableStagesOf(
+              entityType, entity, entityLifecycle.adapter().read(entity));
+    }
+    return requestable;
+  }
+
+  /** As {@link #getRequestableStages(EntityInterface)}, read with the fields a trigger filter sees. */
+  public List<String> getRequestableStages(UUID id) {
+    return getRequestableStages(get(null, id, getFields("*")));
+  }
+
   private void validateEntityStatusChange(T current, T change, String from, String to) {
     requireMoveInLifecycle(from, to);
     checkEntityStatusNotOwnedByWorkflow(current, change);
@@ -1797,6 +1867,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (approvalTaskReviewsEntityStatus && updated.getUpdatedBy() != null) {
       approvalTaskClosingComment(entityType, original.getEntityStatus(), updated.getEntityStatus())
           .ifPresent(comment -> closeApprovalTask(updated, comment));
+    }
+  }
+
+  /** A move one of its lifecycle's transitions makes ends that lifecycle's other runs on the entity. */
+  private void endLifecycleRunsOnTransition(T original, T updated) {
+    if (supportsEntityStatus && workflowsOwnEntityStatus) {
+      String from = entityLifecycle.adapter().read(original);
+      String to = entityLifecycle.adapter().read(updated);
+      if (to != null && !to.equals(from)) {
+        LifecycleTransitionRuns.endRuns(updated, entityType, from, to);
+      }
     }
   }
 
@@ -4201,7 +4282,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     for (CacheInvalidationKey write : writes) {
       bumpWriteEpoch(write.entityType, write.id, write.fqn);
       evictLocalCopies(write.entityType, write.id, write.fqn);
-      invalidateDerivedRedisL2(write.entityType, write.id);
+      invalidateDerivedRedisL2(write.entityType, write.id, write.fqn);
       publishRefChange(write.entityType, write.id, write.fqn);
       EntityCacheRepair.scheduleRepair(write.entityType, write.id, write.fqn, null);
     }
@@ -4276,7 +4357,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   static void invalidateRedisL2ForEntity(String entityType, UUID id, String fqn) {
     evictRedisEntityKeys(List.of(new CachedEntityDao.EntityKey(entityType, id, fqn)));
-    invalidateDerivedRedisL2(entityType, id);
+    invalidateDerivedRedisL2(entityType, id, fqn);
     publishRefChange(entityType, id, fqn);
   }
 
@@ -4288,7 +4369,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /** The Redis caches built from the entity: its relationships, read bundle, lineage and tags. */
-  private static void invalidateDerivedRedisL2(String entityType, UUID id) {
+  private static void invalidateDerivedRedisL2(String entityType, UUID id, String fqn) {
     var cachedRelationshipDao = CacheBundle.getCachedRelationshipDao();
     if (cachedRelationshipDao != null) {
       cachedRelationshipDao.invalidateOwners(entityType, id);
@@ -4303,6 +4384,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     if (cachedLineage != null) {
       cachedLineage.invalidate(id);
     }
+    RedisLineageGraphCache.invalidator().invalidate(entityType, id, fqn);
     var cachedTagUsageDao = CacheBundle.getCachedTagUsageDao();
     if (cachedTagUsageDao != null) {
       cachedTagUsageDao.invalidateTags(entityType, id);
@@ -4325,14 +4407,16 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * table kept answering {@code deleted=true} and 404ing — see issue #33860.
    */
   private static void deferOrInvalidateRedisL2(String entityType, UUID id, String fqn) {
-    if (!isCacheableEntityType(entityType)) {
-      return;
-    }
-    Map<CacheInvalidationKey, CacheInvalidationKey> deferred = DEFERRED_CACHE_INVALIDATIONS.get();
-    if (deferred != null) {
-      recordCacheInvalidation(deferred, entityType, id, fqn);
-    } else {
-      invalidateRedisL2ForEntity(entityType, id, fqn);
+    if (isCacheableEntityType(entityType)) {
+      Map<CacheInvalidationKey, CacheInvalidationKey> deferred = DEFERRED_CACHE_INVALIDATIONS.get();
+      if (deferred != null) {
+        recordCacheInvalidation(deferred, entityType, id, fqn);
+      } else {
+        invalidateRedisL2ForEntity(entityType, id, fqn);
+      }
+    } else if (fqn != null && !fqn.isEmpty()) {
+      PostCommitActionQueue.runOrDefer(
+          () -> RedisLineageGraphCache.invalidator().invalidate(entityType, id, fqn));
     }
   }
 
@@ -5099,6 +5183,15 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     ListCountCache.invalidate(entityType);
   }
 
+  /**
+   * Runs instead of {@link #postUpdate(Object, Object)} when an update changes nothing, so a
+   * repository can still fill the response-only fields postUpdate would have filled. It must not
+   * write anything: nothing changed.
+   */
+  protected void postUnchangedUpdate(T updated) {
+    // Most entities carry no response-only fields.
+  }
+
   protected void postUpdate(T original, T updated) {
     try (var ignored = phase("lifecycleDispatch")) {
       EntityLifecycleEventDispatcher.getInstance()
@@ -5106,6 +5199,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
     RdfUpdater.updateEntity(updated);
     closeApprovalTaskOnEntityStatusChange(original, updated);
+    endLifecycleRunsOnTransition(original, updated);
     invalidateListCountsOnStageChange(original, updated);
     refreshCountingParentsOnMove(original, updated);
   }
@@ -9857,7 +9951,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * what a PUT touches. Without the rest of what their documents carry (followers, votes, the owners
    * and domains a descendant inherits), the rewrite would blank those fields.
    */
-  private void hydrateForSearchIndex(List<T> entities) {
+  protected final void hydrateForSearchIndex(List<T> entities) {
     if (!supportsSearch || searchRepository == null) {
       return;
     }
@@ -9970,6 +10064,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     daoCollection
         .relationshipDAO()
         .bulkInsertToRelationship(fromId, toId, fromEntity, toEntity, relationship.ordinal());
+    RdfUpdater.addRelationships(edgesTo(fromId, fromEntity, toId, toEntity, relationship));
     invalidateForBulkRelationship(fromId, toId, fromEntity, toEntity);
   }
 
@@ -9979,7 +10074,33 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     daoCollection
         .relationshipDAO()
         .bulkRemoveToRelationship(fromId, toId, fromEntity, toEntity, relationship.ordinal());
+    RdfUpdater.removeRelationships(edgesTo(fromId, fromEntity, toId, toEntity, relationship));
     invalidateForBulkRelationship(fromId, toId, fromEntity, toEntity);
+  }
+
+  /**
+   * The graph mirrors relationship rows edge by edge, so a bulk SQL write that skipped it would
+   * leave the graph's edges, team membership among them, diverged until the next reindex.
+   */
+  private static List<EntityRelationship> edgesTo(
+      UUID fromId,
+      String fromEntity,
+      List<UUID> toIds,
+      String toEntity,
+      Relationship relationship) {
+    return listOrEmpty(toIds).stream()
+        .map(toId -> relationshipEdge(fromId, fromEntity, toId, toEntity, relationship))
+        .toList();
+  }
+
+  private static EntityRelationship relationshipEdge(
+      UUID fromId, String fromEntity, UUID toId, String toEntity, Relationship relationship) {
+    return new EntityRelationship()
+        .withFromId(fromId)
+        .withToId(toId)
+        .withFromEntity(fromEntity)
+        .withToEntity(toEntity)
+        .withRelationshipType(relationship);
   }
 
   private static void invalidateForBulkRelationship(
@@ -10353,6 +10474,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   public final void deleteTo(
       UUID toId, String toEntityType, Relationship relationship, String fromEntityType) {
+    final List<EntityRelationship> removed =
+        RdfUpdater.mirrorsRelationship(fromEntityType, toEntityType, relationship)
+            ? liveEdgesTo(toId, toEntityType, relationship, fromEntityType)
+            : List.of();
     if (fromEntityType == null) {
       daoCollection.relationshipDAO().deleteTo(toId, toEntityType, relationship.ordinal());
     } else {
@@ -10360,14 +10485,44 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           .relationshipDAO()
           .deleteTo(toId, toEntityType, relationship.ordinal(), fromEntityType);
     }
+    RdfUpdater.removeRelationships(removed);
   }
 
   public final void deleteFrom(
       UUID fromId, String fromEntityType, Relationship relationship, String toEntityType) {
-    // Remove relationships from original
+    final List<EntityRelationship> removed =
+        RdfUpdater.mirrorsRelationship(fromEntityType, toEntityType, relationship)
+            ? liveEdgesFrom(fromId, fromEntityType, relationship, toEntityType)
+            : List.of();
     daoCollection
         .relationshipDAO()
         .deleteFrom(fromId, fromEntityType, relationship.ordinal(), toEntityType);
+    RdfUpdater.removeRelationships(removed);
+  }
+
+  private List<EntityRelationship> liveEdgesTo(
+      UUID toId, String toEntityType, Relationship relationship, String fromEntityType) {
+    final List<EntityRelationshipRecord> rows =
+        fromEntityType == null
+            ? daoCollection.relationshipDAO().findFrom(toId, toEntityType, relationship.ordinal())
+            : daoCollection
+                .relationshipDAO()
+                .findFrom(toId, toEntityType, relationship.ordinal(), fromEntityType);
+    return rows.stream()
+        .map(row -> relationshipEdge(row.getId(), row.getType(), toId, toEntityType, relationship))
+        .toList();
+  }
+
+  private List<EntityRelationship> liveEdgesFrom(
+      UUID fromId, String fromEntityType, Relationship relationship, String toEntityType) {
+    return daoCollection
+        .relationshipDAO()
+        .findTo(fromId, fromEntityType, relationship.ordinal(), toEntityType)
+        .stream()
+        .map(
+            row ->
+                relationshipEdge(fromId, fromEntityType, row.getId(), row.getType(), relationship))
+        .toList();
   }
 
   public final void validateUsers(List<EntityReference> entityReferences) {
@@ -10893,13 +11048,21 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       final T original, final T updated, final ChangeActor actor, final Edit.Kind kind) {
     final List<EntityReference> written =
         checksDomainsWrittenBy(actor) ? domainsWrittenBy(original, updated, actor, kind) : null;
+    final List<EntityReference> own = EntityUpdater.getEntityReferences(original.getDomains());
     final List<List<EntityReference>> targets =
-        written == null
-            ? List.of()
-            : moveTargets(EntityUpdater.getEntityReferences(original.getDomains()), written);
+        written == null ? List.of() : moveTargets(own, domainsLeftBy(original, own, written));
     if (!targets.isEmpty()) {
       authorizeDomains(original, targets, actor);
     }
+  }
+
+  /**
+   * The domains a write leaves the entity in. Clearing its own domains leaves it in the ones it then
+   * inherits, so the clear is authorized as a move into them.
+   */
+  private List<EntityReference> domainsLeftBy(
+      final T original, final List<EntityReference> own, final List<EntityReference> written) {
+    return written.isEmpty() && !own.isEmpty() ? inheritedDomains(original) : written;
   }
 
   /**
@@ -12315,6 +12478,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // the search index. The incremental description captures the per-request change that
       // needs to be reconciled in ES even when the consolidated version doesn't change.
       if (!versionChanged && !entityChanged && !incrementalFieldsChanged()) {
+        postUnchangedUpdate(updated);
         return;
       }
       // Post-update work, search included, sees the entity as a read returns it: one that drops its
@@ -13636,6 +13800,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                     typeIds, fromId, entry.getKey(), fromEntityType, relationshipType.ordinal());
           }
         }
+        RdfUpdater.removeRelationships(
+            edgesOf(fromEntityType, fromId, relationshipType, deleted, bidirectional));
       }
 
       // Batch add new relationships
@@ -13680,9 +13846,32 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
               .bulkInsertToRelationship(
                   fromId, addedIds, fromEntityType, toEntityType, relationshipType.ordinal());
         }
+        RdfUpdater.addRelationships(
+            edgesOf(fromEntityType, fromId, relationshipType, added, bidirectional));
       }
       sortEntityReferencesForDeterminism(updatedToRefs);
       sortEntityReferencesForDeterminism(origToRefs);
+    }
+
+    /** A bidirectional row is projected in both directions, as addRelationship writes it. */
+    private static List<EntityRelationship> edgesOf(
+        String fromEntityType,
+        UUID fromId,
+        Relationship relationshipType,
+        List<EntityReference> toRefs,
+        boolean bidirectional) {
+      final List<EntityRelationship> edges = new ArrayList<>();
+      for (EntityReference toRef : toRefs) {
+        edges.add(
+            relationshipEdge(
+                fromId, fromEntityType, toRef.getId(), toRef.getType(), relationshipType));
+        if (bidirectional) {
+          edges.add(
+              relationshipEdge(
+                  toRef.getId(), toRef.getType(), fromId, fromEntityType, relationshipType));
+        }
+      }
+      return edges;
     }
 
     public final void updateToRelationship(
@@ -14027,6 +14216,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       }
       RequestEntityCache.invalidate(entityType, id, fqn);
       deferCacheBundleInvalidation(entityType, id, fqn);
+      if (originalFqn != null && !originalFqn.equals(fqn)) {
+        deferCacheBundleInvalidation(entityType, id, originalFqn);
+      }
 
       EntityCacheRepair.scheduleRepair(entityType, id, fqn, originalFqn);
 
@@ -14232,8 +14424,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       List<Column> deletedColumns = new ArrayList<>();
       List<Column> addedColumns = new ArrayList<>();
       HashMap<String, String> originalUpdatedColumnFqns = new HashMap<>();
+      final BiPredicate<Column, Column> siblingColumnMatch =
+          ColumnUtil.disambiguateColumnMatch(origColumns, updatedColumns, columnMatch);
       recordListChange(
-          fieldName, origColumns, updatedColumns, addedColumns, deletedColumns, columnMatch);
+          fieldName, origColumns, updatedColumns, addedColumns, deletedColumns, siblingColumnMatch);
       // carry forward tags and description if deletedColumns matches added column
       Map<String, Column> addedColumnMap =
           addedColumns.stream().collect(Collectors.toMap(Column::getName, Function.identity()));
@@ -14278,7 +14472,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       // Carry forward the user generated metadata from existing columns to new columns
       for (Column updated : updatedColumns) {
         Column stored =
-            origColumns.stream().filter(c -> columnMatch.test(c, updated)).findAny().orElse(null);
+            origColumns.stream()
+                .filter(c -> siblingColumnMatch.test(c, updated))
+                .findAny()
+                .orElse(null);
         if (stored == null) { // New column added
           continue;
         }

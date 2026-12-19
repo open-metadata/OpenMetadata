@@ -13,6 +13,7 @@
 
 import { Page } from '@playwright/test';
 import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../constant/config';
+import { migratedTo } from '../../constant/migration';
 import {
   SERVICE_CREATOR_RULES,
   SERVICE_VIEWER_RULES,
@@ -42,6 +43,10 @@ import {
   waitForServiceConnectionForm,
 } from '../../utils/serviceIngestion';
 import { settingClick } from '../../utils/sidebar';
+
+const MOVED_TO = migratedTo.browser(
+  'src/test/browser/entity-matrix/ServiceCreationPermissions.browser.test.tsx'
+);
 
 const serviceOwnerPolicy = new PolicyClass();
 const serviceOwnerRole = new RolesClass();
@@ -364,24 +369,28 @@ test.describe(
       );
     });
 
-    test('User can view but cannot modify services they do not own', async ({
-      serviceOwnerPage: page,
-    }) => {
-      await redirectToHomePage(page);
+    test(
+      'User can view but cannot modify services they do not own',
+      MOVED_TO,
+      async ({ serviceOwnerPage: page }) => {
+        await redirectToHomePage(page);
 
-      await adminOwnedService.visitEntityPage(page);
+        await adminOwnedService.visitEntityPage(page);
 
-      await expect(page.getByTestId('entity-header-name')).toBeVisible();
+        await expect(page.getByTestId('entity-header-name')).toBeVisible();
 
-      // Manage button is visible but rename/delete options should not be available
-      await page.getByTestId('manage-button').click();
-      await expect(
-        page.getByTestId('manage-dropdown-list-container')
-      ).toBeVisible();
-      await expect(page.getByTestId('rename-button')).not.toBeVisible();
-      await expect(page.getByTestId('delete-button')).not.toBeVisible();
-    });
+        // Manage button is visible but rename/delete options should not be available
+        await page.getByTestId('manage-button').click();
+        await expect(
+          page.getByTestId('manage-dropdown-list-container')
+        ).toBeVisible();
+        await expect(page.getByTestId('rename-button')).not.toBeVisible();
+        await expect(page.getByTestId('delete-button')).not.toBeVisible();
+      }
+    );
 
+    // Stays here: no IT covers the server accepting an owner's connection
+    // PATCH, and the browser test's mock accepts every PATCH.
     test('User can update connection details of their own service', async ({
       serviceOwnerPage: page,
       browser,
@@ -442,64 +451,68 @@ test.describe(
       await cleanupAfterAction();
     });
 
-    test('Different user can view but cannot modify service owned by another user', async ({
-      serviceOwnerPage: ownerPage,
-      anotherUserPage: otherPage,
-      browser,
-    }) => {
-      const { apiContext, afterAction } = await performAdminLogin(browser);
+    test(
+      'Different user can view but cannot modify service owned by another user',
+      MOVED_TO,
+      async ({
+        serviceOwnerPage: ownerPage,
+        anotherUserPage: otherPage,
+        browser,
+      }) => {
+        const { apiContext, afterAction } = await performAdminLogin(browser);
 
-      const userOwnedService = new DatabaseServiceClass(
-        `pw-owner-isolation-test-${uuid()}`
-      );
-      await userOwnedService.create(apiContext);
+        const userOwnedService = new DatabaseServiceClass(
+          `pw-owner-isolation-test-${uuid()}`
+        );
+        await userOwnedService.create(apiContext);
 
-      await userOwnedService.patch(apiContext, [
-        {
-          op: 'add',
-          path: '/owners',
-          value: [
-            {
-              id: serviceOwnerUser.responseData.id,
-              type: 'user',
-            },
-          ],
-        },
-      ]);
+        await userOwnedService.patch(apiContext, [
+          {
+            op: 'add',
+            path: '/owners',
+            value: [
+              {
+                id: serviceOwnerUser.responseData.id,
+                type: 'user',
+              },
+            ],
+          },
+        ]);
 
-      await afterAction();
+        await afterAction();
 
-      await redirectToHomePage(ownerPage);
-      await visitServiceDetailsPage(
-        ownerPage,
-        {
-          name: userOwnedService.entity.name,
-          type: GlobalSettingOptions.DATABASES,
-        },
-        false
-      );
+        await redirectToHomePage(ownerPage);
+        await visitServiceDetailsPage(
+          ownerPage,
+          {
+            name: userOwnedService.entity.name,
+            type: GlobalSettingOptions.DATABASES,
+          },
+          false
+        );
 
-      await expect(ownerPage.getByTestId('entity-header-name')).toBeVisible();
-      await expect(ownerPage.getByTestId('manage-button')).toBeVisible();
+        await expect(ownerPage.getByTestId('entity-header-name')).toBeVisible();
+        await expect(ownerPage.getByTestId('manage-button')).toBeVisible();
 
-      await redirectToHomePage(otherPage);
-      await userOwnedService.visitEntityPage(otherPage);
+        await redirectToHomePage(otherPage);
+        await userOwnedService.visitEntityPage(otherPage);
 
-      await expect(otherPage.getByTestId('entity-header-name')).toBeVisible();
+        await expect(otherPage.getByTestId('entity-header-name')).toBeVisible();
 
-      // Manage button is visible but rename/delete options should not be available for non-owner
-      await otherPage.getByTestId('manage-button').click();
-      await expect(
-        otherPage.getByTestId('manage-dropdown-list-container')
-      ).toBeVisible();
-      await expect(otherPage.getByTestId('rename-button')).not.toBeVisible();
-      await expect(otherPage.getByTestId('delete-button')).not.toBeVisible();
+        // Manage button is visible but rename/delete options should not be available for non-owner
+        await otherPage.getByTestId('manage-button').click();
+        await expect(
+          otherPage.getByTestId('manage-dropdown-list-container')
+        ).toBeVisible();
+        await expect(otherPage.getByTestId('rename-button')).not.toBeVisible();
+        await expect(otherPage.getByTestId('delete-button')).not.toBeVisible();
 
-      const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
-        await performAdminLogin(browser);
-      await userOwnedService.delete(cleanupContext);
-      await cleanupAfterAction();
-    });
+        const { apiContext: cleanupContext, afterAction: cleanupAfterAction } =
+          await performAdminLogin(browser);
+        await userOwnedService.delete(cleanupContext);
+        await cleanupAfterAction();
+      }
+    );
 
     test('Owner can delete their own service', async ({
       serviceOwnerPage: page,
@@ -640,20 +653,22 @@ test.describe(
       );
     });
 
-    test('User with EditAll but not Trigger cannot run a pipeline', async ({
-      pipelineEditPage: page,
-    }) => {
-      await openPipelineActions(page, editPipelineName);
+    test(
+      'User with EditAll but not Trigger cannot run a pipeline',
+      MOVED_TO,
+      async ({ pipelineEditPage: page }) => {
+        await openPipelineActions(page, editPipelineName);
 
-      const actionsDropdown = page.getByTestId('actions-dropdown');
+        const actionsDropdown = page.getByTestId('actions-dropdown');
 
-      await expect(actionsDropdown.getByTestId('edit-button')).toBeVisible();
-      await expect(
-        actionsDropdown.getByTestId('re-deploy-button')
-      ).toBeVisible();
-      await expect(
-        getAgentCard(page, editPipelineName).getByTestId('run-agent-button')
-      ).toBeHidden();
-    });
+        await expect(actionsDropdown.getByTestId('edit-button')).toBeVisible();
+        await expect(
+          actionsDropdown.getByTestId('re-deploy-button')
+        ).toBeVisible();
+        await expect(
+          getAgentCard(page, editPipelineName).getByTestId('run-agent-button')
+        ).toBeHidden();
+      }
+    );
   }
 );

@@ -35,6 +35,7 @@ import CopyButton from '../../common/CopyButton/CopyButton';
 import MemoryExtractionButton from '../../discovery/context-center/MemoryExtractionButton/MemoryExtractionButton';
 import DocumentStatusBadge from '../DocumentStatusBadge/DocumentStatusBadge.component';
 import ExtractedMemoriesCard from '../ExtractedMemoriesCard/ExtractedMemoriesCard.component';
+import DocumentGovernanceCard from './DocumentGovernanceCard';
 import {
   DocumentPreviewPanelProps,
   MetaRowProps,
@@ -56,6 +57,8 @@ const DocumentPreviewPanel: FC<DocumentPreviewPanelProps> = ({
   url,
   onClose,
   onFileRefreshed,
+  onFileUpdated,
+  isDetailLoaded = true,
 }) => {
   const { t } = useTranslation();
 
@@ -167,6 +170,13 @@ const DocumentPreviewPanel: FC<DocumentPreviewPanelProps> = ({
             </Box>
           )}
         </Card>
+
+        <DocumentGovernanceCard
+          file={file}
+          isDetailLoaded={isDetailLoaded}
+          onFileRefreshed={onFileRefreshed}
+          onFileUpdated={onFileUpdated}
+        />
 
         <ExtractedMemoriesCard
           sourceId={file.id}

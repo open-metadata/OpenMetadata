@@ -32,6 +32,7 @@ import {
   rowAfter,
   selectCell,
   uploadAndPreview,
+  useMemoryClipboard,
 } from './bulkImport';
 
 const config = serviceConfigOf('Database');
@@ -78,20 +79,6 @@ const drag = async (from: Locator, over: [Locator, () => Promise<void>][]) => {
     await check();
   }
   mouse('mouseup', window);
-};
-
-/** An in-memory clipboard, as the spec's mockClipboardApi installs. */
-const useMemoryClipboard = () => {
-  let text = '';
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: {
-      writeText: async (value: string) => {
-        text = value;
-      },
-      readText: async () => text,
-    },
-  });
 };
 
 describe('Bulk import grid editing', suiteTimeout(240_000), () => {

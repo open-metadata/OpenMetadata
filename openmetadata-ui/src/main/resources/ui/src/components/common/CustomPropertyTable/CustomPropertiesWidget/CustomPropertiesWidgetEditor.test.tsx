@@ -110,13 +110,13 @@ describe('CustomPropertiesWidgetHeaderInfo', () => {
 
     expect(
       screen.getByTestId('custom-properties-widget-style')
-    ).toHaveTextContent('label.full-width');
+    ).toHaveTextContent('label.full-property');
     expect(
       screen.getByText('message.custom-property-card-size-count')
     ).toBeInTheDocument();
   });
 
-  it('shows only the style for a preview', () => {
+  it('shows only the style for a summary', () => {
     render(
       <CustomPropertiesWidgetHeaderInfo
         entityType="table"
@@ -126,7 +126,7 @@ describe('CustomPropertiesWidgetHeaderInfo', () => {
 
     expect(
       screen.getByTestId('custom-properties-widget-style')
-    ).toHaveTextContent('label.preview');
+    ).toHaveTextContent('label.summary');
     expect(
       screen.queryByText('message.custom-property-card-size-count')
     ).not.toBeInTheDocument();

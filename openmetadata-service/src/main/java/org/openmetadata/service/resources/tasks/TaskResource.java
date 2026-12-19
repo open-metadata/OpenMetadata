@@ -95,6 +95,7 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.governance.approval.ChangeRequestReview;
 import org.openmetadata.service.governance.approval.ChangeRequestVisibility;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
+import org.openmetadata.service.governance.workflows.StatusUpdateTasks;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -1141,7 +1142,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     Task task = getTask(create, securityContext.getUserPrincipal().getName());
     enforceDomainOnlyPolicyForTask(securityContext, task);
     authorizeCreateTaskOnAboutEntity(securityContext, task);
-    return create(uriInfo, securityContext, task);
+    return StatusUpdateTasks.raising(task, () -> create(uriInfo, securityContext, task));
   }
 
   @PUT
@@ -1173,7 +1174,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     Task task = getTask(create, securityContext.getUserPrincipal().getName());
     enforceDomainOnlyPolicyForTask(securityContext, task);
     authorizeCreateTaskOnAboutEntity(securityContext, task);
-    return createOrUpdate(uriInfo, securityContext, task);
+    return StatusUpdateTasks.raising(task, () -> createOrUpdate(uriInfo, securityContext, task));
   }
 
   /**
@@ -1441,6 +1442,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     rejectStatusChangeToWorkflowDecision(original, patched);
     rejectAvailableTransitionsEditByNonAdmin(original, patched, callerIsAdmin);
     rejectPayloadOrAboutEditAfterOpen(original, patched);
+    StatusUpdateTasks.requireUneditedRequest(original, patched, callerIsAdmin);
     rejectServerOpenedTaskEdit(original, patched);
     rejectWorkflowBindingEdits(original, patched);
     rejectUndeclaredConstraintKeys(original, patched);
@@ -1944,6 +1946,8 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
       limits.invalidateCache(entityType);
     }
     addHref(uriInfo, response.entity());
+    ChangeRequestVisibility.withoutUnreadableValues(
+        authorizer, securityContext, List.of(response.entity()));
     return response.toResponse();
   }
 
@@ -2134,6 +2138,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
         requireEditableThroughApi(task);
         repository.checkPermissionsForOwnerOnlyAction(
             authorizer, securityContext, task, "reassignTask");
+        StatusUpdateTasks.requireReassignableBy(task, isAdmin(securityContext));
         List<EntityReference> newAssignees =
             params.getAssignees().stream().map(this::resolveUserOrTeam).toList();
         task.setAssignees(newAssignees);
@@ -2467,6 +2472,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
 
     if (create.getAbout() != null) {
       EntityLink link = EntityLink.parse(create.getAbout());
+      EntityUtil.rejectColumnInTableFqn(link, Include.NON_DELETED);
       task.setAbout(
           Entity.getEntityReferenceByName(
               link.getEntityType(), link.getEntityFQN(), Include.NON_DELETED));

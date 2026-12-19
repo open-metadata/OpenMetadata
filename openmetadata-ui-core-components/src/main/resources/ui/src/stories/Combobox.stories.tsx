@@ -12,6 +12,7 @@
  */
 import { useState } from 'react';
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { expect, screen } from 'storybook/test';
 import { Button } from '../components/base/buttons/button';
 import { Select } from '../components/base/select/select';
 import type { SelectItemType } from '../components/base/select/select';
@@ -115,6 +116,52 @@ export const WithSupportingText: Story = {
       </ComboBox>
     </div>
   ),
+};
+
+const LONG_ITEMS: SelectItemType[] = [
+  {
+    id: 'l1',
+    label: 'Looker › model_0 › finance_view_dim_countries_entities_view',
+  },
+  {
+    id: 'l2',
+    label: 'Prod Data › payoneer-prod-eu-svc-data-016f › DW_Main › Orders',
+  },
+  { id: 'l3', label: 'Tables' },
+];
+
+/**
+ * Options wider than the input: `popoverClassName` lets the list grow to fit
+ * its content (up to half the screen), and `popoverPlacement="bottom start"`
+ * keeps it on the input's leading edge instead of centring it.
+ */
+export const WideOptionsAlignedToStart: Story = {
+  render: () => (
+    <div style={{ width: 240 }}>
+      <ComboBox
+        items={LONG_ITEMS}
+        placeholder="Search lineage..."
+        popoverClassName="tw:w-max tw:min-w-(--trigger-width) tw:max-w-[50vw]"
+        popoverPlacement="bottom start">
+        {renderItem}
+      </ComboBox>
+    </div>
+  ),
+  play: async ({ canvas, userEvent }) => {
+    const input = canvas.getByRole('combobox');
+    await userEvent.click(input);
+    // The options are portaled to the body, outside the story canvas.
+    const listbox = await screen.findByRole('listbox');
+    const trigger = input.closest('[role="group"]') as HTMLElement;
+    const popover = listbox.closest('[data-trigger="ComboBox"]') as HTMLElement;
+    const triggerRect = trigger.getBoundingClientRect();
+    const popoverRect = popover.getBoundingClientRect();
+
+    await expect(Math.round(popoverRect.left)).toBe(
+      Math.round(triggerRect.left)
+    );
+    await expect(popoverRect.width).toBeGreaterThan(triggerRect.width);
+  },
 };
 
 export const Sizes: Story = {
@@ -270,4 +317,35 @@ export const InModal: Story = {
       </DialogTrigger>
     );
   },
+};
+
+/** An async search in flight: the empty list shows loading, not "No data found". */
+export const Loading: Story = {
+  render: () => (
+    <div style={{ width: 320 }}>
+      <ComboBox
+        isLoading
+        items={[]}
+        label="Asset"
+        placeholder="Search assets...">
+        {renderItem}
+      </ComboBox>
+    </div>
+  ),
+};
+
+/** `entityLabel` names what is missing when the caller passes no `emptyState`. */
+export const EmptyWithEntityLabel: Story = {
+  render: () => (
+    <div style={{ width: 320 }}>
+      <ComboBox
+        allowsEmptyCollection
+        entityLabel="assets"
+        items={[]}
+        label="Asset"
+        placeholder="Search assets...">
+        {renderItem}
+      </ComboBox>
+    </div>
+  ),
 };

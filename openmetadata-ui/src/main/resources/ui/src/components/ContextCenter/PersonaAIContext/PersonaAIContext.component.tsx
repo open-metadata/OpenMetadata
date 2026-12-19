@@ -60,12 +60,12 @@ import { ContextPreviewModal } from './ContextPreviewModal/ContextPreviewModal.c
 import { ContextPromptCard } from './ContextPromptCard/ContextPromptCard.component';
 import { ContextRuleCard } from './ContextRuleCard/ContextRuleCard.component';
 import { ContextRuleEditor } from './ContextRuleEditor/ContextRuleEditor.component';
-import { VersionHistoryDrawer } from './VersionHistoryDrawer/VersionHistoryDrawer.component';
 
 interface PersonaAIContextProps {
   canEdit: boolean;
   persona: Persona;
-  onPersonaUpdate?: () => void;
+  /** The page shows version history in its right panel. */
+  onOpenVersionHistory: () => void;
 }
 
 const VERSION_BADGE_CLASS = [
@@ -432,7 +432,7 @@ const PersonaAIContextRulesSection = ({
 export const PersonaAIContext = ({
   canEdit,
   persona,
-  onPersonaUpdate,
+  onOpenVersionHistory,
 }: PersonaAIContextProps) => {
   const { t } = useTranslation();
   const initialDefinition = normalizePersonaContextDefinition(
@@ -443,7 +443,6 @@ export const PersonaAIContext = ({
   const persistedDefinitionRef = useRef(initialDefinition);
   const [loading, setLoading] = useState(true);
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [versionHistoryOpen, setVersionHistoryOpen] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [editingRuleId, setEditingRuleId] = useState<string>();
   const [budgetDraft, setBudgetDraft] = useState<string>();
@@ -673,7 +672,7 @@ export const PersonaAIContext = ({
         persona={persona}
         onAddRule={openAddRule}
         onOpenPreview={() => setPreviewOpen(true)}
-        onOpenVersionHistory={() => setVersionHistoryOpen(true)}
+        onOpenVersionHistory={onOpenVersionHistory}
       />
 
       <PersonaAIContextSettingsCard
@@ -725,16 +724,6 @@ export const PersonaAIContext = ({
         personaId={persona.id}
         onClose={() => setPreviewOpen(false)}
         onDocumentLoaded={handleDocumentLoaded}
-      />
-      <VersionHistoryDrawer
-        canEdit={canEdit}
-        open={versionHistoryOpen}
-        personaId={persona.id}
-        onClose={() => setVersionHistoryOpen(false)}
-        onRestored={() => {
-          loadConfiguration(false);
-          onPersonaUpdate?.();
-        }}
       />
     </Box>
   );

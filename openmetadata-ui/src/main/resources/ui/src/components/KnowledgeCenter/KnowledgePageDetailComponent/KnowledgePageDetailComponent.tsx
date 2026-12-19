@@ -32,7 +32,6 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import ActivityFeedTabLabel from '../../../components/activity-feed/ActivityFeed/ActivityFeedTabLabel';
 import { ActivityFeedTab } from '../../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.component';
 import { ActivityFeedLayoutType } from '../../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
-import ActivityThreadPanel from '../../../components/ActivityFeed/ActivityThreadPanel/ActivityThreadPanel';
 import BlockEditor from '../../../components/BlockEditor/BlockEditor';
 import { BlockEditorRef } from '../../../components/BlockEditor/BlockEditor.interface';
 import type {
@@ -93,7 +92,7 @@ import {
   addToKnowledgeCenterRecentViewed,
   updateKnowledgeCenterRecentViewed,
 } from '../../../utils/KnowledgePageUtils';
-import { getTagsWithoutTier } from '../../../utils/TablePureUtils';
+import { getTagsWithoutTier, getTierTags } from '../../../utils/TablePureUtils';
 import tagClassBase from '../../../utils/TagClassBase';
 import { createTagObject } from '../../../utils/TagsPureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -105,6 +104,10 @@ import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlace
 import KnowledgePageDetailRightPanel from '../KnowledgePageDetailRightPanel/KnowledgePageDetailRightPanel';
 import { TitleComponent } from '../TitleComponent/TitleComponent';
 import KnowledgePageDetailSkeleton from './KnowledgePageDetailSkeleton';
+
+const ThreadLinkDrawer = withSuspenseFallback(
+  lazy(() => import('../../activity-feed/ConversationDrawer/ThreadLinkDrawer'))
+);
 
 const CustomPropertyTable = withSuspenseFallback(
   lazy(() =>
@@ -637,7 +640,12 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       return;
     }
 
-    const updatedTags: TagLabel[] = createTagObject(selectedTags);
+    // The tag pickers are handed the tags without the tier, so add it back or the save drops it.
+    const tier = getTierTags(knowledgePage.tags ?? []);
+    const updatedTags: TagLabel[] = [
+      ...(tier ? [tier] : []),
+      ...createTagObject(selectedTags),
+    ];
     const currentKnowledgePage = cloneDeep(knowledgePage);
     try {
       const updatedKnowledgePage: KnowledgePage = {
@@ -1131,10 +1139,9 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       />
       {activeTabContent}
       {threadLink ? (
-        <ActivityThreadPanel
-          open={Boolean(threadLink)}
+        <ThreadLinkDrawer
           threadLink={threadLink}
-          onCancel={() => setThreadLink('')}
+          onClose={() => setThreadLink('')}
         />
       ) : null}
     </>

@@ -713,6 +713,42 @@ class EntityLifecycleEventDispatcherTest {
         Set.copyOf(entities), handed.stream().flatMap(List::stream).collect(Collectors.toSet()));
   }
 
+  /** The returned future completes once every lane part has run, a part that threw included. */
+  @Test
+  void submitInEntityOrderCompletesOnceEveryLanePartHasRun() throws Exception {
+    List<EntityReference> entities = tables(64);
+    ConcurrentLinkedQueue<EntityReference> ran = new ConcurrentLinkedQueue<>();
+    CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    SearchIndexRetryQueueDAO retryQueue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(retryQueue);
+    Entity.setCollectionDAO(collectionDAO);
+    EntityReference refused = entities.getFirst();
+    try {
+      dispatcher
+          .submitInEntityOrder(
+              entities,
+              "refreshChildChunkAccess",
+              lane -> {
+                ran.addAll(lane);
+                if (lane.contains(refused)) {
+                  throw new IllegalStateException("cluster refused");
+                }
+              })
+          .get(10, TimeUnit.SECONDS);
+
+      assertEquals(Set.copyOf(entities), Set.copyOf(ran));
+      verify(retryQueue, timeout(10_000))
+          .upsert(
+              refused.getId().toString(),
+              refused.getFullyQualifiedName(),
+              "refreshChildChunkAccess: cluster refused",
+              SearchIndexRetryQueue.STATUS_PENDING,
+              Entity.TABLE);
+    } finally {
+      Entity.setCollectionDAO(null);
+    }
+  }
+
   /** A batch task that fails puts each of its entities on the search retry queue. */
   @Test
   void aFailedBatchTaskQueuesARetryForEachOfItsEntities() {

@@ -26,6 +26,7 @@ import { DetailPageWidgetKeys } from '../../../../enums/CustomizeDetailPage.enum
 import type { WidgetConfig } from '../../../../interface/customization.interface';
 import NoDataPlaceholder from '../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import { AddCustomPropertiesWidgetTabContent } from './AddCustomPropertiesWidgetTabContent';
+import { AddDescriptionWidgetTabContent } from './AddDescriptionWidgetTabContent';
 import { AddDetailsPageWidgetTabContent } from './AddDetailsPageWidgetTabContent';
 
 const MODAL_WIDTH = 1000;
@@ -62,25 +63,35 @@ function AddDetailsPageWidgetModal({
     extraConfig?: WidgetConfig['config']
   ) => handleAddWidget(widget, placeholderWidgetKey, widgetSize, extraConfig);
 
-  const renderPanel = (widget: CommonWidgetType) =>
-    widget.fullyQualifiedName === DetailPageWidgetKeys.CUSTOM_PROPERTIES ? (
-      <AddCustomPropertiesWidgetTabContent
-        entityType={entityType}
-        maxGridSizeSupport={maxGridSizeSupport}
-        widget={widget}
-        onAdd={(widget, size, settings) =>
-          addWidget(widget, size, { ...settings })
-        }
-        onCancel={handleCloseAddWidgetModal}
-      />
-    ) : (
-      <AddDetailsPageWidgetTabContent
+  const renderPanel = (widget: CommonWidgetType) => {
+    if (widget.fullyQualifiedName === DetailPageWidgetKeys.CUSTOM_PROPERTIES) {
+      return (
+        <AddCustomPropertiesWidgetTabContent
+          entityType={entityType}
+          maxGridSizeSupport={maxGridSizeSupport}
+          widget={widget}
+          onAdd={(widget, size, settings) =>
+            addWidget(widget, size, { ...settings })
+          }
+          onCancel={handleCloseAddWidgetModal}
+        />
+      );
+    }
+
+    const TabContent =
+      widget.fullyQualifiedName === DetailPageWidgetKeys.DESCRIPTION
+        ? AddDescriptionWidgetTabContent
+        : AddDetailsPageWidgetTabContent;
+
+    return (
+      <TabContent
         maxGridSizeSupport={maxGridSizeSupport}
         widget={widget}
         onAdd={addWidget}
         onCancel={handleCloseAddWidgetModal}
       />
     );
+  };
 
   const renderBody = () => {
     if (isEmpty(widgetsList)) {
