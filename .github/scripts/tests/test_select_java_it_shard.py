@@ -69,15 +69,20 @@ def _independent_expected_fqcns() -> tuple[set[str], set[str]]:
     )
     # Also read <includes> from postgres-os-redis isolated-tests directly from XML.
     xml_isolated_includes: list[str] = []
+    found_isolated_execution = False
     for profile in pom_root.findall("m:profiles/m:profile", ns):
         if profile.findtext("m:id", namespaces=ns) == "postgres-os-redis":
             for execution in profile.findall(".//m:execution", ns):
                 if execution.findtext("m:id", namespaces=ns) == "isolated-tests":
+                    found_isolated_execution = True
                     xml_isolated_includes = [
                         el.text.strip().removeprefix("**/")
                         for el in execution.findall(".//m:includes/m:include", ns)
                         if el.text
                     ]
+    assert found_isolated_execution and xml_isolated_includes, (
+        "postgres-os-redis/isolated-tests execution or its <includes> not found in pom.xml"
+    )
 
     expected_runnable: set[str] = set()
     explicitly_excluded: set[str] = set()
@@ -90,10 +95,16 @@ def _independent_expected_fqcns() -> tuple[set[str], set[str]]:
         fqcn = rel.removesuffix(".java").replace("/", ".")
         text = java_file.read_text(encoding="utf-8", errors="ignore")
 
+        # Strip comments independently so Javadoc/comments cannot skew declaration or tag matching.
+        code = re.sub(
+            r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|/\*[\s\S]*?\*/|//[^\n]*',
+            lambda m: " " if m.group(0).startswith(("//", "/*")) else m.group(0),
+            text,
+        )
+
         # Concrete top-level class check (abstract classes / interfaces / helpers do not execute).
-        if re.search(rf"\babstract\s+class\s+{re.escape(stem)}\b", text) or not re.search(
-            rf"\bclass\s+{re.escape(stem)}\b", text
-        ):
+        class_match = re.search(rf"\bclass\s+{re.escape(stem)}\b", code)
+        if re.search(rf"\babstract\s+class\s+{re.escape(stem)}\b", code) or not class_match:
             explicitly_excluded.add(fqcn)
             continue
 
@@ -107,8 +118,7 @@ def _independent_expected_fqcns() -> tuple[set[str], set[str]]:
             explicitly_excluded.add(fqcn)
             continue
 
-        class_pos = text.find(f"class {stem}")
-        header = text[:class_pos] if class_pos != -1 else ""
+        header = code[: class_match.start()]
         if '@Tag("scale")' in header or '@Tag("benchmark")' in header:
             explicitly_excluded.add(fqcn)
             continue
