@@ -1962,6 +1962,11 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
   private ResultList<EntityReference> getAssets(UUID id, int limit, int offset) throws Exception {
     QueuedSearchWrites.await();
+    return readAssets(id, limit, offset);
+  }
+
+  /** The assets as search has them now; for polling, where waiting for queued writes would stall. */
+  private ResultList<EntityReference> readAssets(UUID id, int limit, int offset) throws Exception {
     String path = "/v1/dataProducts/" + id + "/assets?limit=" + limit + "&offset=" + offset;
     String responseJson =
         SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.GET, path, null, null);
@@ -2082,13 +2087,14 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
     // Wait for asset to be added (may be async)
     UUID dataProductId = dataProduct.getId();
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for asset to be added before rename")
         .pollDelay(Duration.ofMillis(100))
         .pollInterval(Duration.ofMillis(500))
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(
             () -> {
-              ResultList<EntityReference> assets = getAssets(dataProductId, 10, 0);
+              ResultList<EntityReference> assets = readAssets(dataProductId, 10, 0);
               assertEquals(1, assets.getPaging().getTotal(), "Should have 1 asset before rename");
             });
 
@@ -2102,13 +2108,14 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     // Wait for assets to be properly reflected after rename (may involve async processing)
     UUID renamedId = renamed.getId();
     UUID tableId = table.getId();
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for asset to be present after rename")
         .pollDelay(Duration.ofMillis(100))
         .pollInterval(Duration.ofMillis(500))
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(
             () -> {
-              ResultList<EntityReference> assets = getAssets(renamedId, 10, 0);
+              ResultList<EntityReference> assets = readAssets(renamedId, 10, 0);
               assertEquals(
                   1, assets.getPaging().getTotal(), "Should still have 1 asset after rename");
               assertEquals(tableId, assets.getData().get(0).getId());
@@ -2141,13 +2148,14 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
     // Wait for asset to be added (may be async)
     UUID dataProductId = dataProduct.getId();
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for asset to be added before rename")
         .pollDelay(Duration.ofMillis(100))
         .pollInterval(Duration.ofMillis(500))
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(
             () -> {
-              ResultList<EntityReference> assets = getAssets(dataProductId, 10, 0);
+              ResultList<EntityReference> assets = readAssets(dataProductId, 10, 0);
               assertEquals(1, assets.getPaging().getTotal(), "Should have 1 asset before rename");
             });
 
@@ -2160,13 +2168,14 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     // Wait for assets to be properly reflected after rename
     UUID renamedId = renamed.getId();
     UUID tableId = table.getId();
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for asset to be present after rename")
         .pollDelay(Duration.ofMillis(100))
         .pollInterval(Duration.ofMillis(500))
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(
             () -> {
-              ResultList<EntityReference> assets = getAssets(renamedId, 10, 0);
+              ResultList<EntityReference> assets = readAssets(renamedId, 10, 0);
               assertEquals(1, assets.getPaging().getTotal(), "Should have 1 asset after rename");
             });
 
@@ -2176,13 +2185,14 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
     // Wait for assets after description update and consolidation
     UUID afterDescUpdateId = afterDescUpdate.getId();
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for asset after consolidation")
         .pollDelay(Duration.ofMillis(100))
         .pollInterval(Duration.ofMillis(500))
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(
             () -> {
-              ResultList<EntityReference> assets = getAssets(afterDescUpdateId, 10, 0);
+              ResultList<EntityReference> assets = readAssets(afterDescUpdateId, 10, 0);
               assertEquals(
                   1,
                   assets.getPaging().getTotal(),
@@ -2269,12 +2279,13 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
   }
 
   private void awaitOnlyAsset(final UUID dataProductId, final UUID assetId) {
+    QueuedSearchWrites.await();
     Awaitility.await("data product " + dataProductId + " holds only " + assetId)
         .pollInterval(Duration.ofMillis(500))
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(
             () -> {
-              final ResultList<EntityReference> assets = getAssets(dataProductId, 10, 0);
+              final ResultList<EntityReference> assets = readAssets(dataProductId, 10, 0);
               assertEquals(
                   List.of(assetId), assets.getData().stream().map(EntityReference::getId).toList());
             });
@@ -2300,13 +2311,14 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
     // Wait for asset to be added (may be async)
     UUID dataProductId = dataProduct.getId();
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for asset to be added")
         .pollDelay(Duration.ofMillis(100))
         .pollInterval(Duration.ofMillis(500))
         .atMost(Duration.ofSeconds(30))
         .untilAsserted(
             () -> {
-              ResultList<EntityReference> assets = getAssets(dataProductId, 10, 0);
+              ResultList<EntityReference> assets = readAssets(dataProductId, 10, 0);
               assertEquals(1, assets.getPaging().getTotal());
             });
 
@@ -2321,13 +2333,14 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
       final UUID dpId = dataProduct.getId();
       final int iteration = i + 1;
+      QueuedSearchWrites.await();
       Awaitility.await("Wait for assets after rename " + iteration)
           .pollDelay(Duration.ofMillis(100))
           .pollInterval(Duration.ofMillis(500))
           .atMost(Duration.ofSeconds(30))
           .untilAsserted(
               () -> {
-                ResultList<EntityReference> a = getAssets(dpId, 10, 0);
+                ResultList<EntityReference> a = readAssets(dpId, 10, 0);
                 assertEquals(
                     1,
                     a.getPaging().getTotal(),
@@ -2337,13 +2350,14 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
       dataProduct.setDescription("Description after rename " + iteration);
       dataProduct = patchEntity(dataProduct.getId().toString(), dataProduct);
 
+      QueuedSearchWrites.await();
       Awaitility.await("Wait for assets after rename + update " + iteration)
           .pollDelay(Duration.ofMillis(100))
           .pollInterval(Duration.ofMillis(500))
           .atMost(Duration.ofSeconds(30))
           .untilAsserted(
               () -> {
-                ResultList<EntityReference> a = getAssets(dpId, 10, 0);
+                ResultList<EntityReference> a = readAssets(dpId, 10, 0);
                 assertEquals(
                     1,
                     a.getPaging().getTotal(),
@@ -2563,12 +2577,13 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     bulkAddAssets(dataProduct.getFullyQualifiedName(), addTable);
 
     // Verify asset is linked
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for asset to be linked")
         .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(15))
         .untilAsserted(
             () -> {
-              ResultList<EntityReference> a = getAssets(dataProduct.getId(), 10, 0);
+              ResultList<EntityReference> a = readAssets(dataProduct.getId(), 10, 0);
               assertEquals(1, a.getPaging().getTotal());
             });
 
@@ -2672,11 +2687,12 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         dataProduct.getFullyQualifiedName(),
         new BulkAssets().withAssets(List.of(schema.getEntityReference())));
 
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for schema asset to be linked")
         .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(15))
         .untilAsserted(
-            () -> assertEquals(1, getAssets(dataProduct.getId(), 10, 0).getPaging().getTotal()));
+            () -> assertEquals(1, readAssets(dataProduct.getId(), 10, 0).getPaging().getTotal()));
 
     // Move the data product, and with it the schema asset, from Finance to HR
     dataProduct.setDomains(List.of(hr.getEntityReference()));
@@ -2732,11 +2748,12 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
         dataProduct.getFullyQualifiedName(),
         new BulkAssets().withAssets(List.of(database.getEntityReference())));
 
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for database asset to be linked")
         .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(15))
         .untilAsserted(
-            () -> assertEquals(1, getAssets(dataProduct.getId(), 10, 0).getPaging().getTotal()));
+            () -> assertEquals(1, readAssets(dataProduct.getId(), 10, 0).getPaging().getTotal()));
 
     dataProduct.setDomains(List.of(hr.getEntityReference()));
     patchEntity(dataProduct.getId().toString(), dataProduct);
@@ -2795,12 +2812,13 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     bulkAddAssets(dataProduct.getFullyQualifiedName(), addTables);
 
     // Verify all assets are linked
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for all assets to be linked")
         .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(15))
         .untilAsserted(
             () -> {
-              ResultList<EntityReference> a = getAssets(dataProduct.getId(), 10, 0);
+              ResultList<EntityReference> a = readAssets(dataProduct.getId(), 10, 0);
               assertEquals(3, a.getPaging().getTotal());
             });
 
