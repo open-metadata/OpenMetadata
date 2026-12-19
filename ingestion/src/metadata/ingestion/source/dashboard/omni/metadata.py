@@ -175,8 +175,9 @@ class OmniSource(DashboardServiceSource):
         # leaves the seen-set partial. Mark the listing failed so
         # ``mark_datamodels_as_deleted`` skips the soft-delete step -- otherwise the
         # missing extension models would be deleted even though they still exist
-        # on the server. ``getattr`` keeps tests that stub ``client`` working.
-        if getattr(self.client, "models_listing_failed", False):
+        # on the server. The ``is True`` guard avoids a truthy ``MagicMock`` client
+        # (which attributes every access) falsely marking the listing failed.
+        if getattr(self.client, "models_listing_failed", False) is True:
             self.datamodel_listing.mark_failed()
         logger.info("Fetched %d Omni topics across models", len(self.topics))
         if self.source_config.includeOwners:
