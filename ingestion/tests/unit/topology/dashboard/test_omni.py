@@ -1823,3 +1823,63 @@ def test_mark_datamodels_as_deleted_runs_when_listing_succeeded(omni_source):
     assert patched.called
     _, kwargs = patched.call_args
     assert kwargs["entity_source_state"] == {"mock_omni.sales.orders"}
+
+
+def test_prepare_marks_datamodel_listing_complete_on_successful_listing(omni_source):
+    """A successful model listing marks ``datamodel_listing`` complete so the
+    server can treat an empty seen-set as authoritative (rather than ambiguous)."""
+    omni_source.client.get_models = lambda *_: [OmniModel(id="m1", name="sales")]
+    omni_source.client.get_model_topics = lambda *_: [MOCK_TOPIC]
+    omni_source.prepare()
+    assert omni_source.datamodel_listing.is_complete is True
+    assert omni_source.datamodel_listing.has_failed is False
+
+
+def test_prepare_leaves_listing_unconfirmed_when_client_failed_and_no_topics(omni_source):
+    """When every per-kind request failed (``models_listing_failed`` is True) but
+    no topics were indexed, the listing is neither confirmed nor failed: the base
+    class's ``allow_empty_seen=False`` guard already keeps the empty run
+    ambiguous, and marking it failed would skip the base-class delete call."""
+    omni_source.client.get_models = lambda *_: []
+    omni_source.client.get_model_topics = lambda *_: []
+    omni_source.client.models_listing_failed = True
+    omni_source.prepare()
+    assert omni_source.datamodel_listing.is_complete is False
+    assert omni_source.datamodel_listing.has_failed is False
+
+
+def test_mark_datamodels_as_deleted_marks_empty_run_authoritative_when_listing_complete(omni_source):
+    """A confirmed-empty listing (listing complete, nothing indexed) is passed
+    through to the server as authoritative so it soft-deletes what earlier runs
+    ingested -- ``confirms_nothing_to_ingest`` is True."""
+    omni_source.source_config.markDeletedDataModels = True
+    omni_source.source_config.includeDataModels = True
+    omni_source.client.get_models = lambda *_: []
+    omni_source.client.get_model_topics = lambda *_: []
+    omni_source.datamodel_source_state = set()
+    omni_source.prepare()
+    assert omni_source.datamodel_listing.is_complete is True
+
+    with patch("metadata.ingestion.source.dashboard.dashboard_service.delete_entity_from_source") as patched:
+        patched.return_value = iter([])
+        list(omni_source.mark_datamodels_as_deleted())
+
+    assert patched.called
+    _, kwargs = patched.call_args
+    assert kwargs["source_listing"] is omni_source.datamodel_listing
+    assert kwargs["source_listing"].confirms_nothing_to_ingest is True
+
+
+def test_base_model_id_cache_is_bounded():
+    """The workbook->base-model cache must be bounded (AGENTS.md: all caches must
+    be bounded) so a large ingestion cannot grow it without limit."""
+    from cachetools import LRUCache
+
+    from metadata.generated.schema.entity.services.connections.dashboard.omniConnection import (
+        OmniConnection as OmniConnectionConfig,
+    )
+    from metadata.ingestion.source.dashboard.omni.client import BASE_MODEL_ID_CACHE_SIZE, OmniApiClient
+
+    client = OmniApiClient(OmniConnectionConfig(hostPort="https://acme.omniapp.co", token="t"))
+    assert isinstance(client._base_model_id_cache, LRUCache)
+    assert client._base_model_id_cache.maxsize == BASE_MODEL_ID_CACHE_SIZE

@@ -178,11 +178,17 @@ class OmniSource(DashboardServiceSource):
         # on the server. Only do this when we actually indexed topics: an empty
         # seen-set (no models fetched at all) is already safe -- the base class's
         # ``allow_empty_seen`` guard prevents deletion -- and marking it failed
-        # would skip the base-class call entirely. The ``is True`` guard avoids a
-        # truthy ``MagicMock`` client (which attributes every access) falsely
-        # marking the listing failed.
-        if self.topics and getattr(self.client, "models_listing_failed", False) is True:
+        # would skip the base-class call entirely. When every kind succeeded, mark
+        # the listing complete so an empty seen-set is sent as authoritative (the
+        # server soft-deletes what earlier runs ingested) rather than left
+        # ambiguous. Both gates use ``is`` so a truthy ``MagicMock`` client (which
+        # attributes every access) neither marks the listing failed nor confirms
+        # an empty run as authoritative.
+        listing_failed = getattr(self.client, "models_listing_failed", False)
+        if listing_failed is True and self.topics:
             self.datamodel_listing.mark_failed()
+        elif listing_failed is False:
+            self.datamodel_listing.mark_complete()
         logger.info("Fetched %d Omni topics across models", len(self.topics))
         if self.source_config.includeOwners:
             self._load_owner_emails()

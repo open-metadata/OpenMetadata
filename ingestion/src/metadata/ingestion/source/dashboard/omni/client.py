@@ -23,6 +23,7 @@ from collections.abc import Iterable
 from typing import cast
 
 import yaml
+from cachetools import LRUCache
 
 from metadata.generated.schema.entity.services.connections.dashboard.omniConnection import (
     OmniConnection,
@@ -54,6 +55,11 @@ PAGE_SIZE = 100
 # versioned REST API rather than under it.
 SCIM_API_VERSION = "scim/v2"
 SCIM_PAGE_SIZE = 100
+# A workbook model id seen on a tile is resolved through ``baseModelId`` to its
+# base semantic model. The Omni API is rate-limited (60 req/min), so each
+# resolution is cached; the cache is bounded (AGENTS.md: all caches must be
+# bounded) so a large ingestion cannot grow it without limit.
+BASE_MODEL_ID_CACHE_SIZE = 1000
 # Only the shared semantic-layer model(s) carry the real views/topics. SHARED is
 # the global model and SHARED_EXTENSION adds to or overrides it (and can be the
 # base model for workbooks); both can carry their own queryable topics/views. The
@@ -105,8 +111,9 @@ class OmniApiClient:
         self.models_listing_failed: bool = False
         # Cache of model_id -> resolved base semantic-model id, so a workbook
         # model id seen on a tile is resolved through ``baseModelId`` at most
-        # once (the Omni API is rate-limited at 60 req/min).
-        self._base_model_id_cache: dict[str, str] = {}
+        # once (the Omni API is rate-limited at 60 req/min). Bounded with an
+        # explicit ``maxsize`` (AGENTS.md: never use a bare dict as a cache).
+        self._base_model_id_cache: LRUCache = LRUCache(maxsize=BASE_MODEL_ID_CACHE_SIZE)
 
     def _client_config(self, base_url: str, api_version: str, verify_ssl: bool | str | None) -> ClientConfig:
         return ClientConfig(
