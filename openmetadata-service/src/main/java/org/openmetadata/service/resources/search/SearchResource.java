@@ -92,6 +92,7 @@ import org.openmetadata.service.search.SearchResultCsvExporter;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.mask.TestCaseSearchMasker;
@@ -117,10 +118,12 @@ public class SearchResource {
   private static final String MUST_BE_NON_NEGATIVE = "must be greater than or equal to 0";
   private final SearchRepository searchRepository;
   private final Authorizer authorizer;
+  private final ContextMemorySearchEvidence memoryEvidence;
 
   public SearchResource(Authorizer authorizer) {
     this.searchRepository = Entity.getSearchRepository();
     this.authorizer = authorizer;
+    this.memoryEvidence = new ContextMemorySearchEvidence(Entity::getAuthorizer);
   }
 
   @GET
@@ -283,7 +286,7 @@ public class SearchResource {
 
     final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
-        cachedSearch(request, subjectContext, decision),
+        memoryEvidence.redact(cachedSearch(request, subjectContext, decision), subjectContext),
         securityContext,
         request,
         subjectContext,
@@ -347,7 +350,7 @@ public class SearchResource {
             .withIncludeAggregations(body.getIncludeAggregations());
     final SearchAccessDecision decision = SearchAccessDecision.capture();
     return filterSearchResponses(
-        cachedSearch(request, subjectContext, decision),
+        memoryEvidence.redact(cachedSearch(request, subjectContext, decision), subjectContext),
         securityContext,
         request,
         subjectContext,
@@ -410,9 +413,8 @@ public class SearchResource {
       return executeSearch(request, subjectContext, operation, decision);
     }
 
-    // Buffer the upstream response body once so the cache stores exactly what we return. The
-    // single-flight wrapper holds the stripe lock around the supplier; we keep the supplier
-    // tight to minimize lock-hold time.
+    // Filter embedded references after reading the engine cache so each response checks current
+    // access.
     //
     // The supplier captures the Response object into `capturedResponse[0]` so a non-cacheable
     // outcome (non-200 or non-String body) can be returned directly without a SECOND call to
