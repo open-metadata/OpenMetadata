@@ -174,7 +174,8 @@ describe('Contract semantics editor', suiteTimeout(120_000), () => {
     await fillSemanticRule(1, {
       field: 'Tags',
       operator,
-      pick: PERSONAL_DATA_PERSONAL.name,
+      // Tag options are labelled by FQN, so same-named tags in two classifications can be told apart.
+      pick: PERSONAL_DATA_PERSONAL.fullyQualifiedName ?? '',
     });
     await addRule();
     await fillSemanticRule(2, {

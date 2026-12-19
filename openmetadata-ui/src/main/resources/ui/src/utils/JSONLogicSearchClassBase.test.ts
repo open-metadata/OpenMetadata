@@ -780,6 +780,57 @@ beforeEach(() => {
   });
 });
 
+describe('Tags value options', () => {
+  const tagOptionsFor = (fieldKey: EntityReferenceFields) => {
+    // RAQB's `FieldOrGroup` union does not narrow to a group by key.
+    const field = new JSONLogicSearchClassBase().getMapFields()[
+      fieldKey
+    ] as unknown as {
+      subfields: {
+        tagFQN: { fieldSettings: { asyncFetch: (search: string) => unknown } };
+      };
+    };
+
+    return field.subfields.tagFQN.fieldSettings.asyncFetch(
+      'Sensitive'
+    ) as Promise<{
+      values: Array<{ title: string; value: string }>;
+    }>;
+  };
+
+  beforeEach(() => {
+    mockSearchQuery.mockReset();
+    mockSearchQuery.mockResolvedValue({
+      hits: {
+        total: { value: 2 },
+        hits: [
+          {
+            _source: { name: 'Sensitive', fullyQualifiedName: 'PII.Sensitive' },
+          },
+          {
+            _source: {
+              name: 'Sensitive',
+              fullyQualifiedName: 'Confidential.Sensitive',
+            },
+          },
+        ],
+      },
+    });
+  });
+
+  it.each([EntityReferenceFields.TAG, EntityReferenceFields.COLUMN_TAG])(
+    'labels same-named %s options by their FQN so they can be told apart',
+    async (fieldKey) => {
+      const { values } = await tagOptionsFor(fieldKey);
+
+      expect(values).toEqual([
+        { value: 'PII.Sensitive', title: 'PII.Sensitive' },
+        { value: 'Confidential.Sensitive', title: 'Confidential.Sensitive' },
+      ]);
+    }
+  );
+});
+
 describe('searchAutocomplete paging', () => {
   const responseWith = (names: string[], total: number) => ({
     hits: {
@@ -841,6 +892,23 @@ describe('searchAutocomplete paging', () => {
       hasMore: false,
     });
   });
+
+  it.each([
+    ['Cost#Center', 'Cost%23Center'],
+    ['R&D', 'R%5C%26D'],
+    ['Customer Email', 'Customer%20Email'],
+  ])(
+    'sends %s whole, escaped and encoded, so the exact name is found',
+    async (search, query) => {
+      mockSearchQuery.mockResolvedValue(responseWith([], 0));
+
+      await createAutocomplete()(search);
+
+      expect(mockSearchQuery).toHaveBeenCalledWith(
+        expect.objectContaining({ query })
+      );
+    }
+  );
 });
 
 describe('provider field for glossary terms', () => {
