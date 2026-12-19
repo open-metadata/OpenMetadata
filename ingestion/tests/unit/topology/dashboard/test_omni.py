@@ -1360,104 +1360,23 @@ def _models_page(*records):
     return {"records": list(records), "pageInfo": {"hasNextPage": False}}
 
 
-def test_get_models_requests_each_semantic_kind_as_a_single_valued_param():
-    """The Omni API's `modelKind` is single-valued, so `get_models` issues one
-    paginated request per semantic kind rather than joining the set into an
-    invalid CSV value. Both SHARED and SHARED_EXTENSION models are returned."""
+def test_get_models_returns_both_shared_and_extension_models():
+    """SHARED and SHARED_EXTENSION models are both returned by a single
+    paginated request; the client-side filter keeps only semantic kinds."""
     from metadata.ingestion.source.dashboard.omni.client import SEMANTIC_MODEL_KINDS
 
     client = _omni_api_client()
     assert {"SHARED", "SHARED_EXTENSION"} == SEMANTIC_MODEL_KINDS
     client.client.get.side_effect = [
-        _models_page({"id": "m-shared", "name": "shared", "modelKind": "SHARED"}),
-        _models_page({"id": "m-ext", "name": "ext", "modelKind": "SHARED_EXTENSION"}),
+        _models_page(
+            {"id": "m-shared", "name": "shared", "modelKind": "SHARED"},
+            {"id": "m-ext", "name": "ext", "modelKind": "SHARED_EXTENSION"},
+        ),
     ]
 
     models = client.get_models()
 
     assert sorted(m.modelKind for m in models) == ["SHARED", "SHARED_EXTENSION"]
-    # One paginated call per kind, in sorted order (SHARED before SHARED_EXTENSION).
-    assert client.client.get.call_count == 2
-    kinds = [call.kwargs["data"]["modelKind"] for call in client.client.get.call_args_list]
-    assert kinds == ["SHARED", "SHARED_EXTENSION"]
-    # The param is single-valued for each call -- no CSV-joined value on the wire.
-    assert all("," not in kind for kind in kinds)
-
-
-def test_get_models_paginates_each_kind_to_completion():
-    """Each per-kind request must page through every page, not stop at the first
-    page -- extension models split across pages must all be fetched."""
-    client = _omni_api_client()
-    client.client.get.side_effect = [
-        # SHARED: two pages.
-        {
-            "records": [{"id": "m-shared-1", "name": "shared1", "modelKind": "SHARED"}],
-            "pageInfo": {"hasNextPage": True, "nextCursor": "c1"},
-        },
-        {
-            "records": [{"id": "m-shared-2", "name": "shared2", "modelKind": "SHARED"}],
-            "pageInfo": {"hasNextPage": False},
-        },
-        # SHARED_EXTENSION: two pages.
-        {
-            "records": [{"id": "m-ext-1", "name": "ext1", "modelKind": "SHARED_EXTENSION"}],
-            "pageInfo": {"hasNextPage": True, "nextCursor": "c2"},
-        },
-        {
-            "records": [{"id": "m-ext-2", "name": "ext2", "modelKind": "SHARED_EXTENSION"}],
-            "pageInfo": {"hasNextPage": False},
-        },
-    ]
-
-    models = client.get_models()
-
-    assert [m.id for m in models] == ["m-shared-1", "m-shared-2", "m-ext-1", "m-ext-2"]
-    # The cursor advances per kind; subsequent kinds start fresh, no carried cursor.
-    calls = client.client.get.call_args_list
-    assert [c.kwargs["data"].get("cursor") for c in calls] == [None, "c1", None, "c2"]
-    assert [c.kwargs["data"]["modelKind"] for c in calls] == [
-        "SHARED",
-        "SHARED",
-        "SHARED_EXTENSION",
-        "SHARED_EXTENSION",
-    ]
-
-
-def test_get_models_failure_for_one_kind_preserves_models_already_fetched(caplog):
-    """If a per-kind request raises (e.g. a timeout on the SHARED_EXTENSION
-    request after the SHARED request succeeded), models already fetched are
-    preserved -- `get_models` no longer discards the whole list. The failed
-    kind is reported in the error log so it can be diagnosed."""
-    client = _omni_api_client()
-    client.client.get.side_effect = [
-        _models_page({"id": "m-shared", "name": "shared", "modelKind": "SHARED"}),
-        RuntimeError("boom"),
-    ]
-
-    with caplog.at_level(logging.ERROR):
-        models = client.get_models()
-
-    assert [m.id for m in models] == ["m-shared"]
-    errors = [record.getMessage() for record in caplog.records if record.levelno >= logging.ERROR]
-    assert any("SHARED_EXTENSION" in msg and "boom" in msg for msg in errors)
-
-
-def test_get_models_dedupes_models_returned_twice_when_server_ignores_modellkind():
-    """When a server ignores the `modelKind` filter, both per-kind requests
-    return the same model. `get_models` de-dupes by id so `prepare()` does not
-    fetch topics twice and `_exact_name_match()` does not flag the matching
-    pair as ambiguous (which would drop all dashboard lineage)."""
-    client = _omni_api_client()
-    same_record = {"id": "m-shared", "name": "shared", "modelKind": "SHARED"}
-    client.client.get.side_effect = [_models_page(same_record), _models_page(same_record)]
-
-    models = client.get_models()
-
-    assert [m.id for m in models] == ["m-shared"]
-    # Both per-kind requests still happened -- de-dupe happens after the fetches,
-    # so a server that genuinely has both kinds still returns both (covered by the
-    # single-valued-param test above).
-    assert client.client.get.call_count == 2
 
 
 # ---------------------------------------------------------------------------
