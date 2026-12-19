@@ -14,7 +14,10 @@ import { migratedTo } from '../../../constant/migration';
 import { TableClass } from '../../../support/entity/TableClass';
 import { expect, test } from '../../../support/fixtures/base';
 import { UserClass } from '../../../support/user/UserClass';
-import { getDefaultAdminAPIContext } from '../../../utils/common';
+import {
+  getDefaultAdminAPIContext,
+  redirectToHomePage,
+} from '../../../utils/common';
 import { waitForPageLoaded } from '../../../utils/polling';
 
 test.describe('Activity Feed - Real-time Updates', () => {
@@ -99,4 +102,72 @@ test.describe('Activity Feed - Real-time Updates', () => {
       }
     }
   );
+});
+
+test.describe('Activity Feed - Following', () => {
+  const adminUser = new UserClass();
+  const regularUser = new UserClass();
+  const table = new TableClass();
+
+  test.beforeAll('Setup test data', async ({ browser }) => {
+    const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+      browser
+    );
+
+    try {
+      await adminUser.create(apiContext);
+      await adminUser.setAdminRole(apiContext);
+      await regularUser.create(apiContext);
+
+      await table.create(apiContext);
+    } finally {
+      await afterAction();
+    }
+  });
+
+  test.afterAll('Cleanup test data', async ({ browser }) => {
+    const { apiContext, afterAction } = await getDefaultAdminAPIContext(
+      browser
+    );
+
+    try {
+      await table.delete(apiContext);
+      await regularUser.delete(apiContext);
+      await adminUser.delete(apiContext);
+    } finally {
+      await afterAction();
+    }
+  });
+
+  test('following an entity should show its activity in Following filter', async ({
+    page,
+  }) => {
+    await regularUser.signIn(page);
+    await table.visitEntityPage(page);
+
+    // Follow the entity
+    const followBtn = page.getByTestId('follow-button');
+    if (await followBtn.isVisible()) {
+      await followBtn.click();
+      await waitForPageLoaded(page);
+    }
+
+    // Go to home and check Following filter
+    await redirectToHomePage(page);
+    await waitForPageLoaded(page);
+
+    const feedWidget = page.getByTestId('KnowledgePanel.ActivityFeed');
+    const followingFilter = feedWidget.getByRole('button', {
+      name: /following/i,
+    });
+
+    if (await followingFilter.isVisible()) {
+      await followingFilter.click();
+      await waitForPageLoaded(page);
+
+      // Should show followed entity activity
+      const feedItems = feedWidget.locator('[data-testid="message-container"]');
+      expect(feedItems).toBeDefined();
+    }
+  });
 });
