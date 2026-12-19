@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { expect, Page } from '@playwright/test';
-import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
@@ -19,7 +18,6 @@ import { TableClass } from '../../support/entity/TableClass';
 import { test as base } from '../../support/fixtures/isolatedUser';
 import {
   getApiContext,
-  getDescriptionBox,
   getWorkerAdminAPIContext,
   redirectToHomePage,
 } from '../../utils/common';
@@ -60,29 +58,6 @@ test.describe('Domains', () => {
   test.beforeEach('Visit home page', async ({ page }) => {
     await redirectToHomePage(page);
   });
-
-  test(
-    'AddDomainForm description preserves typed whitespace',
-    migratedTo.browser(
-      'src/test/browser/domains/AddDomainForm.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await waitForAllLoadersToDisappear(page);
-
-      await page.getByTestId('add-domain').click();
-      await page.getByTestId('add-domain-form').waitFor();
-
-      const description = getDescriptionBox(page);
-      const typed = 'hello world ';
-
-      await description.click();
-      await description.pressSequentially(typed);
-
-      // eslint-disable-next-line playwright/prefer-web-first-assertions
-      expect(await description.textContent()).toBe(typed);
-    }
-  );
 
   test('Verify clicking All Domains sets active domain to default value', async ({
     page,
