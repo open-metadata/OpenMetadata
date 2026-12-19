@@ -13,6 +13,8 @@ package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -75,11 +77,11 @@ class RetryableBoundaryTest {
   private static class BoundaryRepo extends EntityRepository<Pipeline> {
     private final TransactionIsolationLevel isolation;
 
-    BoundaryRepo(CollectionDAO.PipelineDAO dao) {
+    BoundaryRepo(final CollectionDAO.PipelineDAO dao) {
       this(dao, null);
     }
 
-    BoundaryRepo(CollectionDAO.PipelineDAO dao, TransactionIsolationLevel isolation) {
+    BoundaryRepo(final CollectionDAO.PipelineDAO dao, final TransactionIsolationLevel isolation) {
       super("pipelines", Entity.PIPELINE, Pipeline.class, dao, "", "");
       this.isolation = isolation;
     }
@@ -307,12 +309,12 @@ class RetryableBoundaryTest {
   @Test
   void executeInTransactionOpensAtConfiguredIsolationLevel() throws SQLException {
     Entity.setCollectionDAO(Entity.getJdbi().onDemand(CollectionDAO.class));
-    AtomicInteger currentIsolation = trackTransactionIsolation();
-    BoundaryRepo readCommittedRepo =
+    final AtomicInteger currentIsolation = trackTransactionIsolation();
+    final BoundaryRepo readCommittedRepo =
         new BoundaryRepo(
             mock(CollectionDAO.PipelineDAO.class), TransactionIsolationLevel.READ_COMMITTED);
 
-    int insideIsolation = readCommittedRepo.executeInTransaction(currentIsolation::get);
+    final int insideIsolation = readCommittedRepo.executeInTransaction(currentIsolation::get);
 
     assertEquals(Connection.TRANSACTION_READ_COMMITTED, insideIsolation);
     assertEquals(Connection.TRANSACTION_REPEATABLE_READ, currentIsolation.get());
@@ -321,8 +323,8 @@ class RetryableBoundaryTest {
   @Test
   void joiningDefaultTransactionFromReadCommittedRepositoryFailsFast() {
     Entity.setCollectionDAO(Entity.getJdbi().onDemand(CollectionDAO.class));
-    BoundaryRepo defaultRepo = new BoundaryRepo(mock(CollectionDAO.PipelineDAO.class));
-    BoundaryRepo readCommittedRepo =
+    final BoundaryRepo defaultRepo = new BoundaryRepo(mock(CollectionDAO.PipelineDAO.class));
+    final BoundaryRepo readCommittedRepo =
         new BoundaryRepo(
             mock(CollectionDAO.PipelineDAO.class), TransactionIsolationLevel.READ_COMMITTED);
 
@@ -337,13 +339,13 @@ class RetryableBoundaryTest {
   void joiningReadCommittedTransactionFromMatchingOrDefaultRepositorySucceeds()
       throws SQLException {
     Entity.setCollectionDAO(Entity.getJdbi().onDemand(CollectionDAO.class));
-    AtomicInteger currentIsolation = trackTransactionIsolation();
-    BoundaryRepo defaultRepo = new BoundaryRepo(mock(CollectionDAO.PipelineDAO.class));
-    BoundaryRepo readCommittedRepo =
+    final AtomicInteger currentIsolation = trackTransactionIsolation();
+    final BoundaryRepo defaultRepo = new BoundaryRepo(mock(CollectionDAO.PipelineDAO.class));
+    final BoundaryRepo readCommittedRepo =
         new BoundaryRepo(
             mock(CollectionDAO.PipelineDAO.class), TransactionIsolationLevel.READ_COMMITTED);
 
-    int insideIsolation =
+    final int insideIsolation =
         readCommittedRepo.executeInTransaction(
             () ->
                 readCommittedRepo.executeInTransaction(
@@ -354,15 +356,15 @@ class RetryableBoundaryTest {
   }
 
   private AtomicInteger trackTransactionIsolation() throws SQLException {
-    AtomicInteger current = new AtomicInteger(Connection.TRANSACTION_REPEATABLE_READ);
+    final AtomicInteger current = new AtomicInteger(Connection.TRANSACTION_REPEATABLE_READ);
     when(connection.getTransactionIsolation()).thenAnswer(ignored -> current.get());
-    org.mockito.Mockito.doAnswer(
+    doAnswer(
             invocation -> {
               current.set(invocation.getArgument(0));
               return null;
             })
         .when(connection)
-        .setTransactionIsolation(org.mockito.ArgumentMatchers.anyInt());
+        .setTransactionIsolation(anyInt());
     return current;
   }
 

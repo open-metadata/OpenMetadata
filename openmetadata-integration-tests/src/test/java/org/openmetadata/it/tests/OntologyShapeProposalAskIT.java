@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.it.tests.OntologyMappingFixtures.admin;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.declare;
 import static org.openmetadata.it.tests.OntologyShapeCheckFixtures.declareKey;
@@ -94,13 +95,15 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
           JsonUtils.readTree(admin().getHttpClient().executeForString(HttpMethod.GET, path, null));
       page.path("data").forEach(user -> names.add(user.path("name").asText()));
       after = page.path("paging").path("after").asText(null);
-    } while (after != null && !after.isEmpty());
+    } while (!nullOrEmpty(after));
     return names;
   }
 
   private static void assertAdminFallback(
       final List<String> assigned, final Set<String> knownAdmins) {
-    assertTrue(assigned.contains("admin"), "expected admin fallback to include admin: " + assigned);
+    assertTrue(
+        assigned.contains(Entity.ADMIN_USER_NAME),
+        "expected admin fallback to include " + Entity.ADMIN_USER_NAME + ": " + assigned);
     for (final String name : assigned) {
       if (!knownAdmins.contains(name)) {
         final JsonNode user =

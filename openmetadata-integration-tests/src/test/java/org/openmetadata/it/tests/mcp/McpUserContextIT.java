@@ -282,12 +282,12 @@ public class McpUserContextIT extends McpTestBase {
   // populated at the end of @Order(5) does not mask the direct _update_by_query mutation in
   // @Order(6).
   private static int followedColumnHits() throws IOException {
-    String body =
+    final String body =
         """
         {"query":{"bool":{"must":[{"term":{"followers":"%s"}},{"term":{"table.id":"%s"}}]}}}"""
             .formatted(adminUser.getId(), ownedTable.getId());
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
-      Request request =
+      final Request request =
           new Request(
               "POST",
               "/"

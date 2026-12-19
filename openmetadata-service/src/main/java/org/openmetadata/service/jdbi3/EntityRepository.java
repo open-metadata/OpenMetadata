@@ -179,6 +179,7 @@ import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
+import org.jdbi.v3.core.HandleCallback;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
@@ -6848,9 +6849,9 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * drains an empty closure list today. Left in place rather than torn out here — see the PR
    * description for the follow-up to remove it along with {@code ownsRdf}/{@code rdfCheckpoint}.
    */
-  private void runInTransactionWithRetry(Runnable flushBody) {
+  private void runInTransactionWithRetry(final Runnable flushBody) {
     final TransactionIsolationLevel isolation = transactionIsolation();
-    boolean ownsRetry = enterRetryableBoundary(isolation);
+    final boolean ownsRetry = enterRetryableBoundary(isolation);
     try {
       if (!ownsRetry) {
         flushBody.run();
@@ -6864,7 +6865,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   private Void runJdbiTransactionAttempt(
       final TransactionIsolationLevel isolation, final Runnable flushBody) {
-    final org.jdbi.v3.core.HandleCallback<Void, RuntimeException> attempt =
+    final HandleCallback<Void, RuntimeException> attempt =
         handle ->
             TransactionRollbackTracker.runAttempt(
                 () -> {

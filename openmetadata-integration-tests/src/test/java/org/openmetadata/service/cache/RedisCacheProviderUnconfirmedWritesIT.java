@@ -325,7 +325,7 @@ class RedisCacheProviderUnconfirmedWritesIT {
         new Thread(
             () -> {
               while (writing.get()) {
-                long attempt = attempts.incrementAndGet();
+                final long attempt = attempts.incrementAndGet();
                 provider.trySet("om-test:steady:" + attempt % 1_000, "v", TTL);
                 if ((attempt & 63) == 0) {
                   Thread.yield();
@@ -468,8 +468,8 @@ class RedisCacheProviderUnconfirmedWritesIT {
     return config(200);
   }
 
-  private static CacheConfig config(int commandTimeoutMs) {
-    CacheConfig config = new CacheConfig();
+  private static CacheConfig config(final int commandTimeoutMs) {
+    final CacheConfig config = new CacheConfig();
     config.provider = CacheConfig.Provider.redis;
     config.redis.url = REDIS.getHost() + ":" + REDIS.getMappedPort(6379);
     config.redis.keyspace = "om-test";
