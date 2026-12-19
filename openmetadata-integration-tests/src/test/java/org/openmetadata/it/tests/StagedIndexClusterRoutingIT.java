@@ -13,10 +13,13 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.time.Duration;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -68,6 +71,16 @@ import org.openmetadata.service.search.SearchRepository;
 public class StagedIndexClusterRoutingIT {
 
   private static final Duration ROUTING_REFRESH = Duration.ofSeconds(30);
+  private static final int MAX_REQUEST_LINE = 4096;
+  private static final Set<String> WRITTEN_BY_THE_TEST =
+      Set.of(
+          Entity.TABLE,
+          Entity.TABLE_COLUMN,
+          Entity.TAG,
+          Entity.CLASSIFICATION,
+          Entity.DATABASE,
+          Entity.DATABASE_SCHEMA,
+          Entity.DATABASE_SERVICE);
 
   @Test
   void editsReachTheStagedIndexAnotherServersReindexRecordedAndStopWhenItEnds(TestNamespace ns)
@@ -134,6 +147,69 @@ public class StagedIndexClusterRoutingIT {
         client.deleteIndex(staged);
       }
     }
+  }
+
+  /**
+   * A rebuild of every type stages about ninety indexes, whose names overflow the request line both
+   * engines accept. An update sent to the global alias and all of them was refused whole, so the
+   * live index missed it too. One index under many aliases stands in for the other types' indexes.
+   */
+  @Test
+  void aTagDeletedWhileEveryTypeIsRebuiltIsRemovedFromBothIndexes(TestNamespace ns)
+      throws IOException {
+    SearchRepository repository = Entity.getSearchRepository();
+    SearchClient client = repository.getSearchClient();
+    CollectionDAO dao = Entity.getCollectionDAO();
+    IndexMapping tableMapping = repository.getIndexMapping(Entity.TABLE);
+    String canonical = tableMapping.getIndexName(repository.getClusterAlias());
+    String suffix = "_rebuild_" + System.currentTimeMillis();
+    String staged = canonical + suffix;
+    String jobId = UUID.randomUUID().toString();
+    String otherTypes = canonical + "_stand_in_" + jobId;
+    client.createIndex(staged, repository.readIndexMapping(tableMapping));
+    client.createIndex(otherTypes, repository.readIndexMapping(tableMapping));
+    try {
+      Map<String, String> stagedByType = new HashMap<>();
+      repository
+          .getEntityIndexMap()
+          .forEach(
+              (type, mapping) -> {
+                if (!WRITTEN_BY_THE_TEST.contains(type)) {
+                  stagedByType.put(
+                      type, mapping.getIndexName(repository.getClusterAlias()) + suffix);
+                }
+              });
+      addAliases(client, otherTypes, Set.copyOf(stagedByType.values()));
+      stagedByType.put(Entity.TABLE, staged);
+      assertTrue(String.join(",", stagedByType.values()).length() > MAX_REQUEST_LINE);
+      insertRunningJob(dao, jobId, stagedByType);
+      awaitWriteIndexes(repository, tableMapping, List.of(canonical, staged));
+      Tag tag = createTag(ns);
+      Table table = createTaggedTable(ns, tag);
+      awaitTags(client, staged, table, tags -> tags.contains(tag.getFullyQualifiedName()));
+
+      SdkClients.adminClient().tags().delete(tag.getId().toString(), Map.of("hardDelete", "true"));
+
+      awaitTags(client, staged, table, tags -> !tags.contains(tag.getFullyQualifiedName()));
+      awaitTags(client, canonical, table, tags -> !tags.contains(tag.getFullyQualifiedName()));
+    } finally {
+      dao.searchIndexJobDAO().delete(jobId);
+      for (String index : List.of(staged, otherTypes)) {
+        if (client.indexExists(index)) {
+          client.deleteIndex(index);
+        }
+      }
+    }
+  }
+
+  private static void addAliases(SearchClient client, String index, Collection<String> aliases)
+      throws IOException {
+    String body =
+        JsonUtils.pojoToJson(
+            Map.of(
+                "actions",
+                List.of(Map.of("add", Map.of("index", index, "aliases", List.copyOf(aliases))))));
+    assertEquals(200, client.rawSearchRequest("POST", "/_aliases", body).statusCode());
   }
 
   private static Tag createTag(TestNamespace ns) {

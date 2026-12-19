@@ -18,14 +18,18 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.search.ByQueryOutcome;
 import org.openmetadata.service.search.ByQueryPolicy;
+import org.openmetadata.service.search.IndexNameBatches;
 import os.org.opensearch.client.opensearch._types.BulkByScrollFailure;
+import os.org.opensearch.client.opensearch._types.ErrorResponse;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
 import os.org.opensearch.client.opensearch._types.query_dsl.Query;
 import os.org.opensearch.client.opensearch.core.DeleteByQueryRequest;
@@ -35,7 +39,10 @@ import os.org.opensearch.client.opensearch.core.UpdateByQueryResponse;
 import os.org.opensearch.client.opensearch.generic.Body;
 import os.org.opensearch.client.opensearch.generic.Requests;
 import os.org.opensearch.client.opensearch.generic.Response;
+import os.org.opensearch.client.transport.Endpoint;
+import os.org.opensearch.client.transport.JsonEndpoint;
 import os.org.opensearch.client.transport.OpenSearchTransport;
+import os.org.opensearch.client.transport.endpoints.SimpleEndpoint;
 
 /**
  * The OpenSearch client every manager holds: the search checks of {@link
@@ -60,12 +67,19 @@ public class ByQueryAwareOpenSearchClient extends ShardFailureAwareOpenSearchCli
   @Override
   public UpdateByQueryResponse updateByQuery(final UpdateByQueryRequest request)
       throws IOException {
+    return mergeUpdates(
+        IndexNameBatches.send(request.index(), indexes -> updateByQuery(request, indexes)));
+  }
+
+  private UpdateByQueryResponse updateByQuery(
+      final UpdateByQueryRequest request, final List<String> indexes) throws IOException {
     final AtomicReference<UpdateByQueryResponse> response = new AtomicReference<>();
     ByQueryPolicy.run(
-        target(UPDATE_BY_QUERY, request.index(), request.query()),
-        () -> refresh(request.index()),
+        target(UPDATE_BY_QUERY, indexes, request.query()),
+        () -> refresh(indexes),
         () -> {
-          final UpdateByQueryResponse sent = super.updateByQuery(request);
+          final UpdateByQueryResponse sent =
+              send(request, UpdateByQueryRequest._ENDPOINT, request.index(), indexes);
           response.set(sent);
           return Boolean.FALSE.equals(request.waitForCompletion())
               ? awaitTask(sent.task())
@@ -77,18 +91,97 @@ public class ByQueryAwareOpenSearchClient extends ShardFailureAwareOpenSearchCli
   @Override
   public DeleteByQueryResponse deleteByQuery(final DeleteByQueryRequest request)
       throws IOException {
+    return mergeDeletes(
+        IndexNameBatches.send(request.index(), indexes -> deleteByQuery(request, indexes)));
+  }
+
+  private DeleteByQueryResponse deleteByQuery(
+      final DeleteByQueryRequest request, final List<String> indexes) throws IOException {
     final AtomicReference<DeleteByQueryResponse> response = new AtomicReference<>();
     ByQueryPolicy.run(
-        target(DELETE_BY_QUERY, request.index(), request.query()),
-        () -> refresh(request.index()),
+        target(DELETE_BY_QUERY, indexes, request.query()),
+        () -> refresh(indexes),
         () -> {
-          final DeleteByQueryResponse sent = super.deleteByQuery(request);
+          final DeleteByQueryResponse sent =
+              send(request, DeleteByQueryRequest._ENDPOINT, request.index(), indexes);
           response.set(sent);
           return Boolean.FALSE.equals(request.waitForCompletion())
               ? awaitTask(sent.task())
               : outcome(sent.versionConflicts(), sent.failures(), sent.timedOut());
         });
     return response.get();
+  }
+
+  private static UpdateByQueryResponse mergeUpdates(final List<UpdateByQueryResponse> responses) {
+    return responses.size() == 1
+        ? responses.getFirst()
+        : UpdateByQueryResponse.of(
+            merged ->
+                merged
+                    .updated(sum(responses, UpdateByQueryResponse::updated))
+                    .versionConflicts(sum(responses, UpdateByQueryResponse::versionConflicts))
+                    .failures(
+                        responses.stream()
+                            .flatMap(response -> listOrEmpty(response.failures()).stream())
+                            .toList())
+                    .timedOut(
+                        responses.stream()
+                            .anyMatch(response -> Boolean.TRUE.equals(response.timedOut()))));
+  }
+
+  private static DeleteByQueryResponse mergeDeletes(final List<DeleteByQueryResponse> responses) {
+    return responses.size() == 1
+        ? responses.getFirst()
+        : DeleteByQueryResponse.of(
+            merged ->
+                merged
+                    .deleted(sum(responses, DeleteByQueryResponse::deleted))
+                    .versionConflicts(sum(responses, DeleteByQueryResponse::versionConflicts))
+                    .failures(
+                        responses.stream()
+                            .flatMap(response -> listOrEmpty(response.failures()).stream())
+                            .toList())
+                    .timedOut(
+                        responses.stream()
+                            .anyMatch(response -> Boolean.TRUE.equals(response.timedOut()))));
+  }
+
+  private static <R> long sum(final List<R> responses, final Function<R, Long> count) {
+    return responses.stream().map(count).filter(Objects::nonNull).mapToLong(Long::longValue).sum();
+  }
+
+  /**
+   * Sends {@code request} to {@code indexes}, some of the ones it names. A request cannot be copied
+   * with fewer indexes: its builder only adds to the list it starts with.
+   */
+  private <Q, R> R send(
+      final Q request,
+      final Endpoint<Q, R, ErrorResponse> endpoint,
+      final List<String> named,
+      final List<String> indexes)
+      throws IOException {
+    return transport.performRequest(
+        request,
+        indexes.size() == named.size() ? endpoint : forIndexes(endpoint, indexes),
+        transportOptions);
+  }
+
+  private static <Q, R> Endpoint<Q, R, ErrorResponse> forIndexes(
+      final Endpoint<Q, R, ErrorResponse> endpoint, final List<String> indexes) {
+    return new SimpleEndpoint<>(
+        endpoint::method,
+        sent -> withIndexes(endpoint.requestUrl(sent), indexes),
+        endpoint::queryParameters,
+        endpoint::headers,
+        endpoint.hasRequestBody(),
+        ((JsonEndpoint<Q, R, ErrorResponse>) endpoint).responseDeserializer());
+  }
+
+  /** {@code /<indexes>/_update_by_query} with its first segment replaced. */
+  private static String withIndexes(final String requestUrl, final List<String> indexes) {
+    final StringBuilder url = new StringBuilder("/");
+    SimpleEndpoint.pathEncode(String.join(",", indexes), url);
+    return url.append(requestUrl.substring(requestUrl.indexOf('/', 1))).toString();
   }
 
   private static ByQueryPolicy.Target target(
