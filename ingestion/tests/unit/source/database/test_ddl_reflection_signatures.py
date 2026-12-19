@@ -13,9 +13,12 @@
 import importlib
 from unittest.mock import MagicMock, patch
 
+from sqlalchemy import create_engine, inspect
 from sqlalchemy.dialects.oracle.base import OracleDialect
 from sqlalchemy.engine.reflection import ObjectKind, ObjectScope
 from sqlalchemy_redshift.dialect import RedshiftDialect
+
+from metadata.utils.sqlalchemy_utils import get_all_table_ddls
 
 # Importing the sources installs their dialect overrides.
 for _source in ("oracle", "redshift"):
@@ -49,3 +52,18 @@ def test_oracle_view_names_accept_a_positional_dblink():
     connection.execute.return_value = [("CUSTOMER_VIEW",)]
     assert dialect.get_view_names(connection, "owned", None, info_cache={}) == ["customer_view"]
     assert dialect.get_mview_names(connection, "owned", None, info_cache={}) == ["customer_view"]
+
+
+def test_table_ddl_survives_a_dialect_that_lists_unnormalized_names():
+    """Oracle lists CUSTOMERS while SQLAlchemy reflects customers; the DDL stays under CUSTOMERS."""
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE customers (id INTEGER PRIMARY KEY, name VARCHAR(20))")
+    dialect = engine.dialect
+    dialect.get_table_names = lambda connection, schema=None, **kw: ["CUSTOMERS"]
+    dialect.normalize_name = str.lower
+    dialect.lists_unnormalized_table_names = True
+    with engine.connect() as connection:
+        inspector = inspect(connection)
+        get_all_table_ddls(inspector, connection, None, "main")
+    assert "CREATE TABLE main.customers" in inspector.all_table_ddls[("main", "CUSTOMERS")]
