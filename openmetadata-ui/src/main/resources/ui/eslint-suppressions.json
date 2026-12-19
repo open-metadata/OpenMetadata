@@ -82,6 +82,11 @@
       "count": 4
     }
   },
+  "playwright/e2e/Features/Glossary/GlossaryAssets.spec.ts": {
+    "om-playwright/no-positional-locator": {
+      "count": 5
+    }
+  },
   "playwright/e2e/Features/Glossary/GlossaryWorkflow.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
