@@ -603,7 +603,10 @@ public class AppsResourceIT {
     HttpClient httpClient = SdkClients.adminClient().getHttpClient();
     Long previousStartTime = readLatestRunStartTime(httpClient, appName);
 
-    try {
+    // try-with-resources ensures awaitAppIdle always runs and fails loudly on timeout when the
+    // test body succeeds, while attaching any cleanup timeout as suppressed instead of masking
+    // an assertion failure from the try body.
+    try (AutoCloseable ignored = () -> awaitAppIdle(appName)) {
       // Wait for any in-flight job to finish, then trigger
       Awaitility.await("Trigger " + appName)
           .atMost(Duration.ofMinutes(2))
@@ -639,8 +642,6 @@ public class AppsResourceIT {
                     run.getTriggeredBy(),
                     "On-demand run must record the principal that triggered it");
               });
-    } finally {
-      awaitAppIdle(appName);
     }
   }
 
@@ -654,7 +655,7 @@ public class AppsResourceIT {
     Map<String, Object> config = new HashMap<>();
     config.put("batchSize", 1234);
 
-    try {
+    try (AutoCloseable ignored = () -> awaitAppIdle(appName)) {
       Awaitility.await("Trigger app with custom config")
           .atMost(Duration.ofMinutes(2))
           .pollDelay(Duration.ofMillis(500))
@@ -684,8 +685,6 @@ public class AppsResourceIT {
                 assertNotNull(run.getConfig());
                 assertEquals(1234, run.getConfig().get("batchSize"));
               });
-    } finally {
-      awaitAppIdle(appName);
     }
   }
 
