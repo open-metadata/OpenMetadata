@@ -723,9 +723,10 @@ def split_table_name(table_name: str) -> dict[str, str | None]:
     :param table_name: raw table name
     :return: dict with data
     """
-    # Revisit: Check the antlr grammer for issue when string has double quotes
-    # Issue Link: https://github.com/open-metadata/OpenMetadata/issues/8874
-    details: list[str] = split(table_name.replace('"', ""))
+    # Split quote-aware first, then unquote each part: stripping quotes before
+    # splitting turns a quoted name containing a dot (e.g. "order.items") into
+    # two parts and shifts database/schema/table.
+    details: list[str] = [part.replace('"', "") for part in split_raw_name(table_name)]
     # Handles table names with 4+ parts (e.g., BigQuery INFORMATION_SCHEMA:
     # `project-name.region-name.INFORMATION_SCHEMA.table_name`) by taking only
     # the last 3 segments (database, schema, table). Pads with None if fewer than 3.
