@@ -283,19 +283,24 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @Context final SecurityContext securityContext,
       @PathParam("id") final UUID id,
       @Valid final ActivateOntologyRelease request) {
+    final String caller = user(securityContext);
+    final MetadataOperation operation =
+        releaseActivation.isDecidingReviewer(id, request.getReleaseId(), caller)
+            ? MetadataOperation.VIEW_BASIC
+            : MetadataOperation.EDIT_ALL;
     authorizer.authorize(
         securityContext,
-        new OperationContext(Entity.ONTOLOGY, MetadataOperation.EDIT_ALL),
+        new OperationContext(Entity.ONTOLOGY, operation),
         getResourceContextById(id));
     final OntologyState state =
         releaseActivation.activate(
             id,
             request,
             new OntologyReleaseActivation.Access(
-                user(securityContext),
+                caller,
                 definition ->
                     OntologyResourceAccess.requireView(authorizer, securityContext, definition)));
-    OntologyCheckReconcileQueue.instance().afterActivation(id, user(securityContext));
+    OntologyCheckReconcileQueue.instance().afterActivation(id, caller);
     return state;
   }
 

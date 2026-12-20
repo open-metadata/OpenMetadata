@@ -37,9 +37,14 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.jsoup.Jsoup;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.tasks.Task;
@@ -124,6 +129,48 @@ public class TaskWorkflowHandler {
   /** Suggestion payload {@code source} marking a suggestion an agent produced. */
   private static final String AGENT_SUGGESTION_SOURCE = "Agent";
 
+  private static final ConcurrentHashMap<UUID, RefCountedLock> ONTOLOGY_REVIEW_LOCKS =
+      new ConcurrentHashMap<>();
+
+  private static final class RefCountedLock {
+    private final ReentrantLock lock = new ReentrantLock();
+    private final AtomicInteger users = new AtomicInteger();
+  }
+
+  /**
+   * Serializes same-process votes and approve-and-publish calls on one ontology review task so
+   * concurrent reviewers on the same server do not collide on the workflow runtime row.
+   */
+  public static <T> T serializeOntologyReview(final UUID taskId, final Supplier<T> action) {
+    final RefCountedLock entry =
+        ONTOLOGY_REVIEW_LOCKS.compute(
+            taskId,
+            (ignored, existing) -> {
+              final RefCountedLock target = existing == null ? new RefCountedLock() : existing;
+              target.users.incrementAndGet();
+              return target;
+            });
+    entry.lock.lock();
+    try {
+      return action.get();
+    } finally {
+      entry.lock.unlock();
+      ONTOLOGY_REVIEW_LOCKS.computeIfPresent(
+          taskId, (ignored, existing) -> existing.users.decrementAndGet() == 0 ? null : existing);
+    }
+  }
+
+  static boolean isBlankReviewComment(final String comment) {
+    final boolean blank;
+    if (nullOrEmpty(comment)) {
+      blank = true;
+    } else {
+      final String plain = Jsoup.parse(comment).text().replace('\u00A0', ' ');
+      blank = plain.isBlank();
+    }
+    return blank;
+  }
+
   private static TaskWorkflowHandler instance;
   private final int runtimeTaskReadinessAttempts;
   private final long runtimeTaskReadinessDelayMillis;
@@ -190,6 +237,54 @@ public class TaskWorkflowHandler {
    * the task (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
    */
   public Task resolveTask(
+      Task task,
+      String transitionId,
+      TaskResolutionType requestedResolutionType,
+      String newValue,
+      Object resolvedPayload,
+      String comment,
+      String user,
+      ChangeRequestReview review) {
+    final Task resolved;
+    if (OntologyApprovalWorkflow.isReview(task)) {
+      resolved =
+          serializeOntologyReview(
+              task.getId(),
+              () -> {
+                final Task current = refreshOntologyReviewTask(task);
+                return resolveTaskInScope(
+                    current,
+                    transitionId,
+                    requestedResolutionType,
+                    newValue,
+                    resolvedPayload,
+                    comment,
+                    user,
+                    review);
+              });
+    } else {
+      resolved =
+          resolveTaskInScope(
+              task,
+              transitionId,
+              requestedResolutionType,
+              newValue,
+              resolvedPayload,
+              comment,
+              user,
+              review);
+    }
+    return resolved;
+  }
+
+  private Task refreshOntologyReviewTask(final Task task) {
+    final TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    final Task current =
+        taskRepository.get(null, task.getId(), taskRepository.getFields("*"), Include.ALL, false);
+    return current == null ? task : current;
+  }
+
+  private Task resolveTaskInScope(
       Task task,
       String transitionId,
       TaskResolutionType requestedResolutionType,
@@ -403,7 +498,7 @@ public class TaskWorkflowHandler {
                     .getComments())
             : comment;
     if (rejection) {
-      if (ontologyReview && nullOrEmpty(resolvedComment == null ? null : resolvedComment.strip())) {
+      if (ontologyReview && isBlankReviewComment(resolvedComment)) {
         throw new BadRequestException("A rejection requires a reason");
       }
       recordRejection(workflowHandler, taskId, resolvedComment, user);
