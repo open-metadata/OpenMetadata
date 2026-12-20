@@ -1,7 +1,7 @@
 # Java IT shard counts follow a time budget and nightly-refreshed class timings
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-20 (initial)
+- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s)
 - **Deciders:** Platform
 - **Guard:** `.github/scripts/tests/test_select_java_it_shard.py`,
   `.github/scripts/tests/test_refresh_java_it_timings.py`, and
@@ -50,6 +50,9 @@ predicted every shard's job within about 2 minutes.
 - **Longest classes start first.** The shard's class list is longest first and
   `ShardClassOrderer` (set in `junit-platform.properties`) starts classes in that order when
   `-DintegrationTests.classOrderFile` names the list; without it JUnit's order is unchanged.
+- **A slow class is flagged, not split by the planner.** The plan warns about every measured class
+  over 300 s (`SLOW_CLASS_SECONDS`), a class that alone fills half a shard's test time. The fix is
+  the author's: split it by topic or make its tests faster (`java-it.md` I23).
 - Lanes are always numbered (`multi-node-1`), so none collides with a legacy unsharded lane name.
 
 ## Consequences

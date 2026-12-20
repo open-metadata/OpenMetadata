@@ -578,6 +578,16 @@ def test_a_pool_at_its_cap_is_reported_over_budget(monkeypatch: pytest.MonkeyPat
     assert SELECTOR.over_budget(shards, MODEL) == ["isolated-1", "isolated-2"]
 
 
+def test_measured_classes_over_the_limit_are_reported_slowest_first() -> None:
+    unmeasured = SELECTOR.TestClassInfo(**{**_cls("NewIT", 900.0).__dict__, "measured": False})
+    classes = [_cls("FastIT", 300.0), _cls("SlowIT", 301.0), _cls("SlowestIT", 600.0), unmeasured]
+
+    assert SELECTOR.slow_classes(classes) == [
+        "org.openmetadata.it.tests.SlowestIT",
+        "org.openmetadata.it.tests.SlowIT",
+    ]
+
+
 def test_lane_names_never_collide_with_legacy_unsharded_lanes() -> None:
     classes = [_cls("OnlyIT", 10.0), _cls("MultiIT", 10.0, pool="multi-node")]
     shards = SELECTOR.build_all_shards(classes, MODEL)

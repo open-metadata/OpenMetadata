@@ -1,5 +1,5 @@
 ---
-description: Rules every IT follows: the golden rules R1 to R9, their exceptions R2a and R2b, and how to meet them today on the shared server (I1 to I12, I21, I22). The one place these rules are stated
+description: Rules every IT follows: the golden rules R1 to R9, their exceptions R2a and R2b, and how to meet them today on the shared server (I1 to I12, I21 to I23). The one place these rules are stated
 paths: "openmetadata-integration-tests/**"
 ---
 
@@ -65,8 +65,7 @@ ADR:2026-12-18-its-follow-the-golden-rules.
 - I3. (R6) Do not add `@Isolated`, a GLOBAL `@ResourceLock`, `@Tag(TestLane.SERIAL)` or
   `@Execution(SAME_THREAD)` to hide shared state.
 - I4. (R6, interim) A resource a few known classes share takes a named lock: a constant in
-  `SharedResourceLocks`, declared on every class that writes it (READ_WRITE) and every class that
-  reads it (READ).
+  `SharedResourceLocks`, declared READ_WRITE on every class that writes it and READ on every reader.
 - I5. (R5, interim) A class is serial only if its subject is server-wide (security config, an
   infrastructure fault, a whole-table migration, a full reindex, scheduler control, exact counts on
   the shared event stream, a server setting, a seeded default). It carries `@Tag(TestLane.SERIAL)`;
@@ -77,8 +76,7 @@ ADR:2026-12-18-its-follow-the-golden-rules.
 - I7. (R7, interim) Awaitility on a condition about your own entities, with an alias naming it and
   its id, `atMost` from a named class constant and an explicit `pollInterval`; a `during(...)`
   window only proves absence, and its alias says what must not happen.
-- I8. (R5) Restoring in `finally` does not make a server-wide change safe: other classes ran while
-  it was changed.
+- I8. (R5) A restore in `finally` cannot make a server-wide change safe: other classes ran meanwhile.
 - I9. (R8) A new IT goes in the `itPackage` of the area in `.github/java-tests/impact-map.json` that
   owns the code under test; migration ITs go in `platform.migration` for now (U3).
 - I10. (R1) Lane and kind tags go on the class, from `TestLane`, never on a method. A measurement
@@ -98,3 +96,5 @@ ADR:2026-12-18-its-follow-the-golden-rules.
 - I22. (E10, interim) Until the test cost report exists, the test plan states for each IT how much
   data it creates and roughly how long it runs; an IT that creates more than about 50 entities, or
   runs longer than 30 s, says why smaller data cannot show the behaviour.
+- I23. (R8) A class over 300 s (the plan warns) is split by topic, never by time, each new class
+  named after its topic; a slow class with one topic stays whole and gets faster tests instead.

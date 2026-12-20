@@ -82,6 +82,8 @@ LEGACY_UNSHARDED_LANES = frozenset(
 # the planner adds a shard to the pool before a shard reaches this cap
 # (ADR:2026-12-19-java-it-consolidates-to-two-profiles-with-measured-time-sharding).
 MAX_IT_TEST_ARG_BYTES = 65_536
+# java-it.md I23: a class slower than this is split by topic or sped up. The plan warns, never fails.
+SLOW_CLASS_SECONDS = 300.0
 
 _TOKEN_RE = re.compile(
     r'"""[\s\S]*?"""|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|/\*[\s\S]*?\*/|//[^\n]*'
@@ -525,6 +527,12 @@ def over_budget(shards: dict[str, ShardPlan], model: PlanModel) -> list[str]:
     return [name for name, shard in shards.items() if shard.estimated_seconds > model.budget_seconds]
 
 
+def slow_classes(classes: list[TestClassInfo]) -> list[str]:
+    """Measured classes over the I23 limit, slowest first: each is split by topic or sped up."""
+    slow = [cls for cls in classes if cls.measured and cls.weight_seconds > SLOW_CLASS_SECONDS]
+    return [cls.fqcn for cls in sorted(slow, key=lambda c: (-c.weight_seconds, c.fqcn))]
+
+
 def verify_partition(
     classes: list[TestClassInfo], shards: dict[str, ShardPlan]
 ) -> None:
@@ -593,6 +601,7 @@ def build_plan(
         },
         "lanes": list(shards),
         "over_budget": over_budget(shards, model),
+        "slow_classes": slow_classes(classes),
         "shards": {name: shard.entry() for name, shard in shards.items()},
     }
 
@@ -670,6 +679,12 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr if args.format == "json" else sys.stdout,
         )
     if not args.lane:
+        for fqcn in plan["slow_classes"]:  # type: ignore[union-attr]
+            print(
+                f"::warning::Java IT class {fqcn} runs over {SLOW_CLASS_SECONDS:.0f}s: "
+                "split it by topic or speed it up (java-it.md I23)",
+                file=sys.stderr if args.format == "json" else sys.stdout,
+            )
         return 0
 
     resolved = resolve_lane(args.lane, classes, model)
