@@ -24,6 +24,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -36,11 +37,12 @@ import org.openmetadata.service.architecture.TestGuardrailSupport;
  */
 class IntegrationTestArchitectureTest {
   private static final String BASELINE_RESOURCE = "test-guardrails/it-test-baseline.json";
-  private static final String IT_SUFFIX = "IT";
+  private static final Predicate<String> IT_NAMES = TestGuardrailSupport.IT_TEST_NAME;
   private static final String SHARED_ENTITIES = "org.openmetadata.it.bootstrap.SharedEntities";
   private static final String BASE_ENTITY_IT = "org.openmetadata.it.tests.BaseEntityIT";
   private static final String SERVICE_PACKAGE = "org.openmetadata.service";
   private static final String RDF_AGENT_ENDPOINT = "/v1/rdf/sparql/agent";
+  private static final String JAVA_EXTENSION = ".java";
   private static final Set<String> EXCLUDED =
       Set.of(IntegrationTestArchitectureTest.class.getName());
   private static final JavaClasses CLASSES =
@@ -52,37 +54,48 @@ class IntegrationTestArchitectureTest {
   static void updateBaselineIfRequested() {
     final String output = System.getProperty("testGuardrails.updateItBaseline");
     if (output != null && !output.isBlank()) {
-      final Map<String, SortedSet<String>> current = new LinkedHashMap<>();
-      current.put(
-          "no_thread_sleep",
-          TestGuardrailSupport.classesCallingSleep(CLASSES, IT_SUFFIX, EXCLUDED));
-      current.put(
-          "no_isolated_lock",
-          TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, IT_SUFFIX, EXCLUDED));
-      current.put(
-          "no_test_ordering",
-          TestGuardrailSupport.classesWithTestOrdering(CLASSES, IT_SUFFIX, EXCLUDED));
-      current.put(
-          "no_mutable_static_fields",
-          TestGuardrailSupport.classesWithMutableStaticFields(CLASSES, IT_SUFFIX, EXCLUDED));
-      current.put(
-          "no_shared_entities",
-          TestGuardrailSupport.classesDependingOn(CLASSES, IT_SUFFIX, EXCLUDED, SHARED_ENTITIES));
-      current.put(
-          "no_new_base_entity_it",
-          TestGuardrailSupport.classesExtending(CLASSES, IT_SUFFIX, EXCLUDED, BASE_ENTITY_IT));
-      current.put(
-          "no_it_in_service_package",
-          TestGuardrailSupport.classesInPackage(CLASSES, IT_SUFFIX, EXCLUDED, SERVICE_PACKAGE));
-      TestGuardrailSupport.writeBaseline(Paths.get(output), current);
+      TestGuardrailSupport.writeBaseline(Paths.get(output), collectCurrentRules());
     }
+  }
+
+  private static Map<String, SortedSet<String>> collectCurrentRules() {
+    final Map<String, SortedSet<String>> current = new LinkedHashMap<>();
+    collectConcurrencyRules(current);
+    collectIsolationAndLayoutRules(current);
+    return current;
+  }
+
+  private static void collectConcurrencyRules(final Map<String, SortedSet<String>> current) {
+    current.put(
+        "no_thread_sleep", TestGuardrailSupport.classesCallingSleep(CLASSES, IT_NAMES, EXCLUDED));
+    current.put(
+        "no_isolated_lock",
+        TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, IT_NAMES, EXCLUDED));
+    current.put(
+        "no_test_ordering",
+        TestGuardrailSupport.classesWithTestOrdering(CLASSES, IT_NAMES, EXCLUDED));
+    current.put(
+        "no_mutable_static_fields",
+        TestGuardrailSupport.classesWithMutableStaticFields(CLASSES, IT_NAMES, EXCLUDED));
+  }
+
+  private static void collectIsolationAndLayoutRules(final Map<String, SortedSet<String>> current) {
+    current.put(
+        "no_shared_entities",
+        TestGuardrailSupport.classesDependingOn(CLASSES, IT_NAMES, EXCLUDED, SHARED_ENTITIES));
+    current.put(
+        "no_new_base_entity_it",
+        TestGuardrailSupport.classesExtending(CLASSES, IT_NAMES, EXCLUDED, BASE_ENTITY_IT));
+    current.put(
+        "no_it_in_service_package",
+        TestGuardrailSupport.classesInPackage(CLASSES, IT_NAMES, EXCLUDED, SERVICE_PACKAGE));
   }
 
   @Test
   void integrationTestsDoNotSleep() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_thread_sleep",
-        TestGuardrailSupport.classesCallingSleep(CLASSES, IT_SUFFIX, EXCLUDED),
+        TestGuardrailSupport.classesCallingSleep(CLASSES, IT_NAMES, EXCLUDED),
         BASELINE,
         "Use Awaitility.await() (pollDelay ZERO via TestSuiteBootstrap) on an owned condition instead of Thread.sleep / TimeUnit.sleep.");
   }
@@ -91,7 +104,7 @@ class IntegrationTestArchitectureTest {
   void integrationTestsDoNotAddConcurrencyLocks() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_isolated_lock",
-        TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, IT_SUFFIX, EXCLUDED),
+        TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, IT_NAMES, EXCLUDED),
         BASELINE,
         "Isolate data with TestNamespace instead of locking the shared IT server with @Isolated, @ResourceLock, or @Execution(SAME_THREAD).");
   }
@@ -100,7 +113,7 @@ class IntegrationTestArchitectureTest {
   void integrationTestsDoNotAddTestOrdering() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_test_ordering",
-        TestGuardrailSupport.classesWithTestOrdering(CLASSES, IT_SUFFIX, EXCLUDED),
+        TestGuardrailSupport.classesWithTestOrdering(CLASSES, IT_NAMES, EXCLUDED),
         BASELINE,
         "Each IT method must create its own data in TestNamespace and run independently without @TestMethodOrder or @Order.");
   }
@@ -109,7 +122,7 @@ class IntegrationTestArchitectureTest {
   void integrationTestsDoNotAddMutableStaticFields() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_mutable_static_fields",
-        TestGuardrailSupport.classesWithMutableStaticFields(CLASSES, IT_SUFFIX, EXCLUDED),
+        TestGuardrailSupport.classesWithMutableStaticFields(CLASSES, IT_NAMES, EXCLUDED),
         BASELINE,
         "Use instance fields or TestNamespace instead of mutable static fields in IT classes.");
   }
@@ -118,7 +131,7 @@ class IntegrationTestArchitectureTest {
   void integrationTestsDoNotAddSharedEntitiesDependencies() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_shared_entities",
-        TestGuardrailSupport.classesDependingOn(CLASSES, IT_SUFFIX, EXCLUDED, SHARED_ENTITIES),
+        TestGuardrailSupport.classesDependingOn(CLASSES, IT_NAMES, EXCLUDED, SHARED_ENTITIES),
         BASELINE,
         "Create owned entities inside TestNamespace instead of depending on SharedEntities.");
   }
@@ -127,7 +140,7 @@ class IntegrationTestArchitectureTest {
   void integrationTestsDoNotAddNewBaseEntityItSubclasses() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_new_base_entity_it",
-        TestGuardrailSupport.classesExtending(CLASSES, IT_SUFFIX, EXCLUDED, BASE_ENTITY_IT),
+        TestGuardrailSupport.classesExtending(CLASSES, IT_NAMES, EXCLUDED, BASE_ENTITY_IT),
         BASELINE,
         "Do not add new BaseEntityIT subclasses (200+ inherited HTTP tests per entity); write focused API tests instead.");
   }
@@ -136,7 +149,7 @@ class IntegrationTestArchitectureTest {
   void integrationTestsDoNotResideInServicePackages() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_it_in_service_package",
-        TestGuardrailSupport.classesInPackage(CLASSES, IT_SUFFIX, EXCLUDED, SERVICE_PACKAGE),
+        TestGuardrailSupport.classesInPackage(CLASSES, IT_NAMES, EXCLUDED, SERVICE_PACKAGE),
         BASELINE,
         "Place new integration tests under org.openmetadata.it.., not org.openmetadata.service.., and test through the public API.");
   }
@@ -161,12 +174,18 @@ class IntegrationTestArchitectureTest {
     final Path sourceRoot = resolveItSourceRoot();
     final SortedSet<String> matched = new TreeSet<>();
     try (Stream<Path> walk = Files.walk(sourceRoot)) {
-      walk.filter(path -> path.getFileName().toString().endsWith("IT.java"))
+      walk.filter(IntegrationTestArchitectureTest::isItSourceFile)
           .forEach(path -> collectIfRdfAgent(sourceRoot, path, matched));
     } catch (final IOException ex) {
       throw new IllegalStateException("Failed to scan IT sources under " + sourceRoot, ex);
     }
     return matched;
+  }
+
+  private static boolean isItSourceFile(final Path path) {
+    final String fileName = path.getFileName().toString();
+    return fileName.endsWith(JAVA_EXTENSION)
+        && IT_NAMES.test(fileName.substring(0, fileName.length() - JAVA_EXTENSION.length()));
   }
 
   private static void collectIfRdfAgent(
@@ -175,7 +194,8 @@ class IntegrationTestArchitectureTest {
       final String content = Files.readString(javaFile);
       if (content.contains("\"" + RDF_AGENT_ENDPOINT + "\"")) {
         final String rel = sourceRoot.relativize(javaFile).toString();
-        final String fqcn = rel.substring(0, rel.length() - ".java".length()).replace('/', '.');
+        final String fqcn =
+            rel.substring(0, rel.length() - JAVA_EXTENSION.length()).replace('/', '.');
         matched.add(fqcn);
       }
     } catch (final IOException ex) {

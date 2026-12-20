@@ -14,12 +14,12 @@
 package org.openmetadata.service.architecture;
 
 import com.tngtech.archunit.core.domain.JavaClasses;
-import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
+import java.util.function.Predicate;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -30,7 +30,7 @@ import org.junit.jupiter.api.Test;
  */
 class ServiceTestArchitectureTest {
   private static final String BASELINE_RESOURCE = "test-guardrails/service-test-baseline.json";
-  private static final String TEST_SUFFIX = "Test";
+  private static final Predicate<String> TEST_NAMES = TestGuardrailSupport.SERVICE_TEST_NAME;
   private static final Set<String> EXCLUDED =
       Set.of(
           ServiceTestArchitectureTest.class.getName(),
@@ -45,35 +45,45 @@ class ServiceTestArchitectureTest {
   static void updateBaselineIfRequested() {
     final String output = System.getProperty("testGuardrails.updateServiceBaseline");
     if (output != null && !output.isBlank()) {
-      final Map<String, SortedSet<String>> current = new LinkedHashMap<>();
-      current.put(
-          "no_thread_sleep",
-          TestGuardrailSupport.classesCallingSleep(CLASSES, TEST_SUFFIX, EXCLUDED));
-      current.put(
-          "no_global_metrics_registry",
-          TestGuardrailSupport.classesUsingGlobalMetrics(CLASSES, TEST_SUFFIX, EXCLUDED));
-      current.put(
-          "no_mock_static",
-          TestGuardrailSupport.classesCallingMockStatic(CLASSES, TEST_SUFFIX, EXCLUDED));
-      current.put(
-          "no_isolated_lock",
-          TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, TEST_SUFFIX, EXCLUDED));
-      current.put(
-          "no_test_ordering",
-          TestGuardrailSupport.classesWithTestOrdering(CLASSES, TEST_SUFFIX, EXCLUDED));
-      current.put(
-          "no_mutable_static_fields",
-          TestGuardrailSupport.classesWithMutableStaticFields(CLASSES, TEST_SUFFIX, EXCLUDED));
-      final Path path = Paths.get(output);
-      TestGuardrailSupport.writeBaseline(path, current);
+      TestGuardrailSupport.writeBaseline(Paths.get(output), collectCurrentRules());
     }
+  }
+
+  private static Map<String, SortedSet<String>> collectCurrentRules() {
+    final Map<String, SortedSet<String>> current = new LinkedHashMap<>();
+    collectRuntimeRules(current);
+    collectConcurrencyRules(current);
+    return current;
+  }
+
+  private static void collectRuntimeRules(final Map<String, SortedSet<String>> current) {
+    current.put(
+        "no_thread_sleep", TestGuardrailSupport.classesCallingSleep(CLASSES, TEST_NAMES, EXCLUDED));
+    current.put(
+        "no_global_metrics_registry",
+        TestGuardrailSupport.classesUsingGlobalMetrics(CLASSES, TEST_NAMES, EXCLUDED));
+    current.put(
+        "no_mock_static",
+        TestGuardrailSupport.classesCallingMockStatic(CLASSES, TEST_NAMES, EXCLUDED));
+  }
+
+  private static void collectConcurrencyRules(final Map<String, SortedSet<String>> current) {
+    current.put(
+        "no_isolated_lock",
+        TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, TEST_NAMES, EXCLUDED));
+    current.put(
+        "no_test_ordering",
+        TestGuardrailSupport.classesWithTestOrdering(CLASSES, TEST_NAMES, EXCLUDED));
+    current.put(
+        "no_mutable_static_fields",
+        TestGuardrailSupport.classesWithMutableStaticFields(CLASSES, TEST_NAMES, EXCLUDED));
   }
 
   @Test
   void unitTestsDoNotSleep() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_thread_sleep",
-        TestGuardrailSupport.classesCallingSleep(CLASSES, TEST_SUFFIX, EXCLUDED),
+        TestGuardrailSupport.classesCallingSleep(CLASSES, TEST_NAMES, EXCLUDED),
         BASELINE,
         "Use deterministic synchronization or Awaitility (pollDelay ZERO) instead of Thread.sleep / TimeUnit.sleep.");
   }
@@ -82,7 +92,7 @@ class ServiceTestArchitectureTest {
   void unitTestsDoNotTouchGlobalMetricsRegistry() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_global_metrics_registry",
-        TestGuardrailSupport.classesUsingGlobalMetrics(CLASSES, TEST_SUFFIX, EXCLUDED),
+        TestGuardrailSupport.classesUsingGlobalMetrics(CLASSES, TEST_NAMES, EXCLUDED),
         BASELINE,
         "Inject a local SimpleMeterRegistry instead of mutating or reading Metrics.globalRegistry.");
   }
@@ -91,7 +101,7 @@ class ServiceTestArchitectureTest {
   void unitTestsDoNotIntroduceMockStatic() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_mock_static",
-        TestGuardrailSupport.classesCallingMockStatic(CLASSES, TEST_SUFFIX, EXCLUDED),
+        TestGuardrailSupport.classesCallingMockStatic(CLASSES, TEST_NAMES, EXCLUDED),
         BASELINE,
         "Prefer constructor injection or fakes over Mockito.mockStatic.");
   }
@@ -100,7 +110,7 @@ class ServiceTestArchitectureTest {
   void unitTestsDoNotAddConcurrencyLocks() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_isolated_lock",
-        TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, TEST_SUFFIX, EXCLUDED),
+        TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, TEST_NAMES, EXCLUDED),
         BASELINE,
         "Keep unit tests stateless and parallel-safe instead of adding @Isolated, @ResourceLock, or @Execution(SAME_THREAD).");
   }
@@ -109,7 +119,7 @@ class ServiceTestArchitectureTest {
   void unitTestsDoNotAddTestOrdering() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_test_ordering",
-        TestGuardrailSupport.classesWithTestOrdering(CLASSES, TEST_SUFFIX, EXCLUDED),
+        TestGuardrailSupport.classesWithTestOrdering(CLASSES, TEST_NAMES, EXCLUDED),
         BASELINE,
         "Each test method must be independent without @TestMethodOrder or @Order.");
   }
@@ -118,7 +128,7 @@ class ServiceTestArchitectureTest {
   void unitTestsDoNotAddMutableStaticFields() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_mutable_static_fields",
-        TestGuardrailSupport.classesWithMutableStaticFields(CLASSES, TEST_SUFFIX, EXCLUDED),
+        TestGuardrailSupport.classesWithMutableStaticFields(CLASSES, TEST_NAMES, EXCLUDED),
         BASELINE,
         "Use instance fields or immutable static final constants instead of mutable static fields.");
   }

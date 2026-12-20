@@ -58,9 +58,7 @@ REMEDIATIONS = {
         "Inject a local SimpleMeterRegistry instead of mutating or reading "
         "Metrics.globalRegistry."
     ),
-    "no_mock_static": (
-        "Prefer constructor injection or fakes over Mockito.mockStatic."
-    ),
+    "no_mock_static": "Prefer constructor injection or fakes over Mockito.mockStatic.",
     "no_isolated_lock": (
         "Isolate data with TestNamespace or stateless unit fixtures instead of adding "
         "@Isolated, @ResourceLock, or @Execution(SAME_THREAD)."
@@ -86,19 +84,28 @@ REMEDIATIONS = {
     ),
     "rdf_agent_sparql_requires_isolation": (
         "ITs querying /v1/rdf/sparql/agent read global RdfProjectionStateResolver "
-        "readiness and must be annotated with @Isolated."
+        "readiness and must be annotated with @Isolated on the top-level class."
     ),
 }
 
+TIME_UNITS = "NANOSECONDS|MICROSECONDS|MILLISECONDS|SECONDS|MINUTES|HOURS|DAYS"
 RE_SLEEP = re.compile(
-    r"\bThread\s*\.\s*sleep\s*\(|\bTimeUnit\s*\.\s*[A-Z_]+\s*\.\s*sleep\s*\("
+    r"\bThread\s*\.\s*sleep\s*\(|\bTimeUnit\s*\.\s*(?:"
+    + TIME_UNITS
+    + r")\s*\.\s*sleep\s*\("
 )
 RE_STATIC_IMPORT_SLEEP = re.compile(
     r"^\s*import\s+static\s+java\.lang\.Thread\.(?:sleep|\*)\s*;", re.MULTILINE
 )
+RE_STATIC_IMPORT_TIME_UNIT = re.compile(
+    r"^\s*import\s+static\s+java\.util\.concurrent\.TimeUnit\.(?:(?P<unit>"
+    + TIME_UNITS
+    + r")|\*)\s*;",
+    re.MULTILINE,
+)
 RE_BARE_SLEEP_CALL = re.compile(r"(?<![.\w])sleep\s*\(")
 RE_METRICS_IMPORT = re.compile(
-    r"^\s*import\s+(?:static\s+)?io\.micrometer\.core\.instrument\.Metrics(?:\.[*\w]+)?\s*;",
+    r"^\s*import\s+(?:static\s+)?io\.micrometer\.core\.instrument\.(?:\*|Metrics(?:\.[*\w]+)?)\s*;",
     re.MULTILINE,
 )
 RE_METRICS_USAGE = re.compile(
@@ -109,7 +116,7 @@ RE_METRICS_STATIC_IMPORT = re.compile(
 )
 RE_MOCK_STATIC = re.compile(r"\bmockStatic\s*\(")
 RE_ISOLATED_LOCK = re.compile(
-    r"@(?:org\.junit\.jupiter\.api\.parallel\.)?(?:Isolated|ResourceLock)\b"
+    r"@(?:org\.junit\.jupiter\.api\.parallel\.)?(?:Isolated|ResourceLock|ResourceLocks)\b"
     r"|@(?:org\.junit\.jupiter\.api\.parallel\.)?Execution\s*\(\s*"
     r"(?:(?:org\.junit\.jupiter\.api\.parallel\.)?ExecutionMode\s*\.\s*)?SAME_THREAD\s*\)"
 )
@@ -117,12 +124,25 @@ RE_ISOLATED_ONLY = re.compile(r"@(?:org\.junit\.jupiter\.api\.parallel\.)?Isolat
 RE_ORDERING = re.compile(r"@(?:org\.junit\.jupiter\.api\.)?(?:TestMethodOrder|Order)\b")
 RE_SHARED_ENTITIES = re.compile(r"\bSharedEntities\b")
 RE_EXTENDS = re.compile(r"\bclass\s+(\w+)(?:<[^>{]*>)?\s+extends\s+([\w.]+)")
-RE_MUTABLE_STATIC_FIELD = re.compile(
-    r"^(?:[ \t]*(?:public|protected|private|static|volatile|transient)\s+)+"
-    r"(?!class\b|interface\b|enum\b|record\b|@interface\b|void\b)"
-    r"[\w$.<>\[\]?,\s]+?\s+[A-Za-z_]\w*\s*(?:=|;)",
+# Linear-time modifier prefix matcher: leading whitespace sits outside the repeating group,
+# and each modifier is followed by horizontal whitespace before the next letter.
+RE_STATIC_MODIFIER_LINE = re.compile(
+    r"^[ \t]*(?:(?:public|protected|private|static|volatile|transient|final)[ \t]+)+",
     re.MULTILINE,
 )
+NON_FIELD_KEYWORDS = frozenset(
+    {"class", "interface", "enum", "record", "@interface", "void", "synchronized"}
+)
+
+
+def is_service_test_name(stem: str) -> bool:
+    """Match Maven Surefire's default runnable test class naming patterns."""
+    return stem.startswith("Test") or stem.endswith(("Test", "Tests", "TestCase"))
+
+
+def is_it_test_name(stem: str) -> bool:
+    """Match Maven Failsafe's default runnable integration test naming patterns."""
+    return stem.startswith("IT") or stem.endswith(("IT", "ITCase"))
 
 
 def strip_comments_and_strings(source: str) -> str:
@@ -181,27 +201,51 @@ def fqcn_from_path(root: Path, java_file: Path) -> str:
 
 
 def has_mutable_static_field(stripped: str) -> bool:
-    """Detect class-level non-final static field declarations."""
-    for match in RE_MUTABLE_STATIC_FIELD.finditer(stripped):
-        decl = match.group(0)
-        prefix = decl.split("=")[0]
-        if (
-            re.search(r"\bstatic\b", prefix)
-            and not re.search(r"\bfinal\b", prefix)
-            and "(" not in prefix
-        ):
+    """Detect class-level non-final static field declarations in linear time."""
+    for match in RE_STATIC_MODIFIER_LINE.finditer(stripped):
+        modifiers = match.group(0).split()
+        if "static" not in modifiers or "final" in modifiers:
+            continue
+        rest = stripped[match.end() :]
+        semi = rest.find(";")
+        brace = rest.find("{")
+        if semi == -1 or (brace != -1 and brace < semi):
+            # Exclude static initializer blocks and method declarations; allow anonymous-class
+            # field initializers only when '=' precedes '{'.
+            eq = rest.find("=")
+            if eq == -1 or (brace != -1 and brace < eq) or semi == -1:
+                continue
+        declaration = rest[:semi]
+        lhs = declaration.split("=", 1)[0].strip()
+        if not lhs or "(" in lhs:
+            continue
+        first_token = lhs.split()[0]
+        if first_token in NON_FIELD_KEYWORDS:
+            continue
+        if re.search(r"[A-Za-z_]\w*$", lhs):
             return True
     return False
 
 
 def has_sleep(stripped: str) -> bool:
-    return bool(
-        RE_SLEEP.search(stripped)
-        or (
-            RE_STATIC_IMPORT_SLEEP.search(stripped)
-            and RE_BARE_SLEEP_CALL.search(stripped)
-        )
-    )
+    if RE_SLEEP.search(stripped):
+        return True
+    if RE_STATIC_IMPORT_SLEEP.search(stripped) and RE_BARE_SLEEP_CALL.search(stripped):
+        return True
+    imported_units: set[str] = set()
+    wildcard_unit = False
+    for match in RE_STATIC_IMPORT_TIME_UNIT.finditer(stripped):
+        unit = match.group("unit")
+        if unit:
+            imported_units.add(unit)
+        else:
+            wildcard_unit = True
+    if wildcard_unit:
+        return bool(re.search(r"\b(?:" + TIME_UNITS + r")\s*\.\s*sleep\s*\(", stripped))
+    if imported_units:
+        units_re = "|".join(sorted(imported_units))
+        return bool(re.search(r"\b(?:" + units_re + r")\s*\.\s*sleep\s*\(", stripped))
+    return False
 
 
 def has_global_metrics(stripped: str) -> bool:
@@ -212,6 +256,15 @@ def has_global_metrics(stripped: str) -> bool:
     return bool(
         re.search(r"\bio\.micrometer\.core\.instrument\.Metrics\s*\.", stripped)
     )
+
+
+def has_top_level_isolated_annotation(stripped: str, simple_name: str) -> bool:
+    """Require @Isolated on the owning top-level class header, not on a @Nested class."""
+    class_decl = re.search(rf"\bclass\s+{re.escape(simple_name)}\b", stripped)
+    if not class_decl:
+        return False
+    header = stripped[: class_decl.start()]
+    return bool(RE_ISOLATED_ONLY.search(header))
 
 
 def collect_base_entity_subclasses(it_root: Path) -> set[str]:
@@ -229,7 +282,7 @@ def collect_base_entity_subclasses(it_root: Path) -> set[str]:
                 parent_by_simple[simple] = super_name
     result: set[str] = set()
     for simple, fqcns in fqcn_by_simple.items():
-        if not simple.endswith("IT") or simple == "BaseEntityIT":
+        if not is_it_test_name(simple) or simple == "BaseEntityIT":
             continue
         seen: set[str] = set()
         curr = parent_by_simple.get(simple)
@@ -257,7 +310,9 @@ def scan_service_tests(
     paths: dict[str, Path] = {}
     if not service_root.is_dir():
         return findings, paths
-    for java_file in sorted(service_root.rglob("*Test.java")):
+    for java_file in sorted(service_root.rglob("*.java")):
+        if not is_service_test_name(java_file.stem):
+            continue
         fqcn = fqcn_from_path(service_root, java_file)
         if fqcn in skip:
             continue
@@ -296,7 +351,9 @@ def scan_it_tests(
     paths: dict[str, Path] = {}
     if not it_root.is_dir():
         return findings, paths
-    for java_file in sorted(it_root.rglob("*IT.java")):
+    for java_file in sorted(it_root.rglob("*.java")):
+        if not is_it_test_name(java_file.stem):
+            continue
         fqcn = fqcn_from_path(it_root, java_file)
         if fqcn in skip:
             continue
@@ -315,14 +372,18 @@ def scan_it_tests(
             findings["no_shared_entities"].add(fqcn)
         if fqcn.startswith("org.openmetadata.service."):
             findings["no_it_in_service_package"].add(fqcn)
-        if '"/v1/rdf/sparql/agent"' in raw and not RE_ISOLATED_ONLY.search(stripped):
+        if '"/v1/rdf/sparql/agent"' in raw and not has_top_level_isolated_annotation(
+            stripped, java_file.stem
+        ):
             findings["rdf_agent_sparql_requires_isolation"].add(fqcn)
     return findings, paths
 
 
 def load_baseline(path: Path) -> dict[str, set[str]]:
     if not path.is_file():
-        return {}
+        raise FileNotFoundError(
+            f"Missing required test guardrail baseline file: {path}"
+        )
     data = json.loads(path.read_text(encoding="utf-8"))
     return {rule: set(entries) for rule, entries in data.get("rules", {}).items()}
 
@@ -395,6 +456,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         for err in errors:
             print(f"  - {err}", file=sys.stderr)
+        summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+        if summary_path:
+            lines = [
+                "### Java Test Guardrails Failed",
+                "",
+                f"Found **{len(errors)}** new test guardrail violation(s):",
+                "",
+                *[f"- {err}" for err in errors],
+                "",
+            ]
+            with Path(summary_path).open("a", encoding="utf-8") as handle:
+                handle.write("\n".join(lines))
         return 1
 
     print("Java test guardrails clean (0 new violations).")

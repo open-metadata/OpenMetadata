@@ -29,6 +29,7 @@ import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -44,6 +45,18 @@ import java.util.function.Predicate;
  * (ADR:2026-12-20-java-test-guardrails-freeze-legacy-debt).
  */
 public final class TestGuardrailSupport {
+  /** Matches Maven Surefire's default runnable test class naming patterns. */
+  public static final Predicate<String> SERVICE_TEST_NAME =
+      name ->
+          name.startsWith("Test")
+              || name.endsWith("Test")
+              || name.endsWith("Tests")
+              || name.endsWith("TestCase");
+
+  /** Matches Maven Failsafe's default runnable integration test class naming patterns. */
+  public static final Predicate<String> IT_TEST_NAME =
+      name -> name.startsWith("IT") || name.endsWith("IT") || name.endsWith("ITCase");
+
   private static final ObjectMapper MAPPER =
       new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
   private static final String ISOLATED_ANNOTATION = "org.junit.jupiter.api.parallel.Isolated";
@@ -60,6 +73,11 @@ public final class TestGuardrailSupport {
   private static final String TIME_UNIT_CLASS = "java.util.concurrent.TimeUnit";
   private static final String METRICS_CLASS = "io.micrometer.core.instrument.Metrics";
   private static final String MOCKITO_CLASS = "org.mockito.Mockito";
+  private static final String SLEEP_METHOD = "sleep";
+  private static final String MOCK_STATIC_METHOD = "mockStatic";
+  private static final String SYNTHETIC_MARKER = "$";
+  private static final String RULES_KEY = "rules";
+  private static final String VALUE_ATTRIBUTE = "value";
 
   private TestGuardrailSupport() {}
 
@@ -77,16 +95,20 @@ public final class TestGuardrailSupport {
       final Class<?> anchor, final String resourcePath) {
     final Map<String, Set<String>> baseline = new LinkedHashMap<>();
     try (InputStream stream = anchor.getClassLoader().getResourceAsStream(resourcePath)) {
-      if (stream != null) {
-        final Map<String, Map<String, List<String>>> root =
-            MAPPER.readValue(stream, new TypeReference<>() {});
-        final Map<String, List<String>> rules = root.getOrDefault("rules", Map.of());
-        rules.forEach((rule, entries) -> baseline.put(rule, new TreeSet<>(entries)));
+      if (stream == null) {
+        throw new IllegalStateException(
+            "Missing required test guardrail baseline resource: " + resourcePath);
       }
+      final Map<String, Map<String, List<String>>> root =
+          MAPPER.readValue(stream, new TypeReference<>() {});
+      final Map<String, List<String>> rules = root.getOrDefault(RULES_KEY, Map.of());
+      rules.forEach(
+          (rule, entries) ->
+              baseline.put(rule, Collections.unmodifiableSortedSet(new TreeSet<>(entries))));
     } catch (final IOException ex) {
       throw new IllegalStateException("Failed to read baseline resource " + resourcePath, ex);
     }
-    return baseline;
+    return Collections.unmodifiableMap(baseline);
   }
 
   public static void writeBaseline(
@@ -94,7 +116,7 @@ public final class TestGuardrailSupport {
     try {
       Files.createDirectories(outputPath.getParent());
       final Map<String, Object> root = new LinkedHashMap<>();
-      root.put("rules", new TreeMap<>(rules));
+      root.put(RULES_KEY, new TreeMap<>(rules));
       Files.writeString(outputPath, MAPPER.writeValueAsString(root) + "\n");
     } catch (final IOException ex) {
       throw new IllegalStateException("Failed to write baseline file " + outputPath, ex);
@@ -118,56 +140,72 @@ public final class TestGuardrailSupport {
   }
 
   public static SortedSet<String> classesCallingSleep(
-      final JavaClasses classes, final String suffix, final Set<String> excludedClasses) {
-    return collectMatching(classes, suffix, excludedClasses, TestGuardrailSupport::callsSleep);
+      final JavaClasses classes,
+      final Predicate<String> nameMatcher,
+      final Set<String> excludedClasses) {
+    return collectMatching(classes, nameMatcher, excludedClasses, TestGuardrailSupport::callsSleep);
   }
 
   public static SortedSet<String> classesUsingGlobalMetrics(
-      final JavaClasses classes, final String suffix, final Set<String> excludedClasses) {
+      final JavaClasses classes,
+      final Predicate<String> nameMatcher,
+      final Set<String> excludedClasses) {
     return collectMatching(
-        classes, suffix, excludedClasses, TestGuardrailSupport::usesGlobalMetrics);
+        classes, nameMatcher, excludedClasses, TestGuardrailSupport::usesGlobalMetrics);
   }
 
   public static SortedSet<String> classesCallingMockStatic(
-      final JavaClasses classes, final String suffix, final Set<String> excludedClasses) {
-    return collectMatching(classes, suffix, excludedClasses, TestGuardrailSupport::callsMockStatic);
+      final JavaClasses classes,
+      final Predicate<String> nameMatcher,
+      final Set<String> excludedClasses) {
+    return collectMatching(
+        classes, nameMatcher, excludedClasses, TestGuardrailSupport::callsMockStatic);
   }
 
   public static SortedSet<String> classesWithConcurrencyLocks(
-      final JavaClasses classes, final String suffix, final Set<String> excludedClasses) {
+      final JavaClasses classes,
+      final Predicate<String> nameMatcher,
+      final Set<String> excludedClasses) {
     return collectMatching(
-        classes, suffix, excludedClasses, TestGuardrailSupport::hasConcurrencyLockAnnotation);
+        classes, nameMatcher, excludedClasses, TestGuardrailSupport::hasConcurrencyLockAnnotation);
   }
 
   public static SortedSet<String> classesWithTestOrdering(
-      final JavaClasses classes, final String suffix, final Set<String> excludedClasses) {
+      final JavaClasses classes,
+      final Predicate<String> nameMatcher,
+      final Set<String> excludedClasses) {
     return collectMatching(
-        classes, suffix, excludedClasses, TestGuardrailSupport::hasOrderingAnnotation);
+        classes, nameMatcher, excludedClasses, TestGuardrailSupport::hasOrderingAnnotation);
   }
 
   public static SortedSet<String> classesWithMutableStaticFields(
-      final JavaClasses classes, final String suffix, final Set<String> excludedClasses) {
+      final JavaClasses classes,
+      final Predicate<String> nameMatcher,
+      final Set<String> excludedClasses) {
     return collectMatching(
-        classes, suffix, excludedClasses, TestGuardrailSupport::hasMutableStaticField);
+        classes, nameMatcher, excludedClasses, TestGuardrailSupport::hasMutableStaticField);
   }
 
   public static SortedSet<String> classesDependingOn(
       final JavaClasses classes,
-      final String suffix,
+      final Predicate<String> nameMatcher,
       final Set<String> excludedClasses,
       final String targetClassName) {
     return collectMatching(
-        classes, suffix, excludedClasses, javaClass -> dependsOnClass(javaClass, targetClassName));
+        classes,
+        nameMatcher,
+        excludedClasses,
+        javaClass -> dependsOnClass(javaClass, targetClassName));
   }
 
   public static SortedSet<String> classesExtending(
       final JavaClasses classes,
-      final String suffix,
+      final Predicate<String> nameMatcher,
       final Set<String> excludedClasses,
       final String superClassName) {
     return collectMatching(
         classes,
-        suffix,
+        nameMatcher,
         excludedClasses,
         javaClass ->
             !javaClass.getName().equals(superClassName)
@@ -176,12 +214,12 @@ public final class TestGuardrailSupport {
 
   public static SortedSet<String> classesInPackage(
       final JavaClasses classes,
-      final String suffix,
+      final Predicate<String> nameMatcher,
       final Set<String> excludedClasses,
       final String packagePrefix) {
     return collectMatching(
         classes,
-        suffix,
+        nameMatcher,
         excludedClasses,
         javaClass -> {
           final String pkg = topLevelClass(javaClass).getPackageName();
@@ -191,18 +229,17 @@ public final class TestGuardrailSupport {
 
   public static SortedSet<String> collectMatching(
       final JavaClasses classes,
-      final String suffix,
+      final Predicate<String> nameMatcher,
       final Set<String> excludedClasses,
       final Predicate<JavaClass> predicate) {
     final SortedSet<String> matched = new TreeSet<>();
     for (final JavaClass javaClass : classes) {
       final JavaClass topLevel = topLevelClass(javaClass);
-      final String topName = topLevel.getName();
-      if (matchesTargetTest(topLevel, suffix, excludedClasses) && predicate.test(javaClass)) {
-        matched.add(topName);
+      if (matchesTargetTest(topLevel, nameMatcher, excludedClasses) && predicate.test(javaClass)) {
+        matched.add(topLevel.getName());
       }
     }
-    return matched;
+    return Collections.unmodifiableSortedSet(matched);
   }
 
   public static JavaClass topLevelClass(final JavaClass javaClass) {
@@ -218,8 +255,10 @@ public final class TestGuardrailSupport {
   }
 
   private static boolean matchesTargetTest(
-      final JavaClass topLevel, final String suffix, final Set<String> excludedClasses) {
-    return topLevel.getSimpleName().endsWith(suffix)
+      final JavaClass topLevel,
+      final Predicate<String> nameMatcher,
+      final Set<String> excludedClasses) {
+    return nameMatcher.test(topLevel.getSimpleName())
         && !excludedClasses.contains(topLevel.getName());
   }
 
@@ -227,7 +266,7 @@ public final class TestGuardrailSupport {
     return javaClass.getMethodCallsFromSelf().stream()
         .anyMatch(
             call ->
-                "sleep".equals(call.getName())
+                SLEEP_METHOD.equals(call.getName())
                     && (THREAD_CLASS.equals(call.getTargetOwner().getName())
                         || TIME_UNIT_CLASS.equals(call.getTargetOwner().getName())));
   }
@@ -246,7 +285,7 @@ public final class TestGuardrailSupport {
     return javaClass.getMethodCallsFromSelf().stream()
         .anyMatch(
             call ->
-                "mockStatic".equals(call.getName())
+                MOCK_STATIC_METHOD.equals(call.getName())
                     && MOCKITO_CLASS.equals(call.getTargetOwner().getName()));
   }
 
@@ -284,7 +323,7 @@ public final class TestGuardrailSupport {
     return modifiers.contains(JavaModifier.STATIC)
         && !modifiers.contains(JavaModifier.FINAL)
         && !modifiers.contains(JavaModifier.SYNTHETIC)
-        && !field.getName().contains("$");
+        && !field.getName().contains(SYNTHETIC_MARKER);
   }
 
   private static boolean dependsOnClass(final JavaClass javaClass, final String targetClassName) {
@@ -305,7 +344,7 @@ public final class TestGuardrailSupport {
         .anyMatch(
             annotation ->
                 annotation
-                    .get("value")
+                    .get(VALUE_ATTRIBUTE)
                     .map(
                         value ->
                             value instanceof JavaEnumConstant enumConstant

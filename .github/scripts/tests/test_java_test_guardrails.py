@@ -14,7 +14,10 @@
 from __future__ import annotations
 
 import sys
+import time
 from pathlib import Path
+
+import pytest
 
 SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 if str(SCRIPTS_DIR) not in sys.path:
@@ -90,7 +93,6 @@ def test_service_scan_catches_sleep_metrics_mock_static_locks_and_mutable_static
         findings, {}, paths, "openmetadata-service", repo_root=tmp_path
     )
     assert len(errors) == 6
-    # Baseline grandfathers existing classes, so zero new violations when listed.
     baseline = {rule: {fqcn} for rule in findings}
     assert (
         guardrails.compare_against_baseline(
@@ -100,7 +102,71 @@ def test_service_scan_catches_sleep_metrics_mock_static_locks_and_mutable_static
     )
 
 
-def test_it_scan_catches_shared_entities_base_entity_it_service_pkg_and_unisolated_rdf_agent(
+def test_wildcard_micrometer_import_and_static_timeunit_sleep_are_detected(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        "org/openmetadata/service/WildcardAndStaticUnitTest.java",
+        """
+        package org.openmetadata.service;
+        import io.micrometer.core.instrument.*;
+        import static java.util.concurrent.TimeUnit.SECONDS;
+        class WildcardAndStaticUnitTest {
+          void bad() throws Exception {
+            SECONDS.sleep(1);
+            Metrics.globalRegistry.clear();
+          }
+        }
+        """,
+    )
+    findings, _ = guardrails.scan_service_tests(tmp_path, excluded=set())
+    fqcn = "org.openmetadata.service.WildcardAndStaticUnitTest"
+    assert fqcn in findings["no_thread_sleep"]
+    assert fqcn in findings["no_global_metrics_registry"]
+
+
+def test_all_surefire_and_failsafe_test_naming_patterns_are_scanned(
+    tmp_path: Path,
+) -> None:
+    for rel in (
+        "org/openmetadata/service/TestPrefix.java",
+        "org/openmetadata/service/PluralTests.java",
+        "org/openmetadata/service/LegacyTestCase.java",
+    ):
+        _write(
+            tmp_path,
+            rel,
+            "class X { void t() throws Exception { Thread.sleep(1); } }",
+        )
+    findings, _ = guardrails.scan_service_tests(tmp_path, excluded=set())
+    assert findings["no_thread_sleep"] == {
+        "org.openmetadata.service.TestPrefix",
+        "org.openmetadata.service.PluralTests",
+        "org.openmetadata.service.LegacyTestCase",
+    }
+
+    it_root = tmp_path / "it"
+    for rel in (
+        "org/openmetadata/it/ITPrefix.java",
+        "org/openmetadata/it/LegacyITCase.java",
+    ):
+        _write(
+            it_root,
+            rel,
+            """
+            import static java.util.concurrent.TimeUnit.*;
+            class Y { void t() throws Exception { MILLISECONDS.sleep(5); } }
+            """,
+        )
+    it_findings, _ = guardrails.scan_it_tests(it_root, excluded=set())
+    assert it_findings["no_thread_sleep"] == {
+        "org.openmetadata.it.ITPrefix",
+        "org.openmetadata.it.LegacyITCase",
+    }
+
+
+def test_it_scan_catches_shared_entities_base_entity_it_service_pkg_and_nested_isolation(
     tmp_path: Path,
 ) -> None:
     _write(
@@ -128,8 +194,13 @@ def test_it_scan_catches_shared_entities_base_entity_it_service_pkg_and_unisolat
         "org/openmetadata/service/leak/PackagePrivateIT.java",
         """
         package org.openmetadata.service.leak;
+        import org.junit.jupiter.api.Nested;
+        import org.junit.jupiter.api.parallel.Isolated;
         class PackagePrivateIT {
           private static final String PATH = "/v1/rdf/sparql/agent";
+          @Nested
+          @Isolated
+          class OnlyNestedIsolated {}
         }
         """,
     )
@@ -155,7 +226,6 @@ def test_it_scan_catches_shared_entities_base_entity_it_service_pkg_and_unisolat
     assert findings["rdf_agent_sparql_requires_isolation"] == {
         "org.openmetadata.service.leak.PackagePrivateIT"
     }
-    # rdf_agent_sparql_requires_isolation cannot be baselined away.
     baseline = {
         rule: {"org.openmetadata.service.leak.PackagePrivateIT"} for rule in findings
     }
@@ -163,6 +233,18 @@ def test_it_scan_catches_shared_entities_base_entity_it_service_pkg_and_unisolat
         findings, baseline, paths, "openmetadata-integration-tests", repo_root=tmp_path
     )
     assert any("rdf_agent_sparql_requires_isolation" in err for err in errors)
+
+
+def test_mutable_static_field_matcher_is_linear_on_adversarial_input() -> None:
+    adversarial = "public" + "\t\tpublic" * 500 + "\n"
+    start = time.monotonic()
+    assert not guardrails.has_mutable_static_field(adversarial)
+    assert time.monotonic() - start < 0.5
+
+
+def test_load_baseline_fails_loudly_when_file_missing(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="missing.json"):
+        guardrails.load_baseline(tmp_path / "missing.json")
 
 
 def test_repo_baselines_are_valid_and_pass_current_tree() -> None:

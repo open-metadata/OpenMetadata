@@ -15,6 +15,7 @@ package org.openmetadata.service.architecture;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -23,6 +24,7 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import io.micrometer.core.instrument.Metrics;
 import java.util.Map;
 import java.util.Set;
+import java.util.SortedSet;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -36,16 +38,45 @@ class TestGuardrailSupportTest {
   private static final String OWNER = TestGuardrailSupportTest.class.getName();
 
   @Test
+  void matchesAllSurefireAndFailsafeRunnableTestNames() {
+    assertTrue(TestGuardrailSupport.SERVICE_TEST_NAME.test("ExampleTest"));
+    assertTrue(TestGuardrailSupport.SERVICE_TEST_NAME.test("ExampleTests"));
+    assertTrue(TestGuardrailSupport.SERVICE_TEST_NAME.test("ExampleTestCase"));
+    assertTrue(TestGuardrailSupport.SERVICE_TEST_NAME.test("TestExample"));
+    assertFalse(TestGuardrailSupport.SERVICE_TEST_NAME.test("HelperFixture"));
+    assertTrue(TestGuardrailSupport.IT_TEST_NAME.test("ExampleIT"));
+    assertTrue(TestGuardrailSupport.IT_TEST_NAME.test("ExampleITCase"));
+    assertTrue(TestGuardrailSupport.IT_TEST_NAME.test("ITExample"));
+    assertFalse(TestGuardrailSupport.IT_TEST_NAME.test("ExampleTest"));
+  }
+
+  @Test
   void cleanClassTriggersNoGuardrails() {
     final JavaClasses clean = new ClassFileImporter().importClasses(CleanFixtureTest.class);
-    assertEquals(Set.of(), TestGuardrailSupport.classesCallingSleep(clean, "Test", Set.of()));
-    assertEquals(Set.of(), TestGuardrailSupport.classesUsingGlobalMetrics(clean, "Test", Set.of()));
-    assertEquals(Set.of(), TestGuardrailSupport.classesCallingMockStatic(clean, "Test", Set.of()));
     assertEquals(
-        Set.of(), TestGuardrailSupport.classesWithConcurrencyLocks(clean, "Test", Set.of()));
-    assertEquals(Set.of(), TestGuardrailSupport.classesWithTestOrdering(clean, "Test", Set.of()));
+        Set.of(),
+        TestGuardrailSupport.classesCallingSleep(
+            clean, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
     assertEquals(
-        Set.of(), TestGuardrailSupport.classesWithMutableStaticFields(clean, "Test", Set.of()));
+        Set.of(),
+        TestGuardrailSupport.classesUsingGlobalMetrics(
+            clean, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
+    assertEquals(
+        Set.of(),
+        TestGuardrailSupport.classesCallingMockStatic(
+            clean, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
+    assertEquals(
+        Set.of(),
+        TestGuardrailSupport.classesWithConcurrencyLocks(
+            clean, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
+    assertEquals(
+        Set.of(),
+        TestGuardrailSupport.classesWithTestOrdering(
+            clean, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
+    assertEquals(
+        Set.of(),
+        TestGuardrailSupport.classesWithMutableStaticFields(
+            clean, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
   }
 
   @Test
@@ -54,27 +85,60 @@ class TestGuardrailSupportTest {
         new ClassFileImporter().importClasses(SameThreadFixtureTest.class);
     assertEquals(
         Set.of(OWNER),
-        TestGuardrailSupport.classesWithConcurrencyLocks(sameThread, "Test", Set.of()));
-    assertEquals(Set.of(), TestGuardrailSupport.classesCallingSleep(sameThread, "Test", Set.of()));
+        TestGuardrailSupport.classesWithConcurrencyLocks(
+            sameThread, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
+    assertEquals(
+        Set.of(),
+        TestGuardrailSupport.classesCallingSleep(
+            sameThread, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
   }
 
   @Test
   void detectsSleepMetricsMockStaticLocksOrderingAndMutableStaticFields() {
     final JavaClasses violating = new ClassFileImporter().importClasses(ViolatingFixtureTest.class);
-    assertEquals(
-        Set.of(OWNER), TestGuardrailSupport.classesCallingSleep(violating, "Test", Set.of()));
-    assertEquals(
-        Set.of(OWNER), TestGuardrailSupport.classesUsingGlobalMetrics(violating, "Test", Set.of()));
-    assertEquals(
-        Set.of(OWNER), TestGuardrailSupport.classesCallingMockStatic(violating, "Test", Set.of()));
-    assertEquals(
-        Set.of(OWNER),
-        TestGuardrailSupport.classesWithConcurrencyLocks(violating, "Test", Set.of()));
-    assertEquals(
-        Set.of(OWNER), TestGuardrailSupport.classesWithTestOrdering(violating, "Test", Set.of()));
+    final SortedSet<String> sleeps =
+        TestGuardrailSupport.classesCallingSleep(
+            violating, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of());
+    assertEquals(Set.of(OWNER), sleeps);
+    assertThrows(UnsupportedOperationException.class, () -> sleeps.add("other"));
     assertEquals(
         Set.of(OWNER),
-        TestGuardrailSupport.classesWithMutableStaticFields(violating, "Test", Set.of()));
+        TestGuardrailSupport.classesUsingGlobalMetrics(
+            violating, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
+    assertEquals(
+        Set.of(OWNER),
+        TestGuardrailSupport.classesCallingMockStatic(
+            violating, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
+    assertEquals(
+        Set.of(OWNER),
+        TestGuardrailSupport.classesWithConcurrencyLocks(
+            violating, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
+    assertEquals(
+        Set.of(OWNER),
+        TestGuardrailSupport.classesWithTestOrdering(
+            violating, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
+    assertEquals(
+        Set.of(OWNER),
+        TestGuardrailSupport.classesWithMutableStaticFields(
+            violating, TestGuardrailSupport.SERVICE_TEST_NAME, Set.of()));
+  }
+
+  @Test
+  void loadBaselineReturnsUnmodifiableCollectionsAndFailsWhenMissing() {
+    final Map<String, Set<String>> baseline =
+        TestGuardrailSupport.loadBaseline(
+            TestGuardrailSupportTest.class, "test-guardrails/service-test-baseline.json");
+    assertThrows(UnsupportedOperationException.class, () -> baseline.put("x", Set.of()));
+    final Set<String> firstEntries = baseline.values().iterator().next();
+    assertThrows(UnsupportedOperationException.class, () -> firstEntries.add("x"));
+
+    final IllegalStateException missing =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                TestGuardrailSupport.loadBaseline(
+                    TestGuardrailSupportTest.class, "test-guardrails/does-not-exist.json"));
+    assertTrue(missing.getMessage().contains("test-guardrails/does-not-exist.json"));
   }
 
   @Test
