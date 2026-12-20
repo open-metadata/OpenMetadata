@@ -3,7 +3,6 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.openmetadata.it.tests.GlossaryTermITSupport.createGlossary;
 import static org.openmetadata.it.tests.GlossaryTermITSupport.getOrCreateGlossary;
 
 import java.util.List;
@@ -30,8 +29,8 @@ import org.openmetadata.service.Entity;
 /**
  * Integration tests for GlossaryTerm entity operations.
  *
- * <p>Extends BaseEntityIT to inherit common entity tests. Adds glossary term-specific tests for
- * parent-child relationships, synonyms, and related terms.
+ * <p>Extends BaseEntityIT to inherit common entity tests. The glossary term-specific tests live in
+ * the GlossaryTerm*IT classes that extend GlossaryTermITSupport.
  *
  * <p>Migrated from: org.openmetadata.service.resources.glossary.GlossaryTermResourceTest
  */

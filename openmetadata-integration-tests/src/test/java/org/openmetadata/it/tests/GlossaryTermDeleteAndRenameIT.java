@@ -611,4 +611,12 @@ public class GlossaryTermDeleteAndRenameIT extends GlossaryTermITSupport {
                       + ") must still include the linked table");
             });
   }
+
+  private static TagLabel glossaryLabel(GlossaryTerm term) {
+    return new TagLabel()
+        .withTagFQN(term.getFullyQualifiedName())
+        .withSource(TagLabel.TagSource.GLOSSARY)
+        .withLabelType(TagLabel.LabelType.MANUAL)
+        .withState(TagLabel.State.CONFIRMED);
+  }
 }

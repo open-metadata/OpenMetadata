@@ -99,12 +99,6 @@ abstract class GlossaryTermITSupport {
     return SdkClients.adminClient().glossaryTerms().getVersion(id.toString(), version);
   }
 
-  static Glossary createGlossary(TestNamespace ns, String name) {
-    return SdkClients.adminClient()
-        .glossaries()
-        .create(new CreateGlossary().withName(ns.prefix(name)).withDescription("Deep glossary"));
-  }
-
   static CreateGlossaryTerm termIn(String name, Glossary glossary) {
     return new CreateGlossaryTerm()
         .withName(name)
@@ -210,13 +204,5 @@ abstract class GlossaryTermITSupport {
                     .withEmail(email)
                     .withTeams(List.of(team.getId())));
     return JwtAuthProvider.tokenFor(user.getEmail(), user.getEmail(), new String[] {}, 3600);
-  }
-
-  static TagLabel glossaryLabel(GlossaryTerm term) {
-    return new TagLabel()
-        .withTagFQN(term.getFullyQualifiedName())
-        .withSource(TagLabel.TagSource.GLOSSARY)
-        .withLabelType(TagLabel.LabelType.MANUAL)
-        .withState(TagLabel.State.CONFIRMED);
   }
 }

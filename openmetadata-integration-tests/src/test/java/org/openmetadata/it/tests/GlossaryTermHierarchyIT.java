@@ -740,4 +740,10 @@ public class GlossaryTermHierarchyIT extends GlossaryTermITSupport {
     GlossaryTerm updated = patchEntity(child.getId().toString(), child);
     assertEquals(parent2.getId(), updated.getParent().getId());
   }
+
+  private Glossary createGlossary(TestNamespace ns, String name) {
+    return SdkClients.adminClient()
+        .glossaries()
+        .create(new CreateGlossary().withName(ns.prefix(name)).withDescription("Deep glossary"));
+  }
 }
