@@ -68,6 +68,8 @@ class NotRegexCount(StaticMetric):
             raise AttributeError(
                 "Not Regex Count requires an expression to be set: add_props(expression=...)(Metrics.notRegexCount)"
             )
+        if self.col is None:
+            return None
         # Count matches directly: negating the predicate would turn a NULL
         # column value into ELSE 1, counting NULLs as forbidden matches.
         return SumFn(

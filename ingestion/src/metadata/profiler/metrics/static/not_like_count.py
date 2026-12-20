@@ -50,6 +50,8 @@ class NotLikeCount(StaticMetric):
             raise AttributeError(
                 "Not Like Count requires an expression to be set: add_props(expression=...)(Metrics.notLikeCount)"
             )
+        if self.col is None:
+            return None
         # Count matches directly: `NULL NOT LIKE ...` is NULL, so the negated
         # form would count NULLs as forbidden matches via ELSE.
         return SumFn(
