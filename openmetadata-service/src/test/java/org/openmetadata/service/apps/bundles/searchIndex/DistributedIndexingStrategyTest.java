@@ -10,25 +10,35 @@ import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.MockedConstruction;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.analytics.ReportData;
@@ -40,6 +50,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.DistributedSearchIndexExecutor;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.EntityCompletionTracker;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.IndexJobStatus;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.LocalReindexRegistry;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.ReindexWriteBlock;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.SearchIndexJob;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityDAO;
@@ -61,9 +73,11 @@ class DistributedIndexingStrategyTest {
   private SearchRepository searchRepository;
   private ReindexStopSignal stopSignal;
   private DistributedIndexingStrategy strategy;
+  private AutoCloseable noRoutingSettle;
 
   @BeforeEach
   void setUp() {
+    noRoutingSettle = DistributedIndexingStrategy.useRoutingSettleForTesting(Duration.ZERO);
     collectionDAO = mock(CollectionDAO.class);
     searchRepository = mock(SearchRepository.class);
     stopSignal = new ReindexStopSignal();
@@ -76,6 +90,11 @@ class DistributedIndexingStrategyTest {
             1234L,
             "admin",
             stopSignal);
+  }
+
+  @AfterEach
+  void restoreRoutingSettle() throws Exception {
+    noRoutingSettle.close();
   }
 
   @Test
@@ -533,10 +552,18 @@ class DistributedIndexingStrategyTest {
         (Boolean)
             invokePrivate(
                 "finalizeAllEntityReindex",
-                new Class<?>[] {RecreateIndexHandler.class, ReindexContext.class, boolean.class},
+                new Class<?>[] {
+                  UUID.class,
+                  RecreateIndexHandler.class,
+                  ReindexContext.class,
+                  boolean.class,
+                  boolean.class
+                },
+                UUID.randomUUID(),
                 indexPromotionHandler,
                 stagedIndexContext,
-                true);
+                true,
+                false);
 
     assertTrue(result);
     ArgumentCaptor<EntityReindexContext> contextCaptor =
@@ -595,10 +622,18 @@ class DistributedIndexingStrategyTest {
         (Boolean)
             invokePrivate(
                 "finalizeAllEntityReindex",
-                new Class<?>[] {RecreateIndexHandler.class, ReindexContext.class, boolean.class},
+                new Class<?>[] {
+                  UUID.class,
+                  RecreateIndexHandler.class,
+                  ReindexContext.class,
+                  boolean.class,
+                  boolean.class
+                },
+                UUID.randomUUID(),
                 indexPromotionHandler,
                 stagedIndexContext,
-                true);
+                true,
+                false);
 
     assertTrue(result);
 
@@ -642,7 +677,7 @@ class DistributedIndexingStrategyTest {
 
   @Test
   @SuppressWarnings({"rawtypes", "unchecked"})
-  void executeReturnsCompletedResultForSuccessfulSinglePassDistributedRun() {
+  void executeReturnsCompletedResultForSuccessfulSinglePassDistributedRun() throws Exception {
     EntityRepository entityRepository = mock(EntityRepository.class);
     EntityDAO entityDao = mock(EntityDAO.class);
     BulkSink bulkSink = mock(BulkSink.class);
@@ -675,7 +710,15 @@ class DistributedIndexingStrategyTest {
                         .build()))
             .build();
     RecreateIndexHandler indexPromotionHandler = mock(RecreateIndexHandler.class);
-    when(indexPromotionHandler.finalizeReindex(any(), anyBoolean())).thenReturn(true);
+    AtomicBoolean registeredWhilePromoting = new AtomicBoolean();
+    AtomicLong mappedAt = new AtomicLong();
+    AtomicLong executedAt = new AtomicLong();
+    when(indexPromotionHandler.finalizeReindex(any(), anyBoolean()))
+        .thenAnswer(
+            invocation -> {
+              registeredWhilePromoting.set(LocalReindexRegistry.activity(jobId).isPresent());
+              return true;
+            });
     ReindexContext stagedIndexContext = stagedContext(Entity.TABLE);
     ReindexingConfiguration reindexConfig =
         ReindexingConfiguration.builder()
@@ -710,12 +753,27 @@ class DistributedIndexingStrategyTest {
                           any(Set.class), any(EventPublisherJob.class), eq("admin"), any()))
                       .thenReturn(completedJob);
                   when(mock.getJobWithFreshStats()).thenReturn(completedJob);
-                })) {
+                  doAnswer(invocation -> mappedAt.compareAndSet(0, System.nanoTime()))
+                      .when(mock)
+                      .updateStagedIndexMapping(any());
+                  doAnswer(
+                          invocation -> {
+                            executedAt.compareAndSet(0, System.nanoTime());
+                            return null;
+                          })
+                      .when(mock)
+                      .execute(any(), any(), any());
+                });
+        AutoCloseable settle =
+            DistributedIndexingStrategy.useRoutingSettleForTesting(Duration.ofMillis(150))) {
       entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(entityRepository);
       entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
 
       ExecutionResult result = strategy.execute(reindexConfig, context(jobId));
 
+      assertTrue(
+          executedAt.get() - mappedAt.get() >= Duration.ofMillis(150).toNanos(),
+          "indexing starts only after every server has had time to route to the staged indexes");
       assertEquals(ExecutionResult.Status.COMPLETED, result.status());
       assertEquals(5, result.totalRecords());
       assertEquals(5, result.successRecords());
@@ -727,6 +785,294 @@ class DistributedIndexingStrategyTest {
       verify(constructed).performStartupRecovery();
       verify(constructed).setAppContext(APP_ID, 1234L);
       verify(constructed).execute(bulkSink, stagedIndexContext, reindexConfig);
+
+      // The job counts as running on this server until promotion is done, and the coordinator
+      // keeps its lock until then too, so no server's orphan sweep can end it mid-promotion.
+      assertTrue(registeredWhilePromoting.get());
+      assertTrue(LocalReindexRegistry.activity(jobId).isEmpty());
+      InOrder promotionThenRelease = inOrder(constructed);
+      promotionThenRelease.verify(constructed).markPromotionComplete(jobId, true, Set.of());
+      promotionThenRelease.verify(constructed).finishRun();
+    }
+  }
+
+  @Test
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  void aRunStoppedByAWriteBlockFailsWithTheBlockAndKeepsLiveIndexes() {
+    EntityRepository entityRepository = mock(EntityRepository.class);
+    EntityDAO entityDao = mock(EntityDAO.class);
+    BulkSink bulkSink = mock(BulkSink.class);
+    CollectionDAO.SearchIndexServerStatsDAO serverStatsDao =
+        mock(CollectionDAO.SearchIndexServerStatsDAO.class);
+    UUID jobId = UUID.fromString("00000000-0000-0000-0000-000000000034");
+    String cause =
+        ReindexWriteBlock.jobError(
+            "server-2", "index [t] blocked by: [TOO_MANY_REQUESTS/12/disk usage exceeded]");
+    SearchIndexJob failedJob =
+        SearchIndexJob.builder()
+            .id(jobId)
+            .status(IndexJobStatus.FAILED)
+            .errorMessage(cause)
+            .totalRecords(5)
+            .successRecords(2)
+            .failedRecords(3)
+            .entityStats(
+                Map.of(
+                    Entity.TABLE,
+                    SearchIndexJob.EntityTypeStats.builder()
+                        .entityType(Entity.TABLE)
+                        .totalRecords(5)
+                        .successRecords(2)
+                        .failedRecords(3)
+                        .build()))
+            .build();
+    RecreateIndexHandler indexPromotionHandler = mock(RecreateIndexHandler.class);
+    when(indexPromotionHandler.finalizeReindex(any(), anyBoolean())).thenReturn(true);
+    ReindexContext stagedIndexContext = stagedContext(Entity.TABLE);
+    ReindexingConfiguration reindexConfig =
+        ReindexingConfiguration.builder()
+            .entities(Set.of(Entity.TABLE))
+            .batchSize(25)
+            .maxConcurrentRequests(3)
+            .payloadSize(1024L)
+            .build();
+
+    when(entityRepository.getDao()).thenReturn(entityDao);
+    when(entityRepository.getReindexFilter()).thenReturn(new ListFilter(Include.ALL));
+    when(entityDao.listCount(any(ListFilter.class))).thenReturn(5);
+    when(searchRepository.createBulkSink(anyInt(), anyInt(), anyLong(), any(BulkRetryPolicy.class)))
+        .thenReturn(bulkSink);
+    when(searchRepository.createReindexHandler()).thenReturn(indexPromotionHandler);
+    when(indexPromotionHandler.reCreateIndexes(reindexConfig.entities()))
+        .thenReturn(stagedIndexContext);
+    when(bulkSink.flushAndAwait(60)).thenReturn(true);
+    when(bulkSink.getStats())
+        .thenReturn(new StepStats().withSuccessRecords(2).withFailedRecords(3));
+    when(collectionDAO.searchIndexServerStatsDAO()).thenReturn(serverStatsDao);
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedConstruction<DistributedSearchIndexExecutor> executorConstruction =
+            mockConstruction(
+                DistributedSearchIndexExecutor.class,
+                (mock, context) -> {
+                  when(mock.createJob(
+                          any(Set.class), any(EventPublisherJob.class), eq("admin"), any()))
+                      .thenReturn(failedJob);
+                  when(mock.getJobWithFreshStats()).thenReturn(failedJob);
+                })) {
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(entityRepository);
+      entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+
+      ExecutionResult result = strategy.execute(reindexConfig, context(jobId));
+
+      assertEquals(ExecutionResult.Status.FAILED, result.status());
+      assertEquals(cause, result.metadata().get(ExecutionResult.FAILURE_REASON_KEY));
+      ArgumentCaptor<EntityReindexContext> promoted =
+          ArgumentCaptor.forClass(EntityReindexContext.class);
+      verify(indexPromotionHandler).finalizeReindex(promoted.capture(), eq(false));
+      assertTrue(promoted.getValue().isStoppedByWriteBlock());
+    }
+  }
+
+  /**
+   * A job failed by its workers has no failed records when they failed before writing any. The
+   * run used to report it completed; it reports the job's failure and its cause.
+   */
+  @Test
+  void aJobItsWorkersFailedIsReportedFailedWithTheirCause() {
+    String cause =
+        "Every reindex worker on server server-1 stopped on an error; the last one: boom";
+    FinishedRun run = runEndingWith(failedTableJob(cause, 0), false);
+
+    assertEquals(ExecutionResult.Status.FAILED, run.result().status());
+    assertEquals(cause, run.result().metadata().get(ExecutionResult.FAILURE_REASON_KEY));
+  }
+
+  /**
+   * After a stall the lock lapsed, the sweep failed the job and another run took the lock. This
+   * run's promotion would move aliases and delete indexes by name, which the new run is building,
+   * so it leaves every index alone, and stops routing this server's live writes to its own staged
+   * indexes, which would otherwise outrank the new run's.
+   */
+  @Test
+  void aRunThatLostItsLockToAnotherRunLeavesTheIndexesAlone() {
+    FinishedRun run =
+        runEndingWith(
+            failedTableJob("Job abandoned: no heartbeat for 12 min (a stalled database)", 0), true);
+
+    assertEquals(ExecutionResult.Status.FAILED, run.result().status());
+    assertEquals(
+        DistributedIndexingStrategy.LOST_LOCK_FAILURE,
+        run.result().metadata().get(ExecutionResult.FAILURE_REASON_KEY));
+    verify(run.promotionHandler(), never()).finalizeReindex(any(), anyBoolean());
+    verify(run.promotionHandler(), never()).discardStagedIndexes(any(ReindexContext.class));
+    verify(run.executor()).failRun(DistributedIndexingStrategy.LOST_LOCK_FAILURE);
+    verify(searchRepository).unregisterStagedIndex(Entity.TABLE, Entity.TABLE + "_staged");
+  }
+
+  /**
+   * A run that fails before its workers start never promotes. Its staged indexes are deleted and
+   * unregistered; this server's own routing to them never expires, so live writes kept reaching
+   * indexes nothing would promote.
+   */
+  @Test
+  void aRunThatFailsBeforeItsWorkersStartDiscardsItsStagedIndexes() {
+    FinishedRun run =
+        runWith(
+            failedTableJob("Reindex could not start on server server-1: timeout", 0),
+            mock ->
+                doThrow(new IllegalStateException("partitions could not be read"))
+                    .when(mock)
+                    .execute(any(), any(), any()));
+
+    verify(run.promotionHandler()).discardStagedIndexes(any(ReindexContext.class));
+    verify(run.promotionHandler(), never()).finalizeReindex(any(), anyBoolean());
+  }
+
+  @Test
+  void aSetupInterruptedAfterTheStagedIndexesExistDiscardsThem() {
+    FinishedRun run =
+        runWith(
+            failedTableJob("Reindex setup failed before indexing started: interrupted", 0),
+            mock ->
+                doThrow(new IllegalStateException("Interrupted before indexing started"))
+                    .when(mock)
+                    .updateStagedIndexMapping(any()));
+
+    verify(run.promotionHandler()).discardStagedIndexes(any(ReindexContext.class));
+  }
+
+  /** Workers ran, so entities may already be live from their staged indexes: none is dropped. */
+  @Test
+  void aRunThatFailsAfterItsWorkersStartedKeepsItsStagedIndexes() {
+    FinishedRun run =
+        runWith(
+            failedTableJob("boom", 0),
+            mock -> {
+              doThrow(new IllegalStateException("monitor failed"))
+                  .when(mock)
+                  .execute(any(), any(), any());
+              when(mock.indexingStarted()).thenReturn(true);
+            });
+
+    verify(run.promotionHandler(), never()).discardStagedIndexes(any(ReindexContext.class));
+  }
+
+  private record FinishedRun(
+      ExecutionResult result,
+      RecreateIndexHandler promotionHandler,
+      DistributedSearchIndexExecutor executor) {}
+
+  private static SearchIndexJob failedTableJob(String cause, int failedRecords) {
+    return SearchIndexJob.builder()
+        .id(UUID.fromString("00000000-0000-0000-0000-000000000035"))
+        .status(IndexJobStatus.FAILED)
+        .errorMessage(cause)
+        .totalRecords(5)
+        .successRecords(0)
+        .failedRecords(failedRecords)
+        .build();
+  }
+
+  private FinishedRun runEndingWith(SearchIndexJob finalJob, boolean lostLock) {
+    return runWith(
+        finalJob,
+        mock -> {
+          when(mock.getJobWithFreshStats()).thenReturn(finalJob);
+          when(mock.lostReindexLock()).thenReturn(lostLock);
+        });
+  }
+
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  private FinishedRun runWith(
+      SearchIndexJob finalJob, Consumer<DistributedSearchIndexExecutor> stubs) {
+    EntityRepository entityRepository = mock(EntityRepository.class);
+    EntityDAO entityDao = mock(EntityDAO.class);
+    BulkSink bulkSink = mock(BulkSink.class);
+    RecreateIndexHandler indexPromotionHandler = mock(RecreateIndexHandler.class);
+    lenient().when(indexPromotionHandler.finalizeReindex(any(), anyBoolean())).thenReturn(true);
+    ReindexContext stagedIndexContext = stagedContext(Entity.TABLE);
+    ReindexingConfiguration reindexConfig =
+        ReindexingConfiguration.builder()
+            .entities(Set.of(Entity.TABLE))
+            .batchSize(25)
+            .maxConcurrentRequests(3)
+            .payloadSize(1024L)
+            .build();
+    when(entityRepository.getDao()).thenReturn(entityDao);
+    when(entityRepository.getReindexFilter()).thenReturn(new ListFilter(Include.ALL));
+    when(entityDao.listCount(any(ListFilter.class))).thenReturn(5);
+    when(searchRepository.createBulkSink(anyInt(), anyInt(), anyLong(), any(BulkRetryPolicy.class)))
+        .thenReturn(bulkSink);
+    when(searchRepository.createReindexHandler()).thenReturn(indexPromotionHandler);
+    when(indexPromotionHandler.reCreateIndexes(reindexConfig.entities()))
+        .thenReturn(stagedIndexContext);
+    when(bulkSink.flushAndAwait(60)).thenReturn(true);
+    lenient().when(bulkSink.getStats()).thenReturn(new StepStats());
+    lenient()
+        .when(collectionDAO.searchIndexServerStatsDAO())
+        .thenReturn(mock(CollectionDAO.SearchIndexServerStatsDAO.class));
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedConstruction<DistributedSearchIndexExecutor> executorConstruction =
+            mockConstruction(
+                DistributedSearchIndexExecutor.class,
+                (mock, context) -> {
+                  when(mock.createJob(
+                          any(Set.class), any(EventPublisherJob.class), eq("admin"), any()))
+                      .thenReturn(finalJob);
+                  stubs.accept(mock);
+                })) {
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(entityRepository);
+      entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+
+      ExecutionResult result = strategy.execute(reindexConfig, context(finalJob.getId()));
+      return new FinishedRun(
+          result, indexPromotionHandler, executorConstruction.constructed().getFirst());
+    }
+  }
+
+  @Test
+  @SuppressWarnings({"rawtypes", "unchecked"})
+  void aStagedIndexSetupFailureFailsTheCreatedJobAndEndsTheRun() {
+    UUID jobId = UUID.fromString("00000000-0000-0000-0000-000000000033");
+    SearchIndexJob createdJob =
+        SearchIndexJob.builder().id(jobId).status(IndexJobStatus.READY).totalRecords(5).build();
+    BulkSink bulkSink = mock(BulkSink.class);
+    RecreateIndexHandler indexPromotionHandler = mock(RecreateIndexHandler.class);
+    ReindexingConfiguration reindexConfig =
+        ReindexingConfiguration.builder().entities(Set.of(Entity.TABLE)).build();
+    EntityRepository entityRepository = mock(EntityRepository.class);
+    EntityDAO entityDao = mock(EntityDAO.class);
+    when(entityRepository.getDao()).thenReturn(entityDao);
+    when(entityRepository.getReindexFilter()).thenReturn(new ListFilter(Include.ALL));
+    when(entityDao.listCount(any(ListFilter.class))).thenReturn(5);
+    when(searchRepository.createBulkSink(anyInt(), anyInt(), anyLong(), any(BulkRetryPolicy.class)))
+        .thenReturn(bulkSink);
+    when(searchRepository.createReindexHandler()).thenReturn(indexPromotionHandler);
+    when(indexPromotionHandler.reCreateIndexes(any()))
+        .thenThrow(new IllegalStateException("staged index setup failed"));
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class);
+        MockedConstruction<DistributedSearchIndexExecutor> executorConstruction =
+            mockConstruction(
+                DistributedSearchIndexExecutor.class,
+                (mock, context) ->
+                    when(mock.createJob(
+                            any(Set.class), any(EventPublisherJob.class), eq("admin"), any()))
+                        .thenReturn(createdJob))) {
+      entityMock.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(entityRepository);
+      entityMock.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+
+      ExecutionResult result = strategy.execute(reindexConfig, context(jobId));
+
+      assertEquals(ExecutionResult.Status.FAILED, result.status());
+      DistributedSearchIndexExecutor constructed = executorConstruction.constructed().getFirst();
+      verify(constructed)
+          .failIfNotStarted(
+              "Reindex setup failed before indexing started: staged index setup failed");
+      verify(constructed).finishRun();
+      assertTrue(LocalReindexRegistry.activity(jobId).isEmpty());
     }
   }
 

@@ -191,7 +191,7 @@
     "typescript": "5.9.3",
     "typescript-eslint": "^8.73.0",
     "typescript-native": "npm:typescript@7.0.2",
-    "vite": "^7.3.7",
+    "vite": "^7.3.8",
     "vite-plugin-dts": "^4.5.4",
     "vitest": "^4.1.12"
   },

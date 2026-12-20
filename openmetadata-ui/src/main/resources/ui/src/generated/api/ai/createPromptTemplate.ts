@@ -47,6 +47,10 @@ export interface CreatePromptTemplate {
      */
     owners?: EntityReference[];
     /**
+     * Users or teams responsible for reviewing this asset.
+     */
+    reviewers?: EntityReference[];
+    /**
      * Optional system prompt to accompany the template
      */
     systemPrompt?: string;

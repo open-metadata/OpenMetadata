@@ -3998,16 +3998,18 @@ public class TableRepository extends EntityRepository<Table> {
     String docJson = JsonUtils.pojoToJson(doc);
 
     // Use getIndexOrAliasName to get the correct index name with prefix
-    String indexName =
-        searchRepository.routeToStagedIfActive(
+    List<String> indexNames =
+        searchRepository.writeIndexesFor(
             searchRepository.getIndexOrAliasName("pipeline_status_search_index"));
-    searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    for (String indexName : indexNames) {
+      searchRepository.getSearchClient().createEntity(indexName, docId, docJson);
+    }
 
     LOG.debug(
-        "Indexed pipeline status for table {} and pipeline {} to index {} with doc ID {}",
+        "Indexed pipeline status for table {} and pipeline {} to {} with doc ID {}",
         table.getFullyQualifiedName(),
         pipelineFqn,
-        indexName,
+        indexNames,
         docId);
   }
 }

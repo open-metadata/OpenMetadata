@@ -16,6 +16,7 @@ package org.openmetadata.service.governance.approval;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -47,11 +48,12 @@ public final class ChangeRequestTasks {
   }
 
   public static String changeRequestId(Task task) {
-    final Object id =
+    final JsonNode id =
         task.getPayload() == null
             ? null
-            : JsonUtils.getMap(task.getPayload()).get(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY);
-    return id == null ? null : id.toString();
+            : JsonUtils.valueToTree(task.getPayload())
+                .get(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY);
+    return id == null || id.isNull() ? null : id.asText();
   }
 
   /** Adds a governance-bot comment to the review task, so its reviewers and requester see it. */

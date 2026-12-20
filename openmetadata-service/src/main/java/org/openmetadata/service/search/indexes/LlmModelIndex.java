@@ -3,6 +3,7 @@ package org.openmetadata.service.search.indexes;
 import com.fasterxml.jackson.core.type.TypeReference;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Set;
 import org.openmetadata.schema.entity.ai.LLMModel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -24,6 +25,11 @@ public class LlmModelIndex implements TaggableIndex, ServiceBackedIndex, Lineage
   @Override
   public String getEntityTypeName() {
     return Entity.LLM_MODEL;
+  }
+
+  @Override
+  public Set<String> getRetiredFields() {
+    return Set.of("usedByAgents");
   }
 
   public Map<String, Object> buildSearchIndexDocInternal(Map<String, Object> doc) {

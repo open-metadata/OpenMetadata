@@ -30,8 +30,7 @@ PYTHON = CONNECTORS | {
 }
 JAVA_SETUPS = (
     "it-mysql-elasticsearch",
-    "it-postgres-opensearch",
-    "it-postgres-elasticsearch-redis",
+    "it-postgres-opensearch-redis",
 )
 JAVA = {"integration-test-build", *JAVA_SETUPS}
 INGESTION_ON_DUTY = "<!subteam^S0AH093PEQL>"
@@ -194,8 +193,7 @@ def test_java_failure_alerts_platform_and_lists_skipped_jobs(report):
         "*Failed*": ["• Java integration runtime build"],
         "*Did not run*": [
             f"• Java integration tests (MySQL + Elasticsearch){after}",
-            f"• Java integration tests (PostgreSQL + OpenSearch){after}",
-            f"• Java integration tests (PostgreSQL + Elasticsearch + Redis){after}",
+            f"• Java integration tests (PostgreSQL + OpenSearch + Redis){after}",
         ],
     }
     assert PLATFORM_ON_DUTY in json.dumps(payload)

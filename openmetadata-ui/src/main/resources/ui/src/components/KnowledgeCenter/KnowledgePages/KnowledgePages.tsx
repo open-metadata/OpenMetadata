@@ -17,7 +17,7 @@ import {
   File04,
   QuickLink as QuickLinkIcon,
 } from '@openmetadata/ui-core-components/icons';
-import { isEmpty, map } from 'lodash';
+import { map } from 'lodash';
 import { FC, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Loader from '../../../components/common/Loader/Loader';
@@ -25,7 +25,10 @@ import WidgetCard from '../../../components/common/WidgetCard/WidgetCard';
 import { useGenericContext } from '../../../components/Customization/GenericProvider/GenericContext';
 import { PAGE_SIZE, ROUTES } from '../../../constants/constants';
 import { usePermissionProvider } from '../../../context/PermissionProvider/PermissionProvider';
-import { ResourceEntity } from '../../../context/PermissionProvider/PermissionProvider.interface';
+import {
+  OperationPermission,
+  ResourceEntity,
+} from '../../../context/PermissionProvider/PermissionProvider.interface';
 import { DetailPageWidgetKeys } from '../../../enums/CustomizeDetailPage.enum';
 import { SearchIndex } from '../../../enums/search.enum';
 import { ContextFile } from '../../../generated/entity/data/contextFile';
@@ -122,7 +125,26 @@ const settleLinkRequests = async (requests: Promise<unknown>[]) => {
   });
 };
 
-const KnowledgePages: FC = () => {
+export interface KnowledgePagesProps {
+  title?: string;
+  entityId?: string;
+  entityType?: string;
+  entityPermissions?: OperationPermission;
+  deleted?: boolean;
+}
+
+const useArticleEntity = (props: KnowledgePagesProps) => {
+  const context = useGenericContext<{ id: string; deleted?: boolean }>();
+  const entityId = props.entityId ?? context.data?.id ?? '';
+  const entityType = props.entityType ?? context.type;
+  const deleted = props.deleted ?? context.data?.deleted;
+  const permissions = props.entityPermissions ?? context.permissions;
+  const { filterWidgets } = context;
+
+  return { entityId, entityType, deleted, permissions, filterWidgets };
+};
+
+const KnowledgePages: FC<KnowledgePagesProps> = ({ title, ...entityProps }) => {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [knowledgePages, setKnowledgePages] = useState<KnowledgePage[]>([]);
@@ -130,12 +152,8 @@ const KnowledgePages: FC = () => {
   const [paging, setPaging] = useState<Paging>({ total: 0 });
   const [hasLoadError, setHasLoadError] = useState(false);
   const [hasDocumentLoadError, setHasDocumentLoadError] = useState(false);
-  const {
-    data: { id: entityId = '', deleted } = {},
-    type: entityType,
-    filterWidgets,
-    permissions,
-  } = useGenericContext<{ id: string; deleted?: boolean }>();
+  const { entityId, entityType, deleted, permissions, filterWidgets } =
+    useArticleEntity(entityProps);
   const { permissions: resourcePermissions } = usePermissionProvider();
   // No picker over a list that failed to load: diffing against it would relink what is there.
   const canLinkArticles =
@@ -338,8 +356,8 @@ const KnowledgePages: FC = () => {
       dataTestId="knowledge-center"
       headerActions={viewAllAction}
       headerExtra={pickers}
-      isExpandDisabled={isEmpty(knowledgePages) && isEmpty(documents)}
-      title={t('label.context-center')}>
+      isExpandDisabled={linkedCount === 0}
+      title={title ?? t('label.context-center')}>
       {content}
     </WidgetCard>
   );

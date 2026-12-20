@@ -58,6 +58,7 @@ import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.ApprovalOutcomeRecorder;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -785,6 +786,9 @@ public final class ChangeRequestService {
       dao().changeRequestDAO().update(locked.withStatus(status).withStatusReason(reason));
       ChangeRequestLifecycle.record(
           locked, ChangeRequestLifecycle.endedAs(status), from, actor, reason);
+      if (!isOpen(locked)) {
+        RegistryReviewNotes.clearHeld(locked);
+      }
       closeTaskAfterCommit(locked, status, reason);
     }
     return locked;
@@ -813,7 +817,9 @@ public final class ChangeRequestService {
 
   private static ChangeRequest submitLocked(EntityRepository<?> repository, StagedChange staged) {
     lockEntityAtBase(repository, staged);
-    final ChangeRequest active = findPendingForWriter(staged);
+    final ChangeRequest active =
+        findPendingForWriterForUpdate(
+            staged.entityId(), staged.requestedBy(), staged.impersonatedBy());
     requireSameReview(active, staged);
     UUID supersededTask = active == null ? null : active.getTaskId();
     ChangeRequest request = active == null ? create(staged) : supersede(repository, active, staged);
@@ -837,17 +843,17 @@ public final class ChangeRequestService {
     return request;
   }
 
-  private static ChangeRequest findPendingForWriter(StagedChange staged) {
+  /** Looks up a writer's pending request while the caller holds the entity lock. */
+  public static ChangeRequest findPendingForWriterForUpdate(
+      UUID entityId, String requestedBy, String impersonatedBy) {
     final ChangeRequestDAO requests = dao().changeRequestDAO();
-    final String key =
-        ChangeRequestKeys.activeInterceptKey(
-            staged.entityId(), staged.requestedBy(), staged.impersonatedBy());
+    final String key = ChangeRequestKeys.activeInterceptKey(entityId, requestedBy, impersonatedBy);
     ChangeRequest pending = requests.findByActiveInterceptKeyForUpdate(key);
     if (pending == null) {
       final ChangeRequest legacy =
           requests.findByActiveInterceptKeyForUpdate(
-              ChangeRequestKeys.legacyActiveInterceptKey(staged.entityId(), staged.requestedBy()));
-      if (legacy != null && Objects.equals(legacy.getImpersonatedBy(), staged.impersonatedBy())) {
+              ChangeRequestKeys.legacyActiveInterceptKey(entityId, requestedBy));
+      if (legacy != null && Objects.equals(legacy.getImpersonatedBy(), impersonatedBy)) {
         pending = legacy;
       }
     }
