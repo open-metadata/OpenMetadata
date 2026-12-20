@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.GlossaryTermITSupport.createGlossary;
 import static org.openmetadata.it.tests.GlossaryTermITSupport.getOrCreateGlossary;
 
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -21,6 +22,7 @@ import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.service.Entity;
@@ -212,6 +214,36 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
       lastCreatedGlossary = SdkClients.adminClient().glossaries().create(glossaryRequest);
     }
     return lastCreatedGlossary.getFullyQualifiedName();
+  }
+
+  @Test
+  void get_entityWithDifferentFields_200_OK(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = getOrCreateGlossary(ns);
+
+    CreateGlossaryTerm request =
+        new CreateGlossaryTerm()
+            .withName(ns.prefix("term_fields"))
+            .withGlossary(glossary.getFullyQualifiedName())
+            .withDescription("Term for fields test")
+            .withOwners(List.of(testUser1().getEntityReference()))
+            .withReviewers(List.of(testUser2().getEntityReference()));
+    GlossaryTerm term = createEntity(request);
+
+    GlossaryTerm withOwners = client.glossaryTerms().get(term.getId().toString(), "owners");
+    assertNotNull(withOwners);
+    assertNotNull(withOwners.getOwners());
+
+    GlossaryTerm withReviewers = client.glossaryTerms().get(term.getId().toString(), "reviewers");
+    assertNotNull(withReviewers);
+    assertNotNull(withReviewers.getReviewers());
+
+    GlossaryTerm withTags = client.glossaryTerms().get(term.getId().toString(), "tags");
+    assertNotNull(withTags);
+
+    GlossaryTerm withAll =
+        client.glossaryTerms().get(term.getId().toString(), "owners,reviewers,tags");
+    assertNotNull(withAll);
   }
 
   /** Rename, then edit the description in the same session: the rename survives consolidation. */

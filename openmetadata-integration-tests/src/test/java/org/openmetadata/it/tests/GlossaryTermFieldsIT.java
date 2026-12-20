@@ -519,36 +519,6 @@ public class GlossaryTermFieldsIT extends GlossaryTermITSupport {
     assertNull(updated2.getStyle());
   }
 
-  @Test
-  void get_entityWithDifferentFields_200_OK(TestNamespace ns) {
-    OpenMetadataClient client = SdkClients.adminClient();
-    Glossary glossary = getOrCreateGlossary(ns);
-
-    CreateGlossaryTerm request =
-        new CreateGlossaryTerm()
-            .withName(ns.prefix("term_fields"))
-            .withGlossary(glossary.getFullyQualifiedName())
-            .withDescription("Term for fields test")
-            .withOwners(List.of(testUser1().getEntityReference()))
-            .withReviewers(List.of(testUser2().getEntityReference()));
-    GlossaryTerm term = createEntity(request);
-
-    GlossaryTerm withOwners = client.glossaryTerms().get(term.getId().toString(), "owners");
-    assertNotNull(withOwners);
-    assertNotNull(withOwners.getOwners());
-
-    GlossaryTerm withReviewers = client.glossaryTerms().get(term.getId().toString(), "reviewers");
-    assertNotNull(withReviewers);
-    assertNotNull(withReviewers.getReviewers());
-
-    GlossaryTerm withTags = client.glossaryTerms().get(term.getId().toString(), "tags");
-    assertNotNull(withTags);
-
-    GlossaryTerm withAll =
-        client.glossaryTerms().get(term.getId().toString(), "owners,reviewers,tags");
-    assertNotNull(withAll);
-  }
-
   /** HTML entities, quotes and non-ASCII text are stored and read back exactly as sent. */
   @Test
   void create_specialAndUnicodeCharactersRoundTrip(TestNamespace ns) {

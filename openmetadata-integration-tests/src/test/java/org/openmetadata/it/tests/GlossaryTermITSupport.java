@@ -7,15 +7,10 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
-import org.junit.jupiter.api.TestInfo;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
-import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateGlossary;
@@ -47,58 +42,16 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.service.Entity;
 
 /**
- * What the glossary term IT classes split out of GlossaryTermResourceIT share: a glossary per
- * test class, the glossary term API calls, and the helpers more than one of them uses.
+ * What the glossary term IT classes split out of GlossaryTermResourceIT share: the glossary term
+ * API calls and the helpers more than one of them uses.
  */
 abstract class GlossaryTermITSupport {
-  private static final Map<Class<?>, TestNamespace> CLASS_NAMESPACES = new ConcurrentHashMap<>();
-  private static final Map<Class<?>, Glossary> SHARED_GLOSSARIES = new ConcurrentHashMap<>();
-
-  // Each test class gets one glossary for the terms its tests create without a glossary of their
-  // own, as GlossaryTermResourceIT has. Keyed by class, so classes running at once never share one.
-  @BeforeAll
-  static void createSharedGlossary(TestInfo testInfo) {
-    final Class<?> testClass = testInfo.getTestClass().orElseThrow();
-    final TestNamespace classNamespace = new TestNamespace(testClass.getSimpleName());
-    final CreateGlossary createGlossary =
-        new CreateGlossary()
-            .withName(classNamespace.prefix("shared_glossary"))
-            .withDescription("Shared test glossary for " + testClass.getSimpleName());
-    CLASS_NAMESPACES.put(testClass, classNamespace);
-    SHARED_GLOSSARIES.put(
-        testClass,
-        classNamespace.trackRoot(
-            Entity.GLOSSARY, SdkClients.adminClient().glossaries().create(createGlossary)));
-  }
-
-  @AfterAll
-  static void deleteSharedGlossary(TestInfo testInfo) {
-    final Class<?> testClass = testInfo.getTestClass().orElseThrow();
-    SHARED_GLOSSARIES.remove(testClass);
-    final TestNamespace classNamespace = CLASS_NAMESPACES.remove(testClass);
-    if (classNamespace != null) {
-      NamespaceCleanup.deleteRoots(classNamespace.drainTrackedRoots());
-    }
-  }
-
-  Glossary resolveGlossary(final TestNamespace ns) {
-    final Glossary glossary = SHARED_GLOSSARIES.get(getClass());
-    return glossary != null && ns.belongsTo(getClass()) ? glossary : getOrCreateGlossary(ns);
-  }
-
   User testUser1() {
     return SharedEntities.get().USER1;
   }
 
   User testUser2() {
     return SharedEntities.get().USER2;
-  }
-
-  protected CreateGlossaryTerm createRequest(final String name, final TestNamespace ns) {
-    return new CreateGlossaryTerm()
-        .withName(name)
-        .withGlossary(resolveGlossary(ns).getFullyQualifiedName())
-        .withDescription("Test glossary term");
   }
 
   static Glossary getOrCreateGlossary(TestNamespace ns) {
