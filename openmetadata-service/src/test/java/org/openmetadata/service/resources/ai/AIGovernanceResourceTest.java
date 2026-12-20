@@ -3,6 +3,7 @@ package org.openmetadata.service.resources.ai;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -17,6 +18,7 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import java.security.Principal;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,6 +27,9 @@ import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.GovernanceMetadata;
+import org.openmetadata.schema.entity.ai.LLMModel;
+import org.openmetadata.schema.entity.ai.McpServer;
+import org.openmetadata.schema.entity.ai.PromptTemplate;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.EventType;
@@ -33,6 +38,7 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.EntityUtil;
@@ -156,6 +162,42 @@ class AIGovernanceResourceTest {
       assertEquals("alice", application.getGovernanceMetadata().getApprovedBy());
       assertEquals(123L, application.getGovernanceMetadata().getApprovedAt());
     }
+  }
+
+  @Test
+  void submissionResponseFiltersHiddenApplicationsOnConsumerAssets() {
+    final var caller = securityContext("alice");
+    final var permissions = mock(ViewPermissionFilter.class);
+    final var service = new AIGovernanceWorkflowService(mock(Authorizer.class), permissions);
+    final var hidden =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.AI_APPLICATION);
+    final var visible =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.AI_APPLICATION);
+    when(permissions.hiddenIds(eq(caller), anyList())).thenReturn(Set.of(hidden.getId()));
+
+    final var model =
+        (LLMModel)
+            service.visibleEntity(
+                new LLMModel().withId(UUID.randomUUID()).withUsedByAgents(List.of(hidden, visible)),
+                caller);
+    final var server =
+        (McpServer)
+            service.visibleEntity(
+                new McpServer()
+                    .withId(UUID.randomUUID())
+                    .withUsedByApplications(List.of(hidden, visible)),
+                caller);
+    final var prompt =
+        (PromptTemplate)
+            service.visibleEntity(
+                new PromptTemplate()
+                    .withId(UUID.randomUUID())
+                    .withUsedByAgents(List.of(hidden, visible)),
+                caller);
+
+    assertEquals(List.of(visible), model.getUsedByAgents());
+    assertEquals(List.of(visible), server.getUsedByApplications());
+    assertEquals(List.of(visible), prompt.getUsedByAgents());
   }
 
   private SecurityContext securityContext(String user) {

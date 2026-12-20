@@ -41,15 +41,20 @@ public abstract class AIApplicationConsumerRepository<T extends EntityInterface<
   private static final String DIRECT_CONSUMER = "assetConsumer";
   private final ReferenceListField<T> consumers;
 
+  protected record EntitySpec<E extends EntityInterface<?>>(
+      String path, String type, Class<E> entityClass, EntityDAO<E> dao) {}
+
+  protected record MutableFields(String patchFields, String putFields) {}
+
   protected AIApplicationConsumerRepository(
-      String path,
-      String type,
-      Class<T> entityClass,
-      EntityDAO<T> dao,
-      String patchFields,
-      String putFields,
-      ReferenceListField<T> consumers) {
-    super(path, type, entityClass, dao, patchFields, putFields);
+      EntitySpec<T> spec, MutableFields mutableFields, ReferenceListField<T> consumers) {
+    super(
+        spec.path(),
+        spec.type(),
+        spec.entityClass(),
+        spec.dao(),
+        mutableFields.patchFields(),
+        mutableFields.putFields());
     this.consumers = consumers;
     fieldFetchers.put(
         consumers.name(),

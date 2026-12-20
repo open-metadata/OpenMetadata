@@ -134,17 +134,22 @@ public interface SearchSourceBuilderFactory<S, Q, H, F> {
               .toList();
     }
     return !types.isEmpty() && REGISTRY_ASSET_TYPES.containsAll(types)
-        ? buildRegistrySearchBuilder(types, query, from, size, explain, includeAggregations)
+        ? buildRegistrySearchBuilder(
+            new RegistrySearchRequest(
+                types, query, new SearchPage(from, size), explain, includeAggregations))
         : buildAggregateSearchBuilderV2(query, from, size, includeAggregations);
   }
 
-  S buildRegistrySearchBuilder(
+  record SearchPage(int from, int size) {}
+
+  record RegistrySearchRequest(
       List<String> types,
       String query,
-      int from,
-      int size,
+      SearchPage page,
       boolean explain,
-      boolean includeAggregations);
+      boolean includeAggregations) {}
+
+  S buildRegistrySearchBuilder(RegistrySearchRequest request);
 
   S buildServiceSearchBuilderV2(String query, int from, int size);
 

@@ -35,12 +35,12 @@ public class PromptTemplateRepository extends AIApplicationConsumerRepository<Pr
 
   public PromptTemplateRepository() {
     super(
-        PromptTemplateResource.COLLECTION_PATH,
-        Entity.PROMPT_TEMPLATE,
-        PromptTemplate.class,
-        Entity.getCollectionDAO().promptTemplateDAO(),
-        TEMPLATE_PATCH_FIELDS,
-        TEMPLATE_UPDATE_FIELDS,
+        new EntitySpec<>(
+            PromptTemplateResource.COLLECTION_PATH,
+            Entity.PROMPT_TEMPLATE,
+            PromptTemplate.class,
+            Entity.getCollectionDAO().promptTemplateDAO()),
+        new MutableFields(TEMPLATE_PATCH_FIELDS, TEMPLATE_UPDATE_FIELDS),
         PromptTemplateResource.CONSUMERS);
     supportsSearch = true;
     defaultEntityStatus = EntityStatus.DRAFT;

@@ -47,12 +47,12 @@ public class McpServerRepository extends AIApplicationConsumerRepository<McpServ
 
   public McpServerRepository() {
     super(
-        McpServerResource.COLLECTION_PATH,
-        Entity.MCP_SERVER,
-        McpServer.class,
-        Entity.getCollectionDAO().mcpServerDAO(),
-        SERVER_PATCH_FIELDS,
-        SERVER_UPDATE_FIELDS,
+        new EntitySpec<>(
+            McpServerResource.COLLECTION_PATH,
+            Entity.MCP_SERVER,
+            McpServer.class,
+            Entity.getCollectionDAO().mcpServerDAO()),
+        new MutableFields(SERVER_PATCH_FIELDS, SERVER_UPDATE_FIELDS),
         McpServerResource.CONSUMERS);
     supportsSearch = true;
     // Registration drives an AI asset's stage: AIAssetStatusSync derives it from the registration

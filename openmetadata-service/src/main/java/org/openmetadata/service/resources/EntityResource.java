@@ -1662,7 +1662,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         securityContext,
         getResourceContextById(id, ResourceContextInterface.Operation.PATCH),
         patch);
-    return patchAuthorizedById(uriInfo, securityContext, id, patch, changeSource, ifMatchHeader);
+    return patchAuthorizedById(
+        id, new PatchCall(uriInfo, securityContext, patch, changeSource, ifMatchHeader));
   }
 
   /**
@@ -1681,25 +1682,33 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
     authorizer.authorizeRequests(securityContext, authRequests, authorizationLogic);
     String ifMatchHeader =
         org.openmetadata.service.resources.filters.ETagRequestFilter.getIfMatchHeader();
-    return patchAuthorizedById(uriInfo, securityContext, id, patch, null, ifMatchHeader);
+    return patchAuthorizedById(
+        id, new PatchCall(uriInfo, securityContext, patch, null, ifMatchHeader));
   }
 
-  private Response patchAuthorizedById(
+  private record PatchCall(
       UriInfo uriInfo,
       SecurityContext securityContext,
-      UUID id,
       JsonPatch patch,
       ChangeSource changeSource,
-      String ifMatchHeader) {
-    final String user = securityContext.getUserPrincipal().getName();
+      String ifMatchHeader) {}
+
+  private Response patchAuthorizedById(final UUID id, final PatchCall call) {
+    final String user = call.securityContext().getUserPrincipal().getName();
     final String impersonatedBy = ImpersonationContext.getImpersonatedBy();
-    final var projection = referenceProjection(securityContext, patch);
+    final var projection = referenceProjection(call.securityContext(), call.patch());
     final PatchResponse<T> response =
         projection.isEmpty()
             ? repository.patch(
-                uriInfo, id, user, patch, changeSource, ifMatchHeader, impersonatedBy)
+                call.uriInfo(),
+                id,
+                user,
+                call.patch(),
+                call.changeSource(),
+                call.ifMatchHeader(),
+                impersonatedBy)
             : patchWithReferenceProjection(
-                patch,
+                call.patch(),
                 () -> repository.getDao().findJsonByIdForUpdate(id, Include.NON_DELETED),
                 () ->
                     repository.get(
@@ -1707,8 +1716,14 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
                 projection.get(),
                 projected ->
                     repository.patch(
-                        uriInfo, id, user, projected, changeSource, ifMatchHeader, impersonatedBy));
-    return patchResponse(uriInfo, securityContext, response);
+                        call.uriInfo(),
+                        id,
+                        user,
+                        projected,
+                        call.changeSource(),
+                        call.ifMatchHeader(),
+                        impersonatedBy));
+    return patchResponse(call.uriInfo(), call.securityContext(), response);
   }
 
   public Response patchInternal(

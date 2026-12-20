@@ -54,12 +54,12 @@ public class LLMModelRepository extends AIApplicationConsumerRepository<LLMModel
 
   public LLMModelRepository() {
     super(
-        LLMModelResource.COLLECTION_PATH,
-        Entity.LLM_MODEL,
-        LLMModel.class,
-        Entity.getCollectionDAO().llmModelDAO(),
-        MODEL_PATCH_FIELDS,
-        MODEL_UPDATE_FIELDS,
+        new EntitySpec<>(
+            LLMModelResource.COLLECTION_PATH,
+            Entity.LLM_MODEL,
+            LLMModel.class,
+            Entity.getCollectionDAO().llmModelDAO()),
+        new MutableFields(MODEL_PATCH_FIELDS, MODEL_UPDATE_FIELDS),
         LLMModelResource.CONSUMERS);
     supportsSearch = true;
     // Registration drives an AI asset's stage: AIAssetStatusSync derives it from the registration

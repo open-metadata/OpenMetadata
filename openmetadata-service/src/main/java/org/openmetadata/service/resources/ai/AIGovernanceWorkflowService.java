@@ -12,6 +12,8 @@
  */
 package org.openmetadata.service.resources.ai;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
+
 import jakarta.json.Json;
 import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.SecurityContext;
@@ -37,6 +39,8 @@ import org.openmetadata.schema.entity.ai.GovernanceMetadata;
 import org.openmetadata.schema.entity.ai.LLMModel;
 import org.openmetadata.schema.entity.ai.McpGovernanceMetadata;
 import org.openmetadata.schema.entity.ai.McpServer;
+import org.openmetadata.schema.entity.ai.PromptTemplate;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -45,6 +49,7 @@ import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
 import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.resources.EntityResource.ReferenceListField;
 import org.openmetadata.service.secrets.masker.McpServerMasker;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ChangeActor;
@@ -69,8 +74,12 @@ final class AIGovernanceWorkflowService {
   private final ViewPermissionFilter viewPermissionFilter;
 
   AIGovernanceWorkflowService(Authorizer authorizer) {
+    this(authorizer, new ViewPermissionFilter(authorizer));
+  }
+
+  AIGovernanceWorkflowService(Authorizer authorizer, ViewPermissionFilter viewPermissionFilter) {
     this.authorizer = authorizer;
-    this.viewPermissionFilter = new ViewPermissionFilter(authorizer);
+    this.viewPermissionFilter = viewPermissionFilter;
   }
 
   IntakeChecksResponse getIntakeChecksByFqn(
@@ -107,22 +116,54 @@ final class AIGovernanceWorkflowService {
     proposal.setImpersonatedBy(actor.impersonatedBy());
     AIAssetApprovalWorkflow.requireReviewRoute(
         entityType, proposal, JsonUtils.extractPatchedFields(patch));
-    PatchResponse<?> response =
+    final PatchResponse<?> response =
         RegistryReviewNotes.submit(
             repository,
             asset,
             new RegistryReviewNotes.SubmissionRequest(actor, patch, ifMatch, comment));
-    if (response.entity() instanceof AISkill skill) {
-      response =
-          new PatchResponse<>(
-              response.status(),
-              AISkillVisibility.visibleCopy(skill, viewPermissionFilter, securityContext),
-              response.changeType(),
-              response.pendingChangeRequestId());
-    } else if (response.entity() instanceof McpServer server) {
-      McpServerMasker.mask(server);
+    final Object visible = visibleEntity(response.entity(), securityContext);
+    return visible == response.entity()
+        ? response
+        : new PatchResponse<>(
+            response.status(), visible, response.changeType(), response.pendingChangeRequestId());
+  }
+
+  Object visibleEntity(final Object entity, final SecurityContext caller) {
+    final Object visible;
+    if (entity instanceof AISkill skill) {
+      visible = AISkillVisibility.visibleCopy(skill, viewPermissionFilter, caller);
+    } else if (entity instanceof LLMModel model) {
+      visible = filterConsumers(model, LLMModel.class, LLMModelResource.CONSUMERS, caller);
+    } else if (entity instanceof McpServer server) {
+      visible =
+          McpServerMasker.mask(
+              filterConsumers(server, McpServer.class, McpServerResource.CONSUMERS, caller));
+    } else if (entity instanceof PromptTemplate prompt) {
+      visible =
+          filterConsumers(prompt, PromptTemplate.class, PromptTemplateResource.CONSUMERS, caller);
+    } else {
+      visible = entity;
     }
-    return response;
+    return visible;
+  }
+
+  private <T extends EntityInterface<?>> T filterConsumers(
+      final T entity,
+      final Class<T> entityClass,
+      final ReferenceListField<T> field,
+      final SecurityContext caller) {
+    final List<EntityReference> refs = field.getter().apply(entity);
+    T result = entity;
+    if (!nullOrEmpty(refs)) {
+      final Set<UUID> hidden = viewPermissionFilter.hiddenIds(caller, refs);
+      if (!hidden.isEmpty()) {
+        result = JsonUtils.deepCopy(entity, entityClass);
+        field
+            .setter()
+            .accept(result, refs.stream().filter(ref -> !hidden.contains(ref.getId())).toList());
+      }
+    }
+    return result;
   }
 
   EntityInterface<?> approve(
@@ -246,7 +287,7 @@ final class AIGovernanceWorkflowService {
     EntityRepository<? extends EntityInterface<?>> repository =
         Entity.getEntityRepository(entityType);
     final EntityInterface<?> updated = repository.patch(null, entity.getId(), user, patch).entity();
-    return updated instanceof McpServer server ? McpServerMasker.mask(server) : updated;
+    return (EntityInterface<?>) visibleEntity(updated, securityContext);
   }
 
   private void authorizeViewByFqn(SecurityContext securityContext, String entityType, String fqn) {

@@ -195,12 +195,13 @@ public class SearchSourceBuilderFactoryTest {
     searchSettings
         .getGlobalSettings()
         .setAggregations(List.of(createAggregation("entityType", "entityType")));
+    final var request =
+        new SearchSourceBuilderFactory.RegistrySearchRequest(
+            types, "catalog", new SearchSourceBuilderFactory.SearchPage(4, 2), explain, !explain);
     final var elastic =
-        new ElasticSearchSourceBuilderFactory(searchSettings)
-            .buildRegistrySearchBuilder(types, "catalog", 4, 2, explain, !explain);
+        new ElasticSearchSourceBuilderFactory(searchSettings).buildRegistrySearchBuilder(request);
     final var open =
-        new OpenSearchSourceBuilderFactory(searchSettings)
-            .buildRegistrySearchBuilder(types, "catalog", 4, 2, explain, !explain);
+        new OpenSearchSourceBuilderFactory(searchSettings).buildRegistrySearchBuilder(request);
 
     assertEquals(
         types,

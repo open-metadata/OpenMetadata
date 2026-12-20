@@ -14,19 +14,16 @@ public abstract class AbstractSearchSourceBuilderFactory<S, Q, H, F>
   }
 
   @Override
-  public final S buildRegistrySearchBuilder(
-      List<String> types,
-      String query,
-      int from,
-      int size,
-      boolean explain,
-      boolean includeAggregations) {
-    final List<Q> clauses = types.stream().map(type -> scoredTypeClause(type, query)).toList();
-    final S request = requestMatchingAny(clauses, from, size, explain);
-    if (includeAggregations) {
-      addAggregationV2(request);
+  public final S buildRegistrySearchBuilder(RegistrySearchRequest request) {
+    final List<Q> clauses =
+        request.types().stream().map(type -> scoredTypeClause(type, request.query())).toList();
+    final S searchRequest =
+        requestMatchingAny(
+            clauses, request.page().from(), request.page().size(), request.explain());
+    if (request.includeAggregations()) {
+      addAggregationV2(searchRequest);
     }
-    return request;
+    return searchRequest;
   }
 
   private Q scoredTypeClause(String type, String query) {
