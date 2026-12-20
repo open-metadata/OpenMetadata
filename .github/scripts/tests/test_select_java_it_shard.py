@@ -617,21 +617,44 @@ def test_the_repo_plan_never_takes_more_runners_than_the_run_cap(
     assert SELECTOR.load_model(SELECTOR.DEFAULT_TIMINGS_PATH).max_run_shards == 26
 
 
+def test_the_run_cap_is_read_from_the_checked_in_model(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seed = json.loads(SELECTOR.DEFAULT_TIMINGS_PATH.read_text(encoding="utf-8"))
+    seed["model"]["max_run_shards"] = 18
+    checked_in = tmp_path / "it-timings.json"
+    checked_in.write_text(json.dumps(seed), encoding="utf-8")
+
+    total = 0
+    for profile in ("mysql-elasticsearch", "postgres-opensearch-redis"):
+        args = ["--plan", "--format", "json", "--profile", profile, "--seed-timings", str(checked_in)]
+        assert SELECTOR.main(args) == 0
+        total += len(json.loads(capsys.readouterr().out)["lanes"])
+    assert total == 18
+
+
 def test_the_checked_in_model_and_seeds_win_over_the_refreshed_timings(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     seeded = "org.openmetadata.it.tests.PipelineResourceIT"
+    measured = "org.openmetadata.it.tests.TableResourceIT"
     refreshed, checked_in = tmp_path / "refreshed.json", tmp_path / "checked-in.json"
-    refreshed.write_text(json.dumps({"model": {"budget_seconds": 500}, "classes": {}}), encoding="utf-8")
+    refreshed.write_text(
+        json.dumps({"model": {"budget_seconds": 500}, "classes": {measured: 111.0}}), encoding="utf-8"
+    )
     checked_in.write_text(
-        json.dumps({"model": {"budget_seconds": 700}, "classes": {seeded: 777.0}}), encoding="utf-8"
+        json.dumps(
+            {"model": {"budget_seconds": 700}, "classes": {seeded: 777.0, measured: 999.0}}
+        ),
+        encoding="utf-8",
     )
 
     weights = {
         c.fqcn: c.weight_seconds
         for c in SELECTOR.discover_test_classes(timings_path=refreshed, seed_timings_path=checked_in)
     }
-    assert weights[seeded] == 777.0
+    assert weights[seeded] == 777.0  # a seed fills a class the refreshed copy has not measured
+    assert weights[measured] == 111.0  # a measured class keeps its refreshed value
     args = ["--plan", "--format", "json", "--timings", str(refreshed), "--seed-timings", str(checked_in)]
     assert SELECTOR.main(args) == 0
     assert json.loads(capsys.readouterr().out)["model"]["budget_seconds"] == 700.0

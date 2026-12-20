@@ -29,7 +29,7 @@ predicted every shard's job within about 2 minutes.
 ## Decision
 - **Counts follow a budget.** `select_java_it_shard.py` gives each pool the fewest shards whose
   slowest estimated job fits `budget_seconds`, up to the pool's cap in `MAX_SHARDS` (parallel 12,
-  isolated 8, rdf 4, multi-node 1) and below the 64 KiB `-Dit.test` limit. The budget is 15
+  serial 8, rdf 4, multi-node 1) and below the 64 KiB `-Dit.test` limit. The budget is 15
   minutes: it keeps the 20 Dec shard count while cutting its slowest shard from 20-26 minutes. A
   pool that misses the budget at its cap is printed as a workflow warning, never capped silently.
 - **A run never uses more than `max_run_shards` runners.** It is a hard cap on both CI profiles
@@ -39,7 +39,8 @@ predicted every shard's job within about 2 minutes.
   dropped first, so any cap spreads the runners by load between profiles and pools; the shards
   then run past the budget and the plan warns. A cap below the run's number of non-empty pools
   (8 today) fails the plan rather than exceeding it. Each profile's plan job computes the same
-  split from the same timings.
+  split from the same timings; a nightly refresh landing between the two jobs' fetches can move
+  the run one runner off its cap, which the next run corrects.
 - **Packing minimises the estimate.** Serial classes, then concurrent ones longest first, each go
   to the shard whose estimate they raise least, which keeps long concurrent classes apart.
 - **Each profile packs against its own timings.** `.github/java-tests/it-timings.json` holds, per

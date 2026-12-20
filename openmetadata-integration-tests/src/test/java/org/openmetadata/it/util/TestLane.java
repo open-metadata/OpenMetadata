@@ -14,7 +14,7 @@ package org.openmetadata.it.util;
 public final class TestLane {
   /**
    * Needs the whole server to itself: it changes, or asserts on, state other tests share and cannot
-   * scope to its own data. Runs one class at a time: in CI in the {@code isolated-N} shards, locally
+   * scope to its own data. Runs one class at a time: in CI in the {@code serial-N} shards, locally
    * in the {@code global-state} Maven lane. The class Javadoc names that state and why it cannot be
    * scoped.
    */
