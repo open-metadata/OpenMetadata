@@ -17,6 +17,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
+from cachetools import LRUCache
 from looker_sdk.sdk.api40.models import LookmlModelExplore, LookmlModelExploreFieldset
 
 from metadata.generated.schema.api.data.createDashboardDataModel import (
@@ -38,6 +39,7 @@ from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.source.dashboard.looker.bulk_parser import BulkLkmlParser
 from metadata.ingestion.source.dashboard.looker.metadata import (
     DATAMODEL_LINEAGE_SENTINEL,
+    VIEWS_CACHE_MAXSIZE,
     LookerSource,
 )
 from metadata.ingestion.source.dashboard.looker.models import LookMlView
@@ -519,3 +521,21 @@ def test_extends_parent_honours_data_model_filter_pattern(looker, tmp_path):
 
     assert "main_orders_view" not in created_names, f"created data models: {created_names}"
     assert "main_child_view" in created_names, f"created data models: {created_names}"
+
+
+def test_views_cache_is_bounded(looker):
+    """`_views_cache` must be an LRU cache with an explicit cap (AGENTS.md: no uncapped dict caches).
+
+    Model-scoped view data models are cached per (model, view) pair, so the dict grew with the
+    size of the Looker instance instead of evicting old entries.
+    """
+    assert isinstance(looker._views_cache, LRUCache)
+    assert looker._views_cache.maxsize == VIEWS_CACHE_MAXSIZE
+
+    model = data_model("main_orders_view")
+    for index in range(VIEWS_CACHE_MAXSIZE + 10):
+        looker._views_cache[f"model_{index}_orders_view"] = model
+
+    assert len(looker._views_cache) == VIEWS_CACHE_MAXSIZE
+    assert "model_0_orders_view" not in looker._views_cache
+    assert "model_10_orders_view" in looker._views_cache
