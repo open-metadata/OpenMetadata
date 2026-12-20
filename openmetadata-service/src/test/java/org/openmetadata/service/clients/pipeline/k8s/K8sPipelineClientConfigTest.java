@@ -24,6 +24,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.sdk.exception.PipelineServiceClientException;
 
 class K8sPipelineClientConfigTest {
@@ -50,6 +52,16 @@ class K8sPipelineClientConfigTest {
     final var mount = config.getExtraVolumeMounts().getFirst();
     assertEquals("krb5.conf", mount.getSubPath());
     assertTrue(mount.getReadOnly());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "  \t\n"})
+  void blankVolumeSettingsUseEmptyDefaults(final String blank) {
+    final var config =
+        new K8sPipelineClientConfig(Map.of("extraVolumes", blank, "extraVolumeMounts", blank));
+
+    assertEquals(List.of(), config.getExtraVolumes());
+    assertEquals(List.of(), config.getExtraVolumeMounts());
   }
 
   @Test

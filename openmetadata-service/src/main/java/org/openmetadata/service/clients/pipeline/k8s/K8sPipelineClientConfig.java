@@ -106,8 +106,9 @@ public class K8sPipelineClientConfig {
   private static <T> List<T> parsePodList(
       final Map<String, Object> params, final String key, final Class<T[]> type) {
     final Object value = params.get(key);
+    final boolean blank = value instanceof String text && text.isBlank();
     List<T> result = List.of();
-    if (value != null) {
+    if (value != null && !blank) {
       final String json = value instanceof String raw ? raw : JSON.serialize(value);
       try {
         final T[] entries = JSON.deserialize(json, type);
