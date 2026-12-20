@@ -679,6 +679,25 @@ public class DomainRepository extends EntityRepository<Domain> {
   }
 
   @Override
+  protected Runnable preparePostDeleteCleanup(List<Domain> domains) {
+    final List<EntityReference> referencers =
+        domains.stream()
+            .flatMap(domain -> domainReferencers(domain.getId()).stream())
+            .map(DomainRepository::toAssetReference)
+            .distinct()
+            .toList();
+    return () -> searchRepository.refreshTestResultScopesAfterDomainChange(referencers);
+  }
+
+  private List<CollectionDAO.EntityRelationshipRecord> domainReferencers(UUID domainId) {
+    return daoCollection.relationshipDAO().findTo(domainId, DOMAIN, Relationship.HAS.ordinal());
+  }
+
+  private static EntityReference toAssetReference(CollectionDAO.EntityRelationshipRecord record) {
+    return new EntityReference().withId(record.getId()).withType(record.getType());
+  }
+
+  @Override
   protected void postDelete(Domain entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
     // Domain delete is hard and recursive, so a condition naming this domain or a sub-domain can
@@ -1087,13 +1106,12 @@ public class DomainRepository extends EntityRepository<Domain> {
       // Pull the referencer FQN from the relationship record JSON so the by-name cache variant
       // is evicted alongside the by-id one. Without it, GET-by-name for assets that embed this
       // domain would keep returning the stale domain reference until TTL.
-      List<CollectionDAO.EntityRelationshipRecord> referencers =
-          daoCollection
-              .relationshipDAO()
-              .findTo(domainId, Entity.DOMAIN, Relationship.HAS.ordinal());
+      List<CollectionDAO.EntityRelationshipRecord> referencers = domainReferencers(domainId);
       for (CollectionDAO.EntityRelationshipRecord record : referencers) {
         EntityRepository.invalidateCacheForReferencedEntity(record);
       }
+      searchRepository.refreshTestResultScopesAfterDomainChange(
+          referencers.stream().map(DomainRepository::toAssetReference).toList());
     }
 
     private void updateEntityLinks(String oldFqn, String newFqn, Domain updated) {

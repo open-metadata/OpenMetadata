@@ -14,15 +14,13 @@ package org.openmetadata.service.search;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
-import es.co.elastic.clients.elasticsearch.core.bulk.BulkOperation;
 import java.io.IOException;
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
-import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration.SearchType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
@@ -44,17 +42,6 @@ public final class TimeSeriesIndexRebuild {
   private TimeSeriesIndexRebuild() {}
 
   private record Written(long indexed, long leftOut) {}
-
-  private record Document(String id, Map<String, Object> source) {
-    BulkOperation elasticSearch(String index) {
-      return BulkOperation.of(op -> op.index(i -> i.index(index).id(id).document(source)));
-    }
-
-    os.org.opensearch.client.opensearch.core.bulk.BulkOperation openSearch(String index) {
-      return os.org.opensearch.client.opensearch.core.bulk.BulkOperation.of(
-          op -> op.index(i -> i.index(index).id(id).document(source)));
-    }
-  }
 
   /** Rebuilds the indices whose search access fields cannot be upgraded in place. */
   public static void rebuildAccessIndicesOnUpgrade(
@@ -133,6 +120,7 @@ public final class TimeSeriesIndexRebuild {
     final Written written;
     try {
       written = indexEveryRecord(searchRepository, entityType, stagedIndex);
+      searchRepository.getSearchClient().refreshIndex(stagedIndex);
     } catch (IOException | RuntimeException e) {
       discard(searchRepository, entityType, stagedIndex, e);
       throw e;
@@ -154,43 +142,6 @@ public final class TimeSeriesIndexRebuild {
     }
   }
 
-  /**
-   * Unlike a realtime write, a backfill must account for every item before promoting the index.
-   * The retry queue would retry a time-series item against the live index, not this staged copy.
-   */
-  private static void writeBatch(
-      final SearchClient client, final String index, final List<Document> documents)
-      throws IOException {
-    if (client.getSearchType() == SearchType.ELASTICSEARCH) {
-      final var response =
-          client.bulkElasticSearch(
-              documents.stream().map(doc -> doc.elasticSearch(index)).toList());
-      requireComplete(documents.size(), response.items().size());
-      for (final var item : response.items()) {
-        if (item.error() != null) {
-          throw new IOException("Could not index " + item.id() + ": " + item.error().reason());
-        }
-      }
-    } else {
-      final var response =
-          client.bulkOpenSearch(documents.stream().map(doc -> doc.openSearch(index)).toList());
-      requireComplete(documents.size(), response.items().size());
-      for (final var item : response.items()) {
-        if (item.error() != null) {
-          throw new IOException("Could not index " + item.id() + ": " + item.error().reason());
-        }
-      }
-    }
-  }
-
-  private static void requireComplete(final int submitted, final int acknowledged)
-      throws IOException {
-    if (acknowledged != submitted) {
-      throw new IOException(
-          String.format("Search acknowledged %d of %d staged writes", acknowledged, submitted));
-    }
-  }
-
   private static Written indexEveryRecord(
       final SearchRepository searchRepository, final String entityType, final String index)
       throws IOException {
@@ -200,10 +151,11 @@ public final class TimeSeriesIndexRebuild {
     String cursor = null;
     do {
       final ResultList<? extends EntityTimeSeriesInterface> page = nextPage(records, cursor);
-      final List<Document> documents = documentsOf(searchRepository, entityType, page.getData());
+      final Map<String, Map<String, Object>> documents =
+          documentsOf(searchRepository, entityType, page.getData());
       leftOut += page.getData().size() - documents.size() + listOrEmpty(page.getErrors()).size();
       if (!documents.isEmpty()) {
-        writeBatch(searchRepository.getSearchClient(), index, documents);
+        searchRepository.getSearchClient().writeRebuildBatch(index, documents);
         indexed += documents.size();
       }
       cursor = page.getPaging() == null ? null : page.getPaging().getAfter();
@@ -227,11 +179,11 @@ public final class TimeSeriesIndexRebuild {
    * A record whose required parent is gone is left out, as it is when it is first indexed. Other
    * indexing failures stop the rebuild, which then runs again at the next migrate.
    */
-  private static List<Document> documentsOf(
+  private static Map<String, Map<String, Object>> documentsOf(
       final SearchRepository searchRepository,
       final String entityType,
       final List<? extends EntityTimeSeriesInterface> records) {
-    final List<Document> documents = new ArrayList<>();
+    final Map<String, Map<String, Object>> documents = new LinkedHashMap<>();
     for (final EntityTimeSeriesInterface record : records) {
       try {
         final Map<String, Object> document =
@@ -239,7 +191,7 @@ public final class TimeSeriesIndexRebuild {
                 .getSearchIndexFactory()
                 .buildIndex(entityType, record)
                 .buildSearchIndexDoc();
-        documents.add(new Document(record.getId().toString(), document));
+        documents.put(record.getId().toString(), document);
       } catch (EntityNotFoundException e) {
         LOG.debug("Left out {} record {}: {}", entityType, record.getId(), e.getMessage());
       }

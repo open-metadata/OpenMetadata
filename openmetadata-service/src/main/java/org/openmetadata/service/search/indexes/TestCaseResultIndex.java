@@ -80,8 +80,6 @@ public record TestCaseResultIndex(TestCaseResult testCaseResult) implements Sear
     Table parentTable = resolveParentTable(testCase);
     inheritParentTerms(testCase, parentTable);
     Map<String, Object> testCaseMap = JsonUtils.getMap(testCase);
-    esDoc.put("testSuites", testCaseMap.get("testSuites"));
-    esDoc.put("testSuite", testCaseMap.get("testSuite"));
     testCaseMap
         .keySet()
         .removeAll(Set.of("testSuites", "testSuite", "testCaseResult", "testDefinition"));
@@ -90,7 +88,9 @@ public record TestCaseResultIndex(TestCaseResult testCaseResult) implements Sear
     if (testDefinition != null) {
       esDoc.put("testDefinition", buildTestDefinitionMap(testDefinition, testCase));
     }
-    setParentRelationships(parentTable, esDoc);
+    esDoc.putAll(JsonUtils.getMap(parentFields(parentTable, testCase)));
+    // The named result endpoint evaluates domain rules against the tested table.
+    esDoc.put(Entity.FIELD_DOMAINS, getEntitiesWithDisplayName(parentTable.getDomains()));
     return esDoc;
   }
 
@@ -152,20 +152,18 @@ public record TestCaseResultIndex(TestCaseResult testCaseResult) implements Sear
     return testDefinitionMap;
   }
 
-  /** Denormalizes the parent relationships for search. */
-  private void setParentRelationships(Table table, Map<String, Object> esDoc) {
-    esDoc.put("database", table.getDatabase());
-    esDoc.put("databaseSchema", table.getDatabaseSchema());
-    esDoc.put("service", table.getService());
-    esDoc.put("table", table.getEntityReference());
-    // The named result endpoint evaluates domain rules against the tested table.
-    esDoc.put(Entity.FIELD_DOMAINS, getEntitiesWithDisplayName(table.getDomains()));
-    if (table.getServiceType() != null) {
-      esDoc.put("serviceType", table.getServiceType());
-    }
-    if (table.getCertification() != null) {
-      esDoc.put("certification", table.getCertification());
-    }
+  /** The parent copies that a result must carry when a test case moves. */
+  public static Map<String, Object> parentFields(Table table, TestCase testCase) {
+    final Map<String, Object> fields = new HashMap<>();
+    fields.put("database", table.getDatabase());
+    fields.put("databaseSchema", table.getDatabaseSchema());
+    fields.put("service", table.getService());
+    fields.put("table", table.getEntityReference());
+    fields.put("serviceType", table.getServiceType());
+    fields.put("certification", table.getCertification());
+    fields.put("testSuite", testCase.getTestSuite());
+    fields.put("testSuites", testCase.getTestSuites());
+    return fields;
   }
 
   public static Map<String, Float> getFields() {

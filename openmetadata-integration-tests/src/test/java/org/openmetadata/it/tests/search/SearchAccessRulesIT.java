@@ -261,8 +261,11 @@ public class SearchAccessRulesIT {
       final Domain own = createDomain(admin, prefix + "_own", cleanup);
       final Domain other = createDomain(admin, prefix + "_other", cleanup);
       final DatabaseSchema schema = resultSchema(ns);
+      final DatabaseSchema destinationSchema =
+          DatabaseSchemaTestFactory.createSimpleWithName(
+              "dst" + prefix, ns, DatabaseServiceTestFactory.createSnowflake(ns));
       final Table original = createTableInDomain(admin, schema, prefix + "_a", own);
-      final Table destination = createTableInDomain(admin, schema, prefix + "_b", other);
+      final Table destination = createTableInDomain(admin, destinationSchema, prefix + "_b", other);
       final TestCase testCase = createRowCountCase(admin, original);
       final String path = "/v1/dataQuality/testCases/" + testCase.getId();
       patchResultParent(admin, path, "add", "/domains", List.of(other.getEntityReference()));
@@ -293,6 +296,7 @@ public class SearchAccessRulesIT {
       awaitResultCases(otherReader, destination.getFullyQualifiedName(), visible);
       awaitResultCases(ownReader, scope, Set.of());
       awaitResultCases(admin, original.getFullyQualifiedName(), Set.of());
+      assertResultParents(admin, testCase, destination);
 
       patchResultParent(
           admin,
@@ -301,10 +305,225 @@ public class SearchAccessRulesIT {
           "/domains",
           List.of(own.getEntityReference()));
       awaitResultCases(ownReader, destination.getFullyQualifiedName(), visible);
-      awaitResultCases(otherReader, scope, Set.of());
+      awaitResultCases(otherReader, destination.getFullyQualifiedName(), Set.of());
+      admin
+          .tables()
+          .delete(original.getId().toString(), Map.of("hardDelete", "true", "recursive", "true"));
+      Awaitility.await()
+          .atMost(Duration.ofSeconds(60))
+          .untilAsserted(
+              () -> {
+                final OpenMetadataException missing =
+                    assertThrows(
+                        OpenMetadataException.class,
+                        () -> admin.tables().get(original.getId().toString()));
+                assertEquals(404, missing.getStatusCode());
+              });
+      awaitResultCases(ownReader, destination.getFullyQualifiedName(), visible);
     } finally {
       drain(cleanup);
     }
+  }
+
+  @Test
+  void existingResultsFollowColumnChangesWithinTheirTable(final TestNamespace ns)
+      throws IOException {
+    assumeTheServerTrustsHarnessSignedTokens();
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Table table =
+        admin
+            .tables()
+            .create(
+                new CreateTable()
+                    .withName(ns.shortPrefix() + "_tbl")
+                    .withDatabaseSchema(resultSchema(ns).getFullyQualifiedName())
+                    .withColumns(
+                        List.of(
+                            new Column().withName("amount").withDataType(ColumnDataType.INT),
+                            new Column().withName("balance").withDataType(ColumnDataType.INT))));
+    final TestCase testCase =
+        TestCaseBuilder.create(admin)
+            .name("not_null")
+            .forColumn(table, "amount")
+            .testDefinition("columnValuesToBeNotNull")
+            .create();
+    reportTestCaseResult(admin, testCase);
+    final String tableFqn = table.getFullyQualifiedName();
+    final Set<String> resultCases = Set.of(testCase.getFullyQualifiedName());
+    awaitResultCases(admin, tableFqn + ".amount", resultCases);
+
+    final String link = "<#E::table::" + tableFqn + "::columns::balance>";
+    patchResultParent(
+        admin, "/v1/dataQuality/testCases/" + testCase.getId(), "replace", "/entityLink", link);
+    assertEquals(link, admin.testCases().get(testCase.getId().toString()).getEntityLink());
+    awaitResultCases(admin, tableFqn + ".balance", resultCases);
+    awaitResultCases(admin, tableFqn + ".amount", Set.of());
+  }
+
+  private static void assertResultParents(
+      final OpenMetadataClient admin, final TestCase testCase, final Table destination)
+      throws IOException {
+    final SearchRepository search = Entity.getSearchRepository();
+    final String index =
+        search.getIndexMapping(Entity.TEST_CASE_RESULT).getIndexName(search.getClusterAlias());
+    final JsonNode source =
+        indexedResults(search, index, storedResult(testCase).getId()).path(0).path("_source");
+    final TestCase moved =
+        admin.testCases().get(testCase.getId().toString(), "testSuite,testSuites");
+    assertEquals(destination.getId().toString(), source.path("table").path("id").asText());
+    assertEquals(
+        destination.getDatabase().getId().toString(), source.path("database").path("id").asText());
+    assertEquals(
+        destination.getDatabaseSchema().getId().toString(),
+        source.path("databaseSchema").path("id").asText());
+    assertEquals(
+        destination.getService().getId().toString(), source.path("service").path("id").asText());
+    assertEquals(destination.getServiceType().value(), source.path("serviceType").asText());
+    assertEquals(
+        moved.getTestSuite().getId().toString(), source.path("testSuite").path("id").asText());
+    assertEquals(
+        moved.getTestSuites().getFirst().getId().toString(),
+        source.path("testSuites").path(0).path("id").asText());
+  }
+
+  @Test
+  void existingResultsFollowDomainChangesInheritedFromTheirService(final TestNamespace ns)
+      throws Exception {
+    assumeTheServerTrustsHarnessSignedTokens();
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      final String prefix = ns.shortPrefix();
+      final Domain own = createDomain(admin, prefix + "_own", cleanup);
+      final Domain other = createDomain(admin, prefix + "_other", cleanup);
+      final var service = DatabaseServiceTestFactory.createPostgres(ns);
+      final String path = "/v1/services/databaseServices/" + service.getId();
+      patchResultParent(admin, path, "add", "/domains", List.of(other.getEntityReference()));
+      final DatabaseSchema schema =
+          DatabaseSchemaTestFactory.createSimpleWithName("sc" + prefix, ns, service);
+      final TestCase testCase =
+          reportTestCaseResult(admin, createTableInDomain(admin, schema, prefix + "_tbl", null));
+      final int historySize = 501;
+      addHistoricalResults(testCase, historySize - 1);
+      final OpenMetadataClient ownReader = resultReader(admin, prefix + "_own", own, cleanup);
+      final OpenMetadataClient otherReader = resultReader(admin, prefix + "_other", other, cleanup);
+      enableAccessControl(admin, cleanup);
+      final String scope = schema.getFullyQualifiedName();
+      awaitResultTotal(otherReader, scope, historySize);
+
+      patchResultParent(admin, path, "replace", "/domains", List.of(own.getEntityReference()));
+      awaitResultTotal(ownReader, scope, historySize);
+      awaitResultTotal(otherReader, scope, 0);
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  @Test
+  void existingResultsFollowRenamedAndDeletedDomains(final TestNamespace ns) throws IOException {
+    assumeTheServerTrustsHarnessSignedTokens();
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Deque<Runnable> cleanup = new ArrayDeque<>();
+    try {
+      final String prefix = ns.shortPrefix();
+      final Domain inherited = createDomain(admin, prefix + "_inherited", cleanup);
+      final Domain parent = createDomain(admin, prefix + "_parent", cleanup);
+      final Domain assigned = createDomain(admin, prefix + "_child", parent, cleanup);
+      final var service = DatabaseServiceTestFactory.createPostgres(ns);
+      patchResultParent(
+          admin,
+          "/v1/services/databaseServices/" + service.getId(),
+          "add",
+          "/domains",
+          List.of(inherited.getEntityReference()));
+      final DatabaseSchema schema =
+          DatabaseSchemaTestFactory.createSimpleWithName("sc" + prefix, ns, service);
+      final Table table = createTableInDomain(admin, schema, prefix + "_tbl", assigned);
+      final TestCase testCase = reportTestCaseResult(admin, table);
+      final UUID resultId = storedResult(testCase).getId();
+      final Table parentTable = createTableInDomain(admin, schema, prefix + "_parent_tbl", parent);
+      final UUID parentResultId = storedResult(reportTestCaseResult(admin, parentTable)).getId();
+      final OpenMetadataClient reader =
+          resultReader(admin, prefix + "_inherited", inherited, cleanup);
+      enableAccessControl(admin, cleanup);
+      awaitResultCases(reader, table.getFullyQualifiedName(), Set.of());
+      awaitIndexedResultDomain(resultId, assigned.getFullyQualifiedName());
+
+      final String renamed = prefix + "_renamed";
+      patchResultParent(admin, "/v1/domains/" + parent.getId(), "replace", "/name", renamed);
+      awaitIndexedResultDomain(resultId, renamed + "." + assigned.getName());
+      awaitIndexedResultDomain(parentResultId, renamed);
+
+      admin.domains().delete(parent.getId().toString(), Map.of("recursive", "true"));
+      awaitIndexedResultDomain(resultId, inherited.getFullyQualifiedName());
+      awaitIndexedResultDomain(parentResultId, inherited.getFullyQualifiedName());
+      awaitResultCases(
+          reader, table.getFullyQualifiedName(), Set.of(testCase.getFullyQualifiedName()));
+    } finally {
+      drain(cleanup);
+    }
+  }
+
+  private static void awaitIndexedResultDomain(final UUID resultId, final String domainFqn) {
+    final SearchRepository search = Entity.getSearchRepository();
+    final String index =
+        search.getIndexMapping(Entity.TEST_CASE_RESULT).getIndexName(search.getClusterAlias());
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () -> {
+              final JsonNode domains =
+                  indexedResults(search, index, resultId).path(0).path("_source").path("domains");
+              assertEquals(1, domains.size());
+              assertEquals(domainFqn, domains.path(0).path("fullyQualifiedName").asText());
+            });
+  }
+
+  private static void addHistoricalResults(final TestCase testCase, final int count)
+      throws IOException {
+    final SearchRepository search = Entity.getSearchRepository();
+    final TestCaseResult first = storedResult(testCase);
+    final Map<String, Object> initial =
+        search
+            .getSearchIndexFactory()
+            .buildIndex(Entity.TEST_CASE_RESULT, first)
+            .buildSearchIndexDoc();
+    final Map<String, Map<String, Object>> documents = new HashMap<>();
+    final var rows = Entity.getCollectionDAO().testCaseResultTimeSeriesDao();
+    for (int i = 1; i <= count; i++) {
+      final UUID id = UUID.randomUUID();
+      final long timestamp = first.getTimestamp() + i;
+      final TestCaseResult result =
+          new TestCaseResult()
+              .withId(id)
+              .withTestCaseFQN(testCase.getFullyQualifiedName())
+              .withTimestamp(timestamp)
+              .withTestCaseStatus(TestCaseStatus.Success);
+      rows.insert(
+          testCase.getFullyQualifiedName(),
+          TESTCASE_RESULT_EXTENSION,
+          Entity.TEST_CASE_RESULT,
+          JsonUtils.pojoToJson(result),
+          (UUID) null);
+      final Map<String, Object> copy = new HashMap<>(initial);
+      copy.put("id", id.toString());
+      copy.put("timestamp", timestamp);
+      copy.put("@timestamp", timestamp);
+      documents.put(id.toString(), copy);
+    }
+    final String index =
+        search.getIndexMapping(Entity.TEST_CASE_RESULT).getIndexName(search.getClusterAlias());
+    search.getSearchClient().writeRebuildBatch(index, documents);
+    search.getSearchClient().refreshIndex(index);
+  }
+
+  private static void awaitResultTotal(
+      final OpenMetadataClient client, final String scope, final int count) {
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () -> assertResultPage(resultPage(client, scope, false, 0, 0), Set.of(), count));
   }
 
   private static void patchResultParent(
@@ -1701,7 +1920,7 @@ public class SearchAccessRulesIT {
                 .withDatabaseSchema(schema.getFullyQualifiedName())
                 .withColumns(
                     List.of(new Column().withName("amount").withDataType(ColumnDataType.INT)))
-                .withDomains(List.of(domain.getFullyQualifiedName())));
+                .withDomains(domain == null ? null : List.of(domain.getFullyQualifiedName())));
   }
 
   private static void awaitColumns(

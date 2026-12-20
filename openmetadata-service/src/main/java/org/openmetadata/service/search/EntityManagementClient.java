@@ -38,6 +38,15 @@ public interface EntityManagementClient {
   void createEntities(String indexName, List<Map<String, String>> docsAndIds) throws IOException;
 
   /**
+   * Writes documents to a staged index. Returns only when every bulk item was acknowledged.
+   * Refresh and promotion are the caller's responsibility.
+   */
+  default void writeRebuildBatch(String indexName, Map<String, Map<String, Object>> documents)
+      throws IOException {
+    throw new UnsupportedOperationException("Staged bulk writes are not supported");
+  }
+
+  /**
    * Creates or updates a time series entity in the specified index.
    *
    * @param indexName the name of the index

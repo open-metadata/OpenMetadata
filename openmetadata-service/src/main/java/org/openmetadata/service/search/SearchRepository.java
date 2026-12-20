@@ -173,6 +173,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CustomPropertyReferences;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
+import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.InheritedFieldPropagationCheck.Origin;
@@ -3456,7 +3457,7 @@ public class SearchRepository {
     propagateToRelatedEntities(entityType, changeDescription, indexMapping, entity);
     if (changesTestResultDomains(entityType, changeDescription)) {
       if (propagated.origin() == Origin.REPLAY) {
-        TestCaseResultDomains.refresh(this, entity.getEntityReference());
+        TestCaseResultDomains.replay(this, entity.getEntityReference());
       } else {
         TestCaseResultDomains.afterChange(this, entity.getEntityReference());
       }
@@ -4092,6 +4093,10 @@ public class SearchRepository {
     }
   }
 
+  public void refreshTestResultScopesAfterDomainChange(final List<EntityReference> assets) {
+    TestCaseResultDomains.afterDomainChange(this, assets);
+  }
+
   /**
    * The moved assets' chunks, and those of their children that inherit the domain, keep their own
    * copy of it. The move runs inside the data product's update transaction, and the refresh reads
@@ -4598,7 +4603,9 @@ public class SearchRepository {
   private boolean changesTestResultDomains(String entityType, ChangeDescription change) {
     return TestCaseResultDomains.isSource(entityType)
         && (hasFieldChange(change, FIELD_DOMAINS)
-            || (Entity.TEST_CASE.equals(entityType) && hasFieldChange(change, "entity")));
+            || (Entity.TEST_CASE.equals(entityType)
+                && (hasFieldChange(change, "entity")
+                    || hasFieldChange(change, TestCaseRepository.FIELD_ENTITY_LINK))));
   }
 
   private void reindexQueriesForDomainSource(String entityType, UUID entityId, String entityFqn) {

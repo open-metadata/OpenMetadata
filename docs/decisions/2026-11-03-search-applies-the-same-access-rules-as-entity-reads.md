@@ -132,8 +132,23 @@ The top-level domains in a test result document come from the table the test cas
 tests. The named result endpoint uses that table to authorize the read. The embedded test case
 carries its own effective domains.
 
-Historical results follow changes to the linked table and its domains. A full live result write
-checks the projection against the database after writing. A staged rebuild reconciles the results
-against the database before swapping its aliases. This ordering preserves a domain change when
-an in-flight write started with an earlier copy. The upgrade stages a new index because the old
-dynamic domain ID mapping cannot be changed in place.
+Historical results follow changes to the linked table and its domains. Moving a case also refreshes
+the table, database, schema, service and test suite references copied onto its results. A live result
+write checks the scope against the database after writing so a delayed write follows the current link.
+
+Reconciliation reads 250 test cases per page to bound the map of their scopes. Each search write
+matches at most 500 result IDs, so a case with a long history still uses bounded writes. A service,
+database or schema domain change queues a result refresh with the managed background worker after
+commit. Renaming or deleting a domain also queues refreshes for its referring assets. Deletion
+captures those assets before removing the relationship so they can be checked for inherited domains
+after commit. Each server runs one result refresh job at a time to leave capacity for other jobs.
+These jobs carry their own state and heartbeat. A failed refresh can run up to three times with a
+ten-second delay between attempts, loading the current scope on each attempt. A failed source
+does not stop other sources in its job, and only the failed sources are retried.
+
+An upgrade stages a new index because the old dynamic domain ID mapping cannot be changed in place.
+Each bulk item must be acknowledged by the staged index before the backfill finishes. The live
+write retry queue serves a different index and cannot complete the backfill. After the last bulk
+write is acknowledged, reconcile the staged result scopes from the linked tables and test cases
+before swapping aliases. A reconciliation failure aborts promotion and leaves the live index
+serving. Bootstrap can promote its empty index before test case repositories are registered.
