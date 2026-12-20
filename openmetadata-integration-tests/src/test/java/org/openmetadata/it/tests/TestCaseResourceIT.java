@@ -23,7 +23,11 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Rest5Client;
 import io.github.resilience4j.core.IntervalFunction;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
+import java.net.URI;
 import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -113,6 +117,7 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.Permission;
@@ -3380,12 +3385,8 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     // Update the parameter values (not the definition)
     testCase.setParameterValues(
         List.of(
-            new org.openmetadata.schema.tests.TestCaseParameterValue()
-                .withName("minValue")
-                .withValue("25"),
-            new org.openmetadata.schema.tests.TestCaseParameterValue()
-                .withName("maxValue")
-                .withValue("200")));
+            new TestCaseParameterValue().withName("minValue").withValue("25"),
+            new TestCaseParameterValue().withName("maxValue").withValue("200")));
 
     TestCase updated = patchEntity(testCase.getId().toString(), testCase);
     assertNotNull(updated.getParameterValues());
@@ -4030,9 +4031,9 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .parameter("value", "100")
             .create();
 
-    testCase.setEntityStatus(org.openmetadata.schema.type.EntityStatus.APPROVED);
+    testCase.setEntityStatus(EntityStatus.APPROVED);
     TestCase updated = patchEntity(testCase.getId().toString(), testCase);
-    assertEquals(org.openmetadata.schema.type.EntityStatus.APPROVED, updated.getEntityStatus());
+    assertEquals(EntityStatus.APPROVED, updated.getEntityStatus());
   }
 
   @Test
@@ -4072,7 +4073,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     String tableLink2 = "<#E::table::" + table2.getFullyQualifiedName() + ">";
 
     // Create 10 test cases, alternating between tables
-    java.util.List<CreateTestCase> createRequests = new java.util.ArrayList<>();
+    List<CreateTestCase> createRequests = new ArrayList<>();
     for (int i = 0; i < 10; i++) {
       CreateTestCase request = new CreateTestCase();
       request.setName(ns.prefix("bulk_test_" + i));
@@ -4207,7 +4208,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     invalidRequest.setTestDefinition("columnValuesToBeNotNull");
 
     assertThrows(
-        org.openmetadata.sdk.exceptions.OpenMetadataException.class,
+        OpenMetadataException.class,
         () -> client.testCases().create(invalidRequest),
         "Should fail for non-existent column");
   }
@@ -4225,7 +4226,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         List.of(new TestCaseParameterValue().withName("value").withValue("100")));
 
     assertThrows(
-        org.openmetadata.sdk.exceptions.OpenMetadataException.class,
+        OpenMetadataException.class,
         () -> client.testCases().create(invalidRequest),
         "Should fail for non-existent table in entity link");
   }
@@ -5824,29 +5825,24 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     String shortId = ns.uniqueShortId();
 
     // Create service using existing pattern
-    org.openmetadata.schema.services.connections.database.PostgresConnection conn =
-        org.openmetadata.sdk.fluent.DatabaseServices.postgresConnection()
-            .hostPort("localhost:5432")
-            .username("test")
-            .build();
+    PostgresConnection conn =
+        DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
 
     DatabaseService service =
-        org.openmetadata.sdk.fluent.DatabaseServices.builder()
+        DatabaseServices.builder()
             .name("pg2_" + shortId)
             .connection(conn)
             .description("Test Postgres service")
             .create();
 
     // Create database
-    org.openmetadata.schema.api.data.CreateDatabase dbReq =
-        new org.openmetadata.schema.api.data.CreateDatabase();
+    CreateDatabase dbReq = new CreateDatabase();
     dbReq.setName("db2_" + shortId);
     dbReq.setService(service.getFullyQualifiedName());
-    org.openmetadata.schema.entity.data.Database database = client.databases().create(dbReq);
+    Database database = client.databases().create(dbReq);
 
     // Create schema
-    org.openmetadata.schema.api.data.CreateDatabaseSchema schemaReq =
-        new org.openmetadata.schema.api.data.CreateDatabaseSchema();
+    CreateDatabaseSchema schemaReq = new CreateDatabaseSchema();
     schemaReq.setName("sc2_" + shortId);
     schemaReq.setDatabase(database.getFullyQualifiedName());
     DatabaseSchema schema = client.databaseSchemas().create(schemaReq);
@@ -7093,17 +7089,15 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     long timestamp1 = System.currentTimeMillis() - 86400000L;
     long timestamp2 = System.currentTimeMillis();
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult result1 =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult result1 = new CreateTestCaseResult();
     result1.setTimestamp(timestamp1);
-    result1.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Success);
+    result1.setTestCaseStatus(TestCaseStatus.Success);
     result1.setResult("First test result");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), result1);
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult result2 =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult result2 = new CreateTestCaseResult();
     result2.setTimestamp(timestamp2);
-    result2.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed);
+    result2.setTestCaseStatus(TestCaseStatus.Failed);
     result2.setResult("Second test result");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), result2);
 
@@ -7117,8 +7111,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
               assertNotNull(fetchedCase.getTestCaseResult());
               assertEquals(timestamp2, fetchedCase.getTestCaseResult().getTimestamp());
               assertEquals(
-                  org.openmetadata.schema.tests.type.TestCaseStatus.Failed,
-                  fetchedCase.getTestCaseResult().getTestCaseStatus());
+                  TestCaseStatus.Failed, fetchedCase.getTestCaseResult().getTestCaseStatus());
             });
   }
 
@@ -7546,22 +7539,19 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .parameter("value", "100")
             .create();
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult failedResult =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult failedResult = new CreateTestCaseResult();
     failedResult.setTimestamp(System.currentTimeMillis());
-    failedResult.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Failed);
+    failedResult.setTestCaseStatus(TestCaseStatus.Failed);
     failedResult.setResult("Test failed");
     client.testCaseResults().create(testCase.getFullyQualifiedName(), failedResult);
 
-    org.openmetadata.schema.type.TableData sampleData =
-        new org.openmetadata.schema.type.TableData();
+    TableData sampleData = new TableData();
     sampleData.setColumns(List.of("id", "name"));
     sampleData.setRows(List.of(List.of("1", "test1"), List.of("2", "test2")));
 
     client.testCases().addFailedRowsSample(testCase.getId().toString(), sampleData);
 
-    org.openmetadata.schema.type.TableData fetchedSample =
-        client.testCases().getFailedRowsSample(testCase.getId().toString());
+    TableData fetchedSample = client.testCases().getFailedRowsSample(testCase.getId().toString());
 
     assertNotNull(fetchedSample);
     assertEquals(2, fetchedSample.getColumns().size());
@@ -7684,19 +7674,16 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
     long timestamp = System.currentTimeMillis();
 
-    org.openmetadata.schema.api.tests.CreateTestCaseResult result =
-        new org.openmetadata.schema.api.tests.CreateTestCaseResult();
+    CreateTestCaseResult result = new CreateTestCaseResult();
     result.setTimestamp(timestamp);
-    result.setTestCaseStatus(org.openmetadata.schema.tests.type.TestCaseStatus.Success);
+    result.setTestCaseStatus(TestCaseStatus.Success);
     result.setResult("Initial result");
 
-    org.openmetadata.schema.tests.type.TestCaseResult createdResult =
+    TestCaseResult createdResult =
         client.testCaseResults().create(testCase.getFullyQualifiedName(), result);
 
     assertNotNull(createdResult);
-    assertEquals(
-        org.openmetadata.schema.tests.type.TestCaseStatus.Success,
-        createdResult.getTestCaseStatus());
+    assertEquals(TestCaseStatus.Success, createdResult.getTestCaseStatus());
 
     TestCase fetchedCase = client.testCases().get(testCase.getId().toString(), "testCaseResult");
     assertNotNull(fetchedCase.getTestCaseResult());
@@ -7943,10 +7930,10 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   void testFluentWithMultipleParameters(TestNamespace ns) {
     Table table = createTable(ns);
 
-    org.openmetadata.sdk.fluent.TestCases.setDefaultClient(SdkClients.adminClient());
+    TestCases.setDefaultClient(SdkClients.adminClient());
 
     TestCase testCase =
-        org.openmetadata.sdk.fluent.TestCases.create()
+        TestCases.create()
             .name(ns.prefix("fluent_params"))
             .forTable(table)
             .testDefinition("tableRowCountToBeBetween")
@@ -8873,11 +8860,8 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
                               .build());
 
               assertNotNull(response);
-              org.openmetadata.schema.utils.ResultList<TestCase> results =
-                  JsonUtils.readValue(
-                      response,
-                      new com.fasterxml.jackson.core.type.TypeReference<
-                          org.openmetadata.schema.utils.ResultList<TestCase>>() {});
+              ResultList<TestCase> results =
+                  JsonUtils.readValue(response, new TypeReference<ResultList<TestCase>>() {});
 
               assertTrue(
                   results.getData().isEmpty(),
@@ -9413,18 +9397,17 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     String token = SdkClients.getAdminToken();
     String url = String.format("%s/v1/dataQuality/testCases/%s", baseUrl, created.getId());
 
-    java.net.http.HttpRequest request =
-        java.net.http.HttpRequest.newBuilder()
-            .uri(java.net.URI.create(url))
+    HttpRequest request =
+        HttpRequest.newBuilder()
+            .uri(URI.create(url))
             .header("Authorization", "Bearer " + token)
             .header("Content-Type", "application/json-patch+json")
-            .timeout(java.time.Duration.ofSeconds(30))
-            .method("PATCH", java.net.http.HttpRequest.BodyPublishers.ofString(patchBody))
+            .timeout(Duration.ofSeconds(30))
+            .method("PATCH", HttpRequest.BodyPublishers.ofString(patchBody))
             .build();
 
-    java.net.http.HttpResponse<String> response =
-        java.net.http.HttpClient.newHttpClient()
-            .send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+    HttpResponse<String> response =
+        HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
 
     assertEquals(
         200,
