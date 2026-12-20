@@ -165,7 +165,12 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   private static final ThreadLocal<ForcedRunnerCleanup> FORCED_RUNNER_CLEANUP = new ThreadLocal<>();
 
   private static final class ForcedRunnerCleanup {
+    private final UUID pipelineId;
     private boolean wasSkipped;
+
+    private ForcedRunnerCleanup(UUID pipelineId) {
+      this.pipelineId = pipelineId;
+    }
   }
 
   @Setter private PipelineServiceClientInterface pipelineServiceClient;
@@ -1130,10 +1135,12 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   private void finishDelete(IngestionPipeline entity, boolean hardDelete) {
     if (hardDelete) {
       scheduleSecretDeletion(entity);
+    }
+    super.postDelete(entity, hardDelete);
+    if (hardDelete) {
       // After the rows go: the survivor's deploy refuses a runner name the deleted row still holds.
       findDeployedNamesake(entity).ifPresent(namesake -> redeployNamesakeOf(entity, namesake));
     }
-    super.postDelete(entity, hardDelete);
   }
 
   /**
@@ -1152,12 +1159,18 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       if (entity.getService() == null) {
         entity.setService(getContainer(entity.getId()));
       }
-      ForcedRunnerCleanup forced = FORCED_RUNNER_CLEANUP.get();
+      ForcedRunnerCleanup forced = forcedRunnerCleanupOf(entity);
       boolean wasRunnerCleanupSkipped = deleteDeployedPipeline(entity, forced != null);
       if (forced != null) {
         forced.wasSkipped = wasRunnerCleanupSkipped;
       }
     }
+  }
+
+  /** The force delete's state, only for the pipeline that force delete targets. */
+  private static ForcedRunnerCleanup forcedRunnerCleanupOf(IngestionPipeline entity) {
+    ForcedRunnerCleanup forced = FORCED_RUNNER_CLEANUP.get();
+    return forced != null && forced.pipelineId.equals(entity.getId()) ? forced : null;
   }
 
   private static void warnRunnerCleanupSkippedInCascade(IngestionPipeline entity) {
@@ -1337,7 +1350,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
 
   @Transaction
   public ForcedDeleteResult forceDelete(String deletedBy, UUID id) {
-    ForcedRunnerCleanup runnerCleanup = new ForcedRunnerCleanup();
+    ForcedRunnerCleanup runnerCleanup = new ForcedRunnerCleanup(id);
     RestUtil.DeleteResponse<IngestionPipeline> response;
     FORCED_RUNNER_CLEANUP.set(runnerCleanup);
     try {

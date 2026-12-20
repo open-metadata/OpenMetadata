@@ -312,6 +312,26 @@ class IngestionPipelineRepositoryTest {
     verify(pipelineServiceClient, times(1)).deletePipeline(pipeline);
   }
 
+  @Test
+  void aForceDeleteToleratesTheRunnerOnlyForThePipelineItTargets() {
+    IngestionPipeline target = createBasicPipeline().withId(UUID.randomUUID());
+    IngestionPipeline other = createBasicPipeline().withId(UUID.randomUUID());
+    PipelineServiceClientInterface pipelineServiceClient = unavailableRunnerClient(other);
+    IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
+    doAnswer(
+            invocation -> {
+              assertThrows(
+                  IngestionRunnerUnavailableException.class,
+                  () -> cleanupRepository.preDelete(other, "admin", true));
+              return new RestUtil.DeleteResponse<>(target, EventType.ENTITY_DELETED);
+            })
+        .when(cleanupRepository)
+        .deleteInternal(anyString(), any(UUID.class), anyBoolean(), anyBoolean());
+    doNothing().when(cleanupRepository).deleteFromSearch(target, true);
+
+    assertFalse(cleanupRepository.forceDelete("admin", target.getId()).wasRunnerCleanupSkipped());
+  }
+
   private PipelineServiceClientInterface unavailableRunnerClient(IngestionPipeline pipeline) {
     PipelineServiceClientInterface pipelineServiceClient =
         mock(PipelineServiceClientInterface.class);
