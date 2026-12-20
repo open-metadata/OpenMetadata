@@ -8,8 +8,8 @@
 
 ## Context
 
-`/health` answered 200 whenever the process was up, and the Helm chart points the operator's
-liveness probe at it. On 2.0.5 the OMJob controller stopped handling new OMJobs for about 28 hours
+`/health` answered 200 whenever the process was up, and the Helm chart, when its probes are
+enabled, points the operator's liveness probe at it. On 2.0.5 the OMJob controller stopped handling new OMJobs for about 28 hours
 while the process kept running: no new OMJob got a status or a pod, nothing logged at WARN, and no
 ingestion ran until someone restarted the deployment. JOSDK's own view of its event sources is not
 used as the signal, because the incident is the case where the SDK's view and the API server
@@ -42,11 +42,12 @@ disagreed.
   (`omjobOperator.healthCheck.enabled`), and `omjob_operator_unreconciled_resources` lets
   operators alert on the same condition either way.
 - An operator that is healthy but slower than the grace restarts; raise `PROGRESS_GRACE_SECONDS`
-  there. The likely case: nothing deletes finished OMJobs (only their pods expire, and the
-  CronOMJob history limits are not enforced), and every start reconciles each kept OMJob again. With
-  a very large history that pass can hold a new OMJob past the grace, and the restart repeats it.
-  At about three API calls per finished OMJob and five reconcile threads, the default grace takes
-  tens of thousands of them per operator. Bounding that history removes the risk.
+  there. The likely case: nothing deletes finished OMJobs while their pipeline exists (only their
+  pods expire, and the CronOMJob history limits are not enforced), and every start reconciles each
+  kept OMJob again. With a very large history that pass can hold a new OMJob past the grace, and
+  the restart repeats it. At about three API calls per finished OMJob past its TTL and five
+  reconcile threads, the default grace is exceeded only at tens of thousands of them per operator.
+  Bounding that history removes the risk.
 - Each check lists every kept OMJob and CronOMJob in full, so its cost grows with the same history;
   `PROGRESS_CHECK_INTERVAL_SECONDS` trades that against how soon a stall is seen.
 - A resource stuck after its first status (RUNNING forever) is not detected; that needs a
