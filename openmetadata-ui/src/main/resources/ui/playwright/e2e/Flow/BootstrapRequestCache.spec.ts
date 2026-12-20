@@ -104,6 +104,27 @@ const getCachedBootstrapRequestName = (
   return undefined;
 };
 
+// The sessionStorage key a read is cached under, or undefined for reads that are not persisted.
+const getPersistedCacheKey = (requestUrl: string): string | undefined => {
+  switch (getCachedBootstrapRequestName(requestUrl)) {
+    case 'authenticationConfig':
+      return `${CACHE_STORAGE_PREFIX}system:config:auth`;
+    case 'authorizerConfig':
+      return `${CACHE_STORAGE_PREFIX}system:config:authorizer`;
+    case 'rdfConfig':
+      return `${CACHE_STORAGE_PREFIX}system:config:rdf`;
+    case 'userProfile': {
+      const userName = new URL(requestUrl).pathname.split('/').pop() ?? '';
+
+      return `${CACHE_STORAGE_PREFIX}users:name:${decodeURIComponent(
+        userName
+      )}:profile`;
+    }
+    default:
+      return undefined;
+  }
+};
+
 const getRequestsSeen = (counts: RequestCounts) =>
   REQUEST_NAMES.filter((requestName) => counts[requestName] > 0);
 
@@ -149,6 +170,7 @@ test.describe('Bootstrap request cache', () => {
 
       const firstLoadCounts = createRequestCounts();
       const reloadCounts = createRequestCounts();
+      const keysToPersist = new Set<string>();
       let activeCounts = firstLoadCounts;
 
       page.on('request', (request) => {
@@ -160,18 +182,27 @@ test.describe('Bootstrap request cache', () => {
         if (requestName) {
           activeCounts[requestName] += 1;
         }
+        const cacheKey = getPersistedCacheKey(request.url());
+        if (cacheKey) {
+          keysToPersist.add(cacheKey);
+        }
       });
 
       await waitForAppReload(page);
 
-      const initiallySeenRequests = getRequestsSeen(firstLoadCounts);
-      const cacheStorageKeys = await page.evaluate((prefix) => {
-        return Object.keys(window.sessionStorage).filter((key) =>
-          key.startsWith(prefix)
-        );
-      }, CACHE_STORAGE_PREFIX);
+      // A reload aborts reads still in flight, and an aborted read is never cached.
+      await expect
+        .poll(async () => {
+          const storedKeys = await page.evaluate(() =>
+            Object.keys(window.sessionStorage)
+          );
 
-      expect(cacheStorageKeys.length).toBeGreaterThan(0);
+          return [...keysToPersist].filter((key) => !storedKeys.includes(key));
+        })
+        .toEqual([]);
+
+      const initiallySeenRequests = getRequestsSeen(firstLoadCounts);
+
       expect(initiallySeenRequests).toEqual(
         expect.arrayContaining([
           'authenticationConfig',
