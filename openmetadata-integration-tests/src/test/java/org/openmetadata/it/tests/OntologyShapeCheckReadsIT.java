@@ -284,10 +284,13 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             SELECT,
-            statement ->
-                issued.add(
-                    new Issued(
-                        RequestLatencyContext.getContext(), plain(statement.getRenderedSql()))))) {
+            SqlQueryCounter.excludingSubjectCacheReloads()
+                .and(
+                    statement ->
+                        issued.add(
+                            new Issued(
+                                RequestLatencyContext.getContext(),
+                                plain(statement.getRenderedSql())))))) {
       final OntologyShapeChecks answer = checks(admin(), fixture.type("Order"), version);
       return new Reads(answer, ofTheRequestThatReadTheBindings(List.copyOf(issued)));
     }
@@ -354,10 +357,13 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             SELECT,
-            statement ->
-                issued.add(
-                    new Issued(
-                        RequestLatencyContext.getContext(), plain(statement.getRenderedSql()))))) {
+            SqlQueryCounter.excludingSubjectCacheReloads()
+                .and(
+                    statement ->
+                        issued.add(
+                            new Issued(
+                                RequestLatencyContext.getContext(),
+                                plain(statement.getRenderedSql())))))) {
       checks(admin(), account, RELEASE);
     }
     return (int)

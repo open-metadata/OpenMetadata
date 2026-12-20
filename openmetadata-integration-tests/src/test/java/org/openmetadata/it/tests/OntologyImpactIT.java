@@ -318,7 +318,9 @@ public class OntologyImpactIT {
     assertThrows(
         ForbiddenException.class,
         () -> caller.ontologyImpacts().deleteGlossaryTerm(parent.getId(), request));
-    try (var queries = SqlQueryCounter.forRequests(Entity.getJdbi(), "select")) {
+    try (var queries =
+        SqlQueryCounter.forRequests(
+            Entity.getJdbi(), "select", SqlQueryCounter.excludingSubjectCacheReloads())) {
       assertThrows(
           ForbiddenException.class,
           () -> caller.ontologyImpacts().deleteGlossaryTerm(parent.getId(), request));
