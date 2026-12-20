@@ -47,6 +47,7 @@ import { useDrawerFooter } from '../../common/atoms/drawer/useDrawerFooter';
 import { useDrawerHeader } from '../../common/atoms/drawer/useDrawerHeader';
 import DataAssetAsyncSelectList from '../../DataAssets/DataAssetAsyncSelectList/DataAssetAsyncSelectList';
 import { DataAssetOption } from '../../DataAssets/DataAssetAsyncSelectList/DataAssetAsyncSelectList.interface';
+import { DOWNSTREAM_COPY, UPSTREAM_COPY } from './AddLineagePopover.constants';
 import { AddLineagePopoverProps } from './AddLineagePopover.interface';
 import {
   getCanvasColumnAssets,
@@ -93,15 +94,6 @@ const LineagePreviewCard = ({
     </Card.Content>
   </Card>
 );
-
-const UPSTREAM_COPY = {
-  title: 'label.add-upstream',
-  description: 'message.add-upstream-lineage-description',
-};
-const DOWNSTREAM_COPY = {
-  title: 'label.add-downstream',
-  description: 'message.add-downstream-lineage-description',
-};
 
 const joinNames = (...names: (string | undefined | false)[]) =>
   names.filter(Boolean).join('.') || undefined;
