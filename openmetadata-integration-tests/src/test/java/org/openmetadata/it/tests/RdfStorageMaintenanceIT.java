@@ -29,6 +29,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
@@ -81,6 +82,9 @@ public class RdfStorageMaintenanceIT {
       "SELECT datasetName FROM rdf_active_dataset WHERE id = 'active' FOR UPDATE";
   // Stands in for the RDF request timeout, the longest a writer waits for a pause.
   private static final Duration WRITER_WAIT = Duration.ofSeconds(10);
+  // A JUnit thread waiting for a ForkJoinPool task may run it itself, and then blocks in the writer
+  // it expects to see waiting.
+  private static final Executor OWN_THREAD = task -> Thread.ofPlatform().daemon().start(task);
   private static final Map<RdfTestDatabase.Backend, RdfTestDatabase> DATABASES =
       new EnumMap<>(RdfTestDatabase.Backend.class);
   private static GenericContainer<?> fuseki;
@@ -150,7 +154,7 @@ public class RdfStorageMaintenanceIT {
       final RdfStorageInterface serving = fixture.manager.routedStorage(RdfWriteDelivery.DIRECT);
       final HeldPause held = fixture.holdPause();
       final CompletableFuture<Void> write =
-          CompletableFuture.runAsync(() -> serving.executeSparqlUpdate(sparql(2)));
+          CompletableFuture.runAsync(() -> serving.executeSparqlUpdate(sparql(2)), OWN_THREAD);
 
       assertThrows(TimeoutException.class, () -> write.get(2, TimeUnit.SECONDS));
       assertEquals(0, fixture.raw.getTripleCount(GRAPH), "nothing reaches Fuseki during a pause");
@@ -171,7 +175,7 @@ public class RdfStorageMaintenanceIT {
       rowLock.createQuery(ACTIVE_ROW_LOCK).mapTo(String.class).one();
       final RdfStorageInterface serving = fixture.manager.routedStorage(RdfWriteDelivery.DIRECT);
       final CompletableFuture<Void> write =
-          CompletableFuture.runAsync(() -> serving.executeSparqlUpdate(sparql(4)));
+          CompletableFuture.runAsync(() -> serving.executeSparqlUpdate(sparql(4)), OWN_THREAD);
       Awaitility.await()
           .atMost(Duration.ofSeconds(30))
           .until(() -> fixture.lockWaiters(backend) > 0);
@@ -350,7 +354,8 @@ public class RdfStorageMaintenanceIT {
                         paused.countDown();
                         awaitQuietly(done);
                         return null;
-                      }));
+                      }),
+              OWN_THREAD);
       assertTrue(paused.await(30, TimeUnit.SECONDS), "the pause did not start");
       return new HeldPause(done, maintenance);
     }
