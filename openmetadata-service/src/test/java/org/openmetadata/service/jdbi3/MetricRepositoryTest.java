@@ -49,6 +49,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -822,9 +823,12 @@ class MetricRepositoryTest {
       when(transactionDAO.metricDAO()).thenReturn(transactionMetricDAO);
 
       assertSame(fixture.metricDAO(), fixture.repository().entityDAOForWrite());
-      RepositoryTransactionContext.runWith(
-          transactionDAO,
-          () -> assertSame(transactionMetricDAO, fixture.repository().entityDAOForWrite()));
+      UnitOfWork unit = mock(UnitOfWork.class);
+      when(unit.dao()).thenReturn(transactionDAO);
+      try (MockedStatic<UnitOfWork> units = mockStatic(UnitOfWork.class)) {
+        units.when(UnitOfWork::current).thenReturn(Optional.of(unit));
+        assertSame(transactionMetricDAO, fixture.repository().entityDAOForWrite());
+      }
       assertSame(fixture.metricDAO(), fixture.repository().entityDAOForWrite());
     }
   }

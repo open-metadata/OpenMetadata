@@ -38,6 +38,7 @@ import static org.openmetadata.schema.type.MetadataOperation.VIEW_BASIC;
 import jakarta.json.Json;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -342,9 +343,12 @@ class MetricGroupRepositoryTest {
         .thenReturn(List.of());
     AtomicReference<MetricGroupRepository.MembershipChange> change = new AtomicReference<>();
 
-    RepositoryTransactionContext.runWith(
-        transactionDAO,
-        () -> change.set(repository.assignHierarchyGroupInCurrentTransaction(rootId, targetGroup)));
+    UnitOfWork unit = mock(UnitOfWork.class);
+    when(unit.dao()).thenReturn(transactionDAO);
+    try (MockedStatic<UnitOfWork> units = mockStatic(UnitOfWork.class)) {
+      units.when(UnitOfWork::current).thenReturn(Optional.of(unit));
+      change.set(repository.assignHierarchyGroupInCurrentTransaction(rootId, targetGroup));
+    }
 
     assertEquals(
         List.of(root.getEntityReference(), child.getEntityReference()), change.get().metrics());

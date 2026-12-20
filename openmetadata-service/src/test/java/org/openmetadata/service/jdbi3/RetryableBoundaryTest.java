@@ -17,7 +17,6 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
-import static org.openmetadata.service.jdbi3.EntityRepository.exitRetryableBoundary;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -124,19 +123,17 @@ class RetryableBoundaryTest {
     when(dataSource.getConnection()).thenReturn(connection);
 
     previousJdbi = Entity.getJdbi();
-    // SqlObjectPlugin mirrors the production Jdbi built in JdbiUtils: the boundary attaches
-    // CollectionDAO to the transaction's handle, and attach() needs the SQL-object extension.
+    // SqlObjectPlugin mirrors the production Jdbi built in JdbiUtils: the unit of work opens its
+    // transaction through the on-demand CollectionDAO root, which needs the SQL-object extension.
     Entity.setJdbi(Jdbi.create(dataSource).installPlugin(new SqlObjectPlugin()));
     repo = new BoundaryRepo(mock(CollectionDAO.PipelineDAO.class));
+    Entity.setCollectionDAO(Entity.getJdbi().onDemand(CollectionDAO.class));
   }
 
   @AfterEach
   void tearDown() {
     Entity.setJdbi(previousJdbi);
     Entity.setCollectionDAO(null);
-    // Hygiene only, never an assertion: a boundary stranded by a failing test would otherwise
-    // cascade into confusing failures on the next test to run on this thread.
-    exitRetryableBoundary(true);
   }
 
   @Test

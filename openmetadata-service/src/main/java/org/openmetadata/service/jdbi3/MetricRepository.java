@@ -583,8 +583,7 @@ public class MetricRepository extends EntityRepository<Metric> {
 
   @Override
   protected EntityDAO<Metric> entityDAOForWrite() {
-    CollectionDAO transactionDAO = RepositoryTransactionContext.currentDAO();
-    return transactionDAO == null ? dao : transactionDAO.metricDAO();
+    return UnitOfWork.current().<EntityDAO<Metric>>map(unit -> unit.dao().metricDAO()).orElse(dao);
   }
 
   @Override

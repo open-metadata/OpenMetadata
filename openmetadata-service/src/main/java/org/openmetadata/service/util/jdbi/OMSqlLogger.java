@@ -14,7 +14,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.openmetadata.service.jdbi3.DeadlockRetry;
-import org.openmetadata.service.jdbi3.TransactionRollbackTracker;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 
 @Slf4j
@@ -135,7 +135,7 @@ public class OMSqlLogger implements SqlLogger {
   public void logException(StatementContext context, SQLException exception) {
     if (DeadlockRetry.rollsBackTransaction(exception)) {
       recordDeadlock(extractDaoMethod(context.getRenderedSql()));
-      TransactionRollbackTracker.recordRollback(exception);
+      UnitOfWork.recordRollback(exception);
     } else if (DeadlockRetry.isLockWaitTimeout(exception)) {
       LOG.warn(
           "Lock wait timeout on {}; the database rolled back the statement",

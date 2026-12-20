@@ -969,7 +969,10 @@ public class MetricGroupRepository extends EntityRepository<MetricGroup> {
 
   MembershipChange assignHierarchyGroupInCurrentTransaction(
       UUID rootMetricId, EntityReference group) {
-    CollectionDAO transactionDAO = RepositoryTransactionContext.requireCurrentDAO();
+    CollectionDAO transactionDAO =
+        UnitOfWork.current()
+            .map(UnitOfWork::dao)
+            .orElseThrow(() -> new IllegalStateException("No unit of work is open"));
     List<EntityReference> metrics = expandSubtree(rootMetricId, transactionDAO.metricDAO());
     return assignHierarchyGroupWithLock(
         transactionDAO.metricDAO(), transactionDAO.relationshipDAO(), metrics, group);

@@ -713,8 +713,9 @@ public class UserRepository extends EntityRepository<User> {
 
   protected void entitySpecificCleanup(User entityInterface) {
     TaskAssigneeCleanup.removeAssignee(entityInterface.getId(), USER);
-    CollectionDAO transactionDAO = RepositoryTransactionContext.currentDAO();
-    (transactionDAO == null ? daoCollection : transactionDAO)
+    UnitOfWork.current()
+        .map(UnitOfWork::dao)
+        .orElse(daoCollection)
         .getTokenDAO()
         .deleteAllForUser(entityInterface.getId());
   }
