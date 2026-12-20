@@ -252,7 +252,8 @@ def test_parallel_and_serial_shards_are_balanced_by_weight() -> None:
     classes = SELECTOR.discover_test_classes()
     shards = SELECTOR.build_all_shards(classes)
 
-    for pool in ("parallel", "serial", "rdf"):
+    # The rdf pool is a few long classes, where whole classes cannot balance closely.
+    for pool in ("parallel", "serial"):
         pool_shards = [s for s in shards.values() if s.pool == pool]
         weights = [s.estimated_seconds for s in pool_shards]
         # LPT packing keeps the heaviest shard within 15% of the lightest shard.
@@ -534,16 +535,19 @@ def _pool_count(shards, pool: str) -> int:
     return sum(1 for shard in shards.values() if shard.pool == pool)
 
 
-def test_shard_count_grows_with_the_suite_to_stay_inside_the_budget() -> None:
-    # 20 classes of 100s: 2000s / 4 overlap = 500s + 100s startup fits one 600s shard.
+def test_a_shard_is_added_only_while_it_ends_the_run_30_s_sooner() -> None:
+    # 20 classes of 100s on 4 shards: 5 each, 500s / 4 overlap + 100s startup = 225s. A fifth
+    # shard would take 200s, only 25s sooner, so it is not added.
     small = [_cls(f"Small{i}IT", 100.0) for i in range(20)]
     grown = [*small, *[_cls(f"Grown{i}IT", 100.0) for i in range(20)]]
 
-    assert _pool_count(SELECTOR.build_all_shards(small, MODEL), "parallel") == 1
-    shards = SELECTOR.build_all_shards(grown, MODEL)
-    assert _pool_count(shards, "parallel") == 2
-    assert all(s.estimated_seconds <= MODEL.budget_seconds for s in shards.values())
-    assert SELECTOR.over_budget(shards, MODEL) == []
+    small_shards = SELECTOR.build_all_shards(small, MODEL)
+    assert _pool_count(small_shards, "parallel") == 4
+    assert {s.estimated_seconds for s in small_shards.values()} == {225.0}
+    # Twice the classes: 5 shards of 8 at 300s; a sixth would save 25s.
+    grown_shards = SELECTOR.build_all_shards(grown, MODEL)
+    assert _pool_count(grown_shards, "parallel") == 5
+    assert SELECTOR.over_budget(grown_shards, MODEL) == []
 
 
 def test_serial_pools_sum_their_classes() -> None:
@@ -600,7 +604,7 @@ def test_a_run_over_its_runner_cap_drops_the_shard_that_costs_least() -> None:
     assert capped == {"heavy": {"parallel": 3}, "light": {"parallel": 1}}
     roomy = SELECTOR.run_shard_counts(both, replace(MODEL, max_run_shards=5))
     assert roomy == {"heavy": {"parallel": 3}, "light": {"parallel": 2}}
-    with pytest.raises(ValueError, match="below the 2 non-empty pools"):
+    with pytest.raises(ValueError, match="below the 2 shards"):
         SELECTOR.run_shard_counts(both, replace(MODEL, max_run_shards=1))
 
 

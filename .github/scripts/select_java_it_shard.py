@@ -18,9 +18,9 @@ packs them against measured per-class durations (.github/java-tests/it-timings.j
 or the fresher copy the nightly keeps on the ci/java-it-timing branch) with zero
 skipped or duplicated classes.
 
-Each pool gets the fewest shards whose slowest estimated shard fits the budget, so
-the shard count follows the suite as it grows
-(ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).
+The run's runners (at most max_run_shards) go to the pools so the slowest shard ends as
+early as possible: each next shard goes to the bottleneck pool, so the counts follow the
+suite as it grows (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).
 A shard is estimated as its fixed startup, plus its serial classes one after
 another, plus its concurrent classes spread over the measured overlap but never
 shorter than its longest concurrent class.
@@ -46,9 +46,10 @@ DEFAULT_TIMINGS_PATH = REPO_ROOT / ".github/java-tests/it-timings.json"
 POOLS: tuple[str, ...] = ("parallel", "serial", "rdf", "multi-node")
 # The isolated and multi-node Maven lanes turn JUnit parallelism off: their classes run one by one.
 SERIAL_POOLS = frozenset({"serial", "multi-node"})
-# The most shards the planner gives a pool. A pool that misses the budget at its cap is reported
-# over budget rather than allowed to keep adding runners unnoticed.
+# The most shards the planner gives a pool.
 MAX_SHARDS: dict[str, int] = {"parallel": 12, "serial": 8, "rdf": 4, "multi-node": 1}
+# A shard is added only if it ends the run's slowest shard at least this much sooner.
+MIN_SHARD_GAIN_SECONDS = 30.0
 
 
 @dataclass(frozen=True)
@@ -58,8 +59,8 @@ class PlanModel:
     startup_seconds: job time outside the test classes (checkout, runtime restore, containers,
     server boot), median about 4 minutes on 20 Dec 2026. parallel_overlap: class-seconds a
     parallel shard completes per wall-clock second (sum of class elapsed / test span), median
-    5.6 on the same runs. budget_seconds: the job length each pool is sized to; 15 minutes
-    keeps the shard count of 20 Dec 2026 while cutting its slowest shard from 20-26 minutes.
+    5.6 on the same runs. budget_seconds: a shard estimated past it is reported as a warning;
+    it does not size the plan.
     max_run_shards: the hard cap on runners for every profile of one run together; 26 is what
     the fixed plan of 19 Dec 2026 used (13 per profile).
     """
@@ -480,24 +481,75 @@ def _it_test_bytes(classes: list[TestClassInfo]) -> int:
     return len(",".join(cls.fqcn for cls in classes).encode("utf-8"))
 
 
-def _plan_pool(
-    pool: str, pool_classes: list[TestClassInfo], model: PlanModel, count: int | None
-) -> list[_Bin]:
-    """The fewest shards whose slowest estimate fits the budget, up to the pool's cap."""
-    if count is not None and len(pool_classes) < count:
-        raise ValueError(f"Pool {pool!r} has only {len(pool_classes)} classes for {count} shards")
-    cap = min(MAX_SHARDS[pool], len(pool_classes))
-    bins: list[_Bin] = []
-    for num_shards in [count] if count is not None else range(1, cap + 1):
-        bins = _pack(pool_classes, num_shards, pool, model)
-        fits = all(
-            b.estimate() <= model.budget_seconds
-            and _it_test_bytes(b.classes) < MAX_IT_TEST_ARG_BYTES
-            for b in bins
+def _pool_classes(classes: list[TestClassInfo]) -> dict[str, list[TestClassInfo]]:
+    return {pool: [c for c in classes if c.pool == pool] for pool in POOLS}
+
+
+def _slowest(bins: list[_Bin]) -> float:
+    return max(b.estimate() for b in bins)
+
+
+def _fits_argv(bins: list[_Bin]) -> bool:
+    return all(_it_test_bytes(b.classes) < MAX_IT_TEST_ARG_BYTES for b in bins)
+
+
+def allocate_shards(
+    groups: dict[tuple[str, str], list[TestClassInfo]], model: PlanModel
+) -> dict[tuple[str, str], int]:
+    """How many shards each (profile, pool) group gets so the run's slowest shard ends earliest.
+
+    Every group starts at one shard (more only if its -Dit.test list would be too long). The next
+    shard always goes to the group whose slowest shard is the run's slowest, the bottleneck, until
+    the run holds model.max_run_shards shards or one more shard would shorten the bottleneck by
+    less than MIN_SHARD_GAIN_SECONDS: then no runner left could end the run sooner. For a min-max
+    goal where more shards never slow a group down, feeding the bottleneck is optimal.
+    """
+    cache: dict[tuple[tuple[str, str], int], list[_Bin]] = {}
+
+    def packed(group: tuple[str, str], n: int) -> list[_Bin]:
+        if (group, n) not in cache:
+            cache[(group, n)] = _pack(groups[group], n, group[1], model)
+        return cache[(group, n)]
+
+    limit = {g: min(MAX_SHARDS[g[1]], len(cls)) for g, cls in groups.items()}
+    counts = {g: 1 for g in groups}
+    for g in groups:
+        while counts[g] < limit[g] and not _fits_argv(packed(g, counts[g])):
+            counts[g] += 1
+    if sum(counts.values()) > model.max_run_shards:
+        raise ValueError(
+            f"max_run_shards {model.max_run_shards} is below the {sum(counts.values())} shards "
+            f"the run's {len(groups)} non-empty pools need at least"
         )
-        if fits:
+    while sum(counts.values()) < model.max_run_shards:
+        bottleneck = max(groups, key=lambda g: (_slowest(packed(g, counts[g])), g))
+        n = counts[bottleneck]
+        if n >= limit[bottleneck]:
             break
-    return bins
+        gain = _slowest(packed(bottleneck, n)) - _slowest(packed(bottleneck, n + 1))
+        if gain < MIN_SHARD_GAIN_SECONDS:
+            break
+        counts[bottleneck] = n + 1
+    return counts
+
+
+def run_shard_counts(
+    classes_by_profile: dict[str, list[TestClassInfo]], model: PlanModel
+) -> dict[str, dict[str, int]]:
+    """Each profile's shard count per pool, sharing the run's runners (see allocate_shards).
+
+    Every profile's plan job runs this over the same inputs, so all reach the same split.
+    """
+    groups = {
+        (profile, pool): cls
+        for profile, classes in classes_by_profile.items()
+        for pool, cls in _pool_classes(classes).items()
+        if cls
+    }
+    counts: dict[str, dict[str, int]] = {profile: {} for profile in classes_by_profile}
+    for (profile, pool), n in allocate_shards(groups, model).items():
+        counts[profile][pool] = n
+    return counts
 
 
 def build_all_shards(
@@ -507,21 +559,24 @@ def build_all_shards(
 ) -> dict[str, ShardPlan]:
     """Partition all discovered classes into named shards and verify partition invariants.
 
-    shard_counts pins a pool's shard count instead of sizing it to the budget.
+    shard_counts pins each pool's shard count; without it, these classes alone get the run's
+    runners (run_shard_counts with one profile).
     """
     model = model or PlanModel()
-    by_pool: dict[str, list[TestClassInfo]] = {pool: [] for pool in POOLS}
     for cls in classes:
-        if cls.pool not in by_pool:
+        if cls.pool not in POOLS:
             raise ValueError(f"Unknown pool {cls.pool!r} for {cls.fqcn}")
-        by_pool[cls.pool].append(cls)
+    by_pool = _pool_classes(classes)
+    counts = shard_counts or run_shard_counts({"": classes}, model)[""]
 
     shards: dict[str, ShardPlan] = {}
     for pool in POOLS:
         if not by_pool[pool]:
             continue
-        count = (shard_counts or {}).get(pool)
-        for index, shard in enumerate(_plan_pool(pool, by_pool[pool], model, count), start=1):
+        count = counts[pool]
+        if len(by_pool[pool]) < count:
+            raise ValueError(f"Pool {pool!r} has only {len(by_pool[pool])} classes for {count} shards")
+        for index, shard in enumerate(_pack(by_pool[pool], count, pool, model), start=1):
             # Lanes are always numbered, so none collides with a legacy unsharded lane name.
             lane_name = f"{pool}-{index}"
             shards[lane_name] = ShardPlan(
@@ -536,46 +591,8 @@ def build_all_shards(
     return shards
 
 
-def _pool_classes(classes: list[TestClassInfo]) -> dict[str, list[TestClassInfo]]:
-    return {pool: [c for c in classes if c.pool == pool] for pool in POOLS}
-
-
-def _slowest(bins: list[_Bin]) -> float:
-    return max(b.estimate() for b in bins)
-
-
-def run_shard_counts(
-    classes_by_profile: dict[str, list[TestClassInfo]], model: PlanModel
-) -> dict[str, dict[str, int]]:
-    """Each profile's shard count per pool, together never more than model.max_run_shards.
-
-    Pools start at the fewest shards that fit the budget. While the run is over its cap, the
-    shard whose removal lengthens the slowest shard least goes, so any cap spreads the runners
-    by load. Every profile's plan job runs this over the same inputs, so all reach the same split.
-    """
-    cap = model.max_run_shards
-    pools = {profile: _pool_classes(classes) for profile, classes in classes_by_profile.items()}
-    counts = {
-        profile: {pool: len(_plan_pool(pool, cls, model, None)) for pool, cls in by_pool.items() if cls}
-        for profile, by_pool in pools.items()
-    }
-    floor = sum(len(c) for c in counts.values())
-    if cap < floor:
-        raise ValueError(f"max_run_shards {cap} is below the {floor} non-empty pools of the run")
-    while sum(sum(c.values()) for c in counts.values()) > cap:
-        candidates = [
-            (_slowest(_pack(pools[profile][pool], n - 1, pool, model)), profile, pool)
-            for profile, by_pool in counts.items()
-            for pool, n in by_pool.items()
-            if n > 1
-        ]
-        _, profile, pool = min(candidates)
-        counts[profile][pool] -= 1
-    return counts
-
-
 def over_budget(shards: dict[str, ShardPlan], model: PlanModel) -> list[str]:
-    """Lanes the model expects to run past the budget within the pool and run shard caps."""
+    """Lanes the model expects to run past the budget even with the runners the run has."""
     return [name for name, shard in shards.items() if shard.estimated_seconds > model.budget_seconds]
 
 

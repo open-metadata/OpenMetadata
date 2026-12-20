@@ -230,6 +230,6 @@ merge. They move to their own module; until then they carry `TestLane.BENCHMARK`
 the `global-state` lane. Most tests need no tag. CI splits each lane into shards balanced by
 measured class times (`.github/scripts/select_java_it_shard.py`,
 ADR:2026-12-19-java-it-consolidates-to-two-profiles-with-measured-time-sharding), with as many
-shards as a 15 minute budget needs and timings the nightly refreshes
+shards as end the run earliest within its runner cap (26) and timings the nightly refreshes
 (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings). To see the plan:
 `python3 .github/scripts/select_java_it_shard.py --verify-partition --profile mysql-elasticsearch`.

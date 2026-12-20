@@ -1,7 +1,7 @@
-# Java IT shard counts follow a time budget and nightly-refreshed class timings
+# Java IT shard counts end the run earliest within a runner cap, from nightly-refreshed class timings
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s); v3 2026-12-20 (the serial pool's shards are named `serial-N`); v4 2026-12-20 (a run uses at most `max_run_shards` runners, 26; the checked-in model and seeds always apply)
+- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s); v3 2026-12-20 (the serial pool's shards are named `serial-N`); v4 2026-12-20 (a run uses at most `max_run_shards` runners, 26; the checked-in model and seeds always apply); v5 2026-12-20 (each next shard goes to the bottleneck pool; the 15-minute budget only warns)
 - **Deciders:** Platform
 - **Guard:** `.github/scripts/tests/test_select_java_it_shard.py`,
   `.github/scripts/tests/test_refresh_java_it_timings.py`, and
@@ -27,20 +27,25 @@ model `startup + serial classes + max(concurrent classes / overlap, longest conc
 predicted every shard's job within about 2 minutes.
 
 ## Decision
-- **Counts follow a budget.** `select_java_it_shard.py` gives each pool the fewest shards whose
-  slowest estimated job fits `budget_seconds`, up to the pool's cap in `MAX_SHARDS` (parallel 12,
-  serial 8, rdf 4, multi-node 1) and below the 64 KiB `-Dit.test` limit. The budget is 15
-  minutes: it keeps the 20 Dec shard count while cutting its slowest shard from 20-26 minutes. A
-  pool that misses the budget at its cap is printed as a workflow warning, never capped silently.
+- **Counts end the run as early as the runners allow.** A run finishes when its slowest shard
+  does, so `select_java_it_shard.py` (`allocate_shards`) treats each (profile, pool) pair as a
+  group, starts every group at one shard, and gives each next shard to the group whose slowest
+  shard is the run's slowest. It stops at the run cap, at a pool's cap in `MAX_SHARDS` (parallel
+  12, serial 8, rdf 4, multi-node 1), or when one more shard would end that slowest shard less
+  than `MIN_SHARD_GAIN_SECONDS` (30 s) sooner: no runner left could then end the run earlier.
+  For a min-max goal where more shards never slow a group down, feeding the bottleneck is
+  optimal; packing inside a pool stays the longest-first heuristic below. A fixed time target
+  was rejected: it leaves runners idle that could end a small suite sooner, and says nothing
+  useful once a growing suite cannot meet it. `budget_seconds` (15 minutes) remains only as a
+  warning for a shard estimated past it.
 - **A run never uses more than `max_run_shards` runners.** It is a hard cap on both CI profiles
   together, set in the `model` section of `.github/java-tests/it-timings.json` (26, what the fixed
   plan of 19 Dec used: 13 per profile) and overridable with `--max-run-shards`. To change it, edit
-  that one value. Over the cap, the shard whose removal lengthens the run's slowest shard least is
-  dropped first, so any cap spreads the runners by load between profiles and pools; the shards
-  then run past the budget and the plan warns. A cap below the run's number of non-empty pools
-  (8 today) fails the plan rather than exceeding it. Each profile's plan job computes the same
-  split from the same timings; a nightly refresh landing between the two jobs' fetches can move
-  the run one runner off its cap, which the next run corrects.
+  that one value; the allocation above spreads whatever it allows by load. A cap below the
+  shards the run needs at least (one per non-empty pool, 8 today) fails the plan rather than
+  exceeding it. Each profile's plan job computes the same split from the same timings; a nightly
+  refresh landing between the two jobs' fetches can move the run one runner off its cap, which
+  the next run corrects.
 - **Packing minimises the estimate.** Serial classes, then concurrent ones longest first, each go
   to the shard whose estimate they raise least, which keeps long concurrent classes apart.
 - **Each profile packs against its own timings.** `.github/java-tests/it-timings.json` holds, per

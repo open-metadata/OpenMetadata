@@ -67,3 +67,7 @@ names that lane `global-state`. Later on 20 Dec the shards were renamed `serial-
 
 2026-12-20: The merge queue runs none of these lanes while
 ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit holds; until it is lifted, every integration test runs nightly and on a `java` dispatch.
+
+2026-12-20: Shard counts no longer follow the 15-minute budget: each next shard goes to the
+bottleneck pool, within a cap of 26 runners per run
+(ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).
