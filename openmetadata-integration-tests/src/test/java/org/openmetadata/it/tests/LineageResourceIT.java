@@ -142,7 +142,7 @@ public class LineageResourceIT {
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
   private static final String LINEAGE_PATH = "/v1/lineage";
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("LineageResourceIT");
-  private static DatabaseSchema sharedSchema;
+  private static volatile DatabaseSchema sharedSchema;
 
   @BeforeAll
   static void createSharedSchema() {
@@ -152,6 +152,7 @@ public class LineageResourceIT {
 
   @AfterAll
   static void deleteSharedSchema() {
+    sharedSchema = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
   }
 

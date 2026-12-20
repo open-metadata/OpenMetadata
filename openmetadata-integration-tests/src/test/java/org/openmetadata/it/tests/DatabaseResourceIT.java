@@ -95,7 +95,7 @@ public class DatabaseResourceIT extends BaseEntityIT<Database, CreateDatabase> {
   }
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("DatabaseResourceIT");
-  private static DatabaseService sharedService;
+  private static volatile DatabaseService sharedService;
 
   @BeforeAll
   static void createSharedService() {
@@ -104,7 +104,15 @@ public class DatabaseResourceIT extends BaseEntityIT<Database, CreateDatabase> {
 
   @AfterAll
   static void deleteSharedService() {
+    sharedService = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseService resolveService(TestNamespace ns) {
+    DatabaseService service = sharedService;
+    return service != null && ns.belongsTo(DatabaseResourceIT.class)
+        ? service
+        : DatabaseServiceTestFactory.createPostgres(ns);
   }
 
   // Store last created database for import/export tests
@@ -118,7 +126,7 @@ public class DatabaseResourceIT extends BaseEntityIT<Database, CreateDatabase> {
   protected CreateDatabase createMinimalRequest(TestNamespace ns) {
     CreateDatabase request = new CreateDatabase();
     request.setName(ns.prefix("db"));
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setDescription("Test database created by integration test");
     return request;
   }
@@ -127,7 +135,7 @@ public class DatabaseResourceIT extends BaseEntityIT<Database, CreateDatabase> {
   protected CreateDatabase createRequest(String name, TestNamespace ns) {
     CreateDatabase request = new CreateDatabase();
     request.setName(name);
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     return request;
   }
 

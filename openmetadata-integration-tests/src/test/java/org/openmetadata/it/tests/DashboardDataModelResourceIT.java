@@ -81,7 +81,7 @@ public class DashboardDataModelResourceIT
 
   private static final TestNamespace CLASS_NAMESPACE =
       new TestNamespace("DashboardDataModelResourceIT");
-  private static DashboardService sharedService;
+  private static volatile DashboardService sharedService;
 
   @BeforeAll
   static void createSharedService() {
@@ -90,7 +90,15 @@ public class DashboardDataModelResourceIT
 
   @AfterAll
   static void deleteSharedService() {
+    sharedService = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DashboardService resolveService(TestNamespace ns) {
+    DashboardService service = sharedService;
+    return service != null && ns.belongsTo(DashboardDataModelResourceIT.class)
+        ? service
+        : DashboardServiceTestFactory.createLooker(ns);
   }
 
   // ===================================================================
@@ -107,7 +115,7 @@ public class DashboardDataModelResourceIT
     return new CreateDashboardDataModel()
         .withName(ns.prefix("datamodel"))
         .withDescription("Test dashboard data model created by integration test")
-        .withService(sharedService.getFullyQualifiedName())
+        .withService(resolveService(ns).getFullyQualifiedName())
         .withDataModelType(DataModelType.LookMlView)
         .withColumns(columns);
   }
@@ -125,7 +133,7 @@ public class DashboardDataModelResourceIT
     return new CreateDashboardDataModel()
         .withName(name)
         .withDescription("Test dashboard data model")
-        .withService(sharedService.getFullyQualifiedName())
+        .withService(resolveService(ns).getFullyQualifiedName())
         .withDataModelType(DataModelType.LookMlView)
         .withColumns(columns);
   }
