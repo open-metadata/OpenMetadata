@@ -114,6 +114,9 @@ public class DefaultToolContext {
         case "describe_entity_type":
           result = new DescribeEntityTypeTool().execute(authorizer, securityContext, params);
           break;
+        case "create_term_relation":
+          result = new CreateTermRelationTool().execute(authorizer, securityContext, params);
+          break;
         case "patch_entity":
           tool = new PatchEntityTool();
           result = tool.execute(authorizer, securityContext, params);

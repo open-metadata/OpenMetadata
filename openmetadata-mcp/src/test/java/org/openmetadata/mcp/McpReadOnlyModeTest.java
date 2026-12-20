@@ -57,6 +57,7 @@ class McpReadOnlyModeTest {
 
   private static final Set<String> WITHHELD_TOOLS =
       Set.of(
+          "create_term_relation",
           "create_entity",
           "patch_entity",
           "create_lineage",
@@ -80,6 +81,17 @@ class McpReadOnlyModeTest {
     WITHHELD_TOOLS.forEach(tool -> assertFalse(exposed.contains(tool), tool + " is a write tool"));
     assertEquals(tools.size() - WITHHELD_TOOLS.size(), exposed.size());
     assertTrue(exposed.contains("search_metadata"));
+  }
+
+  @Test
+  void relationSuggestionsRespectWriteControls() {
+    String name = "create_term_relation";
+    assertTrue(names(exposed(new McpServer().getTools(), new MCPConfiguration())).contains(name));
+    assertTrue(call(succeedingToolContext(), name, READ_ONLY).isError());
+    assertTrue(call(succeedingToolContext(), name, configOffering(SEARCH_METADATA)).isError());
+    assertTrue(
+        call(succeedingToolContext(), name, new MCPConfiguration().withDisabledTools(Set.of(name)))
+            .isError());
   }
 
   @Test

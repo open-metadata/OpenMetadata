@@ -1357,6 +1357,59 @@
       }
     },
     {
+      "name": "create_term_relation",
+      "title": "Suggest a typed term relation",
+      "description": "Suggest one typed relationship between glossary terms. Use search_metadata with entityType relationshipType to find the name. Requires ViewAll on both terms and EditAll on the source. The server records AiSuggested. Unless an approval rule holds the change, the relation is saved immediately.",
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false
+      },
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "sourceTermId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "targetTermId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "relationType": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Exact governed relationshipType name.",
+            "pattern": "^[a-zA-Z][a-zA-Z0-9]*$"
+          }
+        },
+        "required": [
+          "sourceTermId",
+          "targetTermId",
+          "relationType"
+        ],
+        "additionalProperties": false
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "_operation": {
+            "description": "updated, unchanged or pendingApproval. A pending suggestion has not been applied."
+          },
+          "id": {
+            "description": "Source term identifier."
+          },
+          "version": {
+            "description": "Published source version."
+          },
+          "changeRequestId": {
+            "description": "Review request when approval is pending."
+          }
+        }
+      }
+    },
+    {
       "name": "patch_entity",
       "title": "Patch Entity",
       "annotations": {
