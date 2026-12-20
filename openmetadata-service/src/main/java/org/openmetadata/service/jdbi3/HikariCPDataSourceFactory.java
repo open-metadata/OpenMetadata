@@ -40,6 +40,7 @@ import org.openmetadata.service.util.jdbi.AwsRdsDatabaseAuthenticationProvider;
 @Setter
 public class HikariCPDataSourceFactory extends DataSourceFactory {
   private static final String READ_COMMITTED = "TRANSACTION_READ_COMMITTED";
+  private static final String MYSQL_LOCK_WAIT_SQL = "SET SESSION innodb_lock_wait_timeout = %d";
 
   @JsonProperty
   @Min(1)
@@ -213,8 +214,20 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
     }
   }
 
+  /** The request pool. On MySQL its connections wait at most the request budget for a row lock. */
   HikariConfig buildHikariConfig(String poolNameToUse) {
-    return buildHikariConfig(poolNameToUse, PoolWorkload.SHORT_STATEMENTS);
+    HikariConfig config = buildHikariConfig(poolNameToUse, PoolWorkload.SHORT_STATEMENTS);
+    if (isMySql()) {
+      config.setConnectionInitSql(
+          MYSQL_LOCK_WAIT_SQL.formatted(DeadlockRetry.REQUEST.lockWait().toSeconds()));
+    }
+    return config;
+  }
+
+  private boolean isMySql() {
+    String driverClassName = getDriverClass();
+    return driverClassName != null
+        && (driverClassName.contains("mysql") || driverClassName.contains("mariadb"));
   }
 
   private HikariConfig buildHikariConfig(String poolNameToUse, PoolWorkload workload) {
@@ -318,7 +331,7 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
     if (driverClassName != null) {
       if (driverClassName.contains("postgresql")) {
         configurePostgreSQLProperties(dataSourceProperties);
-      } else if (driverClassName.contains("mysql") || driverClassName.contains("mariadb")) {
+      } else if (isMySql()) {
         configureMySQLProperties(dataSourceProperties);
         // ADR:2026-12-20-every-connection-runs-at-read-committed: Postgres opens at this level.
         config.setTransactionIsolation(READ_COMMITTED);

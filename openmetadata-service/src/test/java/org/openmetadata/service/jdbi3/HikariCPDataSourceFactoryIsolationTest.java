@@ -24,7 +24,9 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
 /**
  * ADR:2026-12-20-every-connection-runs-at-read-committed. Every MySQL pool, the request pool and
  * each subsystem pool alike, opens its connections at READ COMMITTED. Postgres already opens there,
- * so its pools leave the driver default alone. No test here opens a socket.
+ * so its pools leave the driver default alone. The MySQL request pool also bounds each
+ * connection's row-lock wait by the request budget; Postgres bounds it per unit instead. No test
+ * here opens a socket.
  */
 class HikariCPDataSourceFactoryIsolationTest {
 
@@ -67,6 +69,22 @@ class HikariCPDataSourceFactoryIsolationTest {
     try (HikariDataSource pool =
         postgres().buildSubsystemPool("engine", 4, PoolWorkload.LONG_CHECKOUTS)) {
       assertNull(pool.getTransactionIsolation());
+    }
+  }
+
+  @Test
+  void mysqlRequestPoolWaitsAtMostTheRequestBudgetForARowLock() {
+    assertEquals(
+        "SET SESSION innodb_lock_wait_timeout = 5",
+        mysql().buildHikariConfig("request").getConnectionInitSql());
+  }
+
+  @Test
+  void subsystemPoolsAndPostgresSetNoLockWaitOnTheConnection() {
+    assertNull(postgres().buildHikariConfig("request").getConnectionInitSql());
+    try (HikariDataSource pool =
+        mysql().buildSubsystemPool("engine", 4, PoolWorkload.LONG_CHECKOUTS)) {
+      assertNull(pool.getConnectionInitSql());
     }
   }
 }

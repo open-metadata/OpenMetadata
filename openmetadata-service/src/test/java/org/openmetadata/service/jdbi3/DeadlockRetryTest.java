@@ -17,6 +17,10 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.ServiceUnavailableException;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.sql.SQLException;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -124,6 +128,40 @@ class DeadlockRetryTest {
         "message match without a SQLException");
     assertFalse(DeadlockRetry.isDeadlock(new IllegalStateException("unrelated")), "not a deadlock");
     assertFalse(DeadlockRetry.isDeadlock(null), "null is not a deadlock");
+  }
+
+  @Test
+  void isTransientReplaysLockConflictsLostConnectionsAndBusySystems() {
+    assertTrue(DeadlockRetry.isTransient(deadlock()), "MySQL deadlock");
+    assertTrue(
+        DeadlockRetry.isTransient(new SQLException("Lock wait timeout exceeded", "40001", 1205)),
+        "MySQL lock wait timeout");
+    assertTrue(
+        DeadlockRetry.isTransient(new SQLException("canceling statement", "55P03")),
+        "Postgres lock_timeout");
+    assertTrue(
+        DeadlockRetry.isTransient(
+            new RuntimeException(new SQLException("Communications link failure", "08S01"))),
+        "a dropped connection");
+    assertTrue(
+        DeadlockRetry.isTransient(new RuntimeException(new SocketTimeoutException("read"))),
+        "another system timing out");
+    assertTrue(
+        DeadlockRetry.isTransient(new HttpTimeoutException("request timed out")),
+        "an HTTP client timing out");
+    assertTrue(
+        DeadlockRetry.isTransient(new ServiceUnavailableException()),
+        "another system answering 503");
+  }
+
+  @Test
+  void isTransientLeavesEveryOtherFailurePermanent() {
+    assertFalse(
+        DeadlockRetry.isTransient(new SQLException("Duplicate entry", "23000", 1062)),
+        "a constraint violation fails the same way again");
+    assertFalse(DeadlockRetry.isTransient(new BadRequestException()), "a 400 is the caller's");
+    assertFalse(DeadlockRetry.isTransient(new IllegalStateException("unrelated")), "unrelated");
+    assertFalse(DeadlockRetry.isTransient(null), "null");
   }
 
   @Test

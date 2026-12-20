@@ -54,8 +54,7 @@ import org.openmetadata.service.util.jdbi.OMSqlLogger;
  */
 class RetryableBoundaryTest {
 
-  /** Matches {@code DeadlockRetry}'s configured {@code maxAttempts}. */
-  private static final int MAX_ATTEMPTS = 4;
+  private static final int MAX_ATTEMPTS = DeadlockRetry.REQUEST.attempts();
 
   private Jdbi previousJdbi;
   private Connection connection;

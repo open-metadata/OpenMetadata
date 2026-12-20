@@ -13,15 +13,29 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import jakarta.ws.rs.ServiceUnavailableException;
+import jakarta.ws.rs.core.HttpHeaders;
 import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -32,41 +46,49 @@ import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
+import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.util.PostCommitActionQueue;
 
-/** The only mock is the JDBC boundary; the unit runs over a real Jdbi. */
+/**
+ * The only mock is the JDBC boundary: a connection that records commits, rollbacks and the
+ * statements sent to it. The unit runs over a real Jdbi.
+ */
 class UnitOfWorkTest {
 
-  /** Matches {@code DeadlockRetry}'s configured {@code maxAttempts}. */
-  private static final int MAX_ATTEMPTS = 4;
-
+  private final List<String> statements = new ArrayList<>();
   private Jdbi previousJdbi;
+  private MockedStatic<DatasourceConfig> datasource;
+  private Connection connection;
 
   @BeforeEach
   void setUp() throws SQLException {
-    Connection connection = mock(Connection.class);
-    when(connection.getAutoCommit()).thenReturn(true);
+    previousJdbi = Entity.getJdbi();
+    datasource = mockStatic(DatasourceConfig.class);
+    datasource.when(DatasourceConfig::getConnectionType).thenReturn(null);
+    connection = recordingConnection();
     DataSource dataSource = mock(DataSource.class);
     when(dataSource.getConnection()).thenReturn(connection);
-    previousJdbi = Entity.getJdbi();
     Entity.setJdbi(Jdbi.create(dataSource).installPlugin(new SqlObjectPlugin()));
     Entity.setCollectionDAO(Entity.getJdbi().onDemand(CollectionDAO.class));
   }
 
   @AfterEach
   void tearDown() {
+    datasource.close();
     Entity.setJdbi(previousJdbi);
     Entity.setCollectionDAO(null);
   }
 
   @Test
-  void aUnitWhoseTransactionWasRolledBackFailsWithAReplayableError() {
+  void aUnitWhoseTransactionKeepsRollingBackAnswers503AfterItsLastAttempt() throws SQLException {
     AtomicInteger attempts = new AtomicInteger();
 
-    TransactionException refused =
+    ServiceUnavailableException busy =
         assertThrows(
-            TransactionException.class,
+            ServiceUnavailableException.class,
             () ->
                 UnitOfWork.run(
                     () -> {
@@ -75,11 +97,49 @@ class UnitOfWorkTest {
                       return "caught and carried on";
                     }));
 
-    assertTrue(DeadlockRetry.isDeadlock(refused), "DeadlockRetry must replay the attempt");
-    assertEquals(MAX_ATTEMPTS, attempts.get(), "every attempt is replayed whole");
+    assertEquals(DeadlockRetry.REQUEST.attempts(), attempts.get(), "every attempt replays whole");
+    assertEquals("5", busy.getResponse().getHeaderString(HttpHeaders.RETRY_AFTER));
+    TransactionException refused = assertInstanceOf(TransactionException.class, busy.getCause());
     assertTrue(
         refused.getMessage().contains("Deadlock found when trying to get lock"),
-        "the database's message must reach the caller");
+        "the database's message must reach the log");
+    verify(connection, never()).commit();
+  }
+
+  @Test
+  void replaysTheWholeUnitAfterADeadlock() throws SQLException {
+    AtomicInteger attempts = new AtomicInteger();
+
+    UnitOfWork.run(
+        () -> {
+          if (attempts.incrementAndGet() == 1) {
+            throw new IllegalStateException(deadlock());
+          }
+        });
+
+    assertEquals(2, attempts.get());
+    verify(connection).rollback();
+    verify(connection).commit();
+  }
+
+  @Test
+  void aUnitMarkedRollbackOnlyFailsAtCommitAndIsNotReplayed() throws SQLException {
+    AtomicInteger attempts = new AtomicInteger();
+
+    assertThrows(
+        TransactionException.class,
+        () ->
+            UnitOfWork.run(
+                () -> {
+                  attempts.incrementAndGet();
+                  UnitOfWork.current()
+                      .orElseThrow()
+                      .markRollbackOnly(new IllegalStateException("a joined command failed"));
+                }));
+
+    assertEquals(1, attempts.get(), "a permanent cause is not replayed");
+    verify(connection, never()).commit();
+    verify(connection, times(1)).rollback();
   }
 
   @Test
@@ -105,7 +165,6 @@ class UnitOfWorkTest {
             () ->
                 UnitOfWork.run(
                     () -> {
-                      UnitOfWork.recordRollback(deadlock());
                       throw thrown;
                     })));
   }
@@ -113,7 +172,7 @@ class UnitOfWorkTest {
   @Test
   void aRollbackSwallowedInsideANestedRunFailsTheEnclosingUnit() {
     assertThrows(
-        TransactionException.class,
+        ServiceUnavailableException.class,
         () ->
             UnitOfWork.run(
                 () -> {
@@ -123,7 +182,7 @@ class UnitOfWorkTest {
   }
 
   @Test
-  void aNestedRunJoinsTheOpenUnitAndItsHandle() {
+  void aNestedRunJoinsTheOpenUnitAndTakesNoSavepoint() throws SQLException {
     List<UnitOfWork> seen = new ArrayList<>();
 
     UnitOfWork.run(
@@ -134,6 +193,28 @@ class UnitOfWorkTest {
 
     assertSame(seen.get(0), seen.get(1), "a nested run joins the open unit");
     assertTrue(UnitOfWork.current().isEmpty(), "the unit closes with its outermost run");
+    verify(connection, never()).setSavepoint(anyString());
+    verify(connection).commit();
+  }
+
+  @Test
+  void aDeadlockRetryInsideAUnitRunsOnceAndLeavesTheReplayToTheUnit() {
+    AtomicInteger inner = new AtomicInteger();
+    AtomicInteger outer = new AtomicInteger();
+
+    UnitOfWork.run(
+        () -> {
+          if (outer.incrementAndGet() == 1) {
+            DeadlockRetry.run(
+                () -> {
+                  inner.incrementAndGet();
+                  throw new IllegalStateException(deadlock());
+                });
+          }
+        });
+
+    assertEquals(1, inner.get(), "replaying a fragment would commit it without the rest");
+    assertEquals(2, outer.get());
   }
 
   @Test
@@ -156,12 +237,12 @@ class UnitOfWorkTest {
   }
 
   @Test
-  void aQueuedActionRunsOnlyAfterTheUnitCommits() {
+  void anEffectRunsOnlyAfterTheUnitCommits() {
     AtomicInteger ran = new AtomicInteger();
 
     UnitOfWork.run(
         () -> {
-          PostCommitActionQueue.runOrDefer(ran::incrementAndGet);
+          UnitOfWork.current().orElseThrow().afterCommit(ran::incrementAndGet);
           assertEquals(0, ran.get(), "nothing runs before the commit");
         });
     assertEquals(1, ran.get());
@@ -174,14 +255,133 @@ class UnitOfWorkTest {
                   PostCommitActionQueue.runOrDefer(ran::incrementAndGet);
                   throw new IllegalStateException("rolled back");
                 }));
-    assertEquals(1, ran.get(), "a rolled-back unit drops its actions");
+    assertEquals(1, ran.get(), "a rolled-back unit drops its effects");
 
     PostCommitActionQueue.runOrDefer(ran::incrementAndGet);
     assertEquals(2, ran.get(), "the queue closes with the unit, so an action outside one runs now");
   }
 
+  @Test
+  void aFailedStepRollsBackToItsSavepointAndReleasesIt() throws SQLException {
+    UnitOfWork.run(
+        () ->
+            assertThrows(
+                IllegalStateException.class,
+                () ->
+                    UnitOfWork.current()
+                        .orElseThrow()
+                        .savepoint(
+                            () -> {
+                              throw new IllegalStateException("a step's write failed");
+                            })));
+
+    verify(connection).rollback(any(Savepoint.class));
+    assertTrue(statements.stream().anyMatch(sql -> sql.startsWith("RELEASE SAVEPOINT om_step_")));
+    verify(connection).commit();
+  }
+
+  @Test
+  void aFailedStepDropsTheEffectsItQueued() {
+    List<String> ran = new ArrayList<>();
+
+    UnitOfWork.run(
+        () -> {
+          UnitOfWork unit = UnitOfWork.current().orElseThrow();
+          unit.afterCommit(() -> ran.add("before the step"));
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  unit.savepoint(
+                      () -> {
+                        unit.afterCommit(() -> ran.add("in the failed step"));
+                        throw new IllegalStateException("a step's write failed");
+                      }));
+        });
+
+    assertEquals(List.of("before the step"), ran);
+  }
+
+  @Test
+  void anErrorWhileRollingBackAStepStillDropsItsEffects() throws SQLException {
+    List<String> ran = new ArrayList<>();
+    doThrow(new OutOfMemoryError("rolling back")).when(connection).rollback(any(Savepoint.class));
+
+    UnitOfWork.run(
+        () -> {
+          UnitOfWork unit = UnitOfWork.current().orElseThrow();
+          unit.afterCommit(() -> ran.add("before the step"));
+          assertThrows(
+              OutOfMemoryError.class,
+              () ->
+                  unit.savepoint(
+                      () -> {
+                        unit.afterCommit(() -> ran.add("in the failed step"));
+                        throw new IllegalStateException("a step's write failed");
+                      }));
+        });
+
+    assertEquals(List.of("before the step"), ran);
+  }
+
+  @Test
+  void aStepThatReturnsNothingRunsOnceInItsSavepoint() throws SQLException {
+    AtomicInteger runs = new AtomicInteger();
+
+    UnitOfWork.run(
+        () ->
+            UnitOfWork.current()
+                .orElseThrow()
+                .savepoint(
+                    () -> {
+                      runs.incrementAndGet();
+                      return null;
+                    }));
+
+    assertEquals(1, runs.get());
+    verify(connection).setSavepoint(anyString());
+  }
+
+  @Test
+  void boundsThePostgresLockWaitWhenTheUnitBegins() {
+    datasource.when(DatasourceConfig::getConnectionType).thenReturn(ConnectionType.POSTGRES);
+
+    UnitOfWork.run(() -> null);
+
+    assertEquals(List.of("SET LOCAL lock_timeout = '5000ms'"), statements);
+  }
+
+  @Test
+  void leavesTheMySqlLockWaitToThePool() {
+    datasource.when(DatasourceConfig::getConnectionType).thenReturn(ConnectionType.MYSQL);
+
+    UnitOfWork.run(() -> null);
+
+    assertTrue(statements.isEmpty(), "the request pool sets it on each connection it opens");
+  }
+
   private static SQLException deadlock() {
     return new SQLException(
         "Deadlock found when trying to get lock; try restarting transaction", "40001", 1213);
+  }
+
+  /** Records every statement. */
+  private Connection recordingConnection() throws SQLException {
+    ResultSet resultSet = mock(ResultSet.class);
+    PreparedStatement statement = mock(PreparedStatement.class);
+    when(statement.execute()).thenReturn(true);
+    when(statement.getResultSet()).thenReturn(resultSet);
+    Connection recording = mock(Connection.class);
+    when(recording.getAutoCommit()).thenReturn(true);
+    when(recording.setSavepoint(anyString())).thenReturn(mock(Savepoint.class));
+    when(recording.prepareStatement(anyString()))
+        .thenAnswer(invocation -> record(invocation.getArgument(0), statement));
+    when(recording.prepareStatement(anyString(), anyInt(), anyInt()))
+        .thenAnswer(invocation -> record(invocation.getArgument(0), statement));
+    return recording;
+  }
+
+  private PreparedStatement record(String sql, PreparedStatement statement) {
+    statements.add(sql);
+    return statement;
   }
 }

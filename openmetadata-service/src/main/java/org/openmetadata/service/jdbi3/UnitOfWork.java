@@ -13,12 +13,20 @@
 
 package org.openmetadata.service.jdbi3;
 
+import io.micrometer.core.instrument.Metrics;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.Optional;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
+import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.transaction.TransactionException;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
+import org.openmetadata.service.resources.databases.DatasourceConfig;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * One unit of work: one database transaction, its deadlock retry, and the effects that run once it
@@ -34,14 +42,22 @@ import org.openmetadata.service.Entity;
  * <p>Search, lineage, cache and other post-commit effects queue on the unit while it is open and run
  * once, on this thread, after it commits ({@link AfterCommitEffects}). They run after the unit has
  * closed, so an effect that writes opens a unit of its own instead of joining a committed one.
+ *
+ * <p>The pool's {@link DeadlockRetry.Budget} bounds the unit: its statements wait at most the
+ * pool's lock wait for a row (MySQL sets it on each connection the pool opens, Postgres with {@code
+ * SET LOCAL} when the unit begins), and its replays stop at the budget's attempts and window.
  */
+@Slf4j
 public final class UnitOfWork {
   private static final ThreadLocal<UnitOfWork> CURRENT = new ThreadLocal<>();
+  private static final Duration SLOW_UNIT = Duration.ofSeconds(5);
+  private static final AtomicLong SAVEPOINT_IDS = new AtomicLong();
 
+  private final DeadlockRetry.Budget budget = DeadlockRetry.REQUEST;
   private final AfterCommitEffects effects = new AfterCommitEffects();
   private Handle handle;
   private CollectionDAO dao;
-  private SQLException rollback;
+  private Throwable rollbackCause;
 
   private UnitOfWork() {}
 
@@ -75,27 +91,72 @@ public final class UnitOfWork {
   /**
    * Called by the SQL logger when a statement's error rolled back the whole transaction. A caller
    * that catches that error and carries on would otherwise commit the statements after it alone;
-   * the attempt fails instead, with an error {@link DeadlockRetry} replays.
+   * the attempt fails instead, with an error the unit replays.
    */
   public static void recordRollback(final SQLException failure) {
-    final UnitOfWork open = CURRENT.get();
-    if (open != null) {
-      open.rollback = failure;
+    current().ifPresent(unit -> unit.markRollbackOnly(failure));
+  }
+
+  /** The attempt fails at commit with {@code cause}, even when the body returns normally. */
+  public void markRollbackOnly(final Throwable cause) {
+    rollbackCause = cause;
+  }
+
+  /** Runs {@code effect} once this unit commits, never when it rolls back. */
+  public void afterCommit(final Runnable effect) {
+    PostCommitActionQueue.runOrDefer(effect);
+  }
+
+  /**
+   * Runs {@code step} in a savepoint, for a caller that catches its failure and carries on. A
+   * failure undoes the step's rows and the effects it queued, and the transaction stays usable
+   * (Postgres aborts it otherwise). A failure that rolled back the whole transaction (a MySQL
+   * deadlock) leaves no savepoint, and the unit still fails the attempt.
+   */
+  public <T> T savepoint(final Supplier<T> step) {
+    final String name = "om_step_" + SAVEPOINT_IDS.incrementAndGet();
+    final AfterCommitEffects.Mark mark = effects.mark();
+    handle.savepoint(name);
+    final T result;
+    try {
+      result = step.get();
+    } catch (RuntimeException | Error failure) {
+      try {
+        rollBackRows(name, failure);
+      } finally {
+        effects.rollbackTo(mark);
+      }
+      throw failure;
+    }
+    handle.releaseSavepoint(name);
+    return result;
+  }
+
+  private void rollBackRows(final String name, final Throwable failure) {
+    try {
+      handle.rollbackToSavepoint(name);
+      // The database keeps a savepoint it rolled back to, but Jdbi forgets it: release it by name,
+      // or each caught failure nests the next savepoint one level deeper.
+      handle.execute("RELEASE SAVEPOINT " + name);
+    } catch (RuntimeException gone) {
+      failure.addSuppressed(gone);
     }
   }
 
   private <R> R runOutermost(final Supplier<R> body) {
     CURRENT.set(this);
+    final long started = System.nanoTime();
     boolean committed = false;
     try {
       final R result =
-          DeadlockRetry.execute(
+          budget.execute(
               () ->
                   Entity.getCollectionDAO().inTransaction(attemptDao -> attempt(attemptDao, body)));
       committed = true;
       return result;
     } finally {
       CURRENT.remove();
+      recordDuration(System.nanoTime() - started);
       effects.finish(committed);
     }
   }
@@ -103,19 +164,32 @@ public final class UnitOfWork {
   private <R> R attempt(final CollectionDAO attemptDao, final Supplier<R> body) {
     dao = attemptDao;
     handle = attemptDao.getHandle();
-    rollback = null;
+    rollbackCause = null;
     effects.reopenForAttempt();
+    if (DatasourceConfig.getConnectionType() == ConnectionType.POSTGRES) {
+      handle.execute("SET LOCAL lock_timeout = '" + budget.lockWait().toMillis() + "ms'");
+    }
     final R result = body.get();
     failIfRolledBack();
     return result;
   }
 
   private void failIfRolledBack() {
-    if (rollback != null) {
+    if (rollbackCause != null) {
       throw new TransactionException(
           "The database rolled back this unit of work's transaction, so it was not committed: "
-              + rollback.getMessage(),
-          rollback);
+              + rollbackCause.getMessage(),
+          rollbackCause);
+    }
+  }
+
+  private void recordDuration(final long nanos) {
+    Metrics.timer("om.unit.duration", "pool", budget.pool()).record(nanos, TimeUnit.NANOSECONDS);
+    if (nanos > SLOW_UNIT.toNanos()) {
+      LOG.warn(
+          "A unit of work on the {} pool stayed open {} ms",
+          budget.pool(),
+          TimeUnit.NANOSECONDS.toMillis(nanos));
     }
   }
 }

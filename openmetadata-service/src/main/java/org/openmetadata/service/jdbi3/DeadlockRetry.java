@@ -14,9 +14,19 @@ package org.openmetadata.service.jdbi3;
 import io.github.resilience4j.core.IntervalFunction;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
+import io.micrometer.core.instrument.Metrics;
+import jakarta.ws.rs.ServiceUnavailableException;
+import jakarta.ws.rs.WebApplicationException;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.sql.SQLException;
+import java.time.Duration;
+import java.util.List;
+import java.util.Optional;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.lang3.exception.ExceptionUtils;
 
 /**
  * Retry wrapper for a self-contained unit of work that can lose a deadlock race on hot rows.
@@ -35,13 +45,22 @@ import lombok.extern.slf4j.Slf4j;
  * across subsystems. Exponential base 50 ms × 2^(attempt-1) with 50% jitter — attempt 1 ≈ 25-75
  * ms, attempt 2 ≈ 50-150 ms, attempt 3 ≈ 100-300 ms. The wait is bounded and happens after the
  * transaction has been rolled back, so no database lock is held while the thread backs off.
+ *
+ * <p>A {@link UnitOfWork} replays within its pool's {@link Budget} instead, and asks {@link
+ * #isTransient} what is worth replaying.
  */
 @Slf4j
 public final class DeadlockRetry {
+  /** API request threads: answer 503 rather than hold a request while the pool drains. */
+  public static final Budget REQUEST =
+      new Budget("request", Duration.ofSeconds(5), 3, Duration.ofSeconds(15));
+
+  private static final IntervalFunction BACKOFF =
+      IntervalFunction.ofExponentialRandomBackoff(50, 2.0, 0.5);
   private static final RetryConfig CONFIG =
       RetryConfig.custom()
           .maxAttempts(4)
-          .intervalFunction(IntervalFunction.ofExponentialRandomBackoff(50, 2.0, 0.5))
+          .intervalFunction(BACKOFF)
           .retryOnException(DeadlockRetry::isDeadlock)
           .build();
 
@@ -50,7 +69,17 @@ public final class DeadlockRetry {
   private static final int MYSQL_DEADLOCK = 1213;
   private static final String SERIALIZATION_FAILURE = "40001";
   private static final String POSTGRES_DEADLOCK = "40P01";
+  private static final String POSTGRES_LOCK_NOT_AVAILABLE = "55P03";
+  private static final String CONNECTION_EXCEPTION_CLASS = "08";
+  private static final String POOL_TAG = "pool";
+  private static final List<Reason> REASONS =
+      List.of(
+          new Reason("lock_wait", DeadlockRetry::isLockWaitLink),
+          new Reason("deadlock", DeadlockRetry::isDeadlockLink),
+          new Reason("connection", DeadlockRetry::isConnectionLossLink),
+          new Reason("remote", DeadlockRetry::isRemoteFailureLink));
   private static final String DEADLOCK_MESSAGE = "Deadlock found when trying to get lock";
+  private static final int SERVICE_UNAVAILABLE = 503;
 
   static {
     RETRY
@@ -67,44 +96,74 @@ public final class DeadlockRetry {
 
   /** Execute {@code operation} with deadlock retry. {@code operation} must open its own
    * transaction (a JDBI {@code @Transaction} method, or a self-contained Flowable command that
-   * commits on its own) so each retry runs in a fresh, atomic unit of work. */
+   * commits on its own) so each retry runs in a fresh, atomic unit of work. Inside an open {@link
+   * UnitOfWork} it runs once: the unit's outermost call replays the whole unit instead. */
   public static <T> T execute(Supplier<T> operation) {
-    return RETRY.executeSupplier(operation);
+    return UnitOfWork.current().isPresent() ? operation.get() : RETRY.executeSupplier(operation);
   }
 
   /** Run a void {@code operation} with deadlock retry — the {@link Runnable} equivalent of
    * {@link #execute(Supplier)} for a self-contained command with no return value. */
   public static void run(Runnable operation) {
-    RETRY.executeSupplier(
+    execute(
         () -> {
           operation.run();
           return null;
         });
   }
 
+  /**
+   * {@code true} if replaying {@code failure} as a fresh transaction can succeed: a deadlock, a
+   * lock wait timeout, a dropped connection, or another system answering 503 or timing out.
+   */
+  public static boolean isTransient(Throwable failure) {
+    return transientReason(failure).isPresent();
+  }
+
+  private static Optional<String> transientReason(Throwable failure) {
+    return ExceptionUtils.getThrowableList(failure).stream()
+        .flatMap(link -> REASONS.stream().filter(reason -> reason.matches().test(link)).limit(1))
+        .map(Reason::tag)
+        .findFirst();
+  }
+
+  // A MySQL lock wait timeout shares SQLState 40001 with a deadlock, so it is matched first.
+  private static boolean isLockWaitLink(Throwable link) {
+    return link instanceof SQLException sqlException
+        && (sqlException.getErrorCode() == MYSQL_LOCK_WAIT_TIMEOUT
+            || POSTGRES_LOCK_NOT_AVAILABLE.equals(sqlException.getSQLState()));
+  }
+
+  private static boolean isDeadlockLink(Throwable link) {
+    String message = link.getMessage();
+    return link instanceof SQLException sqlException && isDeadlockSqlException(sqlException)
+        || message != null && message.contains(DEADLOCK_MESSAGE);
+  }
+
+  private static boolean isConnectionLossLink(Throwable link) {
+    return link instanceof SQLException sqlException
+        && sqlException.getSQLState() != null
+        && sqlException.getSQLState().startsWith(CONNECTION_EXCEPTION_CLASS);
+  }
+
+  private static boolean isRemoteFailureLink(Throwable link) {
+    return link instanceof SocketTimeoutException
+        || link instanceof HttpTimeoutException
+        || link instanceof WebApplicationException web
+            && web.getResponse() != null
+            && web.getResponse().getStatus() == SERVICE_UNAVAILABLE;
+  }
+
+  private record Reason(String tag, Predicate<Throwable> matches) {}
+
   /** {@code true} if {@code throwable} (or any cause in its chain) is a MySQL/Postgres deadlock or
    * lock-wait timeout that is safe to retry as a fresh transaction. */
   public static boolean isDeadlock(Throwable throwable) {
-    // Walk every link — JDBI wraps SQLException in UnableToExecuteStatementException, and some
-    // drivers wrap the deadlock further with a connection-release or cleanup exception that
-    // ends up as the terminal cause. Checking only the leaf would miss those cases and silently
-    // skip the retry.
-    Throwable current = throwable;
-    int guard = 0;
-    while (current != null && guard++ < 32) {
-      if (current instanceof SQLException sqlException && isDeadlockSqlException(sqlException)) {
-        return true;
-      }
-      String message = current.getMessage();
-      if (message != null && message.contains(DEADLOCK_MESSAGE)) {
-        return true;
-      }
-      if (current.getCause() == current) {
-        break;
-      }
-      current = current.getCause();
-    }
-    return false;
+    // Walk every link: JDBI wraps SQLException in UnableToExecuteStatementException, and some
+    // drivers wrap the deadlock further with a connection-release or cleanup exception that ends up
+    // as the terminal cause.
+    return ExceptionUtils.getThrowableList(throwable).stream()
+        .anyMatch(DeadlockRetry::isDeadlockLink);
   }
 
   private static boolean isDeadlockSqlException(SQLException sqlException) {
@@ -135,5 +194,56 @@ public final class DeadlockRetry {
   /** {@code true} if this statement's own error is a MySQL lock wait timeout. */
   public static boolean isLockWaitTimeout(SQLException statementError) {
     return statementError.getErrorCode() == MYSQL_LOCK_WAIT_TIMEOUT;
+  }
+
+  /**
+   * One pool's limits: how long a statement waits for a row lock, and how many attempts a unit on
+   * the pool gets within how long a window. A transient failure that outlasts them answers 503 with
+   * Retry-After, so the client retries instead of a request thread waiting on.
+   */
+  public record Budget(String pool, Duration lockWait, int attempts, Duration window) {
+
+    /** Runs {@code attempt}, and again after a transient failure while the budget lasts. */
+    public <T> T execute(final Supplier<T> attempt) {
+      final long deadline = System.nanoTime() + window.toNanos();
+      int number = 0;
+      while (true) {
+        number++;
+        try {
+          return attempt.get();
+        } catch (RuntimeException failure) {
+          backOffOrThrow(failure, number, deadline);
+        }
+      }
+    }
+
+    private void backOffOrThrow(
+        final RuntimeException failure, final int number, final long deadline) {
+      final String reason = transientReason(failure).orElseThrow(() -> failure);
+      if (number >= attempts || System.nanoTime() >= deadline) {
+        Metrics.counter("om.unit.exhausted", POOL_TAG, pool).increment();
+        throw new ServiceUnavailableException(
+            "The database is busy; retry the request", lockWait.toSeconds(), failure);
+      }
+      Metrics.counter("om.unit.retries", POOL_TAG, pool, "reason", reason).increment();
+      final long waitMillis = BACKOFF.apply(number);
+      LOG.warn(
+          "Replaying a unit of work on the {} pool after a {} (attempt {}, waiting {} ms)",
+          pool,
+          reason,
+          number,
+          waitMillis);
+      sleep(waitMillis, failure);
+    }
+
+    private static void sleep(final long millis, final RuntimeException failure) {
+      try {
+        Thread.sleep(millis);
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+        failure.addSuppressed(interrupted);
+        throw failure;
+      }
+    }
   }
 }
