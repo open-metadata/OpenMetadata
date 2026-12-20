@@ -3,6 +3,7 @@ package org.openmetadata.mcp.tools;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verifyNoInteractions;
 
 import jakarta.ws.rs.core.Response;
@@ -12,6 +13,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.service.security.Authorizer;
@@ -61,16 +63,35 @@ class CreateTermRelationToolTest {
     verifyNoInteractions(authorizer);
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void successfulUpdatePublishesOnceEvenWithoutAChangeHeader(final boolean includeHeader) {
+    final GlossaryTerm term = new GlossaryTerm().withId(UUID.randomUUID()).withVersion(1.1);
+    final Response.ResponseBuilder builder = Response.ok(term);
+    if (includeHeader) {
+      builder.header(RestUtil.CHANGE_CUSTOM_HEADER, EventType.ENTITY_UPDATED);
+    }
+    try (final Response response = builder.build();
+        final MockedStatic<McpChangeEventUtil> events = mockStatic(McpChangeEventUtil.class)) {
+      assertThat(CreateTermRelationTool.confirmation(response, "user"))
+          .containsEntry("_operation", "updated");
+      events.verify(
+          () -> McpChangeEventUtil.publishChangeEvent(term, EventType.ENTITY_UPDATED, "user"));
+    }
+  }
+
   @Test
   void duplicateDoesNotReportAnUpdate() {
     final GlossaryTerm term = new GlossaryTerm().withId(UUID.randomUUID()).withVersion(1.1);
     try (final Response response =
-        Response.ok(term)
-            .header(RestUtil.CHANGE_CUSTOM_HEADER, EventType.ENTITY_NO_CHANGE)
-            .build()) {
+            Response.ok(term)
+                .header(RestUtil.CHANGE_CUSTOM_HEADER, EventType.ENTITY_NO_CHANGE)
+                .build();
+        final MockedStatic<McpChangeEventUtil> events = mockStatic(McpChangeEventUtil.class)) {
       assertThat(CreateTermRelationTool.confirmation(response, "user"))
           .containsOnlyKeys("id", "version", "_operation")
           .containsEntry("_operation", "unchanged");
+      events.verifyNoInteractions();
     }
   }
 }

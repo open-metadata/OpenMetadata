@@ -72,13 +72,25 @@ class McpTermRelationApprovalIT extends McpTestBase {
     final Glossary glossary = glossary(namespace);
     final GlossaryTerm source = term(glossary, "Source");
     final GlossaryTerm target = term(glossary, "Target");
+    requireApproval(namespace, source);
+    final ChangeRequest request = submitHeldRelation(source, target);
+    reviewRelation(source, request, approve);
+    awaitDecision(request, approve);
+    assertDecision(source, target, approve);
+  }
+
+  private static void requireApproval(final TestNamespace namespace, final GlossaryTerm source)
+      throws Exception {
     deployHookWorkflowFor(
         namespace,
         Entity.GLOSSARY_TERM,
         "\"relatedTerms\"",
         "",
         filterScopedTo(Entity.GLOSSARY_TERM, source.getFullyQualifiedName()));
+  }
 
+  private ChangeRequest submitHeldRelation(final GlossaryTerm source, final GlossaryTerm target)
+      throws Exception {
     final JsonNode result = proposeRelation(source, target);
     final ChangeRequest request = onlyPendingRequest(source.getId());
     assertThat(result.path("_operation").asText()).isEqualTo("pendingApproval");
@@ -87,6 +99,12 @@ class McpTermRelationApprovalIT extends McpTestBase {
     assertThat(request.getRequestedBy()).isEqualTo(SharedEntities.get().USER2.getName());
     assertUnpublished(source);
 
+    return request;
+  }
+
+  private static void reviewRelation(
+      final GlossaryTerm source, final ChangeRequest request, final boolean approve)
+      throws Exception {
     final Task task = awaitOpenApprovalTask(source.getFullyQualifiedName());
     assertThat(task.getId()).isEqualTo(ChangeRequestService.get(request.getId()).getTaskId());
     assertRequesterCannotApprove(task);
@@ -96,8 +114,6 @@ class McpTermRelationApprovalIT extends McpTestBase {
         approve ? "approve" : "reject",
         approve ? TaskResolutionType.Approved : TaskResolutionType.Rejected,
         1);
-    awaitDecision(request, approve);
-    assertDecision(source, target, approve);
   }
 
   private static Glossary glossary(final TestNamespace namespace) {

@@ -111,12 +111,20 @@ final class CreateTermRelationTool {
     if (pending != null) {
       McpResponseUtils.markHeld(result, UUID.fromString(pending));
     } else {
-      final EventType event =
-          EventType.fromValue(response.getHeaderString(RestUtil.CHANGE_CUSTOM_HEADER));
-      result.put("_operation", event == EventType.ENTITY_NO_CHANGE ? "unchanged" : "updated");
-      McpChangeEventUtil.publishChangeEvent(term, event, caller);
+      result.put("_operation", appliedOperation(response, term, caller));
     }
     return result;
+  }
+
+  private static String appliedOperation(
+      final Response response, final GlossaryTerm term, final String caller) {
+    final String header = response.getHeaderString(RestUtil.CHANGE_CUSTOM_HEADER);
+    final EventType event = header == null ? EventType.ENTITY_UPDATED : EventType.fromValue(header);
+    final boolean unchanged = event == EventType.ENTITY_NO_CHANGE;
+    if (!unchanged) {
+      McpChangeEventUtil.publishChangeEvent(term, event, caller);
+    }
+    return unchanged ? "unchanged" : "updated";
   }
 
   private static UriInfo uriInfo(final CatalogSecurityContext context) {

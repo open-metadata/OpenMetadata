@@ -14,11 +14,17 @@ skip that check. Replacing the full list could overwrite another editor's work.
 
 ## Decision
 
-Check both terms for view access and call the registered glossary resource as the
-caller. Accept only the two IDs and the relationship type. Stamp `AiSuggested`
+Require `ViewAll` on both terms. After resource registration, use
+`CollectionRegistry.getResource` to call `GlossaryTermResource.addTermRelation`
+as the caller. This enforces `EditAll` on the source. If the resource is missing,
+fail instead of constructing another instance and registering permissions again.
+
+Accept only `sourceTermId`, `targetTermId` and `relationType`. Stamp `AiSuggested`
 on the server. Let the repository handle duplicates, inverse relations and review
-holds. Return the source ID, published version and outcome without echoing other
-relations. A held edit includes the change request ID.
+holds. Return the source ID, published version and `_operation` without echoing
+other relations. An update returns `updated`. A duplicate returns `unchanged`.
+A held edit returns `pendingApproval` with `changeRequestId`. Only updates
+publish a change event.
 
 ## Consequences
 

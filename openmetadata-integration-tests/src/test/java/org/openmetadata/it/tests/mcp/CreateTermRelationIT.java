@@ -3,247 +3,228 @@ package org.openmetadata.it.tests.mcp;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateGlossary;
+import org.openmetadata.schema.api.data.CreateGlossaryTerm;
+import org.openmetadata.schema.api.policies.CreatePolicy;
+import org.openmetadata.schema.api.teams.CreateRole;
+import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.data.Glossary;
+import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
+import org.openmetadata.schema.entity.teams.Role;
+import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.RelationProvenance;
+import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.type.TermRelation;
+import org.openmetadata.service.Entity;
 
-/**
- * Real MCP dispatch, JWT/RBAC, persistence; run with RDF disabled. Status fixtures
- * use the bootstrap's existing automatic-workflow exclusion so persistence assertions are stable.
- */
+/** Real MCP dispatch and persistence with caller permissions, independent of RDF. */
 @Execution(ExecutionMode.SAME_THREAD)
+@ExtendWith(TestNamespaceExtension.class)
 class CreateTermRelationIT extends McpTestBase {
-  private static final List<String> ROOTS = new ArrayList<>();
-  private static final String SUFFIX = UUID.randomUUID().toString().substring(0, 8);
-  private static String editorToken;
-  private static JsonNode glossary;
-  private static JsonNode restrictedGlossary;
-  private static JsonNode source;
-  private static JsonNode target;
-  private static JsonNode restrictedTerm;
+  private static final String TOOL = "create_term_relation";
+  private static final String SENSITIVE = "PII.Sensitive";
+  private GlossaryTerm source;
+  private GlossaryTerm target;
 
-  @BeforeAll
-  static void setup() throws Exception {
-    initAuth();
-    final String name = "relation_editor_" + SUFFIX;
-    editorToken = userWithOperations(name, List.of("ViewAll", "EditAll"));
-    createGlossaries();
-    source = term(glossary, "Source");
-    target = term(glossary, "Target");
-    restrictedTerm = term(restrictedGlossary, "Private");
+  @BeforeEach
+  void setup(final TestNamespace namespace) {
+    final Glossary glossary = glossary(namespace, "public", List.of());
+    source = term(glossary, "Source", List.of());
+    target = term(glossary, "Target", List.of());
   }
 
-  private static String userWithOperations(final String name, final List<String> operations)
+  @Test
+  void permittedNonAdministratorCreatesAnAiSuggestedTypedRelation(final TestNamespace namespace)
       throws Exception {
-    final JsonNode policy =
-        create(
-            "policies",
-            Map.of(
-                "name",
-                name,
-                "rules",
-                List.of(
-                    Map.of(
-                        "name",
-                        "AllowTermOperations",
-                        "effect",
-                        "allow",
-                        "resources",
-                        List.of("glossaryTerm"),
-                        "operations",
-                        operations),
-                    Map.of(
-                        "name",
-                        "DenyRestrictedOntology",
-                        "effect",
-                        "deny",
-                        "resources",
-                        List.of("glossary", "glossaryTerm"),
-                        "operations",
-                        List.of("All"),
-                        "condition",
-                        "matchAnyTag('PII.Sensitive')"))));
-    final JsonNode role =
-        create(
-            "roles",
-            Map.of("name", name, "policies", List.of(policy.path("fullyQualifiedName").asText())));
-    create(
-        "users",
-        Map.of(
-            "name",
-            name,
-            "email",
-            name + "@test.openmetadata.org",
-            "roles",
-            List.of(role.path("id").asText())));
+    final String editor = editorToken(namespace);
+    final JsonNode result = call(relation(), editor);
+    assertThat(result.path("_operation").asText()).isEqualTo("updated");
+    assertThat(result.has("relatedTerms")).isFalse();
+    final TermRelation edge = onlyRelation(source);
+    assertThat(edge.getTerm().getId()).isEqualTo(target.getId());
+    assertThat(edge.getProvenance()).isEqualTo(RelationProvenance.AI_SUGGESTED);
+    assertThat(edge.getStatus()).isEqualTo(EntityStatus.UNPROCESSED);
+    assertThat(edge.getCreatedBy()).isEqualTo(namespace.shortPrefix("editor"));
+    call(relation(), editor);
+    assertThat(relations(source)).hasSize(1);
+  }
+
+  @Test
+  void viewAloneCannotEditTheSource(final TestNamespace namespace) throws Exception {
+    final String viewer = userWithOperations(namespace, "viewer", MetadataOperation.VIEW_ALL);
+    assertError(relation(), viewer, 403);
+    assertThat(relations(source)).isNullOrEmpty();
+  }
+
+  @Test
+  void narrowerIsVisibleAsBroaderOnTheOtherTerm(final TestNamespace namespace) throws Exception {
+    final Map<String, Object> values = new HashMap<>(relation());
+    values.put("relationType", "narrower");
+    call(values, editorToken(namespace));
+    final TermRelation reverse = onlyRelation(target);
+    assertThat(reverse.getTerm().getId()).isEqualTo(source.getId());
+    assertThat(reverse.getRelationType()).isEqualTo("broader");
+  }
+
+  @Test
+  void deniedSourceAndTargetCannotPersistAnEdge(final TestNamespace namespace) throws Exception {
+    final String editor = editorToken(namespace);
+    final Glossary restricted = glossary(namespace, "private", sensitiveTags());
+    final GlossaryTerm hidden = term(restricted, "Private", sensitiveTags());
+    assertError(relation(source, hidden), editor, 403);
+    assertError(relation(hidden, target), editor, 403);
+    assertThat(relations(hidden)).isNullOrEmpty();
+    assertThat(relations(source)).isNullOrEmpty();
+  }
+
+  @Test
+  void rejectsUnknownRelationTypeAndCallerControlledMetadata(final TestNamespace namespace)
+      throws Exception {
+    final String editor = editorToken(namespace);
+    final Map<String, Object> values = new HashMap<>(relation());
+    values.put(
+        "relationType", "unknownRelation" + namespace.shortPrefix().replaceAll("[^a-zA-Z0-9]", ""));
+    assertError(values, editor, 400);
+    for (final String field : List.of("provenance", "status")) {
+      final Map<String, Object> forged = new HashMap<>(relation());
+      forged.put(field, field.equals("status") ? "Approved" : "Manual");
+      assertError(forged, editor, 400);
+    }
+    assertThat(relations(source)).isNullOrEmpty();
+  }
+
+  private static String editorToken(final TestNamespace namespace) {
+    return userWithOperations(
+        namespace, "editor", MetadataOperation.VIEW_ALL, MetadataOperation.EDIT_ALL);
+  }
+
+  private static String userWithOperations(
+      final TestNamespace namespace, final String label, final MetadataOperation... operations) {
+    final String name = namespace.shortPrefix(label);
+    final Policy policy = createPolicy(namespace, name, operations);
+    final Role role = createRole(namespace, name, policy);
+    final CreateUser user =
+        new CreateUser()
+            .withName(name)
+            .withEmail(name + "@test.openmetadata.org")
+            .withRoles(List.of(role.getId()));
+    namespace.trackRoot(Entity.USER, SdkClients.adminClient().users().create(user));
     return "Bearer " + tokenFor(name);
   }
 
-  private static void createGlossaries() throws Exception {
-    glossary =
-        create(
-            "glossaries",
-            Map.of(
-                "name",
-                GlossaryTestFactory.STATUS_TEST_GLOSSARY_PREFIX + "__mcp_ontology_" + SUFFIX,
-                "description",
-                "Disposable MCP integration glossary"));
-    restrictedGlossary =
-        create(
-            "glossaries",
-            Map.of(
-                "name",
+  private static Policy createPolicy(
+      final TestNamespace namespace, final String name, final MetadataOperation[] operations) {
+    final Rule allow =
+        new Rule()
+            .withName("AllowTermOperations")
+            .withEffect(Rule.Effect.ALLOW)
+            .withResources(List.of(Entity.GLOSSARY_TERM))
+            .withOperations(List.of(operations));
+    final CreatePolicy policy =
+        new CreatePolicy()
+            .withName(name)
+            .withDescription("MCP glossary term permissions")
+            .withRules(List.of(allow, denySensitive()));
+    return namespace.trackRoot(Entity.POLICY, SdkClients.adminClient().policies().create(policy));
+  }
+
+  private static Rule denySensitive() {
+    return new Rule()
+        .withName("DenyRestrictedOntology")
+        .withEffect(Rule.Effect.DENY)
+        .withResources(List.of(Entity.GLOSSARY, Entity.GLOSSARY_TERM))
+        .withOperations(List.of(MetadataOperation.ALL))
+        .withCondition("matchAnyTag('" + SENSITIVE + "')");
+  }
+
+  private static Role createRole(
+      final TestNamespace namespace, final String name, final Policy policy) {
+    final CreateRole role =
+        new CreateRole().withName(name).withPolicies(List.of(policy.getFullyQualifiedName()));
+    return namespace.trackRoot(Entity.ROLE, SdkClients.adminClient().roles().create(role));
+  }
+
+  private static Glossary glossary(
+      final TestNamespace namespace, final String label, final List<TagLabel> tags) {
+    // Exclude these fixtures from the automatic glossary approval workflow.
+    final CreateGlossary request =
+        new CreateGlossary()
+            .withName(
                 GlossaryTestFactory.STATUS_TEST_GLOSSARY_PREFIX
-                    + "__mcp_private_ontology_"
-                    + SUFFIX,
-                "description",
-                "Disposable restricted MCP integration glossary",
-                "tags",
-                List.of(
-                    Map.of(
-                        "tagFQN",
-                        "PII.Sensitive",
-                        "source",
-                        "Classification",
-                        "labelType",
-                        "Manual",
-                        "state",
-                        "Confirmed"))));
+                    + "__"
+                    + namespace.shortPrefix(label))
+            .withDescription("MCP integration glossary")
+            .withTags(tags);
+    return namespace.trackRoot(
+        Entity.GLOSSARY, SdkClients.adminClient().glossaries().create(request));
   }
 
-  @AfterAll
-  static void cleanup() throws Exception {
-    Collections.reverse(ROOTS);
-    for (final String root : ROOTS) {
-      assertThat(deleteResponse(root + "?hardDelete=true&recursive=true").statusCode())
-          .as(root)
-          .isBetween(200, 299);
-    }
+  private static GlossaryTerm term(
+      final Glossary glossary, final String name, final List<TagLabel> tags) {
+    return SdkClients.adminClient()
+        .glossaryTerms()
+        .create(
+            new CreateGlossaryTerm()
+                .withName(name)
+                .withDescription("MCP integration term")
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withTags(tags));
   }
 
-  @Test
-  void permittedNonAdministratorCreatesAnAiSuggestedTypedRelation() throws Exception {
-    final JsonNode from = term(glossary, "AllowedFrom");
-    final JsonNode result = call("create_term_relation", relation(from, target), editorToken);
-    assertThat(result.path("_operation").asText()).isEqualTo("updated");
-    assertThat(result.has("relatedTerms")).isFalse();
-    final JsonNode edges = relations(from);
+  private static List<TagLabel> sensitiveTags() {
+    return List.of(
+        new TagLabel()
+            .withTagFQN(SENSITIVE)
+            .withSource(TagLabel.TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL)
+            .withState(TagLabel.State.CONFIRMED));
+  }
+
+  private static List<TermRelation> relations(final GlossaryTerm term) {
+    return SdkClients.adminClient()
+        .glossaryTerms()
+        .get(term.getId().toString(), "relatedTerms")
+        .getRelatedTerms();
+  }
+
+  private static TermRelation onlyRelation(final GlossaryTerm term) {
+    final List<TermRelation> edges = relations(term);
     assertThat(edges).hasSize(1);
-    assertThat(edges.get(0).at("/term/id").asText()).isEqualTo(target.path("id").asText());
-    assertThat(edges.get(0).path("provenance").asText()).isEqualTo("AiSuggested");
-    assertThat(edges.get(0).path("status").asText()).isEqualTo("Unprocessed");
-    assertThat(edges.get(0).path("createdBy").asText()).isEqualTo("relation_editor_" + SUFFIX);
-    call("create_term_relation", relation(from, target), editorToken);
-    assertThat(relations(from)).hasSize(1);
+    return edges.getFirst();
   }
 
-  private static JsonNode relations(final JsonNode term) throws Exception {
-    return get("glossaryTerms/" + term.path("id").asText() + "?fields=relatedTerms", JsonNode.class)
-        .path("relatedTerms");
+  private Map<String, Object> relation() {
+    return relation(source, target);
   }
 
-  @Test
-  void viewAloneCannotEditTheSource() throws Exception {
-    final String viewer = userWithOperations("relation_viewer_" + SUFFIX, List.of("ViewAll"));
-    assertError("create_term_relation", relation(source, target), viewer, 403);
-    assertThat(relations(source).size()).isZero();
-  }
-
-  @Test
-  void narrowerIsVisibleAsBroaderOnTheOtherTerm() throws Exception {
-    final JsonNode from = term(glossary, "Parent");
-    final JsonNode to = term(glossary, "Child");
-    final Map<String, Object> values = new HashMap<>(relation(from, to));
-    values.put("relationType", "narrower");
-    call("create_term_relation", values, editorToken);
-    final JsonNode reverse = relations(to);
-    assertThat(reverse.at("/0/term/id").asText()).isEqualTo(from.path("id").asText());
-    assertThat(reverse.at("/0/relationType").asText()).isEqualTo("broader");
-  }
-
-  @Test
-  void deniedSourceAndTargetCannotPersistAnEdge() throws Exception {
-    assertError("create_term_relation", relation(source, restrictedTerm), editorToken, 403);
-    assertError("create_term_relation", relation(restrictedTerm, target), editorToken, 403);
-    assertThat(relations(restrictedTerm).size()).isZero();
-    assertThat(relations(source).size()).isZero();
-  }
-
-  @Test
-  void rejectsUnknownRelationTypeAndCallerControlledMetadata() throws Exception {
-    final Map<String, Object> values = new HashMap<>(relation(source, target));
-    values.put("relationType", "unknownRelation" + SUFFIX);
-    assertError("create_term_relation", values, editorToken, 400);
-    for (final String field : List.of("provenance", "status")) {
-      final Map<String, Object> forged = new HashMap<>(relation(source, target));
-      forged.put(field, field.equals("status") ? "Approved" : "Manual");
-      assertError("create_term_relation", forged, editorToken, 400);
-    }
-    assertThat(relations(source).size()).isZero();
-  }
-
-  private static Map<String, Object> relation(final JsonNode from, final JsonNode to) {
+  private static Map<String, Object> relation(final GlossaryTerm from, final GlossaryTerm to) {
     return Map.of(
         "sourceTermId",
-        from.path("id").asText(),
+        from.getId().toString(),
         "targetTermId",
-        to.path("id").asText(),
+        to.getId().toString(),
         "relationType",
         "relatedTo");
   }
 
-  private static JsonNode term(final JsonNode scope, final String name) throws Exception {
-    final Map<String, Object> values =
-        new HashMap<>(
-            Map.of(
-                "name",
-                name + UUID.randomUUID(),
-                "description",
-                "Disposable MCP integration term",
-                "glossary",
-                scope.path("fullyQualifiedName").asText()));
-    if (scope == restrictedGlossary) {
-      values.put(
-          "tags",
-          List.of(
-              Map.of(
-                  "tagFQN",
-                  "PII.Sensitive",
-                  "source",
-                  "Classification",
-                  "labelType",
-                  "Manual",
-                  "state",
-                  "Confirmed")));
-    }
-    // Delete individual terms first so one recursive glossary delete does not reindex every edge.
-    return create("glossaryTerms", values);
-  }
-
-  private static JsonNode create(final String collection, final Map<String, Object> body)
-      throws Exception {
-    final JsonNode result = post(collection, body, JsonNode.class);
-    track(collection, result);
-    return result;
-  }
-
-  private static void track(final String collection, final JsonNode entity) {
-    ROOTS.add(collection + "/" + entity.path("id").asText());
-  }
-
-  private JsonNode call(final String tool, final Map<String, Object> values, final String caller)
-      throws Exception {
+  private JsonNode call(final Map<String, Object> values, final String caller) throws Exception {
     final JsonNode response =
-        executeMcpRequest(McpTestUtils.createToolCallRequest(tool, values), caller);
+        executeMcpRequest(McpTestUtils.createToolCallRequest(TOOL, values), caller);
     assertThat(response.path("result").path("isError").asBoolean())
         .as(response.toString())
         .isFalse();
@@ -251,11 +232,10 @@ class CreateTermRelationIT extends McpTestBase {
     return response.path("result").path("structuredContent");
   }
 
-  private void assertError(
-      final String tool, final Map<String, Object> values, final String caller, final int status)
+  private void assertError(final Map<String, Object> values, final String caller, final int status)
       throws Exception {
     final JsonNode response =
-        executeMcpRequest(McpTestUtils.createToolCallRequest(tool, values), caller);
+        executeMcpRequest(McpTestUtils.createToolCallRequest(TOOL, values), caller);
     assertThat(response.path("result").path("isError").asBoolean())
         .as(response.toString())
         .isTrue();

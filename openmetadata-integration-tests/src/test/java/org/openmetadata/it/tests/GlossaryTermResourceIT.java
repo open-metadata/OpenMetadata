@@ -26,6 +26,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
+import org.flowable.common.engine.api.FlowableException;
+import org.flowable.engine.RuntimeService;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -34,6 +36,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -41,6 +44,7 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.TopicTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
+import org.openmetadata.it.util.GovernanceWorkflowActions;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SearchDocs;
@@ -96,6 +100,7 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskCategory;
+import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -114,6 +119,7 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.CacheBundle;
+import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.resources.settings.SettingsCache;
 
 /**
@@ -864,6 +870,85 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     assertNotNull(term.getOwners());
     assertFalse(term.getOwners().isEmpty());
     assertEquals(testUser1().getId(), term.getOwners().get(0).getId());
+  }
+
+  enum StatusWrite {
+    DIRECT,
+    WORKFLOW_COMMIT,
+    WORKFLOW_ROLLBACK
+  }
+
+  @ParameterizedTest
+  @EnumSource(StatusWrite.class)
+  void approvingATermClosesItsWorkflowApprovalTask(StatusWrite writer, TestNamespace ns) {
+    Glossary glossary =
+        SdkClients.adminClient()
+            .glossaries()
+            .create(
+                new CreateGlossary()
+                    .withName(ns.prefix("stage_" + writer))
+                    .withDescription("Glossary for a status review"));
+    GlossaryTerm term =
+        createEntity(
+            new CreateGlossaryTerm()
+                .withName("reviewed_term")
+                .withGlossary(glossary.getFullyQualifiedName())
+                .withDescription("Term with a pending status review")
+                .withReviewers(List.of(testUser1().getEntityReference())));
+    Task review = ChangeRequestITSupport.awaitOpenApprovalTask(term.getFullyQualifiedName());
+    assertNotNull(review.getWorkflowInstanceId());
+    String runId = review.getWorkflowInstanceId().toString();
+    WorkflowHandler workflow = WorkflowHandler.getInstance();
+    RuntimeService runtime = workflow.getRuntimeService();
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(30))
+        .until(() -> workflow.hasActiveRuntimeTask(review.getId()));
+    assertTrue(runtime.createProcessInstanceQuery().processInstanceBusinessKey(runId).count() > 0);
+    assertEquals(EntityStatus.IN_REVIEW, getEntity(term.getId().toString()).getEntityStatus());
+
+    // The deployed glossary workflow owns the stage. Write it outside the task resolution.
+    Runnable approve =
+        () ->
+            GovernanceWorkflowActions.moveToStage(
+                Entity.GLOSSARY_TERM, term.getId(), EntityStatus.APPROVED);
+    runStatusWrite(writer, workflow, approve);
+
+    Task closed = SdkClients.adminClient().tasks().get(review.getId().toString());
+    assertEquals(TaskEntityStatus.Cancelled, closed.getStatus());
+    assertEquals("Approved the glossary term", closed.getResolution().getComment());
+    assertEquals(EntityStatus.APPROVED, getEntity(term.getId().toString()).getEntityStatus());
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(10))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    0,
+                    runtime
+                        .createProcessInstanceQuery()
+                        .processInstanceBusinessKey(runId)
+                        .count()));
+  }
+
+  private static void runStatusWrite(
+      StatusWrite writer, WorkflowHandler workflow, Runnable approve) {
+    Runnable writeInEngine =
+        () ->
+            workflow
+                .getManagementService()
+                .executeCommand(
+                    ignored -> {
+                      approve.run();
+                      if (writer == StatusWrite.WORKFLOW_ROLLBACK) {
+                        throw new FlowableException(
+                            "Roll back the engine command after the catalog write");
+                      }
+                      return null;
+                    });
+    switch (writer) {
+      case DIRECT -> approve.run();
+      case WORKFLOW_COMMIT -> writeInEngine.run();
+      case WORKFLOW_ROLLBACK -> assertThrows(FlowableException.class, writeInEngine::run);
+    }
   }
 
   @Test
