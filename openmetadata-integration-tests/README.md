@@ -226,7 +226,7 @@ scale and load tests are measurements, not integration tests: they run on demand
 merge. They move to their own module; until then they carry `TestLane.BENCHMARK`, `SCALE` or
 `LOAD`, and no merge-queue lane runs them. Lanes select classes by the class-level tags in
 `org.openmetadata.it.util.TestLane`, never by a method tag. A class that needs the server to itself is tagged
-`@Tag(TestLane.SERIAL)` and runs one class at a time: in CI in the `isolated-N` shards, locally in
+`@Tag(TestLane.SERIAL)` and runs one class at a time: in CI in the `serial-N` shards, locally in
 the `global-state` lane. Most tests need no tag. CI splits each lane into shards balanced by
 measured class times (`.github/scripts/select_java_it_shard.py`,
 ADR:2026-12-19-java-it-consolidates-to-two-profiles-with-measured-time-sharding), with as many

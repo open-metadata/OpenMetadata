@@ -62,4 +62,5 @@ measured class times (ADR:2026-12-19-java-it-consolidates-to-two-profiles-with-m
 ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings). The "No lane
 growth" decision above no longer applies: shards are added as the budget needs them. In CI, the
 `serial` tag runs in the `isolated-N` shards, one class at a time; the local test planner still
-names that lane `global-state`.
+names that lane `global-state`. Later on 20 Dec the shards were renamed `serial-N`, after the tag
+(ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).

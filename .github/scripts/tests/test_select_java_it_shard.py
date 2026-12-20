@@ -172,7 +172,7 @@ def test_repo_partition_covers_every_runnable_class_without_overlap() -> None:
     isolated_names = {
         c.simple_name
         for shard in shards.values()
-        if shard.pool == "isolated"
+        if shard.pool == "serial"
         for c in shard.classes
     }
     assert "DataAssetChartScopeIT" in isolated_names
@@ -247,11 +247,11 @@ def test_every_shard_runs_the_one_plan_its_profile_made() -> None:
     assert "-DintegrationTests.classOrderFile=" in run_step["run"]
 
 
-def test_parallel_and_isolated_shards_are_balanced_by_weight() -> None:
+def test_parallel_and_serial_shards_are_balanced_by_weight() -> None:
     classes = SELECTOR.discover_test_classes()
     shards = SELECTOR.build_all_shards(classes)
 
-    for pool in ("parallel", "isolated", "rdf"):
+    for pool in ("parallel", "serial", "rdf"):
         pool_shards = [s for s in shards.values() if s.pool == pool]
         weights = [s.estimated_seconds for s in pool_shards]
         # LPT packing keeps the heaviest shard within 15% of the lightest shard.
@@ -372,7 +372,7 @@ def test_synthetic_inheritance_comments_and_lpt_balance(tmp_path: Path) -> None:
         "RdfBetaIT",
         "MultiNodeSampleIT",
     }
-    assert by_name["ChildLockedIT"].pool == "isolated"
+    assert by_name["ChildLockedIT"].pool == "serial"
     assert by_name["ChildLockedIT"].is_isolated is True
     assert by_name["FastConcurrentIT"].pool == "parallel"
     assert by_name["FastConcurrentIT"].is_isolated is False
@@ -381,11 +381,11 @@ def test_synthetic_inheritance_comments_and_lpt_balance(tmp_path: Path) -> None:
 
     shards = SELECTOR.build_all_shards(
         classes,
-        shard_counts={"parallel": 2, "isolated": 2, "rdf": 2, "multi-node": 1},
+        shard_counts={"parallel": 2, "serial": 2, "rdf": 2, "multi-node": 1},
     )
     assert [c.simple_name for c in shards["parallel-1"].classes] == ["SlowConcurrentIT"]
     assert [c.simple_name for c in shards["parallel-2"].classes] == ["FastConcurrentIT"]
-    assert {shards["isolated-1"].classes[0].simple_name, shards["isolated-2"].classes[0].simple_name} == {
+    assert {shards["serial-1"].classes[0].simple_name, shards["serial-2"].classes[0].simple_name} == {
         "GlobalOneIT",
         "ChildLockedIT",
     }
@@ -455,10 +455,10 @@ def test_same_stem_in_different_packages_string_comments_and_path_patterns(
     by_fqcn = {c.fqcn: c for c in classes}
     assert "org.openmetadata.it.tests.alpha.DuplicateNameIT" in by_fqcn
     assert "org.openmetadata.it.tests.beta.DuplicateNameIT" in by_fqcn
-    assert by_fqcn["org.openmetadata.it.tests.alpha.DuplicateNameIT"].pool == "isolated"
+    assert by_fqcn["org.openmetadata.it.tests.alpha.DuplicateNameIT"].pool == "serial"
     assert by_fqcn["org.openmetadata.it.tests.beta.DuplicateNameIT"].pool == "parallel"
     assert "org.openmetadata.it.tests.search.SearchGlobalIT" in by_fqcn
-    assert by_fqcn["org.openmetadata.it.tests.search.SearchGlobalIT"].pool == "isolated"
+    assert by_fqcn["org.openmetadata.it.tests.search.SearchGlobalIT"].pool == "serial"
     assert "org.openmetadata.it.tests.search.SearchOnlyIT" not in by_fqcn
 
 
@@ -505,10 +505,10 @@ def test_test_tags_constants_pick_the_pool(tmp_path: Path) -> None:
     pools = {c.simple_name: c.pool for c in classes}
 
     assert pools == {
-        "SerialIT": "isolated",
-        "QualifiedSerialIT": "isolated",
+        "SerialIT": "serial",
+        "QualifiedSerialIT": "serial",
         "RdfIT": "rdf",
-        "SerialSearchClusterIT": "isolated",
+        "SerialSearchClusterIT": "serial",
         "PlainIT": "parallel",
     }
 
@@ -546,10 +546,10 @@ def test_shard_count_grows_with_the_suite_to_stay_inside_the_budget() -> None:
 
 
 def test_serial_pools_sum_their_classes() -> None:
-    serial = [_cls(f"Serial{i}IT", 200.0, pool="isolated", isolated=True) for i in range(6)]
+    serial = [_cls(f"Serial{i}IT", 200.0, pool="serial", isolated=True) for i in range(6)]
     shards = SELECTOR.build_all_shards(serial, MODEL)
     # Two 200s classes plus startup fill a 600s shard; a third would not fit.
-    assert _pool_count(shards, "isolated") == 3
+    assert _pool_count(shards, "serial") == 3
     assert {s.estimated_seconds for s in shards.values()} == {500.0}
 
 
@@ -570,12 +570,12 @@ def test_long_concurrent_classes_land_on_different_shards() -> None:
 
 
 def test_a_pool_at_its_cap_is_reported_over_budget(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setitem(SELECTOR.MAX_SHARDS, "isolated", 2)
-    serial = [_cls(f"Serial{i}IT", 300.0, pool="isolated", isolated=True) for i in range(4)]
+    monkeypatch.setitem(SELECTOR.MAX_SHARDS, "serial", 2)
+    serial = [_cls(f"Serial{i}IT", 300.0, pool="serial", isolated=True) for i in range(4)]
     shards = SELECTOR.build_all_shards(serial, MODEL)
 
-    assert _pool_count(shards, "isolated") == 2
-    assert SELECTOR.over_budget(shards, MODEL) == ["isolated-1", "isolated-2"]
+    assert _pool_count(shards, "serial") == 2
+    assert SELECTOR.over_budget(shards, MODEL) == ["serial-1", "serial-2"]
 
 
 def test_measured_classes_over_the_limit_are_reported_slowest_first() -> None:

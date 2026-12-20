@@ -43,12 +43,12 @@ DEFAULT_IT_SOURCE_ROOT = (
 DEFAULT_POM_PATH = REPO_ROOT / "openmetadata-integration-tests/pom.xml"
 DEFAULT_TIMINGS_PATH = REPO_ROOT / ".github/java-tests/it-timings.json"
 
-POOLS: tuple[str, ...] = ("parallel", "isolated", "rdf", "multi-node")
+POOLS: tuple[str, ...] = ("parallel", "serial", "rdf", "multi-node")
 # The isolated and multi-node Maven lanes turn JUnit parallelism off: their classes run one by one.
-SERIAL_POOLS = frozenset({"isolated", "multi-node"})
+SERIAL_POOLS = frozenset({"serial", "multi-node"})
 # The most shards the planner gives a pool. A pool that misses the budget at its cap is reported
 # over budget rather than allowed to keep adding runners unnoticed.
-MAX_SHARDS: dict[str, int] = {"parallel": 12, "isolated": 8, "rdf": 4, "multi-node": 1}
+MAX_SHARDS: dict[str, int] = {"parallel": 12, "serial": 8, "rdf": 4, "multi-node": 1}
 
 
 @dataclass(frozen=True)
@@ -66,10 +66,11 @@ class PlanModel:
     parallel_overlap: float = 5.6
     budget_seconds: float = 900.0
 
-# Maps each pool to the Maven -DintegrationTests.lane=<profile> value in pom.xml.
+# Maps each pool to the Maven -DintegrationTests.lane=<profile> value in pom.xml. The serial pool's
+# shards (serial-N) are named after the tag their classes carry and run the pom's isolated profile.
 POOL_MAVEN_LANE: dict[str, str] = {
     "parallel": "parallel",
-    "isolated": "isolated",
+    "serial": "isolated",
     "rdf": "rdf",
     "multi-node": "multi-node",
 }
@@ -368,12 +369,12 @@ def discover_test_classes(
         elif matches_any_pattern(simple_name, rel_path, global_pats) or matches_any_pattern(
             simple_name, rel_path, retry_pats
         ):
-            pool = "isolated"
+            pool = "serial"
             is_isolated = True
         elif "rdf" in tags or matches_any_pattern(simple_name, rel_path, rdf_pats):
             pool = "rdf"
         elif is_isolated or "serial" in tags:
-            pool = "isolated"
+            pool = "serial"
             is_isolated = True
         else:
             pool = "parallel"

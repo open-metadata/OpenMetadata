@@ -1,7 +1,7 @@
 # Java IT shard counts follow a time budget and nightly-refreshed class timings
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s)
+- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s); v3 2026-12-20 (the serial pool's shards are named `serial-N`)
 - **Deciders:** Platform
 - **Guard:** `.github/scripts/tests/test_select_java_it_shard.py`,
   `.github/scripts/tests/test_refresh_java_it_timings.py`, and
@@ -55,6 +55,9 @@ predicted every shard's job within about 2 minutes.
   class is usually badly designed (sleeps, locks, oversized data, per-test fixtures), so the author
   fixes that first and splits it by topic only if it stays slow (`java-it.md` I23).
 - Lanes are always numbered (`multi-node-1`), so none collides with a legacy unsharded lane name.
+- **Shards are named after the tag their classes carry.** Classes tagged `@Tag(TestLane.SERIAL)`
+  run in the `serial-N` shards, which use the pom's `isolated` lane profile; locally the same
+  classes run with `-DintegrationTests.lane=global-state`.
 
 ## Consequences
 - A growing suite gains shards on its own, and a slow new class is measured the night after it
