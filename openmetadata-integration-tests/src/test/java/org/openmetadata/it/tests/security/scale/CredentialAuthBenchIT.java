@@ -39,6 +39,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bench.BenchmarkMetrics;
 import org.openmetadata.it.tests.CredentialFixtures;
 import org.openmetadata.it.util.SqlQueryCounter;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.auth.PersonalAccessToken;
@@ -64,7 +65,7 @@ import org.slf4j.LoggerFactory;
  * not the server. A cell with any non-200 voids the run. Properties {@code credential.bench.*}
  * shorten the run for a smoke test; the defaults are the measured configuration.
  */
-@Tag("scale")
+@Tag(TestLane.SCALE)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class CredentialAuthBenchIT {

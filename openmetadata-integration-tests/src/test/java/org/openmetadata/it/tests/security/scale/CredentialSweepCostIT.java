@@ -32,6 +32,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bench.BenchmarkMetrics;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.tests.security.scale.CredentialPopulation.Principal;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.service.Entity;
@@ -57,7 +58,7 @@ import org.slf4j.LoggerFactory;
  * server's own verifier also sweeps, over the few principals the suite has used; the database
  * figures include it, and the report names that.
  */
-@Tag("scale")
+@Tag(TestLane.SCALE)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class CredentialSweepCostIT {

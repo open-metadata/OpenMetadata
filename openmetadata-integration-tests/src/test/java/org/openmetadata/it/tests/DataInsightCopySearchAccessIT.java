@@ -28,10 +28,10 @@ import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.awaitility.core.ConditionTimeoutException;
 import org.junit.jupiter.api.Assumptions;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -39,6 +39,7 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.CreateBot;
@@ -84,7 +85,8 @@ import org.openmetadata.service.search.SearchRepository;
  * <p>The callers are users the harness signs tokens for, which a deployed cluster does not trust,
  * so these tests run embedded only.
  */
-@Isolated("Runs the Data Insights workflow and switches access control for search")
+// Serial: runs the Data Insights workflow and switches access control for search.
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
 class DataInsightCopySearchAccessIT {

@@ -27,8 +27,10 @@ import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.service.search.SearchFieldLimits;
 import org.openmetadata.service.search.SearchIndexSettings;
 import org.openmetadata.service.search.opensearch.OsUtils;
@@ -51,6 +53,7 @@ import org.slf4j.LoggerFactory;
  * The end-to-end test loads the real table mapping, hardens it, transforms it for OpenSearch and
  * confirms the oversized document is accepted.
  */
+@Tag(TestLane.SEARCH_CLUSTER)
 class ImmenseTermReproIT {
 
   private static final Logger LOG = LoggerFactory.getLogger(ImmenseTermReproIT.class);

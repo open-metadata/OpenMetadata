@@ -29,6 +29,7 @@ import org.openmetadata.it.bootstrap.SessionMultiNodeCluster;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.sso.browser.PushFeedSocket;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -40,7 +41,7 @@ import org.openmetadata.service.security.session.SessionStatus;
 import org.openmetadata.service.security.session.UserSession;
 
 @Tag("session")
-@Tag("multi-node")
+@Tag(TestLane.MULTI_NODE)
 @ExtendWith(TestNamespaceExtension.class)
 // Gated to DB-backed sessions. The assertions here read directly from the user_session table
 // (sessionCountForUser, loadSession, persistSession), which produce no rows when SessionService

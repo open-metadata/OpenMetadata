@@ -37,9 +37,9 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -48,6 +48,7 @@ import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -116,7 +117,8 @@ import org.openmetadata.service.security.listaccess.AccessScope.SystemReason;
  * two with no owner, one of them tagged {@code PII.Sensitive}. The callers' tokens are signed with
  * the harness key, so the tests run embedded only.
  */
-@Isolated("Runs the Data Insights workflow and switches access control for search")
+// Serial: runs the Data Insights workflow and switches access control for search.
+@Tag(TestLane.SERIAL)
 @ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class DataInsightSnapshotAccessIT {

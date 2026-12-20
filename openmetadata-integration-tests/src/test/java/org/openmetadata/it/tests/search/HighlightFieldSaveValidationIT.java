@@ -11,9 +11,10 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.api.search.AssetTypeConfiguration;
 import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.settings.Settings;
@@ -33,7 +34,7 @@ import org.openmetadata.schema.utils.JsonUtils;
  * #everyEndpointServingSearchSettingsCarriesTheHighlightFlag} does write, and restores the settings
  * it captured before it started.
  */
-@Isolated
+@Tag(TestLane.SEARCH_CLUSTER)
 class HighlightFieldSaveValidationIT {
 
   private static final String CONTAINER_ASSET_TYPE = "container";

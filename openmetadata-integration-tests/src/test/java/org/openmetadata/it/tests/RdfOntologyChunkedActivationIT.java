@@ -23,6 +23,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
@@ -52,7 +53,7 @@ import org.openmetadata.service.rdf.storage.RdfStorageInterface;
  * Activates releases whose served graph is larger than one graph-replace chunk (the suite lowers
  * the chunk to 64 KiB), so delivery stages the graph in chunks and moves it into place.
  */
-@Tag("rdf")
+@Tag(TestLane.RDF)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)

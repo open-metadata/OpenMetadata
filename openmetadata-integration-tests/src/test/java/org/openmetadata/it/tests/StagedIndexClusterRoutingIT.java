@@ -25,27 +25,28 @@ import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.StreamSupport;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
 import org.openmetadata.schema.api.data.CreateTable;
-import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.system.EventPublisherJob;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
@@ -62,7 +63,8 @@ import org.openmetadata.service.search.SearchRepository;
  * ADR:2026-12-16-live-writes-reach-both-the-live-and-the-staged-index-on-every-server
  */
 @Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+// Records a running reindex job, which sends every server's live table writes to its index
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class StagedIndexClusterRoutingIT {
 
@@ -119,7 +121,7 @@ public class StagedIndexClusterRoutingIT {
     try {
       insertRunningJob(dao, jobId, Map.of(Entity.TABLE, staged));
       awaitWriteIndexes(repository, tableMapping, List.of(canonical, staged));
-      Tag tag = createTag(ns);
+      EntityReference tag = createTag(ns);
       Table table = createTaggedTable(ns, tag);
       awaitTags(client, staged, table, tags -> tags.contains(tag.getFullyQualifiedName()));
 
@@ -135,7 +137,7 @@ public class StagedIndexClusterRoutingIT {
     }
   }
 
-  private static Tag createTag(TestNamespace ns) {
+  private static EntityReference createTag(TestNamespace ns) {
     String classification = ns.prefix("staged_tags");
     SdkClients.adminClient()
         .classifications()
@@ -146,10 +148,11 @@ public class StagedIndexClusterRoutingIT {
             new CreateTag()
                 .withClassification(classification)
                 .withName("Doomed")
-                .withDescription("deleted while a reindex runs"));
+                .withDescription("deleted while a reindex runs"))
+        .getEntityReference();
   }
 
-  private static Table createTaggedTable(TestNamespace ns, Tag tag) {
+  private static Table createTaggedTable(TestNamespace ns, EntityReference tag) {
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
     return SdkClients.adminClient()

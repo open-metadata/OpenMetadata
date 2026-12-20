@@ -32,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.apache.jena.query.ParameterizedSparqlString;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -42,6 +43,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -67,6 +69,7 @@ import org.openmetadata.service.rdf.RdfRepository;
  * <p>Opt-in — it seeds thousands of entities. Enable with {@code -DrdfScale=true}, size it with
  * {@code -DrdfScaleTables=5000} and {@code -DrdfScaleWideEvery=100}.
  */
+@Tag(TestLane.RDF)
 @Execution(ExecutionMode.SAME_THREAD)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)

@@ -54,9 +54,10 @@ import org.glassfish.jersey.media.multipart.MultiPartFeature;
 import org.glassfish.jersey.media.multipart.file.StreamDataBodyPart;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.api.data.ContextFilePassage;
 import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
@@ -92,7 +93,8 @@ import software.amazon.awssdk.services.s3.model.S3Object;
  * fixture files from src/test/resources.
  */
 @ExtendWith(TestNamespaceExtension.class)
-@Isolated("Temporarily installs a vector service for file passages")
+// Serial: temporarily installs a vector service for file passages.
+@Tag(TestLane.SERIAL)
 class DriveFileUploadIT {
 
   private static final String S3_BUCKET = "test-bucket";

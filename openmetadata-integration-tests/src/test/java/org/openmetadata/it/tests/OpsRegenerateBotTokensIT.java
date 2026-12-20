@@ -39,6 +39,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.openmetadata.it.bootstrap.ForkedOperations;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.CreateBot;
@@ -60,7 +61,7 @@ import org.openmetadata.service.security.credentials.CredentialSourceTestSupport
  * <p>The command regenerates every bot's token, not only this test's bot, so the class runs in the
  * multi-node lane, which runs one class at a time.
  */
-@Tag("multi-node")
+@Tag(TestLane.MULTI_NODE)
 @ExtendWith(TestNamespaceExtension.class)
 class OpsRegenerateBotTokensIT {
   @Test

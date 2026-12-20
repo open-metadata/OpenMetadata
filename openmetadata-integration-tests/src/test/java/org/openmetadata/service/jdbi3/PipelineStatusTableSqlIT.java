@@ -22,9 +22,10 @@ import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.core.statement.UnableToExecuteStatementException;
 import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.jdbi.v3.sqlobject.SqlObjects;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.exception.JsonParsingException;
@@ -49,7 +50,8 @@ import org.openmetadata.service.util.RestUtil;
  * ADR:2026-12-10-pipeline-runs-are-ordered-by-their-start-time). The runs are keyed like Airflow
  * runs: an old slot backfilled now carries a key weeks before the run.
  */
-@Isolated("replaces the static Entity collection DAO and pipeline repository")
+// Replaces the static Entity collection DAO and pipeline repository
+@Tag(TestLane.SERIAL)
 class PipelineStatusTableSqlIT {
   private static final String FQN = "pipeline_service.backfilled_pipeline";
   private static final String DELETED_FQN = "pipeline_service.hard_deleted_pipeline";

@@ -36,6 +36,7 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.AddGlossaryToAssetsRequest;
@@ -73,7 +74,7 @@ import org.slf4j.LoggerFactory;
  */
 @Execution(ExecutionMode.SAME_THREAD)
 @Tag("integration")
-@Tag("rdf")
+@Tag(TestLane.RDF)
 @ExtendWith(TestNamespaceExtension.class)
 class RdfTagsTierCertificationIT {
 

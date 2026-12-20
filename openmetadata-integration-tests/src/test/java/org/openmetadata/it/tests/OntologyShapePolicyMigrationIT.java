@@ -24,12 +24,13 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateOntologyShape;
@@ -50,7 +51,8 @@ import org.openmetadata.service.security.policyevaluator.SubjectCache;
  * policies, against the real database. A policy created by an earlier release keeps its old rule,
  * because seeding creates a policy only when it is missing.
  */
-@Isolated("rewrites seeded policies that every user of the shared server is evaluated against")
+// rewrites seeded policies that every user of the shared server is evaluated against
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyShapePolicyMigrationIT extends BaseOntologyApprovalIT {
   private static final HttpClient HTTP = HttpClient.newHttpClient();

@@ -38,6 +38,7 @@ import org.openmetadata.it.bootstrap.ForkedServerNode.Settings;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.tests.PropagationBench.Mode;
 import org.openmetadata.it.tests.PropagationBench.Outcome;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.auth.PersonalAccessToken;
@@ -61,7 +62,7 @@ import org.openmetadata.service.security.credentials.CredentialVerificationConfi
  * configuration allows on B, and {@code waitForPropagation}. It writes
  * {@code target/benchmark/credential-propagation-<lane>.json}.
  */
-@Tag("multi-node")
+@Tag(TestLane.MULTI_NODE)
 @ExtendWith(TestNamespaceExtension.class)
 class CredentialRevocationTwoProcessIT {
   private static final Duration CLIENT_SLACK = Duration.ofMillis(100);

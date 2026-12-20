@@ -18,6 +18,7 @@ import org.openmetadata.it.search.SearchAssertions;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.tests.search.DataQualityTableTotal;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.service.Entity;
@@ -29,7 +30,7 @@ import org.openmetadata.service.Entity;
  *
  * <p>Nightly only via {@code @Tag("scale")}; seeding past 3,000 tables is too slow for the PR lane.
  */
-@Tag("scale")
+@Tag(TestLane.SCALE)
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.SAME_THREAD)
 class TableTotalCountScaleIT {
