@@ -21,7 +21,7 @@ import {
 } from '@openmetadata/ui-core-components';
 import { ArrowRight } from '@openmetadata/ui-core-components/icons';
 import { AxiosError } from 'axios';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { entityData } from '../../../constants/Lineage.constants';
 import { EntityFields } from '../../../enums/AdvancedSearch.enum';
@@ -230,6 +230,8 @@ const AddLineagePopover = ({
   const [entity, setEntity] = useState<EntityHit>();
   const [columnFqn, setColumnFqn] = useState<string>();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const contentRef = useRef<HTMLDivElement>(null);
+  const focusSubmitOnPick = useRef(false);
   const isColumnTarget = Boolean(request?.columnFqn);
 
   useEffect(() => {
@@ -306,10 +308,25 @@ const AddLineagePopover = ({
         fullyQualifiedName: picked.reference.fullyQualifiedName,
         entityType: picked.reference.type,
       };
+      focusSubmitOnPick.current = true;
       setEntity(hit);
     },
     []
   );
+
+  // A single-select Autocomplete hides its focused input once a value is
+  // picked, which drops focus to the page body, where Esc no longer reaches
+  // the drawer. Add is the next step and is enabled by then, so focus it.
+  useEffect(() => {
+    if (!focusSubmitOnPick.current || !entity) {
+      return;
+    }
+    focusSubmitOnPick.current = false;
+    contentRef.current
+      ?.closest('[role="dialog"]')
+      ?.querySelector<HTMLButtonElement>('[data-testid="add-lineage-submit"]')
+      ?.focus();
+  }, [entity]);
 
   const excludeQueryFilter = useMemo(
     () =>
@@ -490,7 +507,7 @@ const AddLineagePopover = ({
       variant="floating"
       onOpenChange={(isPanelOpen) => !isPanelOpen && handleClose()}>
       {drawerHeader}
-      <SlideoutMenu.Content className="tw:gap-5">
+      <SlideoutMenu.Content className="tw:gap-5" ref={contentRef}>
         <Typography
           as="p"
           color="secondary"

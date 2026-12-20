@@ -185,6 +185,22 @@ describe('AddLineagePopover', () => {
     );
   });
 
+  // The real asset picker hides its focused input once a value is picked, which
+  // drops focus out of the drawer and leaves Esc with nothing to close.
+  it('focuses Add once an asset is picked, so Esc still closes the drawer', async () => {
+    open();
+    await pickType();
+    fireEvent.click(screen.getByTestId('pick-orders'));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('add-lineage-submit')).toHaveFocus()
+    );
+
+    await user.keyboard('{Escape}');
+
+    expect(baseProps.onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('searches the chosen type without the current entity and submits on Add', async () => {
     open();
 
