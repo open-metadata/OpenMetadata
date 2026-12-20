@@ -154,6 +154,21 @@ public final class CacheKeys {
   }
 
   /**
+   * Hash key holding cached search-lineage graph variants rooted at {@code fqn}. Uses a Redis
+   * hash tag around the FQN hash so all operations on one root stay on a single Redis Cluster
+   * slot (ADR:2026-10-15-redis-commands-keep-their-keys-in-one-hash-slot). Distinct from
+   * {@link #lineageGraphHash(UUID)} (used by {@link CachedLineage} for DB lineage responses).
+   */
+  public String searchLineageGraphHash(String fqn) {
+    return ns + ":lineage:sgraph:{" + FullyQualifiedName.buildHash(fqn) + "}";
+  }
+
+  /** Glob pattern matching all search-lineage graph hash keys in this keyspace. */
+  public String searchLineageGraphPattern() {
+    return ns + ":lineage:sgraph:*";
+  }
+
+  /**
    * Negative cache marker — present means "we looked, this entity doesn't exist." Short TTL so
    * a freshly-created entity isn't shadowed for long. Invalidated on entity create via the
    * {@link Invalidatable} registry.
