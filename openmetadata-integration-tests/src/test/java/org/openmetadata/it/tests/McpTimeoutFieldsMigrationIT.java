@@ -88,7 +88,9 @@ public class McpTimeoutFieldsMigrationIT {
   /** The timeouts are gone from the setting and its snapshot, and nothing else is. */
   private void assertRepaired(final StoredRow original, final Snapshot shape) {
     final StoredRow row = readRow();
-    final JsonNode expected = JsonUtils.readTree(original.json());
+    final ObjectNode expected = ((ObjectNode) JsonUtils.readTree(original.json())).deepCopy();
+    expected.remove(CONNECT_TIMEOUT);
+    expected.remove(READ_TIMEOUT);
     assertEquals(expected, JsonUtils.readTree(row.json()));
     assertDoesNotThrow(() -> JsonUtils.readValue(row.json(), MCPConfiguration.class));
     if (shape == Snapshot.NONE) {

@@ -200,10 +200,9 @@ public class OpenSearchRequestBuilder {
   }
 
   public OpenSearchRequestBuilder fetchSource(String[] includes, String[] excludes) {
-    List<String> includeList = includes != null ? Arrays.asList(includes) : new ArrayList<>();
-    List<String> excludeList = excludes != null ? Arrays.asList(excludes) : new ArrayList<>();
-    this.sourceConfig =
-        SourceConfig.of(s -> s.filter(f -> f.includes(includeList).excludes(excludeList)));
+    List<String> includeList = includes != null ? Arrays.asList(includes) : List.of();
+    List<String> excludeList = excludes != null ? Arrays.asList(excludes) : List.of();
+    this.sourceConfig = sourceFilter(includeList, excludeList);
     return this;
   }
 
@@ -212,10 +211,22 @@ public class OpenSearchRequestBuilder {
       List<String> includes = currentSourceIncludes();
       List<String> excludes =
           FieldVisibility.mergeExcludes(currentSourceExcludes(), requiredExcludes);
-      this.sourceConfig =
-          SourceConfig.of(s -> s.filter(f -> f.includes(includes).excludes(excludes)));
+      this.sourceConfig = sourceFilter(includes, excludes);
     }
     return this;
+  }
+
+  /** OpenSearch rejects identical include and exclude expressions, even in top hits. */
+  public static SourceConfig sourceFilter(
+      final List<String> includes, final List<String> excludes) {
+    final List<String> visibleIncludes =
+        includes.stream().filter(field -> !excludes.contains(field)).toList();
+    // An empty include list means all fields. Preserve an empty source object for each matching
+    // hit.
+    final List<String> effectiveExcludes =
+        !includes.isEmpty() && visibleIncludes.isEmpty() ? List.of("*") : excludes;
+    return SourceConfig.of(
+        s -> s.filter(f -> f.includes(visibleIncludes).excludes(effectiveExcludes)));
   }
 
   private boolean isFetchDisabled() {
