@@ -62,6 +62,7 @@ import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -105,6 +106,7 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ApprovalGate;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.jdbi3.AssetEditService;
 import org.openmetadata.service.jdbi3.ChildFieldPageReader;
 import org.openmetadata.service.jdbi3.EntityPermissionFilteredPage;
@@ -120,7 +122,6 @@ import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
-import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.PagePermissionsResolver;
 import org.openmetadata.service.security.PatchRequester;
@@ -146,6 +147,7 @@ import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.JsonPatchUtils;
+import org.openmetadata.service.util.LineageDomainCoordinator;
 import org.openmetadata.service.util.ListCursors;
 import org.openmetadata.service.util.RestUtil;
 import org.openmetadata.service.util.RestUtil.DeleteResponse;
@@ -1696,14 +1698,16 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         projection.isEmpty()
             ? repository.patch(
                 uriInfo, id, user, patch, changeSource, ifMatchHeader, impersonatedBy)
-            : repository.patchWithProjection(
-                uriInfo,
-                id,
-                ChangeActor.recorded(user, impersonatedBy),
+            : patchWithReferenceProjection(
                 patch,
-                changeSource,
-                ifMatchHeader,
-                projection.get());
+                () -> repository.getDao().findJsonByIdForUpdate(id, Include.NON_DELETED),
+                () ->
+                    repository.get(
+                        null, id, repository.getPatchFields(), Include.NON_DELETED, false),
+                projection.get(),
+                projected ->
+                    repository.patch(
+                        uriInfo, id, user, projected, changeSource, ifMatchHeader, impersonatedBy));
     return patchResponse(uriInfo, securityContext, response);
   }
 
@@ -1743,15 +1747,52 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
         projection.isEmpty()
             ? repository.patch(
                 uriInfo, fqn, user, patch, changeSource, ifMatchHeader, impersonatedBy)
-            : repository.patchWithProjection(
-                uriInfo,
-                fqn,
-                ChangeActor.recorded(user, impersonatedBy),
+            : patchWithReferenceProjection(
                 patch,
-                changeSource,
-                ifMatchHeader,
-                projection.get());
+                () -> lockByNameForUpdate(fqn),
+                () ->
+                    repository.getByName(
+                        null, fqn, repository.getPatchFields(), Include.NON_DELETED, false),
+                projection.get(),
+                projected ->
+                    repository.patch(
+                        uriInfo,
+                        fqn,
+                        user,
+                        projected,
+                        changeSource,
+                        ifMatchHeader,
+                        impersonatedBy));
     return patchResponse(uriInfo, securityContext, response);
+  }
+
+  private void lockByNameForUpdate(final String fqn) {
+    final var dao = repository.getDao();
+    dao.findByNameForUpdate(
+        dao.getTableName(), dao.getNameHashColumn(), fqn, dao.getCondition(Include.NON_DELETED));
+  }
+
+  private PatchResponse<T> patchWithReferenceProjection(
+      final JsonPatch patch,
+      final Runnable lockTarget,
+      final Supplier<T> loadTarget,
+      final Function<T, JsonPatch> projection,
+      final Function<JsonPatch, PatchResponse<T>> write) {
+    final PatchResponse<T> response;
+    if (AIAssetApprovalWorkflow.ASSET_TYPES.contains(entityType)) {
+      response =
+          repository.executeInTransaction(
+              () -> {
+                if (JsonUtils.extractPatchedFields(patch).contains(Entity.FIELD_DOMAINS)) {
+                  LineageDomainCoordinator.lockDomainMoves();
+                }
+                lockTarget.run();
+                return write.apply(projection.apply(loadTarget.get()));
+              });
+    } else {
+      response = write.apply(projection.apply(loadTarget.get()));
+    }
+    return response;
   }
 
   private Response patchResponse(
