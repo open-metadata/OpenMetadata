@@ -110,11 +110,14 @@ class RdfFirstIndexRunIT {
       awaitSuccessfulRunStartedAtOrAfter(floor);
       awaitReady();
     } finally {
-      // RdfIndexApp marks status COMPLETED before running post-index Fuseki compaction; wait for
-      // the run lock and write-pause lease to clear so later RDF classes do not hit compaction.
-      awaitRunAndMaintenanceIdle();
-      // A rebuild that failed here must not leave every later RDF test DEGRADED.
-      health.markRebuilt(health.failureVersion());
+      try {
+        // RdfIndexApp marks status COMPLETED before running post-index Fuseki compaction; wait for
+        // the run lock and write-pause lease to clear so later RDF classes do not hit compaction.
+        awaitRunAndMaintenanceIdle();
+      } finally {
+        // A rebuild that failed here must not leave every later RDF test DEGRADED.
+        health.markRebuilt(health.failureVersion());
+      }
     }
   }
 
@@ -138,8 +141,11 @@ class RdfFirstIndexRunIT {
       enqueueAsServerStartDoes();
       assertEquals(runsBefore, startupRuns().size());
     } finally {
-      awaitRunAndMaintenanceIdle();
-      health.markRebuilt(health.failureVersion());
+      try {
+        awaitRunAndMaintenanceIdle();
+      } finally {
+        health.markRebuilt(health.failureVersion());
+      }
     }
   }
 
