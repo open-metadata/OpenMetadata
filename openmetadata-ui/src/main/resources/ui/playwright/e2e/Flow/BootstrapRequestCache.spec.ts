@@ -14,6 +14,7 @@
 import { expect, Page, test } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { authenticateAdminPage } from '../../utils/admin';
+import { waitForPageLoaded } from '../../utils/polling';
 
 type CachedBootstrapRequestName =
   | 'authenticationConfig'
@@ -32,6 +33,7 @@ type RequestCounts = Record<CachedBootstrapRequestName, number>;
 const CACHE_STORAGE_PREFIX = 'openmetadata.bootstrapRequestCache:';
 
 const REFETCHED_ON_RELOAD: CachedBootstrapRequestName[] = [
+  'customUiThemePreference',
   'glossaryTermRelationSettings',
   'lineageSettings',
   'loginConfig',
@@ -105,14 +107,28 @@ const getCachedBootstrapRequestName = (
 const getRequestsSeen = (counts: RequestCounts) =>
   REQUEST_NAMES.filter((requestName) => counts[requestName] > 0);
 
+// Read on every load, so they mark the end of the bootstrap reads on a cached load as well. The
+// theme is requested together with the RDF config, which the reload must not request again.
+const READ_ON_EVERY_LOAD: CachedBootstrapRequestName[] = [
+  'customUiThemePreference',
+  'lineageSettings',
+  'version',
+];
+
 const waitForAppReload = async (page: Page) => {
+  const bootstrapResponses = READ_ON_EVERY_LOAD.map((requestName) =>
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === 'GET' &&
+        getCachedBootstrapRequestName(response.url()) === requestName
+    )
+  );
   await page.reload({ waitUntil: 'domcontentloaded' });
   await page.waitForURL('**/my-data', {
     waitUntil: 'domcontentloaded',
   });
-  await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => {
-    // Background polling can keep the page from reaching networkidle.
-  });
+  await Promise.all(bootstrapResponses);
+  await waitForPageLoaded(page);
 };
 
 test.describe('Bootstrap request cache', () => {

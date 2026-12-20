@@ -29,15 +29,26 @@ interface BootstrapCacheEntry<T> {
   value?: T;
 }
 
+interface PendingRequest<T> {
+  // Identifies the request that owns the key.
+  response: Promise<T>;
+  // What callers share: settles after the response has been cached.
+  result: Promise<T>;
+}
+
 const BOOTSTRAP_CACHE_PREFIX = 'openmetadata.bootstrapRequestCache:';
 const DEFAULT_TTL_MS = 5 * 60 * 1000;
 const DEFAULT_STALE_WHILE_REVALIDATE_MS = 60 * 60 * 1000;
+
 export const BOOTSTRAP_CACHE_MAX_ENTRIES = 150;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30 * 1000;
 const memoryCache = new Map<string, BootstrapCacheEntry<unknown>>();
-// Holds at most one request per key, and only while it is in flight: every request settles
-// within requestTimeoutMs and then frees its slot, so the map is bounded by the keys in use.
-const pendingRequests = new Map<string, Promise<unknown>>();
+const pendingRequests = new Map<string, PendingRequest<unknown>>();
+
+// A read that finds no free slot still runs, but is neither shared nor cached: without a slot,
+// invalidation could not detach it.
+const hasPendingCapacity = () =>
+  pendingRequests.size < BOOTSTRAP_CACHE_MAX_ENTRIES;
 
 const getNow = (options?: BootstrapCacheOptions) =>
   options?.now?.() ?? Date.now();
@@ -223,13 +234,116 @@ const evictOverflowEntries = () => {
   }
 };
 
+const clearStoredEntries = (keyOrPrefix?: string) => {
+  const storage = getSessionStorage();
+  if (!storage) {
+    return;
+  }
+
+  const keyPrefix = keyOrPrefix
+    ? storageKey(keyOrPrefix)
+    : BOOTSTRAP_CACHE_PREFIX;
+
+  try {
+    Object.keys(storage).forEach((key) => {
+      if (key === keyPrefix || key.startsWith(keyPrefix)) {
+        storage.removeItem(key);
+      }
+    });
+  } catch {
+    // ignore
+  }
+};
+
+const withTimeout = <T>(
+  key: string,
+  fetcher: BootstrapFetcher<T>,
+  timeoutMs: number
+): Promise<T> => {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout>;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(
+        new Error(`Bootstrap request ${key} timed out after ${timeoutMs} ms`)
+      );
+      controller.abort();
+    }, timeoutMs);
+  });
+
+  const response = new Promise<T>((resolve) =>
+    resolve(fetcher(controller.signal))
+  );
+
+  return Promise.race([response, timeout]).finally(() => clearTimeout(timer));
+};
+
+const refreshBootstrapRequest = async <T>(
+  key: string,
+  fetcher: BootstrapFetcher<T>,
+  options: Required<
+    Pick<BootstrapCacheOptions, 'staleWhileRevalidateMs' | 'ttlMs'>
+  > &
+    BootstrapCacheOptions
+) => {
+  const pending = pendingRequests.get(key) as PendingRequest<T> | undefined;
+  if (pending) {
+    return pending.result;
+  }
+
+  const response = withTimeout(
+    key,
+    fetcher,
+    options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
+  );
+  const ownsKey = () => pendingRequests.get(key)?.response === response;
+  const result = response.then(
+    (value) => {
+      if (ownsKey()) {
+        pendingRequests.delete(key);
+        const completedAt = getNow(options);
+        const entry = {
+          expiresAt: completedAt + options.ttlMs,
+          lastAccessedAt: completedAt,
+          staleUntil:
+            completedAt + options.ttlMs + options.staleWhileRevalidateMs,
+          value,
+        };
+
+        memoryCache.set(key, entry);
+        if (isPersisted(options)) {
+          writeStoredEntry(key, entry);
+        }
+        evictOverflowEntries();
+        pruneStoredEntries(options);
+      }
+
+      return value;
+    },
+    (error) => {
+      if (ownsKey()) {
+        pendingRequests.delete(key);
+      }
+
+      throw error;
+    }
+  );
+
+  if (hasPendingCapacity()) {
+    pendingRequests.set(key, { response, result });
+  }
+
+  return result;
+};
+
 /**
  * Returns the cached value for `key`, or the result of `fetcher`.
  *
  * Concurrent callers share one request. A request only publishes its value while it still
  * owns the key: invalidation detaches in-flight requests, so a response read before a write
  * can never be cached after the write's invalidation. The fetcher is aborted, and its callers
- * rejected, after `requestTimeoutMs`, so a stalled request cannot pin the key.
+ * rejected, after `requestTimeoutMs`, so a stalled request cannot pin the key. At most
+ * BOOTSTRAP_CACHE_MAX_ENTRIES requests are tracked; reads beyond that go straight to the fetcher.
  */
 export const getCachedBootstrapRequest = async <T>(
   key: string,
@@ -248,7 +362,7 @@ export const getCachedBootstrapRequest = async <T>(
     }
 
     if (entry.staleUntil > now) {
-      if (!pendingRequests.has(key)) {
+      if (!pendingRequests.has(key) && hasPendingCapacity()) {
         void refreshBootstrapRequest(key, fetcher, {
           ...options,
           staleWhileRevalidateMs,
@@ -289,104 +403,4 @@ export const invalidateBootstrapRequest = (keyOrPrefix?: string) => {
 export const clearBootstrapMemoryCacheForTests = () => {
   memoryCache.clear();
   pendingRequests.clear();
-};
-
-const withTimeout = <T>(
-  key: string,
-  fetcher: BootstrapFetcher<T>,
-  timeoutMs: number
-): Promise<T> => {
-  const controller = new AbortController();
-  let rejectTimeout: (error: Error) => void = () => undefined;
-  const timeout = new Promise<never>((_, reject) => {
-    rejectTimeout = reject;
-  });
-  const timer = setTimeout(() => {
-    controller.abort();
-    rejectTimeout(
-      new Error(`Bootstrap request ${key} timed out after ${timeoutMs} ms`)
-    );
-  }, timeoutMs);
-
-  const response = new Promise<T>((resolve) =>
-    resolve(fetcher(controller.signal))
-  );
-
-  return Promise.race([response, timeout]).finally(() => clearTimeout(timer));
-};
-
-const refreshBootstrapRequest = async <T>(
-  key: string,
-  fetcher: BootstrapFetcher<T>,
-  options: Required<
-    Pick<BootstrapCacheOptions, 'staleWhileRevalidateMs' | 'ttlMs'>
-  > &
-    BootstrapCacheOptions
-) => {
-  const pending = pendingRequests.get(key) as Promise<T> | undefined;
-  if (pending) {
-    return pending;
-  }
-
-  const ownsKey = () => pendingRequests.get(key) === request;
-  const request: Promise<T> = withTimeout(
-    key,
-    fetcher,
-    options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS
-  ).then(
-    (value) => {
-      if (ownsKey()) {
-        pendingRequests.delete(key);
-        const completedAt = getNow(options);
-        const entry = {
-          expiresAt: completedAt + options.ttlMs,
-          lastAccessedAt: completedAt,
-          staleUntil:
-            completedAt + options.ttlMs + options.staleWhileRevalidateMs,
-          value,
-        };
-
-        memoryCache.set(key, entry);
-        if (isPersisted(options)) {
-          writeStoredEntry(key, entry);
-        }
-        evictOverflowEntries();
-        pruneStoredEntries(options);
-      }
-
-      return value;
-    },
-    (error) => {
-      if (ownsKey()) {
-        pendingRequests.delete(key);
-      }
-
-      throw error;
-    }
-  );
-
-  pendingRequests.set(key, request);
-
-  return request;
-};
-
-const clearStoredEntries = (keyOrPrefix?: string) => {
-  const storage = getSessionStorage();
-  if (!storage) {
-    return;
-  }
-
-  const keyPrefix = keyOrPrefix
-    ? storageKey(keyOrPrefix)
-    : BOOTSTRAP_CACHE_PREFIX;
-
-  try {
-    Object.keys(storage).forEach((key) => {
-      if (key === keyPrefix || key.startsWith(keyPrefix)) {
-        storage.removeItem(key);
-      }
-    });
-  } catch {
-    // ignore
-  }
 };

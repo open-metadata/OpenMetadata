@@ -17,6 +17,7 @@ import axiosClient from './axiosClient';
 import { getVersion } from './miscAPI';
 import {
   getBootstrapSettingsByType,
+  getCustomUiThemePreference,
   getSettingsByType,
   updateSettingsConfig,
 } from './settingConfigAPI';
@@ -35,7 +36,7 @@ interface FakeResponse {
 // Answers each request from `respond`; requests still go through the client's real
 // interceptors, including the one that invalidates cached reads after a write.
 const requests: InternalAxiosRequestConfig[] = [];
-let respond: (config: InternalAxiosRequestConfig) => FakeResponse = () => ({});
+let respond: (config: InternalAxiosRequestConfig) => FakeResponse;
 
 axiosClient.defaults.adapter = async (config) => {
   requests.push(config);
@@ -93,6 +94,19 @@ describe('bootstrap API request caching', () => {
     ).resolves.toEqual({ upstreamDepth: 5 });
   });
 
+  it('reads the theme from the server every time, because editors save it back whole', async () => {
+    respond = () => ({ data: { customTheme: { primaryColor: '#111111' } } });
+    await getCustomUiThemePreference();
+
+    // Changed by another admin: no write passes through this client.
+    respond = () => ({ data: { customTheme: { primaryColor: '#222222' } } });
+
+    await expect(getCustomUiThemePreference()).resolves.toEqual({
+      customTheme: { primaryColor: '#222222' },
+    });
+    expect(Object.keys(window.sessionStorage)).toEqual([]);
+  });
+
   it('shares bootstrap settings within the page load but never persists them', async () => {
     respond = () => ({ data: { config_value: { upstreamDepth: 1 } } });
 
@@ -131,6 +145,7 @@ describe('bootstrap API request caching', () => {
     await expect(
       getBootstrapSettingsByType(SettingType.LineageSettings)
     ).resolves.toEqual({ upstreamDepth: 1 });
+
     await getBootstrapSettingsByType(SettingType.LineageSettings);
 
     expect(reads('/system/settings/lineageSettings')).toHaveLength(1);

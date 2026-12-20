@@ -106,6 +106,7 @@ describe('BootstrapRequestCache', () => {
     ).resolves.toBe('initial');
 
     await Promise.resolve();
+
     expect(fetcher).toHaveBeenCalledTimes(2);
   });
 
@@ -169,6 +170,7 @@ describe('BootstrapRequestCache', () => {
     await getCachedBootstrapRequest('version', fetcher);
 
     expect(setItem).not.toHaveBeenCalled();
+
     setItem.mockRestore();
   });
 });
@@ -398,5 +400,64 @@ describe('BootstrapRequestCache with requests in flight', () => {
     );
 
     await expect(retry).resolves.toBe('ok');
+  });
+
+  it('tracks at most BOOTSTRAP_CACHE_MAX_ENTRIES requests and lets extra reads through', async () => {
+    const slow = Array.from({ length: BOOTSTRAP_CACHE_MAX_ENTRIES }, () =>
+      deferred<string>()
+    );
+    const tracked = slow.map((call, index) =>
+      getCachedBootstrapRequest(`slow:${index}`, () => call.promise)
+    );
+    const extra = jest.fn().mockResolvedValue('extra');
+
+    await expect(getCachedBootstrapRequest('extra', extra)).resolves.toBe(
+      'extra'
+    );
+    await expect(getCachedBootstrapRequest('extra', extra)).resolves.toBe(
+      'extra'
+    );
+
+    expect(extra).toHaveBeenCalledTimes(2);
+
+    // Requests that hold a slot are still shared.
+    const duplicate = jest.fn();
+    const shared = getCachedBootstrapRequest('slow:0', duplicate);
+    slow.forEach((call) => call.resolve('slow'));
+
+    await expect(shared).resolves.toBe('slow');
+
+    await Promise.all(tracked);
+
+    expect(duplicate).not.toHaveBeenCalled();
+
+    // The slots are free again, so the key is cached as usual.
+    await getCachedBootstrapRequest('extra', extra);
+    await getCachedBootstrapRequest('extra', extra);
+
+    expect(extra).toHaveBeenCalledTimes(3);
+  });
+
+  it('serves a stale value without refreshing while every request slot is taken', async () => {
+    const clock = { now: 1_000 };
+    const options = { now: () => clock.now, ttlMs: 100 };
+    const fetcher = jest.fn().mockResolvedValue('stale');
+    await getCachedBootstrapRequest('config:rdf', fetcher, options);
+
+    const slow = Array.from({ length: BOOTSTRAP_CACHE_MAX_ENTRIES }, () =>
+      deferred<string>()
+    );
+    const tracked = slow.map((call, index) =>
+      getCachedBootstrapRequest(`slow:${index}`, () => call.promise)
+    );
+    clock.now += 200;
+
+    await expect(
+      getCachedBootstrapRequest('config:rdf', fetcher, options)
+    ).resolves.toBe('stale');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+
+    slow.forEach((call) => call.resolve('slow'));
+    await Promise.all(tracked);
   });
 });

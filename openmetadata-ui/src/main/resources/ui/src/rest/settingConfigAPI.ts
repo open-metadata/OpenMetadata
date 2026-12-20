@@ -162,18 +162,17 @@ export const updateGlossarySettings = async (
   return response.data.config_value as GlossarySettings;
 };
 
-export const getCustomUiThemePreference = () =>
-  getCachedBootstrapRequest(
-    'system:config:customUiThemePreference',
-    async (signal) => {
-      const response = await axiosClient.get<UIThemePreference>(
-        `system/config/customUiThemePreference`,
-        { signal }
-      );
-
-      return response.data;
-    }
+/**
+ * Never cached: the theme editors start from the value loaded here and save it back whole, so a
+ * cached copy would overwrite another admin's change.
+ */
+export const getCustomUiThemePreference = async () => {
+  const response = await axiosClient.get<UIThemePreference>(
+    `system/config/customUiThemePreference`
   );
+
+  return response.data;
+};
 
 export const getLoginConfig = async () => {
   const response = await axiosClient.get<LoginConfiguration>(
