@@ -94,6 +94,7 @@ import org.openmetadata.service.context.review.MemoryConflictResolution;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.governance.approval.ChangeRequestReview;
 import org.openmetadata.service.governance.approval.ChangeRequestVisibility;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.StatusUpdateTasks;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
@@ -270,6 +271,9 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
                   "Comma-separated entity UUIDs; matches those entities exactly, excluding descendants")
           @QueryParam("aboutEntityIds")
           String aboutEntityIds,
+      @Parameter(description = "Filter by the FQN of the workflow definition bound to the task")
+          @QueryParam("workflowDefinitionName")
+          String workflowDefinitionName,
       @Parameter(description = "Filter by parent service FQN of the entity the task is about")
           @QueryParam("aboutService")
           String aboutService,
@@ -366,6 +370,9 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
               .map(UUID::fromString)
               .map(UUID::toString)
               .collect(Collectors.joining(",")));
+    }
+    if (workflowDefinitionName != null) {
+      filter.addQueryParam("taskWorkflowDefinitionName", workflowDefinitionName);
     }
     if (aboutService != null) {
       filter.addQueryParam("aboutService", aboutService);
@@ -1011,7 +1018,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
           @DefaultValue("non-deleted")
           Include include) {
     Task task = getInternal(uriInfo, securityContext, id, fieldsParam, include);
-    authorizeViewOnAboutEntity(securityContext, aboutOf(id));
+    task = aboutVisibility.readableTask(securityContext, task, aboutOf(id));
     ChangeRequestVisibility.withoutUnreadableValues(authorizer, securityContext, List.of(task));
     return task;
   }
@@ -1045,7 +1052,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
           @DefaultValue("non-deleted")
           Include include) {
     Task task = getByNameInternal(uriInfo, securityContext, taskId, fieldsParam, include);
-    authorizeViewOnAboutEntity(securityContext, aboutOf(task.getId()));
+    task = aboutVisibility.readableTask(securityContext, task, aboutOf(task.getId()));
     ChangeRequestVisibility.withoutUnreadableValues(authorizer, securityContext, List.of(task));
     return task;
   }
@@ -1232,11 +1239,7 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     return type != null && APPROVAL_TASK_TYPES.contains(type);
   }
 
-  /**
-   * The entity a task is about, read whatever fields the request asked for: a task discloses its
-   * target, so every read of it needs what reading the target needs, its creator and assignees
-   * included (ADR:2026-11-03-read-handlers-authorize-like-the-entity-reads-they-mirror).
-   */
+  /** Authorization needs the recorded target even when the response omits the about field. */
   private EntityReference aboutOf(UUID taskId) {
     return repository
         .get(null, taskId, repository.getFields(TaskRepository.FIELD_ABOUT), Include.ALL, false)
@@ -1684,7 +1687,15 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
             comment,
             userName,
             ChangeRequestReview.of(resolveTask));
-    return Response.ok(resolvedTask).build();
+    final boolean restrictedRegistryTarget =
+        task.getAbout() != null
+            && AIAssetApprovalWorkflow.ASSET_TYPES.contains(task.getAbout().getType())
+            && !viewPermissionFilter.canView(securityContext, task.getAbout());
+    return Response.ok(
+            restrictedRegistryTarget
+                ? TaskAboutVisibility.reviewSummary(resolvedTask)
+                : resolvedTask)
+        .build();
   }
 
   /**

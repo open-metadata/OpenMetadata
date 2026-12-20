@@ -49,8 +49,8 @@ public final class LifecycleTransitionRuns {
    */
   public static void endRuns(EntityInterface<?> entity, String entityType, String from, String to) {
     if (EntityStatusWorkflows.ACTIVE.anyTransitionMoves(entityType, from, to)) {
-      EntityStatusWorkflows.ACTIVE
-          .owningStageOf(entityType, asBeforeTheMove(entity, from))
+      EntityStatusWorkflows.ACTIVE.owningStageOf(entityType, asBeforeTheMove(entity, from)).stream()
+          .findFirst()
           .flatMap(EntityStatusWorkflows::playbookWithTransitions)
           .filter(playbook -> EntityStatusWorkflows.makesTransition(playbook, from, to))
           .ifPresent(playbook -> endRuns(entity, to, playbook));
