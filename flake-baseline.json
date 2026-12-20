@@ -1,14 +1,9 @@
 {
   "schemaVersion": 1,
-  "generatedAt": "2026-12-19T03:19:09Z",
+  "generatedAt": "2026-12-20T03:24:08Z",
   "window": 10,
   "threshold": 2,
   "runs": [
-    {
-      "runId": "48458604872",
-      "sourceSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
-      "recordedAt": "2026-12-10T03:29:27Z"
-    },
     {
       "runId": "48700179119",
       "sourceSha": "d77bdd5c1a86a0483b4fda3211d4719d3d5fe43e",
@@ -53,6 +48,11 @@
       "runId": "50432498991",
       "sourceSha": "e4f776a3e19203696058381e7f1e9069683df9f1",
       "recordedAt": "2026-12-19T03:19:09Z"
+    },
+    {
+      "runId": "50571132652",
+      "sourceSha": "7d6a6c9a23a33d10626a3742b6b8b1a00a6fda98",
+      "recordedAt": "2026-12-20T03:24:08Z"
     }
   ],
   "entries": {
@@ -76,26 +76,6 @@
       "lastSeenSha": "e4f776a3e19203696058381e7f1e9069683df9f1",
       "hardFailure": false
     },
-    "Ingestion :: Features/DataQuality/AddTestCaseNewFlow.spec.ts :: Add TestCase New Flow \u203a Add Column Test Case": {
-      "observations": [
-        "48458604872"
-      ],
-      "project": "Ingestion",
-      "file": "Features/DataQuality/AddTestCaseNewFlow.spec.ts",
-      "title": "Add TestCase New Flow \u203a Add Column Test Case",
-      "lastSeenSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
-      "hardFailure": false
-    },
-    "Ingestion :: Flow/ServiceForm.spec.ts :: Service form functionality \u203a Superset \u203a Verify form selects are working properly": {
-      "observations": [
-        "48458604872"
-      ],
-      "project": "Ingestion",
-      "file": "Flow/ServiceForm.spec.ts",
-      "title": "Service form functionality \u203a Superset \u203a Verify form selects are working properly",
-      "lastSeenSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
-      "hardFailure": false
-    },
     "Knowledge Graph :: Features/KnowledgeGraph.spec.ts :: Knowledge Graph \u203a hover reveals the exact predicate and clicking a canvas edge pins it": {
       "observations": [
         "49960493957"
@@ -114,16 +94,6 @@
       "file": "Features/AIMode/PersonaSettings.spec.ts",
       "title": "Persona settings \u2014 customize saves \u203a Data Assets \u2192 Table: a new tab is saved",
       "lastSeenSha": "7a754be8082168320b709117f742d5409884c8fb",
-      "hardFailure": false
-    },
-    "chromium :: Features/ContextCenterArchive.spec.ts :: Context Center - Archive Page \u203a full document lifecycle: folder expand icon, upload, delete, restore, and permanent delete": {
-      "observations": [
-        "48458604872"
-      ],
-      "project": "chromium",
-      "file": "Features/ContextCenterArchive.spec.ts",
-      "title": "Context Center - Archive Page \u203a full document lifecycle: folder expand icon, upload, delete, restore, and permanent delete",
-      "lastSeenSha": "ce4da33165e8b31e7e2f30e1f5d1069e67889784",
       "hardFailure": false
     },
     "chromium :: Pages/GlossaryTermProperties.spec.ts :: Glossary term properties \u203a markdown and entity reference values \u203a stores an entity reference picked from search": {
