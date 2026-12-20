@@ -1,0 +1,14 @@
+{
+  "name": "SapS4HanaApplication",
+  "displayName": "SAP S/4HANA Application Test Connection",
+  "description": "Check SAP application access over HTTPS.",
+  "steps": [
+    {
+      "name": "GetMetadata",
+      "description": "Read the SAP Gateway catalog or the configured OData metadata documents.",
+      "errorMessage": "Check SAP credentials, client number and read access to the catalog or configured services.",
+      "mandatory": true,
+      "shortCircuit": true
+    }
+  ]
+}

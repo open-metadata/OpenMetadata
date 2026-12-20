@@ -1,0 +1,29 @@
+source:
+  type: SapS4HanaApplication
+  serviceName: SAP_S4HANA
+  serviceConnection:
+    config:
+      type: SapS4HanaApplication
+      hostPort: https://sap.example.com
+      clientNumber: "100"
+      authType:
+        username: ${SAP_USERNAME}
+        password: ${SAP_PASSWORD}
+      services:
+        - API_BUSINESS_PARTNER
+        - API_SALES_ORDER_SRV
+  sourceConfig:
+    config:
+      type: DatabaseMetadata
+      markDeletedTables: false
+      markDeletedSchemas: false
+      markDeletedDatabases: false
+sink:
+  type: metadata-rest
+  config: {}
+workflowConfig:
+  openMetadataServerConfig:
+    hostPort: ${OPENMETADATA_HOST_PORT}
+    authProvider: openmetadata
+    securityConfig:
+      jwtToken: ${OPENMETADATA_JWT_TOKEN}
