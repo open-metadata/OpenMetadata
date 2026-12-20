@@ -508,8 +508,24 @@ class TestFqn(TestCase):
             "database_schema": "schema",
             "table": "table",
         }
-        # Stray/unbalanced quotes are still stripped, as before the fix.
+        # Stray/unbalanced quotes are still stripped, as before the fix, even
+        # when the stray quote sits before a separator.
         assert fqn.split_table_name('db.sch."tbl') == {
+            "database": "db",
+            "database_schema": "sch",
+            "table": "tbl",
+        }
+        assert fqn.split_table_name('db."sch.tbl') == {
+            "database": "db",
+            "database_schema": "sch",
+            "table": "tbl",
+        }
+        assert fqn.split_table_name('"db.sch.tbl') == {
+            "database": "db",
+            "database_schema": "sch",
+            "table": "tbl",
+        }
+        assert fqn.split_table_name('db."sch."tbl') == {
             "database": "db",
             "database_schema": "sch",
             "table": "tbl",
