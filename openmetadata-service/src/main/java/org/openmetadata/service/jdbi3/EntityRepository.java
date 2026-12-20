@@ -4363,8 +4363,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   /**
    * Removes a deleted tag or glossary term from every asset that carries it. The tag_usage rows go
    * before the cache eviction: a read between an eviction and the delete caches the label again, and
-   * nothing evicts it afterwards. Search still carries the label here, since deleteFromSearch runs
-   * after postDelete, so the eviction still finds the assets
+   * once the delayed repair eviction has passed nothing evicts it. Search still carries the label
+   * here, since deleteFromSearch runs after postDelete, so the eviction still finds the assets
    * (ADR:2026-12-20-a-deleted-label-leaves-tag-usage-before-its-assets-are-evicted).
    */
   protected void removeDeletedLabelFromAssets(TagLabel.TagSource source, String tagFqn) {

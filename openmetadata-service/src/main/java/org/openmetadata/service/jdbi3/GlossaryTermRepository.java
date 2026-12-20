@@ -2759,7 +2759,6 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   @Override
   protected void postDelete(GlossaryTerm entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    // Both soft and hard deletes drop the term's labels from its assets.
     removeDeletedLabelFromAssets(TagSource.GLOSSARY, entity.getFullyQualifiedName());
 
     PolicyConditionUpdater.updateAllPolicyConditions(

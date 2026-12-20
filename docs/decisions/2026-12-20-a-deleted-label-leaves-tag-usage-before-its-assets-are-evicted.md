@@ -18,7 +18,8 @@ instead, which still carries the label until `deleteFromSearch` runs after `post
 `TagRepository.postDelete` and `GlossaryTermRepository.postDelete` evicted those assets first and
 deleted the `tag_usage` rows second. The search loop takes a page per round trip, so under load
 the gap between an asset's eviction and the row delete reached seconds. Any read of the asset in
-that gap rebuilt its cache entry from rows that still held the label, and nothing evicted it again.
+that gap rebuilt its cache entry from rows that still held the label. `EntityCacheRepair` evicts
+once more 500 ms after the first eviction, so a read later in the gap left an entry nothing evicted.
 The asset kept serving the deleted label until the tag TTL. A recursive hard delete made it likely
 for a child term, whose eviction runs early in the cascade.
 
