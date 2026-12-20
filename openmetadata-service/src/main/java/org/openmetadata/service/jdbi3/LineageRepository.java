@@ -969,13 +969,8 @@ public class LineageRepository {
       Long endTime,
       SubjectContext subjectContext) {
     SearchLineageRequest request =
-        new SearchLineageRequest()
-            .withFqn(fqn)
-            .withUpstreamDepth(upstreamDepth)
-            .withDownstreamDepth(downstreamDepth)
-            .withQueryFilter(queryFilter)
-            .withIncludeDeleted(deleted)
-            .withIsConnectedVia(isConnectedVia(entityType))
+        SearchRepository.exportRequest(
+                fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType)
             .withStartTime(startTime)
             .withEndTime(endTime)
             .withDirection(null);
@@ -990,16 +985,15 @@ public class LineageRepository {
 
   public final String exportColumnImpactCsvAsync(
       ColumnImpactExportArgs args, SubjectContext subjectContext) {
-    String fqn = args.getFqn();
     LineageDirection direction = args.getDirection();
     SearchLineageRequest request =
-        new SearchLineageRequest()
-            .withFqn(fqn)
-            .withUpstreamDepth(direction == LineageDirection.UPSTREAM ? args.getDepth() : 0)
-            .withDownstreamDepth(direction == LineageDirection.DOWNSTREAM ? args.getDepth() : 0)
-            .withQueryFilter(args.getQueryFilter())
-            .withIncludeDeleted(false)
-            .withIsConnectedVia(isConnectedVia(args.getEntityType()))
+        SearchRepository.exportRequest(
+                args.getFqn(),
+                direction == LineageDirection.UPSTREAM ? args.getDepth() : 0,
+                direction == LineageDirection.DOWNSTREAM ? args.getDepth() : 0,
+                args.getQueryFilter(),
+                false,
+                args.getEntityType())
             .withStartTime(args.getStartTime())
             .withEndTime(args.getEndTime())
             .withDirection(direction)
