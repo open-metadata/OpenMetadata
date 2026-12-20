@@ -171,3 +171,15 @@ CREATE TABLE IF NOT EXISTS ai_registry_skill_entity (
 -- expression index on PostgreSQL) is added by the v220 Java data migration
 -- (migration/utils/v220/DisplayNameSortKeys), per
 -- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.
+
+-- Task numbers come from this auto-increment table, MySQL having no sequence: an insert takes the
+-- number in the creating transaction without holding a lock until it commits, and the row is
+-- deleted again. The one-row new_task_sequence counter it replaces stays for the 2.0.0 data
+-- migration that reads it; its value is kept here as a row, so the next number follows it.
+CREATE TABLE IF NOT EXISTS task_number (
+  id BIGINT NOT NULL AUTO_INCREMENT,
+  PRIMARY KEY (id)
+);
+INSERT INTO task_number (id)
+  SELECT id FROM new_task_sequence
+  WHERE id > 0 AND NOT EXISTS (SELECT 1 FROM task_number);

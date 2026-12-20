@@ -135,3 +135,11 @@ COMMENT ON TABLE ai_registry_skill_entity IS 'AI Registry Skill entities';
 -- expression index on PostgreSQL) is added by the v220 Java data migration
 -- (migration/utils/v220/DisplayNameSortKeys), per
 -- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.
+
+-- Task numbers come from a sequence, taken in the creating transaction without holding a lock
+-- until it commits; the one-row new_task_sequence counter they replace stays for the 2.0.0 data
+-- migration that reads it. Seeded past the counter, and only ever moved forward.
+CREATE SEQUENCE IF NOT EXISTS task_number_seq;
+SELECT setval('task_number_seq', id)
+  FROM new_task_sequence
+  WHERE id >= (SELECT last_value FROM task_number_seq);

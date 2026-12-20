@@ -30,6 +30,7 @@ import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.customizer.BindMap;
 import org.jdbi.v3.sqlobject.customizer.Define;
+import org.jdbi.v3.sqlobject.statement.GetGeneratedKeys;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
 import org.jdbi.v3.sqlobject.statement.SqlUpdate;
 import org.openmetadata.schema.entity.feed.Announcement;
@@ -230,14 +231,16 @@ public interface FeedDAOs {
       updateTask(id.toString(), json);
     }
 
-    @SqlUpdate("UPDATE new_task_sequence SET id = LAST_INSERT_ID(id + 1)")
-    int incrementSequenceMysql();
+    /** MySQL has no sequence: an auto-increment insert takes the number without a lasting lock. */
+    @SqlUpdate("INSERT INTO task_number () VALUES ()")
+    @GetGeneratedKeys("id")
+    long takeTaskNumberMysql();
 
-    @SqlQuery("SELECT LAST_INSERT_ID()")
-    long getLastInsertIdMysql();
+    @SqlUpdate("DELETE FROM task_number WHERE id = :id")
+    void releaseTaskNumberRowMysql(@Bind("id") long id);
 
-    @SqlQuery("UPDATE new_task_sequence SET id = id + 1 RETURNING id")
-    long getNextTaskIdPostgres();
+    @SqlQuery("SELECT nextval('task_number_seq')")
+    long takeTaskNumberPostgres();
 
     @SqlUpdate("DELETE FROM entity_relationship WHERE fromEntity = 'task' OR toEntity = 'task'")
     void deleteTaskRelationships();

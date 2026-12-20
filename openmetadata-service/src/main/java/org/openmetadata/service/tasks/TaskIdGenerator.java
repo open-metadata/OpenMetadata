@@ -13,14 +13,14 @@
 
 package org.openmetadata.service.tasks;
 
-import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
 
 /**
- * Generates human-readable task identifiers (e.g. {@code TASK-00001}) using a database-backed
- * sequence. Uses {@code LAST_INSERT_ID()} on MySQL and a dedicated DAO method on PostgreSQL,
- * both of which serialize concurrent writers via row locking on the sequence row.
+ * Generates human-readable task identifiers (e.g. {@code TASK-00001}) from a database sequence:
+ * {@code task_number_seq} on Postgres, the auto-increment {@code task_number} table on MySQL. The
+ * number is taken in the caller's transaction and holds no lock until it commits, so task creations
+ * never queue behind each other. A rolled-back caller leaves a gap.
  */
 public final class TaskIdGenerator {
 
@@ -31,22 +31,17 @@ public final class TaskIdGenerator {
    * The number portion is zero-padded to 5 digits and grows beyond 5 digits if exhausted.
    */
   public static String generateTaskId(CollectionDAO daoCollection) {
-    long nextId = getNextSequenceId(daoCollection);
-    return String.format("TASK-%05d", nextId);
+    return String.format("TASK-%05d", nextTaskNumber(daoCollection.taskDAO()));
   }
 
-  private static long getNextSequenceId(CollectionDAO daoCollection) {
-    Boolean isMySQL = DatasourceConfig.getInstance().isMySQL();
-    if (Boolean.TRUE.equals(isMySQL)) {
-      return Entity.getJdbi()
-          .withHandle(
-              handle -> {
-                handle
-                    .createUpdate("UPDATE new_task_sequence SET id = LAST_INSERT_ID(id + 1)")
-                    .execute();
-                return handle.createQuery("SELECT LAST_INSERT_ID()").mapTo(Long.class).one();
-              });
+  private static long nextTaskNumber(CollectionDAO.TaskDAO tasks) {
+    long next;
+    if (Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())) {
+      next = tasks.takeTaskNumberMysql();
+      tasks.releaseTaskNumberRowMysql(next);
+    } else {
+      next = tasks.takeTaskNumberPostgres();
     }
-    return daoCollection.taskDAO().getNextTaskIdPostgres();
+    return next;
   }
 }
