@@ -41,6 +41,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
@@ -174,14 +175,31 @@ public class TaskWorkflowHandler {
   private static TaskWorkflowHandler instance;
   private final int runtimeTaskReadinessAttempts;
   private final long runtimeTaskReadinessDelayMillis;
+  private final Function<UUID, Task> taskRefresher;
 
   private TaskWorkflowHandler() {
     this(DEFAULT_RUNTIME_TASK_READINESS_ATTEMPTS, DEFAULT_RUNTIME_TASK_READINESS_DELAY_MILLIS);
   }
 
   TaskWorkflowHandler(int runtimeTaskReadinessAttempts, long runtimeTaskReadinessDelayMillis) {
+    this(
+        runtimeTaskReadinessAttempts,
+        runtimeTaskReadinessDelayMillis,
+        TaskWorkflowHandler::defaultTaskRefresh);
+  }
+
+  TaskWorkflowHandler(
+      int runtimeTaskReadinessAttempts,
+      long runtimeTaskReadinessDelayMillis,
+      Function<UUID, Task> taskRefresher) {
     this.runtimeTaskReadinessAttempts = Math.max(1, runtimeTaskReadinessAttempts);
     this.runtimeTaskReadinessDelayMillis = Math.max(0L, runtimeTaskReadinessDelayMillis);
+    this.taskRefresher = taskRefresher;
+  }
+
+  private static Task defaultTaskRefresh(final UUID taskId) {
+    final TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    return taskRepository.get(null, taskId, taskRepository.getFields("*"), Include.ALL, false);
   }
 
   public static synchronized TaskWorkflowHandler getInstance() {
@@ -275,9 +293,7 @@ public class TaskWorkflowHandler {
       ChangeRequestReview review) {}
 
   private Task refreshOntologyReviewTask(final Task task) {
-    final TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
-    final Task current =
-        taskRepository.get(null, task.getId(), taskRepository.getFields("*"), Include.ALL, false);
+    final Task current = taskRefresher.apply(task.getId());
     return current == null ? task : current;
   }
 
