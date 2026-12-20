@@ -110,7 +110,7 @@ import org.openmetadata.service.Entity;
 public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataProduct> {
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("DataProductResourceIT");
-  private static Domain sharedDomain;
+  private static volatile Domain sharedDomain;
 
   @BeforeAll
   static void createSharedDomain() {
@@ -126,7 +126,15 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
   @AfterAll
   static void deleteSharedDomain() {
+    sharedDomain = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private Domain resolveDomain(final TestNamespace ns) {
+    final Domain domain = sharedDomain;
+    return domain != null && ns.belongsTo(DataProductResourceIT.class)
+        ? domain
+        : getOrCreateDomain(ns);
   }
 
   // DataProduct is itself a data product, so this field doesn't apply to it
@@ -148,7 +156,7 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     return new CreateDataProduct()
         .withName(ns.prefix("dataproduct"))
         .withDescription("Test data product created by integration test")
-        .withDomains(List.of(sharedDomain.getFullyQualifiedName()));
+        .withDomains(List.of(resolveDomain(ns).getFullyQualifiedName()));
   }
 
   @Override
@@ -156,7 +164,7 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     return new CreateDataProduct()
         .withName(name)
         .withDescription("Test data product")
-        .withDomains(List.of(sharedDomain.getFullyQualifiedName()));
+        .withDomains(List.of(resolveDomain(ns).getFullyQualifiedName()));
   }
 
   @Test
@@ -230,16 +238,18 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
   private Domain getOrCreateDomain(TestNamespace ns) {
     String domainName = ns.prefix("domain");
+    Domain domain;
     try {
-      return SdkClients.adminClient().domains().getByName(domainName);
+      domain = SdkClients.adminClient().domains().getByName(domainName);
     } catch (Exception e) {
       CreateDomain createDomain =
           new CreateDomain()
               .withName(domainName)
               .withDescription("Test domain for data products")
               .withDomainType(DomainType.AGGREGATE);
-      return SdkClients.adminClient().domains().create(createDomain);
+      domain = ns.trackRoot(Entity.DOMAIN, SdkClients.adminClient().domains().create(createDomain));
     }
+    return domain;
   }
 
   @Override

@@ -60,7 +60,7 @@ public class DashboardResourceIT extends BaseEntityIT<Dashboard, CreateDashboard
   }
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("DashboardResourceIT");
-  private static DashboardService sharedService;
+  private static volatile DashboardService sharedService;
 
   @BeforeAll
   static void createSharedService() {
@@ -69,7 +69,15 @@ public class DashboardResourceIT extends BaseEntityIT<Dashboard, CreateDashboard
 
   @AfterAll
   static void deleteSharedService() {
+    sharedService = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DashboardService resolveService(TestNamespace ns) {
+    DashboardService service = sharedService;
+    return service != null && ns.belongsTo(DashboardResourceIT.class)
+        ? service
+        : DashboardServiceTestFactory.createMetabase(ns);
   }
 
   // ===================================================================
@@ -80,7 +88,7 @@ public class DashboardResourceIT extends BaseEntityIT<Dashboard, CreateDashboard
   protected CreateDashboard createMinimalRequest(TestNamespace ns) {
     CreateDashboard request = new CreateDashboard();
     request.setName(ns.prefix("dashboard"));
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setDescription("Test dashboard created by integration test");
 
     return request;
@@ -90,7 +98,7 @@ public class DashboardResourceIT extends BaseEntityIT<Dashboard, CreateDashboard
   protected CreateDashboard createRequest(String name, TestNamespace ns) {
     CreateDashboard request = new CreateDashboard();
     request.setName(name);
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
 
     return request;
   }

@@ -80,7 +80,7 @@ import org.openmetadata.service.resources.settings.SettingsCache;
 public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("TagResourceIT");
-  private static Classification sharedClassification;
+  private static volatile Classification sharedClassification;
 
   @BeforeAll
   static void createSharedClassification() {
@@ -96,7 +96,25 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
 
   @AfterAll
   static void deleteSharedClassification() {
+    sharedClassification = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private Classification resolveClassification(final TestNamespace ns) {
+    final Classification classification = sharedClassification;
+    return classification != null && ns.belongsTo(TagResourceIT.class)
+        ? classification
+        : createClassificationInNamespace(ns);
+  }
+
+  private static Classification createClassificationInNamespace(final TestNamespace ns) {
+    final CreateClassification classificationRequest =
+        new CreateClassification()
+            .withName("cls_" + ns.uniqueShortId())
+            .withDescription("Test classification for TagResourceIT");
+    return ns.trackRoot(
+        Entity.CLASSIFICATION,
+        SdkClients.adminClient().classifications().create(classificationRequest));
   }
 
   // Disable tests that don't apply to Tags
@@ -121,7 +139,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
   protected CreateTag createMinimalRequest(final TestNamespace ns) {
     final CreateTag request = new CreateTag();
     request.setName(ns.shortPrefix("tag"));
-    request.setClassification(sharedClassification.getFullyQualifiedName());
+    request.setClassification(resolveClassification(ns).getFullyQualifiedName());
     request.setDescription("Test tag created by integration test");
 
     return request;
@@ -131,7 +149,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
   protected CreateTag createRequest(final String name, final TestNamespace ns) {
     final CreateTag request = new CreateTag();
     request.setName(name);
-    request.setClassification(sharedClassification.getFullyQualifiedName());
+    request.setClassification(resolveClassification(ns).getFullyQualifiedName());
     request.setDescription("Test tag");
 
     return request;

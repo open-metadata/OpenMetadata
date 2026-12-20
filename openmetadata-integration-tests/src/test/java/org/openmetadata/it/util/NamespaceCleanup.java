@@ -99,13 +99,17 @@ public final class NamespaceCleanup {
           Map.entry(Entity.BOT, "bots"),
           Map.entry(Entity.TEST_SUITE, "dataQuality/testSuites"));
 
-  // These leaf resources do not expose the asynchronous deletion endpoint.
+  // These leaf resources do not expose the /async/ deletion endpoint.
   private static final Set<String> DIRECT_DELETE_TYPES =
       Set.of(
           Entity.CONTEXT_MEMORY,
           Entity.CONTEXT_FILE,
           Entity.ONTOLOGY_CHANGE_SET,
           Entity.METRIC_GROUP);
+
+  // ContextFileResource#delete(..., hardDelete=true) always delegates to deleteByIdAsync (202),
+  // even on DELETE /{id}, so callers must await 404 even in synchronous cleanup mode.
+  private static final Set<String> ALWAYS_ASYNC_DELETE_TYPES = Set.of(Entity.CONTEXT_FILE);
 
   private NamespaceCleanup() {}
 
@@ -142,11 +146,13 @@ public final class NamespaceCleanup {
     if (collection == null) {
       LOG.warn("No cleanup collection mapping for entity type '{}' — skipping", root.entityType());
     } else {
-      final boolean async = useAsync && !DIRECT_DELETE_TYPES.contains(root.entityType());
-      final String path = deletePath(collection, root.id(), async);
+      final boolean asyncRoute = useAsync && !DIRECT_DELETE_TYPES.contains(root.entityType());
+      final boolean awaitsAsync =
+          asyncRoute || ALWAYS_ASYNC_DELETE_TYPES.contains(root.entityType());
+      final String path = deletePath(collection, root.id(), asyncRoute);
       try {
         http.execute(HttpMethod.DELETE, path, null, Object.class);
-        if (async) {
+        if (awaitsAsync) {
           pendingAsync.add(new PendingAsyncDelete(collection, root));
         } else {
           deletedImmediately = true;
