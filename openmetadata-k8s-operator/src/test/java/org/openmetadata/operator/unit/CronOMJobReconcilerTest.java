@@ -123,6 +123,25 @@ class CronOMJobReconcilerTest {
   }
 
   @Test
+  void scheduledOMJobTakesTheCronOMJobStartingDeadline() {
+    cronOMJob.getSpec().setSchedule("* * * * *");
+
+    reconciler.reconcile(cronOMJob, context);
+
+    assertEquals(300, createdOMJob().getSpec().getStartingDeadlineSeconds());
+  }
+
+  @Test
+  void scheduledOMJobKeepsItsTemplateStartingDeadline() {
+    cronOMJob.getSpec().setSchedule("* * * * *");
+    cronOMJob.getSpec().getOmJobSpec().setStartingDeadlineSeconds(120);
+
+    reconciler.reconcile(cronOMJob, context);
+
+    assertEquals(120, createdOMJob().getSpec().getStartingDeadlineSeconds());
+  }
+
+  @Test
   void testReconcileWithDifferentTimeZone() {
     cronOMJob.getSpec().setTimeZone("America/New_York");
 
@@ -234,6 +253,13 @@ class CronOMJobReconcilerTest {
     assertNull(
         scheduled.getSpec().getExitHandlerSpec().getTolerations(),
         "Exit handler tolerations must remain null when CronOMJob has none");
+  }
+
+  @SuppressWarnings("unchecked")
+  private OMJobResource createdOMJob() {
+    ArgumentCaptor<OMJobResource> created = ArgumentCaptor.forClass(OMJobResource.class);
+    verify(mixedOp).resource(created.capture());
+    return created.getValue();
   }
 
   private CronOMJobResource createTestCronOMJob(String name, String schedule) {
