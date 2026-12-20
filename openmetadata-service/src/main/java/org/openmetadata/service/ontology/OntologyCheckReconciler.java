@@ -203,27 +203,36 @@ public final class OntologyCheckReconciler {
 
   record Found(Compiled decision, Map<String, Planned> byIdentity) {}
 
+  private record Existing(
+      Map<UUID, Held> tests, Map<UUID, Proposed> tasks, Map<UUID, String> classFqns) {}
+
   Outcome run(final UUID ontologyId, final Scope scope, final String user) {
     Outcome result = Outcome.NONE;
     try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
       final Optional<Release> active = activeRelease(ontologyId);
       if (active.isPresent()) {
-        final Map<UUID, String> classFqns = new LinkedHashMap<>();
-        final Map<UUID, Held> tests = generatedTests(classFqns);
-        final Map<UUID, Proposed> tasks = suggestions(classFqns);
-        final Set<UUID> classes =
-            classesOf(ontologyId, active.get(), scope, tests, tasks, classFqns);
+        final Existing existing = loadExisting();
+        final Set<UUID> classes = classesOf(ontologyId, active.get(), scope, existing);
         final Map<UUID, Found> found = new LinkedHashMap<>();
         classes.forEach(id -> found.put(id, compile(ontologyId, active.get(), id)));
         final Map<UUID, Compiled> decisions = new LinkedHashMap<>();
         found.forEach((id, one) -> decisions.put(id, one.decision()));
         final List<Write> writes =
             OntologyCheckReconciliation.decide(
-                decisions, List.copyOf(tests.values()), List.copyOf(tasks.values()));
-        result = execute(ontologyId, user, writes, found, tests, tasks);
+                decisions,
+                List.copyOf(existing.tests().values()),
+                List.copyOf(existing.tasks().values()));
+        result = execute(ontologyId, user, writes, found, existing.tests(), existing.tasks());
       }
     }
     return result;
+  }
+
+  private Existing loadExisting() {
+    final Map<UUID, String> classFqns = new LinkedHashMap<>();
+    final Map<UUID, Held> tests = generatedTests(classFqns);
+    final Map<UUID, Proposed> tasks = suggestions(classFqns);
+    return new Existing(tests, tasks, classFqns);
   }
 
   private Optional<Release> activeRelease(final UUID ontologyId) {
@@ -351,27 +360,22 @@ public final class OntologyCheckReconciler {
   // ---- which classes -----------------------------------------------------------------------
 
   private Set<UUID> classesOf(
-      final UUID ontologyId,
-      final Release active,
-      final Scope scope,
-      final Map<UUID, Held> tests,
-      final Map<UUID, Proposed> tasks,
-      final Map<UUID, String> classFqns) {
+      final UUID ontologyId, final Release active, final Scope scope, final Existing existing) {
     final Set<UUID> classes = new LinkedHashSet<>();
     if (scope.all()) {
       classes.addAll(shapeTargets(ontologyId, active));
-      tests.values().forEach(test -> classes.add(test.classId()));
-      tasks.values().forEach(task -> classes.add(task.classId()));
+      existing.tests().values().forEach(test -> classes.add(test.classId()));
+      existing.tasks().values().forEach(task -> classes.add(task.classId()));
     } else {
       classes.addAll(scope.classes());
-      tests.values().stream()
+      existing.tests().values().stream()
           .filter(test -> mentions(test.readBindings(), scope.classes()))
           .forEach(test -> classes.add(test.classId()));
-      tasks.values().stream()
+      existing.tasks().values().stream()
           .filter(task -> mentions(task.readBindings(), scope.classes()))
           .forEach(task -> classes.add(task.classId()));
     }
-    return inOntology(ontologyId, active.ontologyName(), classes, classFqns);
+    return inOntology(ontologyId, active.ontologyName(), classes, existing.classFqns());
   }
 
   private static boolean mentions(final List<Binding> bindings, final Set<UUID> classes) {
@@ -411,7 +415,8 @@ public final class OntologyCheckReconciler {
    * Keeps only classes belonging to {@code ontologyId}: persisted concepts are matched by ontology
    * id, while hard-deleted concepts (absent from the table) are kept only when their recorded FQN
    * belongs to {@code ontologyFqn}, so one ontology's reconcile never deletes orphaned tests of
-   * another hard-deleted ontology.
+   * another hard-deleted ontology
+   * (ADR:2026-12-01-a-shape-check-reaches-its-table-as-a-proposed-test).
    */
   private Set<UUID> inOntology(
       final UUID ontologyId,
