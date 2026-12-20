@@ -57,9 +57,12 @@ import org.slf4j.LoggerFactory;
  * create is dropped: a resource without one was never reconciled.
  *
  * <p>The grace counts from the later of the resource's creation and the operator's start, taken
- * as this object's construction, so build it once {@code Operator#start()} has returned. A backlog
- * found at boot then gets the whole grace and cannot cause a restart loop. Creation times come from
- * the API server's clock and "now" from the operator's; the grace dwarfs normal skew.
+ * as this object's construction, so build it once {@code Operator#start()} has returned. Resources
+ * already waiting without a status at boot then get the whole grace from the start. A resource
+ * created during startup is not covered that way: the operator reconciles every OMJob it keeps
+ * again on each start, so with a very large history of finished OMJobs a new one can wait past the
+ * grace, and the grace has to be raised. Creation times come from the API server's clock and "now"
+ * from the operator's; the grace dwarfs normal skew.
  *
  * <p>A listing that fails with a {@link KubernetesClientException} (API unreachable, 403, 404, the
  * client's request timeout) leaves that namespace unknown and liveness up: a restart does not fix
@@ -135,14 +138,21 @@ public final class ReconcileProgressCheck {
   }
 
   public void stop() {
+    final ScheduledFuture<?> running = schedule.get();
+    if (running != null) {
+      running.cancel(true);
+    }
     executor.shutdownNow();
   }
 
-  /** Answers from the last run only, so a liveness probe never waits on the API server. */
+  /**
+   * Answers from the last run only, so a liveness probe never waits on the API server. A schedule
+   * cancelled by {@link #stop()} keeps reporting the last result, so a shutdown is not a failure.
+   */
   public HealthStatus liveness() {
     final ScheduledFuture<?> running = schedule.get();
-    return running != null && running.isDone()
-        ? stoppedStatus(running)
+    return running != null && running.state() == Future.State.FAILED
+        ? failedStatus(running.exceptionNow())
         : statusOf(lastResult.get());
   }
 
@@ -296,13 +306,11 @@ public final class ReconcileProgressCheck {
     };
   }
 
-  private HealthStatus stoppedStatus(final ScheduledFuture<?> stopped) {
-    final Throwable cause = stopped.state() == Future.State.FAILED ? stopped.exceptionNow() : null;
+  private HealthStatus failedStatus(final Throwable cause) {
     if (stopReported.compareAndSet(false, true)) {
       LOG.error("Reconcile progress check stopped; failing liveness", cause);
     }
-    return new HealthStatus(
-        false, true, "Reconcile progress check stopped: " + (cause == null ? "cancelled" : cause));
+    return new HealthStatus(false, true, "Reconcile progress check stopped: " + cause);
   }
 
   private Counter registerMetrics(final MeterRegistry meterRegistry) {

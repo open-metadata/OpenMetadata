@@ -14,6 +14,7 @@
 package org.openmetadata.operator;
 
 import io.fabric8.kubernetes.api.model.HasMetadata;
+import io.fabric8.kubernetes.client.KubernetesClient;
 import io.javaoperatorsdk.operator.Operator;
 import io.javaoperatorsdk.operator.api.config.ConfigurationService;
 import io.javaoperatorsdk.operator.api.reconciler.Reconciler;
@@ -102,29 +103,27 @@ public class OMJobOperatorApplication {
   }
 
   /**
-   * Starts the check behind /health once the operator has started, so resources that already
-   * exist get their whole grace period. Returns empty when {@code PROGRESS_GRACE_SECONDS} is 0.
+   * Starts the check behind /health. Call it once the operator has started, so resources that
+   * already exist get their whole grace period. Returns empty, and leaves /health as it was, when
+   * the grace is zero.
    */
-  private static Optional<ReconcileProgressCheck> startProgressCheck(
-      final Operator operator,
+  static Optional<ReconcileProgressCheck> startProgressCheck(
+      final KubernetesClient client,
       final Set<String> watchNamespaces,
-      final OperatorConfig operatorConfig,
+      final Duration grace,
+      final Duration interval,
       final HealthCheckService healthService) {
     Optional<ReconcileProgressCheck> started = Optional.empty();
-    if (operatorConfig.getProgressGraceSeconds() > 0) {
+    if (!grace.isZero()) {
       final ReconcileProgressCheck progressCheck =
           new ReconcileProgressCheck(
-              operator.getKubernetesClient(),
-              watchNamespaces,
-              Duration.ofSeconds(operatorConfig.getProgressGraceSeconds()),
-              Clock.systemUTC(),
-              healthService.getMeterRegistry());
-      progressCheck.start(Duration.ofSeconds(operatorConfig.getProgressCheckIntervalSeconds()));
+              client, watchNamespaces, grace, Clock.systemUTC(), healthService.getMeterRegistry());
+      progressCheck.start(interval);
       healthService.setLivenessCheck(progressCheck::liveness);
       LOG.info(
           "/health fails when an OMJob or CronOMJob has no status after {}s (checked every {}s)",
-          operatorConfig.getProgressGraceSeconds(),
-          operatorConfig.getProgressCheckIntervalSeconds());
+          grace.toSeconds(),
+          interval.toSeconds());
       started = Optional.of(progressCheck);
     } else {
       LOG.info("Reconcile progress check disabled; /health reports only that the process is up");
@@ -175,7 +174,12 @@ public class OMJobOperatorApplication {
       // Start operator
       operator.start();
       final Optional<ReconcileProgressCheck> progressCheck =
-          startProgressCheck(operator, watchNamespaces, operatorConfig, healthService);
+          startProgressCheck(
+              operator.getKubernetesClient(),
+              watchNamespaces,
+              Duration.ofSeconds(operatorConfig.getProgressGraceSeconds()),
+              Duration.ofSeconds(operatorConfig.getProgressCheckIntervalSeconds()),
+              healthService);
 
       // Configure K8s API health check
       VersionApi versionApi = new VersionApi(client);

@@ -337,6 +337,19 @@ class ReconcileProgressCheckTest {
   }
 
   @Test
+  void stoppingTheCheckOnShutdownKeepsTheLastResult() {
+    createOMJob(NAMESPACE, "running", new OMJobStatus());
+    ReconcileProgressCheck check = startedAt(clock.instant(), Set.of(NAMESPACE));
+    check.start(Duration.ofMillis(50));
+    await().atMost(Duration.ofSeconds(10)).until(() -> check.lastResult() != null);
+
+    check.stop();
+
+    HealthStatus liveness = check.liveness();
+    assertTrue(liveness.isHealthy(), liveness.message());
+  }
+
+  @Test
   void livenessFailsWhenTheCheckStopsOnAnUnexpectedError() {
     KubernetesClient broken = mock(KubernetesClient.class);
     when(broken.resources(OMJobResource.class))

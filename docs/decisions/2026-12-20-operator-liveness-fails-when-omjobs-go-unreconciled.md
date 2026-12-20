@@ -23,8 +23,8 @@ disagreed.
   the watched namespaces or in all of them when `WATCH_NAMESPACES` is unset. `/health` returns 503
   while any resource not being deleted has had no status for longer than `PROGRESS_GRACE_SECONDS`
   (default 300). The handler reads the last result and never calls the API itself.
-- The grace counts from the later of the resource's creation and the operator's start, so a
-  backlog found at boot gets the whole grace and cannot cause a restart loop.
+- The grace counts from the later of the resource's creation and the operator's start, so
+  resources already waiting without a status at boot get the whole grace from the start.
 - A listing that fails with a client error (API unreachable, 403, 404, timeout) leaves `/health` at
   200 and counts `omjob_operator_progress_check_failures_total`; other namespaces are still
   evaluated, so a forbidden namespace does not hide a stall in another. A restart does not bring
@@ -41,8 +41,14 @@ disagreed.
 - A stalled operator restarts on its own where the chart's probes are enabled
   (`omjobOperator.healthCheck.enabled`), and `omjob_operator_unreconciled_resources` lets
   operators alert on the same condition either way.
-- An operator that is healthy but slower than the grace (a very large backlog, a throttled API
-  server) restarts; raise `PROGRESS_GRACE_SECONDS` there.
+- An operator that is healthy but slower than the grace restarts; raise `PROGRESS_GRACE_SECONDS`
+  there. The likely case: nothing deletes finished OMJobs (only their pods expire, and the
+  CronOMJob history limits are not enforced), and every start reconciles each kept OMJob again. With
+  a very large history that pass can hold a new OMJob past the grace, and the restart repeats it.
+  At about three API calls per finished OMJob and five reconcile threads, the default grace takes
+  tens of thousands of them per operator. Bounding that history removes the risk.
+- Each check lists every kept OMJob and CronOMJob in full, so its cost grows with the same history;
+  `PROGRESS_CHECK_INTERVAL_SECONDS` trades that against how soon a stall is seen.
 - A resource stuck after its first status (RUNNING forever) is not detected; that needs a
   different signal.
 - The chart points readiness at `/health` too, so a stalled operator also goes unready. Nothing

@@ -132,17 +132,17 @@ public class OperatorConfig {
   }
 
   private int getIntEnvOrDefault(String envName, int defaultValue) {
-    String value = environment.apply(envName);
+    final String value = environment.apply(envName);
+    int parsed = defaultValue;
     if (value != null) {
       try {
-        return Integer.parseInt(value);
+        parsed = Integer.parseInt(value);
       } catch (NumberFormatException e) {
-        // Log warning and use default
-        System.err.printf(
-            "Invalid integer value for %s: %s, using default: %d%n", envName, value, defaultValue);
+        LOG.warn(
+            "Invalid integer value for {}: {}, using default: {}", envName, value, defaultValue);
       }
     }
-    return defaultValue;
+    return parsed;
   }
 
   private int getIntEnvAtLeast(final String envName, final int minimum, final int defaultValue) {
