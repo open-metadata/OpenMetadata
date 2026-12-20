@@ -158,9 +158,9 @@ public final class OntologyReleaseActivation {
     if (!isDecider) {
       access.requireEditAll().run();
       final boolean isRequester =
-          task == null
-              || task.getCreatedBy() == null
-              || Objects.equals(access.user(), task.getCreatedBy().getName());
+          task != null
+              && task.getCreatedBy() != null
+              && Objects.equals(access.user(), task.getCreatedBy().getName());
       if (!isRequester) {
         throw new AuthorizationException(
             "Only the requester or deciding reviewer can publish this ontology release");

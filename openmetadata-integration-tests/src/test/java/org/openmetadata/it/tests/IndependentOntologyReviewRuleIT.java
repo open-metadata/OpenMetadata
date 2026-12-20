@@ -689,6 +689,11 @@ public class IndependentOntologyReviewRuleIT extends BaseOntologyApprovalIT {
                 () -> activateRelease(admin, ontology, activateRequest(release, 0L)))
             .getStatusCode());
     assertNull(ontologyState(ontology).getActiveReleaseId());
+
+    vote(clientFor(reviewer), next, TaskResolutionType.Approved, null);
+    assertEquals(
+        nextRelease.getId(),
+        activateRelease(admin, ontology, activateRequest(nextRelease, 0L)).getActiveReleaseId());
   }
 
   private static ActivateOntologyRelease activateRequest(
