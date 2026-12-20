@@ -74,6 +74,7 @@ import org.openmetadata.service.events.AuditExcludeFilterFactory;
 import org.openmetadata.service.events.AuditOnlyFilterFactory;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.EntityRelationshipRepository;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareAnnotationSqlLocator;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
@@ -845,7 +846,10 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
             forceMigrations);
     SearchRepository searchRepository = new SearchRepository(getSearchConfig(), 50);
     Entity.setSearchRepository(searchRepository);
-    Entity.setCollectionDAO(jdbi.onDemand(CollectionDAO.class));
+    CollectionDAO collectionDAO = jdbi.onDemand(CollectionDAO.class);
+    Entity.setCollectionDAO(collectionDAO);
+    // The migrate command sets it too: seeding the default task workflows reads their owners.
+    Entity.setEntityRelationshipRepository(new EntityRelationshipRepository(collectionDAO));
     Entity.setJobDAO(jdbi.onDemand(JobDAO.class));
     Entity.setJdbi(jdbi);
     Entity.initializeRepositories(config, jdbi);
