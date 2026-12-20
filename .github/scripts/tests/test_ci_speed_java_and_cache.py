@@ -579,7 +579,7 @@ def test_merge_queue_smoke_uses_the_workflow_backend_image() -> None:
 def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests() -> None:
     jobs = load(WORKFLOWS / "ci-merge-queue.yml")["jobs"]
 
-    # Integration-test build runs once and shares its artifact across all 3 profiles.
+    # Integration-test build runs once and shares its artifact across both profiles.
     build_steps = java_steps("ci-merge-queue.yml", "integration-test-build")
     assert any(
         s.get("uses") == "./.github/actions/hydrate-maven-cache" for s in build_steps
@@ -622,8 +622,7 @@ def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests
     assert "integration-test-build" in rollup_needs
     for profile_job in (
         "it-mysql-elasticsearch",
-        "it-postgres-opensearch",
-        "it-postgres-elasticsearch-redis",
+        "it-postgres-opensearch-redis",
     ):
         assert profile_job in rollup_needs
         job = jobs[profile_job]
