@@ -182,11 +182,11 @@ class WorkflowTaskCloserTest {
           Duration.ofSeconds(5),
           () -> closer.closeTasks(List.of(task.getId()), CLOSED_BY, COMMENT));
     }
-    verify(taskRepository, never()).closeTask(any(), anyString(), anyString());
+    verify(taskRepository, never()).closeIfStillOpen(any(), anyString(), anyString());
     release.countDown();
     resolution.get(10, TimeUnit.SECONDS);
 
-    verify(taskRepository).closeTask(task, CLOSED_BY, COMMENT);
+    verify(taskRepository).closeIfStillOpen(task.getId(), CLOSED_BY, COMMENT);
   }
 
   private static void awaitQuietly(CountDownLatch latch) {

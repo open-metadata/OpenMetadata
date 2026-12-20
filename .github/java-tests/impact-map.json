@@ -864,6 +864,7 @@
       ],
       "tests": [
         "*Task*IT",
+        "AIRegistry*IT",
         "*Activity*IT",
         "*Announcement*IT",
         "*Feed*IT",

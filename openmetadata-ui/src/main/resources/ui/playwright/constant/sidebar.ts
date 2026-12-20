@@ -87,6 +87,7 @@ export const APP_MODE_SIDEBAR_DEFAULT_NAV_KEYS = [
   'explore',
   'connections',
   'observability',
+  'ai-registry',
   'govern',
   'marketplace',
   'context-center',
