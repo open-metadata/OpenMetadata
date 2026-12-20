@@ -285,7 +285,7 @@
         "org.openmetadata.it.tests.GlossaryTermRelationUsageIT": 0.33,
         "org.openmetadata.it.tests.GlossaryTermRelationsIT": 82.07,
         "org.openmetadata.it.tests.GlossaryTermRequiredPropertyApprovalIT": 8.38,
-        "org.openmetadata.it.tests.GlossaryTermResourceIT": 433.38,
+        "org.openmetadata.it.tests.GlossaryTermResourceIT": 309.27,
         "org.openmetadata.it.tests.HardDeleteCleanupIT": 24.34,
         "org.openmetadata.it.tests.IdBatchesIT": 1.73,
         "org.openmetadata.it.tests.IncidentGroupsIT": 52.1,
@@ -884,7 +884,15 @@
         "org.openmetadata.service.secrets.AWSSecretsManagerLocalStackIT": 54.29,
         "org.openmetadata.service.secrets.SecretPathMigrationIT": 2.71,
         "org.openmetadata.service.security.listaccess.RowFilterMixedCollationIT": 0.42,
-        "org.openmetadata.service.security.session.RedisSessionStoreIT": 0.0
+        "org.openmetadata.service.security.session.RedisSessionStoreIT": 0.0,
+        "org.openmetadata.it.tests.GlossaryTermBatchIT": 228.09,
+        "org.openmetadata.it.tests.GlossaryTermFieldsIT": 102.25,
+        "org.openmetadata.it.tests.GlossaryTermHierarchyIT": 83.79,
+        "org.openmetadata.it.tests.GlossaryTermSearchIT": 72.98,
+        "org.openmetadata.it.tests.GlossaryTermRelatedTermsIT": 52.6,
+        "org.openmetadata.it.tests.GlossaryTermBulkAssetTaggingIT": 108.29,
+        "org.openmetadata.it.tests.GlossaryTermAssetCountsIT": 10.85,
+        "org.openmetadata.it.tests.GlossaryTermDeleteAndRenameIT": 83.01
       },
       "samples": {
         "org.openmetadata.it.attachments.AttachmentListIT": {
@@ -2800,10 +2808,9 @@
         },
         "org.openmetadata.it.tests.GlossaryTermResourceIT": {
           "seconds": [
-            447.69,
-            419.06
+            309.27
           ],
-          "seen": "50619653302"
+          "seen": "50647755261"
         },
         "org.openmetadata.it.tests.HardDeleteCleanupIT": {
           "seconds": [
@@ -6997,6 +7004,54 @@
             0.0
           ],
           "seen": "50619653302"
+        },
+        "org.openmetadata.it.tests.GlossaryTermBatchIT": {
+          "seconds": [
+            228.09
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermFieldsIT": {
+          "seconds": [
+            102.25
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermHierarchyIT": {
+          "seconds": [
+            83.79
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermSearchIT": {
+          "seconds": [
+            72.98
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermRelatedTermsIT": {
+          "seconds": [
+            52.6
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermBulkAssetTaggingIT": {
+          "seconds": [
+            108.29
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermAssetCountsIT": {
+          "seconds": [
+            10.85
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermDeleteAndRenameIT": {
+          "seconds": [
+            83.01
+          ],
+          "seen": "50647755261"
         }
       }
     },
@@ -7279,7 +7334,7 @@
         "org.openmetadata.it.tests.GlossaryTermRelationUsageIT": 0.48,
         "org.openmetadata.it.tests.GlossaryTermRelationsIT": 44.0,
         "org.openmetadata.it.tests.GlossaryTermRequiredPropertyApprovalIT": 9.39,
-        "org.openmetadata.it.tests.GlossaryTermResourceIT": 268.62,
+        "org.openmetadata.it.tests.GlossaryTermResourceIT": 189.28,
         "org.openmetadata.it.tests.HardDeleteCleanupIT": 18.71,
         "org.openmetadata.it.tests.IdBatchesIT": 0.08,
         "org.openmetadata.it.tests.IncidentGroupsIT": 56.95,
@@ -7878,7 +7933,15 @@
         "org.openmetadata.service.secrets.AWSSecretsManagerLocalStackIT": 51.94,
         "org.openmetadata.service.secrets.SecretPathMigrationIT": 2.1,
         "org.openmetadata.service.security.listaccess.RowFilterMixedCollationIT": 0.52,
-        "org.openmetadata.service.security.session.RedisSessionStoreIT": 3.49
+        "org.openmetadata.service.security.session.RedisSessionStoreIT": 3.49,
+        "org.openmetadata.it.tests.GlossaryTermBatchIT": 60.72,
+        "org.openmetadata.it.tests.GlossaryTermFieldsIT": 60.27,
+        "org.openmetadata.it.tests.GlossaryTermHierarchyIT": 56.25,
+        "org.openmetadata.it.tests.GlossaryTermAssetCountsIT": 9.97,
+        "org.openmetadata.it.tests.GlossaryTermRelatedTermsIT": 35.05,
+        "org.openmetadata.it.tests.GlossaryTermBulkAssetTaggingIT": 58.16,
+        "org.openmetadata.it.tests.GlossaryTermDeleteAndRenameIT": 37.51,
+        "org.openmetadata.it.tests.GlossaryTermSearchIT": 70.21
       },
       "samples": {
         "org.openmetadata.it.attachments.AttachmentListIT": {
@@ -9794,10 +9857,9 @@
         },
         "org.openmetadata.it.tests.GlossaryTermResourceIT": {
           "seconds": [
-            271.72,
-            265.53
+            189.28
           ],
-          "seen": "50619653302"
+          "seen": "50647755261"
         },
         "org.openmetadata.it.tests.HardDeleteCleanupIT": {
           "seconds": [
@@ -13991,6 +14053,54 @@
             3.29
           ],
           "seen": "50619653302"
+        },
+        "org.openmetadata.it.tests.GlossaryTermBatchIT": {
+          "seconds": [
+            60.72
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermFieldsIT": {
+          "seconds": [
+            60.27
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermHierarchyIT": {
+          "seconds": [
+            56.25
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermAssetCountsIT": {
+          "seconds": [
+            9.97
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermRelatedTermsIT": {
+          "seconds": [
+            35.05
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermBulkAssetTaggingIT": {
+          "seconds": [
+            58.16
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermDeleteAndRenameIT": {
+          "seconds": [
+            37.51
+          ],
+          "seen": "50647755261"
+        },
+        "org.openmetadata.it.tests.GlossaryTermSearchIT": {
+          "seconds": [
+            70.21
+          ],
+          "seen": "50647755261"
         }
       }
     }
@@ -14269,7 +14379,7 @@
     "org.openmetadata.it.tests.GlossaryTermRelationUsageIT": 0.48,
     "org.openmetadata.it.tests.GlossaryTermRelationsIT": 82.07,
     "org.openmetadata.it.tests.GlossaryTermRequiredPropertyApprovalIT": 9.39,
-    "org.openmetadata.it.tests.GlossaryTermResourceIT": 433.38,
+    "org.openmetadata.it.tests.GlossaryTermResourceIT": 309.27,
     "org.openmetadata.it.tests.HardDeleteCleanupIT": 24.34,
     "org.openmetadata.it.tests.IdBatchesIT": 1.73,
     "org.openmetadata.it.tests.IncidentGroupsIT": 56.95,
@@ -14868,6 +14978,14 @@
     "org.openmetadata.service.secrets.AWSSecretsManagerLocalStackIT": 54.29,
     "org.openmetadata.service.secrets.SecretPathMigrationIT": 2.71,
     "org.openmetadata.service.security.listaccess.RowFilterMixedCollationIT": 0.52,
-    "org.openmetadata.service.security.session.RedisSessionStoreIT": 3.49
+    "org.openmetadata.service.security.session.RedisSessionStoreIT": 3.49,
+    "org.openmetadata.it.tests.GlossaryTermDeleteAndRenameIT": 83.01,
+    "org.openmetadata.it.tests.GlossaryTermRelatedTermsIT": 52.6,
+    "org.openmetadata.it.tests.GlossaryTermFieldsIT": 102.25,
+    "org.openmetadata.it.tests.GlossaryTermSearchIT": 72.98,
+    "org.openmetadata.it.tests.GlossaryTermBatchIT": 228.09,
+    "org.openmetadata.it.tests.GlossaryTermAssetCountsIT": 10.85,
+    "org.openmetadata.it.tests.GlossaryTermBulkAssetTaggingIT": 108.29,
+    "org.openmetadata.it.tests.GlossaryTermHierarchyIT": 83.79
   }
 }
