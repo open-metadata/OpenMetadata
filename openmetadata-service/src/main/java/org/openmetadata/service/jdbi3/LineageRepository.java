@@ -840,13 +840,8 @@ public class LineageRepository {
       SubjectContext subjectContext) {
     try {
       SearchLineageRequest request =
-          new SearchLineageRequest()
-              .withFqn(fqn)
-              .withUpstreamDepth(upstreamDepth)
-              .withDownstreamDepth(downstreamDepth)
-              .withQueryFilter(queryFilter)
-              .withIncludeDeleted(deleted)
-              .withIsConnectedVia(isConnectedVia(entityType))
+          SearchRepository.exportRequest(
+                  fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType)
               .withStartTime(startTime)
               .withEndTime(endTime)
               .withDirection(null);
