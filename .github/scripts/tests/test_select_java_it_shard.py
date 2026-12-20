@@ -588,6 +588,40 @@ def test_measured_classes_over_the_limit_are_reported_slowest_first() -> None:
     ]
 
 
+def test_a_run_over_its_runner_cap_drops_the_shard_that_costs_least() -> None:
+    heavy = [_cls(f"Heavy{i}IT", 100.0) for i in range(60)]  # 3 shards
+    light = [_cls(f"Light{i}IT", 100.0) for i in range(24)]  # 2 shards; 1 would take 700s
+
+    counts = SELECTOR.run_shard_counts({"heavy": heavy, "light": light}, MODEL, cap=4)
+
+    # Merging heavy into 2 shards would take 850s, so light loses a shard instead.
+    assert counts == {"heavy": {"parallel": 3}, "light": {"parallel": 1}}
+    assert SELECTOR.run_shard_counts({"heavy": heavy, "light": light}, MODEL, cap=5) == {
+        "heavy": {"parallel": 3},
+        "light": {"parallel": 2},
+    }
+
+
+def test_the_checked_in_model_and_seeds_win_over_the_refreshed_timings(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    seeded = "org.openmetadata.it.tests.PipelineResourceIT"
+    refreshed, checked_in = tmp_path / "refreshed.json", tmp_path / "checked-in.json"
+    refreshed.write_text(json.dumps({"model": {"budget_seconds": 500}, "classes": {}}), encoding="utf-8")
+    checked_in.write_text(
+        json.dumps({"model": {"budget_seconds": 700}, "classes": {seeded: 777.0}}), encoding="utf-8"
+    )
+
+    weights = {
+        c.fqcn: c.weight_seconds
+        for c in SELECTOR.discover_test_classes(timings_path=refreshed, seed_timings_path=checked_in)
+    }
+    assert weights[seeded] == 777.0
+    args = ["--plan", "--format", "json", "--timings", str(refreshed), "--seed-timings", str(checked_in)]
+    assert SELECTOR.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["model"]["budget_seconds"] == 700.0
+
+
 def test_lane_names_never_collide_with_legacy_unsharded_lanes() -> None:
     classes = [_cls("OnlyIT", 10.0), _cls("MultiIT", 10.0, pool="multi-node")]
     shards = SELECTOR.build_all_shards(classes, MODEL)

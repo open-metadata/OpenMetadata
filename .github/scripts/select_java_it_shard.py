@@ -49,6 +49,9 @@ SERIAL_POOLS = frozenset({"serial", "multi-node"})
 # The most shards the planner gives a pool. A pool that misses the budget at its cap is reported
 # over budget rather than allowed to keep adding runners unnoticed.
 MAX_SHARDS: dict[str, int] = {"parallel": 12, "serial": 8, "rdf": 4, "multi-node": 1}
+# Runners for every profile of one run together, as the fixed plan of 19 Dec 2026 used (13 per
+# profile). Over it, the shard whose removal lengthens the slowest shard least goes first.
+MAX_RUN_SHARDS = 26
 
 
 @dataclass(frozen=True)
@@ -322,10 +325,15 @@ def discover_test_classes(
     pom_path: Path = DEFAULT_POM_PATH,
     timings_path: Path = DEFAULT_TIMINGS_PATH,
     profile: str | None = None,
+    seed_timings_path: Path | None = None,
 ) -> list[TestClassInfo]:
-    """Discover and classify all runnable integration test classes."""
+    """Discover and classify all runnable integration test classes.
+
+    seed_timings_path (the checked-in timings) fills classes timings_path has not measured.
+    """
     pom_props = parse_pom_lane_patterns(pom_path)
-    timings = load_timings(timings_path, profile)
+    timings = load_timings(seed_timings_path, profile) if seed_timings_path else {}
+    timings.update(load_timings(timings_path, profile))
     meta, by_stem = _parse_class_metadata(source_root)
 
     multi_pats = pom_props["integrationTests.multiNodeTests"]
@@ -523,6 +531,40 @@ def build_all_shards(
     return shards
 
 
+def _pool_classes(classes: list[TestClassInfo]) -> dict[str, list[TestClassInfo]]:
+    return {pool: [c for c in classes if c.pool == pool] for pool in POOLS}
+
+
+def _slowest(bins: list[_Bin]) -> float:
+    return max(b.estimate() for b in bins)
+
+
+def run_shard_counts(
+    classes_by_profile: dict[str, list[TestClassInfo]], model: PlanModel, cap: int = MAX_RUN_SHARDS
+) -> dict[str, dict[str, int]]:
+    """Each profile's shard count per pool, together at most cap for the whole run.
+
+    Every profile's plan job runs this over the same inputs, so all reach the same split.
+    """
+    pools = {profile: _pool_classes(classes) for profile, classes in classes_by_profile.items()}
+    counts = {
+        profile: {pool: len(_plan_pool(pool, cls, model, None)) for pool, cls in by_pool.items() if cls}
+        for profile, by_pool in pools.items()
+    }
+    while sum(sum(c.values()) for c in counts.values()) > cap:
+        candidates = [
+            (_slowest(_pack(pools[profile][pool], n - 1, pool, model)), profile, pool)
+            for profile, by_pool in counts.items()
+            for pool, n in by_pool.items()
+            if n > 1
+        ]
+        if not candidates:
+            break
+        _, profile, pool = min(candidates)
+        counts[profile][pool] -= 1
+    return counts
+
+
 def over_budget(shards: dict[str, ShardPlan], model: PlanModel) -> list[str]:
     """Lanes the model expects to run past the budget even with their pool at its shard cap."""
     return [name for name, shard in shards.items() if shard.estimated_seconds > model.budget_seconds]
@@ -658,12 +700,30 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--pom", type=Path, default=DEFAULT_POM_PATH)
     parser.add_argument("--timings", type=Path, default=DEFAULT_TIMINGS_PATH)
+    parser.add_argument(
+        "--seed-timings",
+        type=Path,
+        default=DEFAULT_TIMINGS_PATH,
+        help="Checked-in timings: the model always comes from here, and its classes fill gaps",
+    )
     parser.add_argument("--format", choices=("text", "json"), default="text")
     args = parser.parse_args(argv)
 
-    classes = discover_test_classes(args.source_root, args.pom, args.timings, args.profile)
-    model = load_model(args.timings, args.budget_seconds)
-    shards = build_all_shards(classes, model)
+    def discover(profile: str | None) -> list[TestClassInfo]:
+        return discover_test_classes(
+            args.source_root, args.pom, args.timings, profile, args.seed_timings
+        )
+
+    classes = discover(args.profile)
+    # The checked-in model wins over the refreshed copy, so a recalibration takes effect.
+    model = load_model(args.seed_timings, args.budget_seconds)
+    # A CI profile shares the run's runners with the other CI profiles in the timings.
+    run_profiles = sorted(dict(_read_timings(args.seed_timings).get("profiles", {})))
+    shard_counts = None
+    if args.profile in run_profiles:
+        by_profile = {p: classes if p == args.profile else discover(p) for p in run_profiles}
+        shard_counts = run_shard_counts(by_profile, model)[args.profile]
+    shards = build_all_shards(classes, model, shard_counts)
     plan = build_plan(classes, model, shards)
 
     if args.plan and args.github_output:
@@ -688,7 +748,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         return 0
 
-    resolved = resolve_lane(args.lane, classes, model)
+    resolved = resolve_lane(args.lane, classes, model, shard_counts)
     if args.it_test_file:
         args.it_test_file.parent.mkdir(parents=True, exist_ok=True)
         args.it_test_file.write_text(str(resolved["it_test"]), encoding="utf-8")
