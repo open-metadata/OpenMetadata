@@ -51,8 +51,9 @@ predicted every shard's job within about 2 minutes.
   `ShardClassOrderer` (set in `junit-platform.properties`) starts classes in that order when
   `-DintegrationTests.classOrderFile` names the list; without it JUnit's order is unchanged.
 - **A slow class is flagged, not split by the planner.** The plan warns about every measured class
-  over 300 s (`SLOW_CLASS_SECONDS`), a class that alone fills half a shard's test time. The fix is
-  the author's: split it by topic or make its tests faster (`java-it.md` I23).
+  over 300 s (`SLOW_CLASS_SECONDS`), a class that alone fills half a shard's test time. Such a
+  class is usually badly designed (sleeps, locks, oversized data, per-test fixtures), so the author
+  fixes that first and splits it by topic only if it stays slow (`java-it.md` I23).
 - Lanes are always numbered (`multi-node-1`), so none collides with a legacy unsharded lane name.
 
 ## Consequences

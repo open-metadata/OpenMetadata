@@ -6,9 +6,8 @@ paths: "openmetadata-integration-tests/**"
 # Integration tests (ITs)
 
 The one place these rules are stated; `java-tests.md` applies too. The R rules are the target;
-until the kit exists, the I rules say how to meet them on the shared server. The kit, lanes and
-triage: `openmetadata-integration-tests/IT_PLAYBOOK.md`. Why and sources:
-ADR:2026-12-18-its-follow-the-golden-rules.
+until the kit exists, the I rules say how to meet them on the shared server. Kit, lanes, triage:
+`openmetadata-integration-tests/IT_PLAYBOOK.md`. Why: ADR:2026-12-18-its-follow-the-golden-rules.
 
 ## Golden rules
 
@@ -96,5 +95,6 @@ ADR:2026-12-18-its-follow-the-golden-rules.
 - I22. (E10, interim) Until the test cost report exists, the test plan states for each IT how much
   data it creates and roughly how long it runs; an IT that creates more than about 50 entities, or
   runs longer than 30 s, says why smaller data cannot show the behaviour.
-- I23. (R8) A class over 300 s (the plan warns) is split by topic, never by time, each new class
-  named after its topic; a slow class with one topic stays whole and gets faster tests instead.
+- I23. (R8) A class over 300 s (the plan warns) is usually badly designed: first remove sleeps,
+  locks, oversized data and fixtures each test rebuilds (I3, I7, I11, I22). Only if it stays slow,
+  split it by topic, never by time, each new class named after its topic.
