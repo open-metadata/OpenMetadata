@@ -1,7 +1,7 @@
 # Java integration tests consolidate to two profiles with measured-time sharding
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-19 (initial)
+- **Revisions:** v1 2026-12-19 (initial); v2 2026-12-19 (rebalanced from 12 to 13 shards/profile: 6 parallel + 4 isolated using run 50542138443 timings)
 - **Deciders:** Platform
 - **Guard:** `.github/scripts/tests/test_select_java_it_shard.py`,
   `.github/scripts/tests/test_ci_speed_java_and_cache.py`,
@@ -25,10 +25,10 @@ its 65-minute timeout on nightly runs, `global-state` took 35–42 minutes seria
 - Remove the redundant `it-postgres-elasticsearch-redis` job and `java-it-redis` workload
   output so every CI Java IT run covers MySQL, PostgreSQL, Elasticsearch, OpenSearch,
   in-memory cache, Redis cache, and RDF across two profiles instead of three.
-- Partition all runnable IT classes per profile into 12 measured-time shards using
+- Partition all runnable IT classes per profile into 13 measured-time shards using
   `.github/scripts/select_java_it_shard.py` and `.github/java-tests/it-timings.json`:
-  - `parallel-1`..`parallel-4`: concurrent classes only (zero `@Isolated` or `Resources.GLOBAL` tail).
-  - `isolated-1`..`isolated-5`: all `@Isolated`, `Resources.GLOBAL`, `globalStateTests`,
+  - `parallel-1`..`parallel-6`: concurrent classes only (zero `@Isolated` or `Resources.GLOBAL` tail).
+  - `isolated-1`..`isolated-4`: all `@Isolated`, `Resources.GLOBAL`, `globalStateTests`,
     and `retryQueueTests` classes executed serially via `-DintegrationTests.lane=isolated`.
   - `rdf-1`..`rdf-2`: RDF classes with `enableRdf=true` (Fuseki), balancing `@Isolated` RDF
     classes before concurrent ones.

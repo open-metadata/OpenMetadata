@@ -6196,12 +6196,18 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
   // ===================================================================
 
   private boolean hasField(String setter, Class<?> paramType) {
+    boolean found = false;
     try {
-      createMinimalRequest(new TestNamespace("__probe__")).getClass().getMethod(setter, paramType);
-      return true;
-    } catch (NoSuchMethodException e) {
-      return false;
+      // Tag the probe namespace with the test class name so subclasses with shared class-level
+      // fixtures reuse their shared parent instead of creating and leaking a fresh root entity.
+      createMinimalRequest(new TestNamespace(getClass().getSimpleName()))
+          .getClass()
+          .getMethod(setter, paramType);
+      found = true;
+    } catch (NoSuchMethodException ignored) {
+      found = false;
     }
+    return found;
   }
 
   private <V> void invoke(K request, String setter, Class<V> paramType, V value) {
