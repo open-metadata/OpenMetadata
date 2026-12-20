@@ -12,15 +12,7 @@
  */
 
 import type { Operation } from 'fast-json-patch';
-import {
-  isEmpty,
-  isEqual,
-  isNil,
-  isUndefined,
-  pick,
-  startCase,
-  uniq,
-} from 'lodash';
+import { isEmpty, isEqual, isNil, isUndefined, pick, startCase } from 'lodash';
 import type { ServicesUpdateRequest } from 'Models';
 import { DATA_INSIGHTS_APP_NAME } from '../constants/Applications.constant';
 import { SEARCH_INDEXING_APPLICATION } from '../constants/explore.constants';
@@ -187,7 +179,7 @@ export const getSupportedPipelineTypes = (
     }
   });
 
-  return uniq(pipelineType);
+  return [...new Set(pipelineType)];
 };
 
 export const getIngestionTypes = (
@@ -372,9 +364,11 @@ export const getPipelineFilterPatternPatch = ({
   }));
 };
 
-// Order inside a pattern list does not change what it matches.
+// Neither the order nor a repeat of a pattern changes what the list matches.
 const toPatternSet = (value: unknown, key: 'includes' | 'excludes') =>
-  [...((value as Record<string, string[]> | undefined)?.[key] ?? [])].sort();
+  [
+    ...new Set((value as Record<string, string[]> | undefined)?.[key] ?? []),
+  ].sort();
 
 const isSameFilterPattern = (left: unknown, right: unknown) =>
   isEqual(toPatternSet(left, 'includes'), toPatternSet(right, 'includes')) &&

@@ -1703,11 +1703,6 @@
       "count": 1
     }
   },
-  "src/utils/IngestionConfigUtils.ts": {
-    "sonarjs/prefer-native-lodash-alternative": {
-      "count": 1
-    }
-  },
   "src/utils/JSONLogicSearchClassBase.ts": {
     "sonarjs/no-ignored-exceptions": {
       "count": 1

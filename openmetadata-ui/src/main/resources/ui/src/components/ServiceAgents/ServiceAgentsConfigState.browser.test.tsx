@@ -24,8 +24,8 @@ import {
   IngestionPipeline,
   PipelineType,
 } from '../../generated/entity/services/ingestionPipelines/ingestionPipeline';
-import { serviceConfigOf } from '../../test/browser/entity-matrix/serviceEntity.contract';
 import { mountEntityPage } from '../../test/browser/entity-matrix/entityMatrix';
+import { serviceConfigOf } from '../../test/browser/entity-matrix/serviceEntity.contract';
 import { uid } from '../../test/browser/fixtures/entities';
 import { ADMIN } from '../../test/browser/fixtures/personas';
 import { makeDatabaseService } from '../../test/browser/fixtures/services';

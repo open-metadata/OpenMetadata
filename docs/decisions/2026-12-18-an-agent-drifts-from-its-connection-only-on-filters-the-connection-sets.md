@@ -20,8 +20,9 @@ counts as a difference, or one will flag an agent that the other leaves alone.
 - A pipeline's filter field **drifts** from its connection only when all three hold:
   - the pipeline's type takes that field;
   - the connection sets the field, with at least one include or exclude;
-  - the pipeline's `includes` and `excludes`, compared as sets, differ from the connection's. A
-    missing list counts as empty.
+  - the pipeline's `includes` and `excludes`, compared as sets, differ from the connection's.
+    Neither the order of the patterns nor a repeated pattern counts. A missing list counts as
+    empty.
 - A filter the connection leaves empty is never drift. This is the rule `getPipelineFilterPatternPatch`
   already applies: an empty connection filter must not overwrite a filter someone tuned on a
   pipeline.

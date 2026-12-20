@@ -374,6 +374,19 @@ describe('getConnectionFilterDriftFields', () => {
     ).toEqual([]);
   });
 
+  it('should not report a filter that repeats a pattern the other lists once', () => {
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      schemaFilterPattern: { includes: ['sales'] },
+    });
+
+    expect(
+      driftOf(pipeline, {
+        schemaFilterPattern: { includes: ['sales', 'sales'] },
+      })
+    ).toEqual([]);
+  });
+
   it('should not report a filter the connection leaves empty', () => {
     const pipeline = buildPipeline({
       type: 'DatabaseMetadata',
