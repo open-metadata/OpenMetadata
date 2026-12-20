@@ -690,7 +690,10 @@ public class RdfLiveWriteRecoveryIT {
                       fixture.renameTable("rdf_live_write_queue", "rdf_live_write_queue_away");
                     }));
       } finally {
-        fixture.renameTable("rdf_live_write_queue_away", "rdf_live_write_queue");
+        // PostgreSQL rolled the rename back with the replay's transaction; MySQL committed it.
+        if (fixture.hasTable("rdf_live_write_queue_away")) {
+          fixture.renameTable("rdf_live_write_queue_away", "rdf_live_write_queue");
+        }
       }
 
       assertTrue(
@@ -800,6 +803,20 @@ public class RdfLiveWriteRecoveryIT {
       database
           .jdbi()
           .useHandle(handle -> handle.execute("ALTER TABLE " + from + " RENAME TO " + to));
+    }
+
+    boolean hasTable(final String name) {
+      return database
+          .jdbi()
+          .withHandle(
+              handle ->
+                  handle
+                          .createQuery(
+                              "SELECT COUNT(*) FROM information_schema.tables WHERE table_name = :name")
+                          .bind("name", name)
+                          .mapTo(Integer.class)
+                          .one()
+                      > 0);
     }
 
     RdfLiveWriteStore newStore() {
