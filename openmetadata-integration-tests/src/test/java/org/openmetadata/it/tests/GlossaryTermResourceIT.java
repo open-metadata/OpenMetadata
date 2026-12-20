@@ -26,6 +26,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -39,6 +41,7 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.TopicTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.SharedResourceLocks;
@@ -124,6 +127,33 @@ import org.openmetadata.service.resources.settings.SettingsCache;
 @Execution(ExecutionMode.CONCURRENT)
 public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlossaryTerm> {
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("GlossaryTermResourceIT");
+  private static volatile Glossary sharedGlossary;
+
+  @BeforeAll
+  static void createSharedGlossary() {
+    final CreateGlossary createGlossary =
+        new CreateGlossary()
+            .withName(CLASS_NAMESPACE.prefix("shared_glossary"))
+            .withDescription("Shared test glossary for GlossaryTermResourceIT");
+    sharedGlossary =
+        CLASS_NAMESPACE.trackRoot(
+            Entity.GLOSSARY, SdkClients.adminClient().glossaries().create(createGlossary));
+  }
+
+  @AfterAll
+  static void deleteSharedGlossary() {
+    sharedGlossary = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private Glossary resolveGlossary(final TestNamespace ns) {
+    final Glossary glossary = sharedGlossary;
+    return glossary != null && ns.belongsTo(GlossaryTermResourceIT.class)
+        ? glossary
+        : getOrCreateGlossary(ns);
+  }
+
   // Disable tests that don't apply to GlossaryTerm
   {
     supportsFollowers = false; // GlossaryTerm doesn't support followers directly
@@ -155,13 +185,9 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Override
-  protected CreateGlossaryTerm createMinimalRequest(TestNamespace ns) {
-    Glossary glossary;
-    if (lastCreatedGlossary != null) {
-      glossary = lastCreatedGlossary;
-    } else {
-      glossary = getOrCreateGlossary(ns);
-    }
+  protected CreateGlossaryTerm createMinimalRequest(final TestNamespace ns) {
+    final Glossary glossary =
+        lastCreatedGlossary != null ? lastCreatedGlossary : resolveGlossary(ns);
 
     return new CreateGlossaryTerm()
         .withName(ns.prefix("term"))
@@ -170,24 +196,26 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
   }
 
   @Override
-  protected CreateGlossaryTerm createRequest(String name, TestNamespace ns) {
-    Glossary glossary = getOrCreateGlossary(ns);
-
+  protected CreateGlossaryTerm createRequest(final String name, final TestNamespace ns) {
     return new CreateGlossaryTerm()
         .withName(name)
-        .withGlossary(glossary.getFullyQualifiedName())
+        .withGlossary(resolveGlossary(ns).getFullyQualifiedName())
         .withDescription("Test glossary term");
   }
 
   private Glossary getOrCreateGlossary(TestNamespace ns) {
     String glossaryName = ns.prefix("glossary");
+    Glossary glossary;
     try {
-      return SdkClients.adminClient().glossaries().getByName(glossaryName);
+      glossary = SdkClients.adminClient().glossaries().getByName(glossaryName);
     } catch (Exception e) {
       CreateGlossary createGlossary =
           new CreateGlossary().withName(glossaryName).withDescription("Test glossary for terms");
-      return SdkClients.adminClient().glossaries().create(createGlossary);
+      glossary =
+          ns.trackRoot(
+              Entity.GLOSSARY, SdkClients.adminClient().glossaries().create(createGlossary));
     }
+    return glossary;
   }
 
   @Override
@@ -873,8 +901,8 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
       assertNotNull(approvalTask);
 
       Awaitility.await("wait for open approval task to appear in glossary feed")
-          .atMost(java.time.Duration.ofSeconds(60))
-          .pollInterval(java.time.Duration.ofSeconds(2))
+          .atMost(Duration.ofSeconds(60))
+          .pollInterval(Duration.ofMillis(250))
           .untilAsserted(
               () ->
                   assertTrue(
@@ -1552,7 +1580,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     String childFqn = target.getFullyQualifiedName() + ".movedParent.movedChild";
     Awaitility.await("the child moves with its parent")
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(250))
         .pollDelay(Duration.ZERO)
         .untilAsserted(
             () ->
@@ -1587,7 +1615,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     String movedFqn = target.getFullyQualifiedName() + "." + term.getName();
     Awaitility.await("term moves to the other glossary")
         .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollInterval(Duration.ofMillis(250))
         .pollDelay(Duration.ZERO)
         .untilAsserted(
             () ->
@@ -3116,9 +3144,9 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
 
     String termId = term.getId().toString();
     Awaitility.await("GlossaryTerm search index should reflect inherited owner from glossary")
-        .atMost(java.time.Duration.ofSeconds(30))
-        .pollDelay(java.time.Duration.ofMillis(500))
-        .pollInterval(java.time.Duration.ofSeconds(1))
+        .atMost(Duration.ofSeconds(30))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -3171,9 +3199,9 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
 
     String termId = term.getId().toString();
     Awaitility.await("GlossaryTerm search index should reflect inherited reviewers from glossary")
-        .atMost(java.time.Duration.ofSeconds(30))
-        .pollDelay(java.time.Duration.ofMillis(500))
-        .pollInterval(java.time.Duration.ofSeconds(1))
+        .atMost(Duration.ofSeconds(30))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -5116,8 +5144,8 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     Awaitility.await(
             "%s doc %s carries glossary tags %s".formatted(index, entityId, expectedGlossaryFqns))
         .atMost(Duration.ofSeconds(60))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -5255,8 +5283,8 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
       OpenMetadataClient client, ObjectMapper mapper, String tableId, String expectedGlossaryFqn) {
     Awaitility.await("table search doc carries glossary tag " + expectedGlossaryFqn)
         .atMost(Duration.ofSeconds(60))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -5290,8 +5318,8 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
         "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"tags.tagFQN\":\"" + glossaryFqn + "\"}}]}}}";
     Awaitility.await("asset is searchable by glossary tag " + glossaryFqn)
         .atMost(Duration.ofSeconds(60))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {

@@ -488,6 +488,60 @@ class AbstractLineageGraphBuilderTest {
         sorted.stream().map(DepthCarrier::fqn).toList());
   }
 
+  /**
+   * A filtered graph page is selected from the walk before its nodes are decided, so its own nodes
+   * are decided first, as a depth-based page's are, and the ceiling cannot leave them out.
+   */
+  @Test
+  void aFilteredGraphPageDecidesItsOwnNodesFirst() throws IOException {
+    String mid = "svc.db.schema.mid_table";
+    String match = "svc.db.schema.match_table";
+    SearchLineageResult walk =
+        new SearchLineageResult()
+            .withNodes(
+                new HashMap<>(
+                    Map.of(
+                        ROOT_FQN, new NodeInformation().withNodeDepth(0),
+                        mid, new NodeInformation().withNodeDepth(1),
+                        match, new NodeInformation().withNodeDepth(2))))
+            .withUpstreamEdges(new HashMap<>())
+            .withDownstreamEdges(
+                new HashMap<>(
+                    Map.of("1", downstreamEdge(ROOT_FQN, mid), "2", downstreamEdge(mid, match))));
+    builder.searchFqnsMatches = Set.of(match);
+    SearchLineageRequest request =
+        new SearchLineageRequest()
+            .withFqn(ROOT_FQN)
+            .withDirection(LineageDirection.DOWNSTREAM)
+            .withUpstreamDepth(0)
+            .withDownstreamDepth(2)
+            .withPreservePaths(true)
+            .withGraphPage(true)
+            .withLayerFrom(0)
+            .withLayerSize(10)
+            .withQueryFilter(
+                "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"tags.tagFQN\":\"PII.Sensitive\"}}]}}}");
+    List<Set<String>> decidedFirst = new ArrayList<>();
+
+    builder.searchScopedGraph(
+        request,
+        (walked, pageNodes) -> {
+          decidedFirst.add(pageNodes);
+          return LineageVisibility.EVERYTHING;
+        },
+        pageRequest -> new SearchLineageResult(),
+        walkRequest -> walk,
+        (result, ignored) -> result);
+
+    assertEquals(List.of(Set.of(ROOT_FQN, mid, match)), decidedFirst);
+  }
+
+  private static EsLineageData downstreamEdge(String from, String to) {
+    return new EsLineageData()
+        .withFromEntity(new RelationshipRef().withFullyQualifiedName(from))
+        .withToEntity(new RelationshipRef().withFullyQualifiedName(to));
+  }
+
   private NodeInformation nodeWithEntity(String fqn, Map<String, Object> entity) {
     return new NodeInformation().withEntity(entity).withNodeDepth(1);
   }

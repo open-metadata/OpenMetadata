@@ -98,6 +98,13 @@ public interface AiGovernanceDAOs {
     }
   }
 
+  /**
+   * Any write to {@code audit_report_entity} through {@code CollectionDAO.auditReportDAO()} that
+   * bypasses {@link EntityRepository} ({@link #claimQueued}, {@link #completeRunning}, {@link
+   * #failRunning}, {@link #requeueStaleRunning}, or any future direct update) must call {@link
+   * EntityRepository#invalidateCacheForEntity(String, java.util.UUID, String)} with {@code
+   * Entity.AUDIT_REPORT} after the write so L1 and Redis caches never serve stale payloads.
+   */
   interface AuditReportDAO extends EntityDAO<org.openmetadata.schema.entity.ai.AuditReport> {
     @Override
     default String getTableName() {
