@@ -1104,9 +1104,9 @@ public final class SearchUtils {
    * (ADR:2026-11-19-a-single-document-version-conflict-is-queued-and-logged-as-a-warning).
    */
   public static void queueFailedUpdate(
-      String engine, String indexName, String docId, Exception failure) {
+      String engine, String indexName, String docId, String entityType, Exception failure) {
     SearchIndexRetryQueue.enqueue(
-        docId, null, SearchIndexRetryQueue.failureReason("updateEntity", failure));
+        docId, null, entityType, SearchIndexRetryQueue.failureReason("updateEntity", failure));
     if (isVersionConflict(failure)) {
       LOG.warn(
           "Concurrent writes held the document for index: {}, docId: {}; queued for retry",

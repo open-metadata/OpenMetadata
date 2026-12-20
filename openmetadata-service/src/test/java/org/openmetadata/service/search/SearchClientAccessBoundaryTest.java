@@ -99,7 +99,10 @@ class SearchClientAccessBoundaryTest {
               5),
           Map.entry("org.openmetadata.service.jdbi3.ColumnRepository", 2),
           Map.entry("org.openmetadata.service.resources.testsupport.TestSupportSearchResource", 2),
-          Map.entry("org.openmetadata.service.search.SearchRepository", 1),
+          // getHighLevelClient, and the refresh awaitQueuedWritesSearchable runs (no read).
+          Map.entry("org.openmetadata.service.search.SearchRepository", 2),
+          // Scrolls the ids of documents a failed by-query matched, to rebuild them.
+          Map.entry("org.openmetadata.service.search.SearchScopeRepair", 1),
           Map.entry("org.openmetadata.service.search.fitness.SearchRestProbe", 1),
           Map.entry("org.openmetadata.service.util.OpenMetadataOperations", 1));
 

@@ -820,7 +820,7 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       'Node-to-node edge deletion persists across a page refresh',
       migratedTo.split(
         LINEAGE_CANVAS_TEST,
-        'LineageIndexWriteOrderIT#deletionIsIndexedBeforeItsResponseAndAReplacementIsRetained'
+        'LineageIndexWriteOrderIT#aDeletionIsIndexedAndAReplacementIsRetained'
       ),
       async ({ page }) => {
         const { apiContext, afterAction } = await getApiContext(page);

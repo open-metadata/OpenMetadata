@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -198,6 +199,7 @@ public class SearchIndexImmenseTermIT {
   }
 
   private void awaitSearchable(String index, String query, String entityId) {
+    QueuedSearchWrites.await();
     Awaitility.await(index + " found in search by " + query)
         .atMost(180, TimeUnit.SECONDS)
         .pollInterval(2, TimeUnit.SECONDS)

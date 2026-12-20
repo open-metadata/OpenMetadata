@@ -54,6 +54,7 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.ApiAssertions;
 import org.openmetadata.it.util.EntityRulesUtil;
 import org.openmetadata.it.util.NamespaceCleanup;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -4814,6 +4815,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     addColumnLineage(client, sourceTable, targetTable, sourceColFqn, targetColFqn);
 
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      QueuedSearchWrites.await();
       Awaitility.await("Wait for column lineage to be indexed in search")
           .atMost(Duration.ofSeconds(30))
           .pollInterval(Duration.ofSeconds(2))
@@ -4952,6 +4954,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     addColumnLineage(client, sourceTable, targetTable, sourceColFqn, targetColFqn);
 
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      QueuedSearchWrites.await();
       Awaitility.await("Wait for column lineage to be indexed in search")
           .atMost(Duration.ofSeconds(30))
           .pollInterval(Duration.ofSeconds(2))
@@ -4964,6 +4967,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
       sourceTable.setColumns(List.of(ColumnBuilder.of("COL_TO_RENAME", "BIGINT").build(), sibling));
       client.tables().update(sourceTable.getId().toString(), sourceTable);
 
+      QueuedSearchWrites.await();
       Awaitility.await("Wait for renamed column lineage to be rewritten in search")
           .atMost(Duration.ofSeconds(15))
           .pollInterval(Duration.ofSeconds(2))
@@ -5088,6 +5092,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     addColumnLineage(client, sourceTable, targetTable, originalColFqn, targetColFqn);
 
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      QueuedSearchWrites.await();
       Awaitility.await("Wait for column lineage to be indexed in search")
           .atMost(Duration.ofSeconds(30))
           .pollInterval(Duration.ofSeconds(2))
@@ -5116,6 +5121,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
       sourceTable.setColumns(List.of(ColumnBuilder.of("revert_col", "BIGINT").build()));
       client.tables().update(sourceTable.getId().toString(), sourceTable);
 
+      QueuedSearchWrites.await();
       Awaitility.await("Wait for the reverted column FQN to be restored in search")
           .atMost(Duration.ofSeconds(15))
           .pollInterval(Duration.ofSeconds(2))
@@ -5167,6 +5173,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     addColumnLineage(client, sourceTable, targetTable, addedColFqn, targetColFqn);
 
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      QueuedSearchWrites.await();
       Awaitility.await("Wait for column lineage to be indexed in search")
           .atMost(Duration.ofSeconds(30))
           .pollInterval(Duration.ofSeconds(2))
@@ -5233,6 +5240,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     addColumnLineage(client, sourceTable, targetTable, childColFqn, targetColFqn);
 
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      QueuedSearchWrites.await();
       Awaitility.await("Wait for nested column lineage to be indexed in search")
           .atMost(Duration.ofSeconds(30))
           .pollInterval(Duration.ofSeconds(2))
@@ -5247,6 +5255,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
       sourceTable.setColumns(List.of(structColumn("struct_col", "CHILD_COL")));
       sourceTable = client.tables().update(sourceTable.getId().toString(), sourceTable);
 
+      QueuedSearchWrites.await();
       Awaitility.await("Wait for the renamed nested column to be rewritten in search")
           .atMost(Duration.ofSeconds(30))
           .pollInterval(Duration.ofSeconds(2))
@@ -5303,6 +5312,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     addColumnLineage(client, sourceTable, targetTable, droppedColFqn, targetColFqn);
 
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      QueuedSearchWrites.await();
       Awaitility.await("Wait for column lineage to be indexed in search")
           .atMost(Duration.ofSeconds(30))
           .pollInterval(Duration.ofSeconds(2))
@@ -5457,6 +5467,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
                         .withToColumn(target.getFullyQualifiedName() + ".tgt_col"))));
 
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      QueuedSearchWrites.await();
       Awaitility.await("Wait for column lineage to be indexed in search")
           .atMost(Duration.ofSeconds(30))
           .pollInterval(Duration.ofSeconds(2))
@@ -5838,14 +5849,13 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
       body = new String(content.readAllBytes(), StandardCharsets.UTF_8);
     }
     JsonNode hits = new ObjectMapper().readTree(body).path("hits");
+    // Assertion failures, not exceptions, so a caller's Awaitility poll waits for the queued write.
     if (hits.path("total").path("value").asInt() != 1) {
-      throw new IllegalStateException(
-          "Expected exactly one search hit for table " + tableId + ", got: " + body);
+      fail("Expected exactly one search hit for table " + tableId + ", got: " + body);
     }
     JsonNode upstreamLineage = hits.path("hits").get(0).path("_source").path("upstreamLineage");
     if (!upstreamLineage.isArray() || upstreamLineage.isEmpty()) {
-      throw new IllegalStateException(
-          "upstreamLineage missing or empty for table " + tableId + ": " + body);
+      fail("upstreamLineage missing or empty for table " + tableId + ": " + body);
     }
     return upstreamLineage.toString();
   }
@@ -6758,6 +6768,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     Table tableWithDesc = client.tables().create(withDesc);
 
     // Poll until the last created table is indexed using SDK search API
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for tables to be indexed in search")
         .atMost(Duration.ofSeconds(60))
         .pollDelay(Duration.ofMillis(500))
@@ -6841,6 +6852,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     Table table = client.tables().create(req);
 
     // Poll until the table is indexed in search using SDK search API
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for searchable table to be indexed")
         .atMost(Duration.ofSeconds(60))
         .pollDelay(Duration.ofMillis(500))
@@ -7002,6 +7014,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
           "All table domains should be marked as inherited");
 
       String tableId = table.getId().toString();
+      QueuedSearchWrites.await();
       Awaitility.await("Wait for table to appear in search index")
           .pollDelay(Duration.ofMillis(500))
           .pollInterval(Duration.ofSeconds(2))
@@ -8714,6 +8727,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     client.databases().update(fetchedDb.getId().toString(), fetchedDb);
 
     String tableId = table.getId().toString();
+    QueuedSearchWrites.await();
     try {
       awaitInheritedOwner(client, mapper, tableId, shared);
     } catch (ConditionTimeoutException timeout) {
@@ -8854,6 +8868,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
     String tableId = table.getId().toString();
     String domainFqn = domain.getFullyQualifiedName();
+    QueuedSearchWrites.await();
     Awaitility.await("Table search index should reflect inherited domain from service")
         .atMost(Duration.ofSeconds(30))
         .pollDelay(Duration.ofMillis(500))
@@ -8925,6 +8940,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     client.databaseServices().update(fetchedService.getId().toString(), fetchedService);
 
     String tableId = table.getId().toString();
+    QueuedSearchWrites.await();
     Awaitility.await(
             "Table search index should reflect updated service displayName via nested field propagation")
         .atMost(Duration.ofSeconds(30))
@@ -8986,6 +9002,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
     String tableId = table.getId().toString();
 
+    QueuedSearchWrites.await();
     Awaitility.await("Table search index should have inherited owner before removal")
         .atMost(Duration.ofSeconds(30))
         .pollDelay(Duration.ofMillis(500))
@@ -9012,6 +9029,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     fetchedDb.setOwners(List.of());
     client.databases().update(fetchedDb.getId().toString(), fetchedDb);
 
+    QueuedSearchWrites.await();
     Awaitility.await("Table search index should reflect owner removal from database")
         .atMost(Duration.ofSeconds(30))
         .pollDelay(Duration.ofMillis(500))

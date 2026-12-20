@@ -38,6 +38,7 @@ import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.util.BulkApi;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -965,6 +966,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     Metric metric = createEntity(request);
     assertNotNull(metric);
 
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for metric to appear in search index")
         .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(250))

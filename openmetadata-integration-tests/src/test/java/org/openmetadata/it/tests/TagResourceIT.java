@@ -33,6 +33,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.util.NamespaceCleanup;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.AddTagToAssetsRequest;
@@ -1247,6 +1248,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
                 .withClassification(classification.getFullyQualifiedName())
                 .withDescription("Tag for classification display name search"));
 
+    QueuedSearchWrites.await();
     Awaitility.await("Tag should be searchable by classification display name")
         .atMost(java.time.Duration.ofSeconds(90))
         .pollInterval(java.time.Duration.ofMillis(500))
@@ -1802,6 +1804,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
 
   private void awaitTagSearchDomains(
       OpenMetadataClient client, ObjectMapper mapper, UUID tagId, Set<String> expectedDomainFqns) {
+    QueuedSearchWrites.await();
     Awaitility.await("Tag search document should have expected domains")
         .atMost(java.time.Duration.ofSeconds(30))
         .pollInterval(java.time.Duration.ofMillis(500))
@@ -2599,6 +2602,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
         String.format(
             "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"certification.tagLabel.tagFQN\":\"%s\"}}]}}}",
             originalTagFqn);
+    QueuedSearchWrites.await();
     Awaitility.await("Schema should be searchable by original tag FQN")
         .atMost(30, TimeUnit.SECONDS)
         .pollInterval(Duration.ofMillis(250))
@@ -2664,6 +2668,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
         String.format(
             "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"certification.tagLabel.tagFQN\":\"%s\"}}]}}}",
             newTagFqn);
+    QueuedSearchWrites.await();
     Awaitility.await("Schema should be searchable by new tag FQN after rename")
         .atMost(30, TimeUnit.SECONDS)
         .pollInterval(Duration.ofMillis(250))
@@ -2726,6 +2731,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     client.classifications().update(fetched.getId().toString(), fetched);
 
     UUID tagId = tag.getId();
+    QueuedSearchWrites.await();
     Awaitility.await("Tag search index should reflect inherited owner from classification")
         .atMost(Duration.ofSeconds(30))
         .pollDelay(Duration.ZERO)
@@ -3087,6 +3093,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
 
   private void awaitTableTag(
       OpenMetadataClient client, ObjectMapper mapper, String tableId, String expectedTagFqn) {
+    QueuedSearchWrites.await();
     Awaitility.await("table search doc carries tag " + expectedTagFqn)
         .atMost(Duration.ofSeconds(60))
         .pollDelay(Duration.ZERO)

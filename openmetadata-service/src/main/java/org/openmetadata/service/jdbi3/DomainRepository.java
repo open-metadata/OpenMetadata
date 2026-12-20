@@ -1122,17 +1122,17 @@ public class DomainRepository extends EntityRepository<Domain> {
       Domain parentWithFields = get(null, updated.getId(), getFields("parent,owners,experts"));
       parentWithFields.setFullyQualifiedName(newFqn);
       parentWithFields.setName(updated.getName());
-      searchRepository.updateEntityIndex(parentWithFields);
+      searchRepository.getLiveWrites().updateEntityIndex(parentWithFields);
 
       // Bulk update all domain entities' FQNs and parent.fullyQualifiedName in search
       // index
       // This updates domain_search_index for all nested domains
-      searchRepository.updateDomainFqnByPrefix(oldFqn, newFqn);
+      searchRepository.updateDomainFqnByPrefix(updated.getEntityReference(), oldFqn, newFqn);
       LOG.info("Bulk updated all domain FQNs in search index from {} to {}", oldFqn, newFqn);
 
       // Bulk update all asset domain references across all indices via global alias
       // This updates the domains[].fullyQualifiedName field in all assets
-      searchRepository.updateAssetDomainFqnByPrefix(oldFqn, newFqn);
+      searchRepository.updateAssetDomainFqnByPrefix(updated.getEntityReference(), oldFqn, newFqn);
       LOG.info(
           "Bulk updated all asset domain references in search index from {} to {}", oldFqn, newFqn);
     }

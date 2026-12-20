@@ -50,7 +50,9 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -59,6 +61,8 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Predicate;
@@ -130,6 +134,7 @@ import org.openmetadata.service.apps.bundles.searchIndex.ElasticSearchBulkSink;
 import org.openmetadata.service.apps.bundles.searchIndex.IndexingFailureRecorder;
 import org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
+import org.openmetadata.service.events.lifecycle.OrderedLaneTask;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
@@ -318,6 +323,7 @@ class SearchRepositoryBehaviorTest {
 
   @AfterEach
   void tearDown() {
+    repository.getLiveWrites().close();
     Entity.setSearchRepository(null);
     clearMockEntityRepositories();
     clearMockTimeSeriesRepositories();
@@ -1187,7 +1193,9 @@ class SearchRepositoryBehaviorTest {
             .withType(Entity.DOMAIN)
             .withFullyQualifiedName("Sales");
 
-    repository.propagateInheritedDomainsToChildren(List.of(service, table), List.of(sales));
+    repository.propagateInheritedDomainsToChildren(
+        dataProduct(), List.of(service, table), List.of(sales));
+    awaitQueuedWrites(repository);
 
     ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
         ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
@@ -1228,13 +1236,16 @@ class SearchRepositoryBehaviorTest {
     SearchRepository.beginSearchWriteDeferral();
     try {
       repository.propagateInheritedDomainsToChildren(
-          List.of(new EntityReference().withId(orders).withType(Entity.TABLE)), List.of(to));
+          dataProduct(),
+          List.of(new EntityReference().withId(orders).withType(Entity.TABLE)),
+          List.of(to));
       committedDomains.put(orders, List.of(to));
       SearchRepository.drainSearchWriteDeferred()
           .forEach(SearchRepository.DeferredSearchWrite::run);
     } finally {
       SearchRepository.clearSearchWriteDeferred();
     }
+    awaitQueuedWrites(repository);
 
     assertEquals(List.of(List.of(to)), rewritten);
   }
@@ -1620,7 +1631,9 @@ class SearchRepositoryBehaviorTest {
             Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
     Table table =
         followedTableWithOneColumn(
-            new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER));
+                new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER))
+            // Without its columns loaded, the table's inherited fields go out as a partial update.
+            .withColumns(null);
 
     invokePrivateMethod(
         repo,
@@ -1635,6 +1648,7 @@ class SearchRepositoryBehaviorTest {
                     .withOldValue("old")
                     .withNewValue("new")),
             List.of()));
+    awaitQueuedWrites(repo);
 
     ArgumentCaptor<Pair<String, Map<String, Object>>> update = ArgumentCaptor.forClass(Pair.class);
     verify(searchClient)
@@ -2162,11 +2176,12 @@ class SearchRepositoryBehaviorTest {
    * global alias alone missed it, and a tag removed while the reindex ran came back on promotion.
    */
   @Test
-  void anUpdateByQueryOnTheGlobalAliasAlsoReachesTheIndexesBeingRebuilt() throws IOException {
+  void anUpdateByQueryOnTheGlobalAliasAlsoReachesTheIndexesBeingRebuilt() throws Exception {
     String staged = "cluster_table_search_index_rebuild_1797000000000";
     repository.syncClusterStagedIndices(Map.of(Entity.TABLE, staged));
 
     repository.deleteRelationshipFromSearch(UUID.randomUUID(), UUID.randomUUID());
+    awaitQueuedWrites(repository);
 
     verify(searchClient)
         .updateChildren(eq(List.of(GLOBAL_ALIAS, staged)), any(Pair.class), any(Pair.class));
@@ -2374,7 +2389,8 @@ class SearchRepositoryBehaviorTest {
             eq("cluster_table_search_index"),
             eq(entityId.toString()),
             any(Map.class),
-            eq(SearchClient.UPDATE_CERTIFICATION_SCRIPT));
+            eq(SearchClient.UPDATE_CERTIFICATION_SCRIPT),
+            eq(Entity.TABLE));
   }
 
   @Test
@@ -2400,7 +2416,8 @@ class SearchRepositoryBehaviorTest {
             eq("cluster_table_search_index"),
             eq(entityId.toString()),
             paramCaptor.capture(),
-            eq(SearchClient.UPDATE_CERTIFICATION_SCRIPT));
+            eq(SearchClient.UPDATE_CERTIFICATION_SCRIPT),
+            eq(Entity.TABLE));
     assertNull(paramCaptor.getValue().get("name"));
     assertNull(paramCaptor.getValue().get("description"));
     assertNull(paramCaptor.getValue().get("tagFQN"));
@@ -2560,7 +2577,7 @@ class SearchRepositoryBehaviorTest {
 
   @Test
   void deleteAndSoftDeleteOperationsSkipUnsupportedTypesButHandleMappedEntities()
-      throws IOException {
+      throws IOException, InterruptedException {
     EntityInterface<?> entity = mockEntity(Entity.TABLE, UUID.randomUUID(), "orders");
     SearchRepository spyRepository = spy(repository);
     doNothing().when(spyRepository).deleteOrUpdateChildren(any(), any());
@@ -2568,6 +2585,7 @@ class SearchRepositoryBehaviorTest {
 
     spyRepository.deleteEntityIndex(entity);
     spyRepository.softDeleteOrRestoreEntityIndex(entity, true);
+    awaitQueuedWrites(spyRepository);
 
     verify(searchClient).deleteEntity("cluster_table_search_index", entity.getId().toString());
     final org.openmetadata.service.search.scripts.SoftDeleteScript entityScript =
@@ -2680,6 +2698,38 @@ class SearchRepositoryBehaviorTest {
             List.of(
                 new org.apache.commons.lang3.tuple.ImmutablePair<>(
                     "databaseSchema.id", schema.getId().toString())));
+  }
+
+  @Test
+  void aTableDeletedOnAWriteLaneRemovesItsColumnDocumentsOffTheLane() throws Exception {
+    SearchRepository repo =
+        spy(
+            newRepository(
+                Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING),
+                "cluster"));
+    doReturn(true).when(repo).isColumnIndexingEnabled();
+    Table table = tableWithOneColumn();
+    List<Boolean> onWriteLane = new java.util.concurrent.CopyOnWriteArrayList<>();
+    doAnswer(
+            invocation -> {
+              onWriteLane.add(repo.getLiveWrites().isApplyingQueuedWrite());
+              return null;
+            })
+        .when(searchClient)
+        .deleteEntityByFields(anyList(), anyList());
+
+    repo.getLiveWrites()
+        .queue(
+            new OrderedLaneTask(
+                () -> repo.deleteEntityIndex(table),
+                "deleteEntityIndex",
+                table.getId().toString(),
+                table.getFullyQualifiedName(),
+                Entity.TABLE));
+    awaitQueuedWrites(repo);
+
+    assertFalse(onWriteLane.isEmpty(), "the table's column documents are deleted");
+    assertFalse(onWriteLane.contains(true), "no delete by query runs on the write lane");
   }
 
   @Test
@@ -3811,7 +3861,8 @@ class SearchRepositoryBehaviorTest {
             "cluster_page_search_index",
             page.getId().toString(),
             Map.of("field", "parent"),
-            "ctx._source.remove(params.field)");
+            "ctx._source.remove(params.field)",
+            Entity.PAGE);
   }
 
   @Test
@@ -4112,7 +4163,7 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void domainUpdateWrappersDelegateToSearchClient() {
+  void domainUpdateWrappersDelegateToSearchClient() throws InterruptedException {
     EntityReference domain =
         new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN);
     List<String> oldDomains = List.of("old.domain");
@@ -4120,14 +4171,70 @@ class SearchRepositoryBehaviorTest {
     List<UUID> assetIds = List.of(UUID.randomUUID(), UUID.randomUUID());
 
     repository.updateAssetDomainsForDataProduct("dataProduct", oldDomains, newDomains);
-    repository.updateAssetDomainsByIds(assetIds, oldDomains, newDomains);
-    repository.updateDomainFqnByPrefix("old.domain", "new.domain");
-    repository.updateAssetDomainFqnByPrefix("old.domain", "new.domain");
+    repository.updateAssetDomainsByIds(dataProduct(), assetIds, oldDomains, newDomains);
+    repository.updateDomainFqnByPrefix(domain, "old.domain", "new.domain");
+    repository.updateAssetDomainFqnByPrefix(domain, "old.domain", "new.domain");
+    awaitQueuedWrites(repository);
 
     verify(searchClient).updateAssetDomainsForDataProduct("dataProduct", oldDomains, newDomains);
     verify(searchClient).updateAssetDomainsByIds(assetIds, oldDomains, newDomains);
     verify(searchClient).updateDomainFqnByPrefix("old.domain", "new.domain");
     verify(searchClient).updateAssetDomainFqnByPrefix("old.domain", "new.domain");
+  }
+
+  private static EntityReference dataProduct() {
+    return new EntityReference().withId(UUID.randomUUID()).withType(Entity.DATA_PRODUCT);
+  }
+
+  @Test
+  void consecutiveMovesOfADataProductReachItsAssetsInOrder() throws Exception {
+    EntityReference dataProduct = dataProduct();
+    List<UUID> assets = List.of(UUID.randomUUID());
+    List<String> applied = Collections.synchronizedList(new ArrayList<>());
+    CountDownLatch overtaken = new CountDownLatch(1);
+    doAnswer(
+            call -> {
+              List<String> from = call.getArgument(1);
+              if (from.contains("a")) {
+                overtaken.await(300, TimeUnit.MILLISECONDS);
+              }
+              applied.add(from.getFirst());
+              overtaken.countDown();
+              return null;
+            })
+        .when(searchClient)
+        .updateAssetDomainsByIds(any(), any(), any());
+
+    repository.updateAssetDomainsByIds(dataProduct, assets, List.of("a"), List.of());
+    repository.updateAssetDomainsByIds(dataProduct, assets, List.of("b"), List.of());
+    awaitQueuedWrites(repository);
+
+    assertEquals(List.of("a", "b"), applied);
+  }
+
+  @Test
+  void consecutiveRenamesOfADomainAreAppliedInOrder() throws Exception {
+    EntityReference domain =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.DOMAIN);
+    List<String> applied = Collections.synchronizedList(new ArrayList<>());
+    CountDownLatch overtaken = new CountDownLatch(1);
+    doAnswer(
+            call -> {
+              if ("a".equals(call.getArgument(0))) {
+                overtaken.await(300, TimeUnit.MILLISECONDS);
+              }
+              applied.add(call.getArgument(1));
+              overtaken.countDown();
+              return null;
+            })
+        .when(searchClient)
+        .updateAssetDomainFqnByPrefix(anyString(), anyString());
+
+    repository.updateAssetDomainFqnByPrefix(domain, "a", "b");
+    repository.updateAssetDomainFqnByPrefix(domain, "b", "c");
+    awaitQueuedWrites(repository);
+
+    assertEquals(List.of("b", "c"), applied);
   }
 
   @Test
@@ -5495,12 +5602,13 @@ class SearchRepositoryBehaviorTest {
 
   @Test
   void createReindexHandlerAndDeleteRelationshipHelpersUseExpectedImplementations()
-      throws IOException {
+      throws IOException, InterruptedException {
     repository.createReindexHandler();
 
     repository.deleteRelationshipFromSearch(
         UUID.fromString("00000000-0000-0000-0000-000000000001"),
         UUID.fromString("00000000-0000-0000-0000-000000000002"));
+    awaitQueuedWrites(repository);
 
     verify(searchClient)
         .updateChildren(
@@ -5797,6 +5905,11 @@ class SearchRepositoryBehaviorTest {
     public Map<String, Object> buildSearchIndexDocInternal(Map<String, Object> esDoc) {
       return document;
     }
+  }
+
+  private static void awaitQueuedWrites(SearchRepository searchRepository)
+      throws InterruptedException {
+    assertTrue(searchRepository.getLiveWrites().awaitQueuedWrites(Duration.ofSeconds(10)));
   }
 
   private static SubjectContext reader() {

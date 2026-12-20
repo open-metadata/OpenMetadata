@@ -49,6 +49,7 @@ import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.util.LineageCsvExport;
 import org.openmetadata.it.util.NamespaceCleanup;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateContainer;
@@ -488,6 +489,7 @@ public class LineageResourceIT {
 
     addLineage(client, root, mid);
     addLineage(client, mid, leaf);
+    QueuedSearchWrites.await();
 
     String queryFilter =
         """
@@ -3573,6 +3575,7 @@ public class LineageResourceIT {
     options.queryParam("nodeDepth", "1");
     options.queryParam("maxDepth", "2");
     options.queryParam("type", "table");
+    QueuedSearchWrites.await();
 
     String response =
         client
@@ -4254,6 +4257,7 @@ public class LineageResourceIT {
   }
 
   private void waitForEdgeInSearchLineage(OpenMetadataClient client, Table from, Table to) {
+    QueuedSearchWrites.await();
     Awaitility.await("ES index has edge " + from.getName() + " → " + to.getName())
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofMillis(250))

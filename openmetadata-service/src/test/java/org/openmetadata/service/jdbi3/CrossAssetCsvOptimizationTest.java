@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
-import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
@@ -58,6 +58,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.csv.CsvFile;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.LiveSearchWrites;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -290,6 +291,8 @@ class CrossAssetCsvOptimizationTest {
         .thenReturn(storedBob);
     when(userRepo.isUpdateForImport(any(User.class))).thenReturn(true);
 
+    final LiveSearchWrites liveWrites = mock(LiveSearchWrites.class);
+    when(searchRepo.getLiveWrites()).thenReturn(liveWrites);
     final AtomicBoolean inlineUserSearchRan = new AtomicBoolean(false);
     when(userRepo.createOrUpdate(isNull(), any(User.class), eq("admin")))
         .thenAnswer(
@@ -343,9 +346,9 @@ class CrossAssetCsvOptimizationTest {
               Entity.getEntityReferenceByName(
                   eq(Entity.TEAM), eq("Engineering"), eq(Include.NON_DELETED)),
           times(1));
-      // Bob's inline search update was deferred into a single bulk search flush.
+      // Bob's own search write was folded into the one the import queues.
       assertFalse(inlineUserSearchRan.get());
-      verify(searchRepo, times(1)).updateEntitiesBulk(anyList());
+      verify(liveWrites, times(1)).updateEntityIndexReadAt(any(User.class), anyLong());
     }
   }
 

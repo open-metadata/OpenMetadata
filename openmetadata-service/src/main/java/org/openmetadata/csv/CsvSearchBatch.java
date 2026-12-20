@@ -13,11 +13,12 @@
 
 package org.openmetadata.csv;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
@@ -27,9 +28,9 @@ import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchRepository.DeferredSearchWrite;
 
 /**
- * Captures synchronous per-entity search writes produced by single-entity writes (such as {@code
- * UserCsv} and {@code TestCaseCsv}) within one CSV batch and replaces them with a single bulk
- * search index update ({@code refresh=false}).
+ * Captures the per-entity search writes that single-entity writes (such as {@code UserCsv} and
+ * {@code TestCaseCsv}) queue within one CSV batch, and folds those of one entity into the single
+ * write the import queues when it flushes.
  */
 @Slf4j
 public final class CsvSearchBatch {
@@ -37,7 +38,7 @@ public final class CsvSearchBatch {
 
   private final boolean ownsScope;
   private final String entityType;
-  private final Map<String, EntityInterface<?>> writtenEntities = new LinkedHashMap<>();
+  private final Map<String, ImportedEntity> writtenEntities = new LinkedHashMap<>();
 
   private CsvSearchBatch(final boolean ownsScope, final String entityType) {
     this.ownsScope = ownsScope;
@@ -67,31 +68,31 @@ public final class CsvSearchBatch {
     }
     final EntityInterface<?> persisted = resultEntityExtractor.apply(result);
     if (persisted != null && persisted.getId() != null) {
-      writtenEntities.put(persisted.getId().toString(), persisted);
+      writtenEntities.put(persisted.getId().toString(), ImportedEntity.readNow(persisted));
     }
     return result;
   }
 
   /**
-   * Drains captured writes: executes non-entity cascade writes inline and returns the persisted
-   * entities whose search documents should be indexed together in bulk.
+   * Drains captured writes: hands every other write to its lane and returns the persisted entities
+   * whose own documents the import still has to queue.
    */
-  public List<EntityInterface<?>> close() {
+  public List<ImportedEntity> close() {
     final List<DeferredSearchWrite> writes =
         ownsScope ? SearchRepository.drainSearchWriteDeferred() : List.of();
-    final List<EntityInterface<?>> toIndex = new ArrayList<>();
+    final Set<ImportedEntity> toIndex = new LinkedHashSet<>();
     for (DeferredSearchWrite write : writes) {
-      final EntityInterface<?> entity = rewrittenEntity(write);
+      final ImportedEntity entity = rewrittenEntity(write);
       if (entity == null) {
         run(write);
       } else {
         toIndex.add(entity);
       }
     }
-    return toIndex;
+    return List.copyOf(toIndex);
   }
 
-  private EntityInterface<?> rewrittenEntity(final DeferredSearchWrite write) {
+  private ImportedEntity rewrittenEntity(final DeferredSearchWrite write) {
     final boolean isEntityDocument =
         SearchRepository.UPDATE_ENTITY_INDEX_OPERATION.equals(write.operation())
             && entityType.equals(write.entityType());

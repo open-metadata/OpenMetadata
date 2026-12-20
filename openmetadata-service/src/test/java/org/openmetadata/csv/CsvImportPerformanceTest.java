@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -53,6 +54,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.DatabaseServiceRepository.DatabaseServiceCsv;
 import org.openmetadata.service.jdbi3.TableRepository;
+import org.openmetadata.service.search.LiveSearchWrites;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -173,8 +175,7 @@ class CsvImportPerformanceTest {
 
     final AtomicInteger bulkLoadCalls = new AtomicInteger();
     final AtomicInteger patchCalls = new AtomicInteger();
-    final AtomicInteger bulkSearchCalls = new AtomicInteger();
-    final AtomicInteger bulkIndexedTables = new AtomicInteger();
+    final AtomicInteger queuedSearchWrites = new AtomicInteger();
     final Map<String, Table> patchedState = new HashMap<>();
 
     final TableRepository tableRepo = mock(TableRepository.class);
@@ -209,8 +210,7 @@ class CsvImportPerformanceTest {
               // Simulate SearchIndexHandler deferring the table's search update.
               SearchRepository.deferOrRunSearchWrite(
                   () -> {
-                    throw new AssertionError(
-                        "Table search update must be bulk-indexed, not inline");
+                    throw new AssertionError("The import queues the table's document itself");
                   },
                   SearchRepository.UPDATE_ENTITY_INDEX_OPERATION,
                   applied.getId().toString(),
@@ -220,15 +220,11 @@ class CsvImportPerformanceTest {
             });
 
     final SearchRepository searchRepo = mock(SearchRepository.class);
-    Mockito.doAnswer(
-            inv -> {
-              final List<?> entities = inv.getArgument(0);
-              bulkSearchCalls.incrementAndGet();
-              bulkIndexedTables.addAndGet(entities.size());
-              return null;
-            })
-        .when(searchRepo)
-        .updateEntitiesBulk(anyList());
+    final LiveSearchWrites liveWrites = mock(LiveSearchWrites.class);
+    when(searchRepo.getLiveWrites()).thenReturn(liveWrites);
+    Mockito.doAnswer(inv -> queuedSearchWrites.incrementAndGet())
+        .when(liveWrites)
+        .updateEntityIndexReadAt(any(Table.class), anyLong());
 
     final SubjectContext adminSubject = mock(SubjectContext.class);
     when(adminSubject.isAdmin()).thenReturn(true);
@@ -279,12 +275,9 @@ class CsvImportPerformanceTest {
 
       // Exact 1.0x PATCH per actually-edited table, ZERO PATCHes on unchanged tables!
       assertEquals(editedTableCount, patchCalls.get());
-      // Every patched table was bulk-indexed (zero inline search writes).
-      assertEquals(editedTableCount, bulkIndexedTables.get());
-      if (editedTableCount == 0) {
-        assertEquals(0, bulkSearchCalls.get());
-      } else {
-        assertTrue(bulkSearchCalls.get() > 0 && bulkSearchCalls.get() <= editedTableCount);
+      // Every patched table's document is queued once, by the import itself.
+      assertEquals(editedTableCount, queuedSearchWrites.get());
+      if (editedTableCount > 0) {
         final Table patchedTable = patchedState.get("svc.db.dbo.tbl_0000");
         for (int c = 0; c < columnsPerTable; c++) {
           assertEquals(c + 1, patchedTable.getColumns().get(c).getOrdinalPosition());

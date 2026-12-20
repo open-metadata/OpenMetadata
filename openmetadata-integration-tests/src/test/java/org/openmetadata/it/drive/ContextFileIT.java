@@ -34,6 +34,7 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.util.ChangeEventLog;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.SharedResourceLocks;
@@ -2014,6 +2015,7 @@ class ContextFileIT {
     // free-text q= search using the namespaced unique name, but the prefix contains '-'
     // which the query_string parser treats as a NOT operator and can produce a 500 on
     // ES 9.x — yielding a flaky 30s-timeout failure even when the document is indexed.
+    QueuedSearchWrites.await();
     await()
         .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(200))

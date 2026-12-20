@@ -44,7 +44,8 @@ public final class UpdateByQueryReconciler {
 
   public static <O extends Outcome<O>> O reconcile(
       Attempt<O> attempt, IOOperation refresh, boolean replaySafe) throws IOException {
-    O outcome = attempt.run();
+    // The client's ByQueryPolicy retries conflicts too, below this loop, so it has to be told.
+    O outcome = replaySafe ? attempt.run() : ByQueryPolicy.withoutReplay(attempt::run);
     long updatedDocuments = outcome.updatedDocuments();
     int attempts = 1;
     while (replaySafe

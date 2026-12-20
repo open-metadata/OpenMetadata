@@ -775,16 +775,7 @@ public class TableRepository extends EntityRepository<Table> {
                   tableId, extension, "pipelineObservability", JsonUtils.pojoToJson(observability));
 
           // Index pipeline status data to Elasticsearch for Trends and Metrics APIs
-          try (var searchIgnored = phase("tablePipelineObsIndexSearch")) {
-            indexPipelineStatus(table, observability);
-          } catch (Exception e) {
-            LOG.error(
-                "Failed to index pipeline status for table {} and pipeline {}: {}",
-                table.getFullyQualifiedName(),
-                pipelineFqn,
-                e.getMessage(),
-                e);
-          }
+          queueRunIndex(table, observability);
         }
       }
     }
@@ -822,16 +813,7 @@ public class TableRepository extends EntityRepository<Table> {
       }
 
       // Index pipeline status data to Elasticsearch for Trends and Metrics APIs
-      try (var ignored = phase("tablePipelineObsIndexSearch")) {
-        indexPipelineStatus(table, pipelineObservability);
-      } catch (Exception e) {
-        LOG.error(
-            "Failed to index pipeline status for table {} and pipeline {}: {}",
-            table.getFullyQualifiedName(),
-            pipelineFqn,
-            e.getMessage(),
-            e);
-      }
+      queueRunIndex(table, pipelineObservability);
     }
 
     try (var ignored = phase("tablePipelineObsHydrate")) {
@@ -1576,7 +1558,7 @@ public class TableRepository extends EntityRepository<Table> {
     RdfUpdater.updateEntity(table);
     // Skipping postUpdate skips the search update as well: rebuild the table's document from the
     // merged row, so that its tags, owners and column tags show the model.
-    searchRepository.updateEntity(table.getEntityReference());
+    searchRepository.getLiveWrites().updateEntity(table.getEntityReference());
     setFieldsInternal(table, new Fields(Set.of(FIELD_OWNERS), FIELD_OWNERS));
     setFieldsInternal(table, new Fields(Set.of(FIELD_TAGS), FIELD_TAGS));
     return table;
@@ -2840,10 +2822,16 @@ public class TableRepository extends EntityRepository<Table> {
 
     private void flushColumnLineageSearchUpdates(
         List<String> deletedColumnFqns, HashMap<String, String> renamedColumnFqns) {
-      searchRepository
-          .getSearchClient()
-          .reconcileColumnsInUpstreamLineage(
-              GLOBAL_SEARCH_ALIAS, renamedColumnFqns, deletedColumnFqns);
+      searchRepository.queueFanOut(
+          () ->
+              searchRepository
+                  .getSearchClient()
+                  .reconcileColumnsInUpstreamLineage(
+                      GLOBAL_SEARCH_ALIAS, renamedColumnFqns, deletedColumnFqns),
+          "reconcileColumnsInUpstreamLineage",
+          updated.getId().toString(),
+          updated.getFullyQualifiedName(),
+          TABLE);
     }
   }
 
@@ -3933,6 +3921,30 @@ public class TableRepository extends EntityRepository<Table> {
       }
     }
     return flattened;
+  }
+
+  /** Queues the run's document; the request that recorded the run never waits for search. */
+  private void queueRunIndex(Table table, PipelineObservability observability) {
+    final PipelineObservability recorded =
+        JsonUtils.deepCopy(observability, PipelineObservability.class);
+    searchRepository
+        .getLiveWrites()
+        .queueWrite(
+            table,
+            "indexPipelineObservability",
+            indexed -> indexRunOrLog((Table) indexed, recorded));
+  }
+
+  private void indexRunOrLog(Table table, PipelineObservability observability) {
+    try {
+      indexPipelineStatus(table, observability);
+    } catch (IOException | RuntimeException e) {
+      LOG.error(
+          "Failed to index pipeline status for table {} and pipeline {}",
+          table.getFullyQualifiedName(),
+          observability.getPipeline().getFullyQualifiedName(),
+          e);
+    }
   }
 
   private void indexPipelineStatus(Table table, PipelineObservability observability)

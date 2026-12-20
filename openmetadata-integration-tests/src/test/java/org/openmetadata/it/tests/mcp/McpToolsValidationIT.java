@@ -25,6 +25,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.LLMModelTestFactory;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -903,6 +904,7 @@ public class McpToolsValidationIT extends McpTestBase {
             .withColumns(testTable.getColumns());
 
     Table deletionTestTable = post("tables", createDeletionTestTable, Table.class);
+    QueuedSearchWrites.await();
 
     Map<String, Object> searchActive =
         McpTestUtils.createSearchMetadataToolCall(deletionTestTableName, 5, Entity.TABLE);
@@ -910,6 +912,7 @@ public class McpToolsValidationIT extends McpTestBase {
     validateDeletedFieldPresence(activeResult, false);
 
     delete("tables/" + deletionTestTable.getId());
+    QueuedSearchWrites.await();
 
     Map<String, Object> searchWithDeleted =
         createSearchToolCallWithDeletedParam(deletionTestTableName, 5, Entity.TABLE, true);

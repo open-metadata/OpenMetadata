@@ -32,6 +32,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SearchDocuments;
 import org.openmetadata.it.util.SearchIndexingAppRuns;
@@ -78,6 +79,7 @@ class SearchReindexInPlaceIT {
     SdkClients.adminClient().pipelines().addPipelineStatus(pipeline.getFullyQualifiedName(), run);
     final String index = searchRepository().getIndexOrAliasName(PIPELINE_STATUS_INDEX);
     final String documentId = PipelineExecutionIndex.getDocumentId(pipeline, run);
+    QueuedSearchWrites.await();
     Awaitility.await("Pipeline execution indexed")
         .atMost(SEARCH_WAIT)
         .ignoreExceptions()
@@ -172,6 +174,7 @@ class SearchReindexInPlaceIT {
     SdkClients.adminClient()
         .tables()
         .update(id, JsonUtils.deepCopy(older, Table.class).withDescription("newer"));
+    QueuedSearchWrites.await();
 
     deliver(late, id);
 
@@ -187,6 +190,7 @@ class SearchReindexInPlaceIT {
     final String id = live.getId().toString();
     final SearchDocumentUpdate late = preparedLiveWrite(live);
     SdkClients.adminClient().tables().delete(id);
+    QueuedSearchWrites.await();
     Awaitility.await("Soft delete indexed")
         .atMost(SEARCH_WAIT)
         .ignoreExceptions()

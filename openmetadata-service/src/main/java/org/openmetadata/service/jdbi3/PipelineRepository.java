@@ -102,6 +102,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
   private static final String PIPELINE_UPDATE_FIELDS = "tasks";
   private static final String PIPELINE_PATCH_FIELDS = "tasks";
   private static final Set<String> CHANGE_SUMMARY_FIELDS = Set.of("tasks.description");
+  private static final String PIPELINE_STATUS_INDEX_OPERATION = "indexPipelineStatus";
 
   /** The most pipeline statuses one read loads, and so the largest page the status list serves. */
   public static final int MAX_PIPELINE_STATUS_PAGE_SIZE = 1000;
@@ -308,24 +309,10 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     // PROV-O execution details reach RDF through the durable live-write queue.
     RdfUpdater.recordPipelineExecution(pipeline.getId(), pipelineStatus.getTimestamp());
 
-    // Index pipeline execution in Elasticsearch for analytics
-    try {
-      indexPipelineExecutionInES(
-          PipelineExecutionIndex.withAccessFields(pipeline.getEntityReference()), pipelineStatus);
-    } catch (Exception e) {
-      LOG.error("Failed to index pipeline execution in Elasticsearch", e);
-      // Don't fail the entire operation if ES indexing fails
-    }
-
     // The pipeline's document holds its latest run only. An older run, such as a backfill of a past
     // slot, still returns ENTITY_UPDATED, so its change event and alerts are unaffected.
-    if (isLatestRun(pipeline.getId(), pipelineStatus)) {
-      searchRepository.updateEntityIndex(pipeline);
-      searchRepository
-          .getSearchClient()
-          .reindexAcrossIndices(
-              "upstreamLineage.pipeline.fullyQualifiedName", pipeline.getEntityReference());
-    }
+    queueStatusIndexes(
+        pipeline, List.of(pipelineStatus), isLatestRun(pipeline.getId(), pipelineStatus));
 
     return new RestUtil.PutResponse<>(
         Response.Status.OK,
@@ -358,7 +345,6 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       runs()
           .upsert(
               pipeline.getId().toString(), written.stream().map(JsonUtils::pojoToJson).toList());
-      searchRepository.bulkIndexPipelineExecutions(pipeline, written);
       written.forEach(
           status -> RdfUpdater.recordPipelineExecution(pipeline.getId(), status.getTimestamp()));
     }
@@ -372,8 +358,8 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
     if (latestChanged) {
       applyStatusChange(pipeline, latestStatus, stored.get(latestStatus.getTimestamp()));
-      refreshPipelineIndexes(pipeline);
     }
+    queueStatusIndexes(pipeline, written, latestChanged);
 
     // This endpoint emits one change event per status, which the response filter cannot do, so the
     // repository owns emission and ENTITY_NO_CHANGE stops the filter adding a duplicate.
@@ -465,6 +451,31 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       insertChangeEventsBatch(events);
       events = new ArrayList<>();
       chars = 0;
+    }
+  }
+
+  /**
+   * Indexes the new executions and, when the latest status changed, refreshes the pipeline's own
+   * document and the lineage that names it, after the request returns.
+   */
+  private void queueStatusIndexes(
+      final Pipeline pipeline, final List<PipelineStatus> written, final boolean latestChanged) {
+    final List<PipelineStatus> statuses = JsonUtils.deepCopyList(written, PipelineStatus.class);
+    searchRepository
+        .getLiveWrites()
+        .queueWrite(
+            pipeline,
+            PIPELINE_STATUS_INDEX_OPERATION,
+            indexed -> indexStatuses((Pipeline) indexed, statuses, latestChanged));
+  }
+
+  private void indexStatuses(
+      final Pipeline pipeline, final List<PipelineStatus> statuses, final boolean latestChanged) {
+    if (!statuses.isEmpty()) {
+      searchRepository.bulkIndexPipelineExecutions(pipeline, statuses);
+    }
+    if (latestChanged) {
+      refreshPipelineIndexes(pipeline);
     }
   }
 

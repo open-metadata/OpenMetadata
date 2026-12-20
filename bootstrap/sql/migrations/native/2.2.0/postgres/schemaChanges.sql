@@ -215,3 +215,7 @@ ALTER TABLE search_index_job ADD COLUMN IF NOT EXISTS inPlaceIndexMapping JSONB 
 -- Every server claiming the partition starts at that row; finding it again with OFFSET skips rows
 -- once earlier rows are deleted during the run.
 ALTER TABLE search_index_partition ADD COLUMN IF NOT EXISTS startCursor TEXT NULL;
+
+-- Search live indexing: when a failed retry may be claimed again. Each failure doubles the wait, up
+-- to an hour, so an overloaded or flapping cluster is retried for about a day before dead-lettering.
+ALTER TABLE search_index_retry_queue ADD COLUMN IF NOT EXISTS nextAttemptAt BIGINT NOT NULL DEFAULT 0;

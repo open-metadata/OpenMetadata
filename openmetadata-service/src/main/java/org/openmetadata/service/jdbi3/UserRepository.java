@@ -2443,7 +2443,7 @@ public class UserRepository extends EntityRepository<User> {
       if (!changedTeams.isEmpty()) {
         invalidateTeamMembershipNowAndAfterCommit();
       }
-      searchRepository.deferIfFlushScopeActive(
+      searchRepository.queueFanOut(
           () -> searchRepository.updateEntitiesByReference(changedTeams),
           "reindexChangedTeams",
           null,

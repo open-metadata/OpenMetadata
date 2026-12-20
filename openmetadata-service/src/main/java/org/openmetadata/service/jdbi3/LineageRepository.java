@@ -792,14 +792,13 @@ public class LineageRepository {
   }
 
   private static void invalidateCachedEdgeAfterCommit(EntityReference from, EntityReference to) {
-    LineageUtil.runAfterCommit(
+    LineageUtil.runOnCommit(
         () -> {
           var cachedLineage = org.openmetadata.service.cache.CacheBundle.getCachedLineage();
           if (cachedLineage != null) {
             cachedLineage.invalidateEdge(from.getId(), to.getId());
           }
-        },
-        to);
+        });
   }
 
   public static RelationshipRef buildEntityRefLineage(EntityReference entityRef) {

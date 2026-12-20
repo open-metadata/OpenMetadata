@@ -56,6 +56,7 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.CsvJobClient;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.NamespaceCleanup;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.classification.CreateClassification;
@@ -1905,6 +1906,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             request,
             RequestOptions.builder().build());
 
+    QueuedSearchWrites.await();
     Awaitility.await("test cases added to logical suite and search index updated")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
@@ -1937,6 +1939,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     assertTrue(testIdsInSuite.contains(testCase2.getId()));
 
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      QueuedSearchWrites.await();
       Awaitility.await("edited test cases added to logical suite are indexed")
           .atMost(SEARCH_CONVERGENCE_TIMEOUT)
           .pollInterval(Duration.ofSeconds(2))
@@ -1995,6 +1998,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         "testCase1 should no longer belong to the logical suite");
 
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      QueuedSearchWrites.await();
       Awaitility.await("test case removed from the logical suite is reindexed")
           .atMost(SEARCH_CONVERGENCE_TIMEOUT)
           .pollInterval(Duration.ofSeconds(2))
@@ -2110,22 +2114,8 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .parameter("value", "100")
             .create();
 
-    // Filtered "all" resolves matches from the search index, so the test cases must be
-    // indexed before the bulk add runs.
-    try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
-      Awaitility.await("test cases indexed before filtered bulk add")
-          .atMost(SEARCH_CONVERGENCE_TIMEOUT)
-          .pollInterval(Duration.ofSeconds(2))
-          .pollDelay(Duration.ZERO)
-          .ignoreExceptions()
-          .untilAsserted(
-              () -> {
-                assertNotNull(queryTestCaseSearchSource(searchClient, matching1.getId()));
-                assertNotNull(queryTestCaseSearchSource(searchClient, matching2.getId()));
-                assertNotNull(queryTestCaseSearchSource(searchClient, excluded.getId()));
-              });
-    }
-
+    // A filter without free text is answered from the database, so test cases created moments
+    // ago match before search has indexed them.
     CreateTestSuite suiteReq = new CreateTestSuite();
     suiteReq.setName(ns.prefix("logical_filtered_all"));
     TestSuite logicalSuite = client.testSuites().create(suiteReq);
@@ -2151,21 +2141,13 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             request,
             RequestOptions.builder().build());
 
-    Awaitility.await("only the filtered subset is added to the logical suite")
-        .atMost(Duration.ofSeconds(30))
-        .pollInterval(Duration.ofSeconds(2))
-        .pollDelay(Duration.ZERO)
-        .untilAsserted(
-            () -> {
-              TestSuite updated = client.testSuites().get(logicalSuite.getId().toString(), "tests");
-              assertNotNull(updated.getTests());
-              List<UUID> ids = updated.getTests().stream().map(ref -> ref.getId()).toList();
-              assertEquals(2, ids.size(), "only the two matching-table test cases should be added");
-              assertTrue(ids.contains(matching1.getId()));
-              assertTrue(ids.contains(matching2.getId()));
-              assertFalse(
-                  ids.contains(excluded.getId()), "test case from other table must not be added");
-            });
+    TestSuite updated = client.testSuites().get(logicalSuite.getId().toString(), "tests");
+    assertNotNull(updated.getTests());
+    List<UUID> ids = updated.getTests().stream().map(ref -> ref.getId()).toList();
+    assertEquals(2, ids.size(), "only the two matching-table test cases should be added");
+    assertTrue(ids.contains(matching1.getId()));
+    assertTrue(ids.contains(matching2.getId()));
+    assertFalse(ids.contains(excluded.getId()), "test case from other table must not be added");
   }
 
   @Test
@@ -2220,6 +2202,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         persistedSuiteIds.containsAll(logicalSuites.stream().map(TestSuite::getId).toList()));
 
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      QueuedSearchWrites.await();
       Awaitility.await("every concurrent logical suite membership is indexed")
           .atMost(SEARCH_CONVERGENCE_TIMEOUT)
           .pollInterval(Duration.ofSeconds(2))
@@ -2468,6 +2451,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     addTestCasesToLogicalTestSuite(client, logicalSuite.getId(), List.of(testCase.getId()));
 
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      QueuedSearchWrites.await();
       Awaitility.await("logical suite membership indexed before PUT")
           .atMost(SEARCH_CONVERGENCE_TIMEOUT)
           .pollInterval(Duration.ofSeconds(2))
@@ -2499,6 +2483,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
       // to the async SearchIndexRetryQueue, so convergence is eventually-consistent, not strictly
       // bounded by the write returning. Poll generously (and ignore transient query hiccups) rather
       // than assuming the sync drain always wins on the first sample under heavy parallel load.
+      QueuedSearchWrites.await();
       Awaitility.await("PUT preserves logical suite membership in search")
           .atMost(SEARCH_CONVERGENCE_TIMEOUT)
           .pollInterval(Duration.ofSeconds(2))
@@ -3648,6 +3633,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .create();
 
     String fieldQuery = "name.keyword:" + testCaseName;
+    QueuedSearchWrites.await();
     Awaitility.await("/v1/search/query honours a field-scoped Lucene query")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
@@ -5345,6 +5331,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .queryParam("offset", "0")
             .build();
 
+    QueuedSearchWrites.await();
     Awaitility.await("test case present in ES-backed search/list with incidentId")
         .atMost(180, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
@@ -5417,6 +5404,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .queryParam("offset", "0")
             .build();
 
+    QueuedSearchWrites.await();
     Awaitility.await("incidentStatus inlined in ES-backed search/list")
         .atMost(180, TimeUnit.SECONDS)
         .pollInterval(Duration.ofSeconds(2))
@@ -7313,6 +7301,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
     // 3. Verify the test case search index document is updated with the inherited tag
     String testCaseId = testCase.getId().toString();
+    QueuedSearchWrites.await();
     Awaitility.await(
             "Test case search index should contain inherited tag from table after table tag update")
         .atMost(Duration.ofSeconds(30))
@@ -7359,6 +7348,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
     client.tables().update(fetchedTable.getId().toString(), fetchedTable);
 
     String testCaseId = testCase.getId().toString();
+    QueuedSearchWrites.await();
     Awaitility.await(
             "Test case search index should contain inherited owner from table after owner update")
         .atMost(Duration.ofSeconds(30))
@@ -7412,6 +7402,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
     String testCaseId = testCase.getId().toString();
     String domainFqn = shared.DOMAIN.getFullyQualifiedName();
+    QueuedSearchWrites.await();
     Awaitility.await(
             "Test case search index should contain inherited domain from table after domain update")
         .atMost(Duration.ofSeconds(30))
@@ -7474,6 +7465,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
     String testCaseId = testCase.getId().toString();
     String dpFqn = dataProduct.getFullyQualifiedName();
+    QueuedSearchWrites.await();
     Awaitility.await("Test case search index should contain inherited dataProduct from table")
         .atMost(Duration.ofSeconds(30))
         .pollDelay(Duration.ZERO)
@@ -7671,6 +7663,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .testDefinition("columnValuesToBeNotNull")
         .create();
 
+    QueuedSearchWrites.await();
     Awaitility.await("column test cases of " + table.getName() + " listed by column name")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
@@ -7724,6 +7717,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
             .parameter("maxValue", "1000")
             .create();
 
+    QueuedSearchWrites.await();
     // Listed under its own column first, so the empty answer below cannot come from a missing
     // index.
     Awaitility.await(testCase.getName() + " listed for column id")
@@ -7763,6 +7757,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         .parameter("maxValue", "1000")
         .create();
 
+    QueuedSearchWrites.await();
     Awaitility.await("only column test cases of " + table.getName() + " listed by column name")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
@@ -7817,6 +7812,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
         createTestCaseWithStatus(client, ns, table, "status_aborted", TestCaseStatus.Aborted);
     TestCase successTestCase =
         createTestCaseWithStatus(client, ns, table, "status_success", TestCaseStatus.Success);
+    QueuedSearchWrites.await();
 
     String entityLink = String.format("<#E::table::%s>", table.getFullyQualifiedName());
 

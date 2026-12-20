@@ -121,6 +121,7 @@ import org.openmetadata.service.governance.approval.StagedChange;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.rules.RuleEngine;
+import org.openmetadata.service.search.LiveSearchWrites;
 import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
@@ -226,7 +227,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
   }
 
   // Queue for batching OpenSearch updates - processed after each batch of CSV records
-  protected final List<EntityInterface<?>> pendingSearchIndexUpdates = new ArrayList<>();
+  protected final List<ImportedEntity> pendingSearchIndexUpdates = new ArrayList<>();
   // Queue for batching change event inserts - processed after each batch of CSV records
   protected final List<String> pendingChangeEvents = new ArrayList<>();
   // Track CSV results to write after batch operations complete
@@ -1699,7 +1700,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       changeEvent = copyChangeEvent(changeEvent);
       changeEvent.setEntity(JsonUtils.pojoToMaskedJson(entity));
       pendingChangeEvents.add(JsonUtils.pojoToJson(changeEvent));
-      pendingSearchIndexUpdates.add(response.getEntity());
+      pendingSearchIndexUpdates.add(ImportedEntity.readNow(response.getEntity()));
     }
   }
 
@@ -1739,7 +1740,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       changeEvent = copyChangeEvent(changeEvent);
       changeEvent.setEntity(JsonUtils.pojoToMaskedJson(eventEntity));
       pendingChangeEvents.add(JsonUtils.pojoToJson(changeEvent));
-      pendingSearchIndexUpdates.add(response.getEntity());
+      pendingSearchIndexUpdates.add(ImportedEntity.readNow(response.getEntity()));
     }
   }
 
@@ -1752,19 +1753,20 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     pendingChangeEvents.add(JsonUtils.pojoToJson(changeEvent));
   }
 
-  /** Flush pending search index updates using bulk API */
+  /**
+   * Queues the imported entities' search writes; an import, like any API call, never waits for
+   * search. A write that fails goes to the search retry queue.
+   */
   protected void flushPendingSearchIndexUpdates() {
     if (pendingSearchIndexUpdates.isEmpty()) {
       return;
     }
-    try {
-      Entity.getSearchRepository().updateEntitiesBulk(pendingSearchIndexUpdates);
-      LOG.info("Bulk indexed {} entities in search", pendingSearchIndexUpdates.size());
-    } catch (Exception e) {
-      LOG.error("Error bulk indexing entities in search, will retry individually", e);
-    } finally {
-      pendingSearchIndexUpdates.clear();
+    final LiveSearchWrites liveWrites = Entity.getSearchRepository().getLiveWrites();
+    for (final ImportedEntity imported : pendingSearchIndexUpdates) {
+      liveWrites.updateEntityIndexReadAt(imported.entity(), imported.readAt());
     }
+    LOG.info("Queued search writes for {} imported entities", pendingSearchIndexUpdates.size());
+    pendingSearchIndexUpdates.clear();
   }
 
   /** Flush pending change events using batch insert */
@@ -2136,7 +2138,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
               repository.createManyEntitiesForImport(toCreate, impersonatedBy);
           for (EntityInterface<?> entity : created) {
             createChangeEventForBatchedEntity(entity, EventType.ENTITY_CREATED);
-            pendingSearchIndexUpdates.add(entity);
+            pendingSearchIndexUpdates.add(ImportedEntity.readNow(entity));
           }
           // Count all queued creates as passed (each PendingEntityOperation = 1 CSV row)
           importResult.withNumberOfRowsPassed(
@@ -2150,7 +2152,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
                   originals, toUpdate, importedBy, impersonatedBy);
           for (EntityInterface<?> entity : updated) {
             createChangeEventForBatchedEntity(entity, EventType.ENTITY_UPDATED);
-            pendingSearchIndexUpdates.add(entity);
+            pendingSearchIndexUpdates.add(ImportedEntity.readNow(entity));
           }
           // Count all queued updates as passed (each PendingEntityOperation = 1 CSV row)
           importResult.withNumberOfRowsPassed(
@@ -2163,7 +2165,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
           try {
             PutResponse<EntityInterface<?>> response =
                 repository.createOrUpdate(null, op.entity, importedBy);
-            pendingSearchIndexUpdates.add(response.getEntity());
+            pendingSearchIndexUpdates.add(ImportedEntity.readNow(response.getEntity()));
             // Count successful individual operations as passed
             importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() + 1);
           } catch (Exception ex) {
@@ -2301,7 +2303,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         importResult.setStatus(ApiStatus.FAILURE);
         return;
       } finally {
-        List<EntityInterface<?>> deferred = searchBatch.close();
+        List<ImportedEntity> deferred = searchBatch.close();
         if (!queuedForSearch) {
           pendingSearchIndexUpdates.addAll(deferred);
         }

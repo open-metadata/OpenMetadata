@@ -574,7 +574,7 @@ public class TagRepository extends EntityRepository<Tag> {
     if (!Objects.equals(original.getFullyQualifiedName(), updated.getFullyQualifiedName())
         || !Objects.equals(original.getDisplayName(), updated.getDisplayName())) {
       EntityReference originalRef = original.getEntityReference();
-      searchRepository.deferIfFlushScopeActive(
+      searchRepository.queueFanOut(
           () -> searchRepository.getSearchClient().reindexAcrossIndices("tags.tagFQN", originalRef),
           "reindexAcrossIndices",
           originalRef.getId() != null ? originalRef.getId().toString() : null,
@@ -896,14 +896,14 @@ public class TagRepository extends EntityRepository<Tag> {
         EntityRepository.finishInvalidateCacheForRenameCascade(Entity.TAG, renamedTags);
         // A move changes the FQN without recording a name change, so the propagation pass that
         // reacts to "name" never sees it; rewrite the tagged assets here for renames and moves.
-        searchRepository.deferIfFlushScopeActive(
+        searchRepository.queueFanOut(
             () ->
                 searchRepository
                     .getSearchClient()
                     .updateClassificationTagByFqnPrefix(
                         GLOBAL_SEARCH_ALIAS, oldFqn, newFqn, TAGS_FQN),
             "updateClassificationTagByFqnPrefix",
-            null,
+            updated.getId().toString(),
             newFqn,
             Entity.TAG);
         reindexRenamedDescendants(Entity.TAG, renamedTags, newFqn);

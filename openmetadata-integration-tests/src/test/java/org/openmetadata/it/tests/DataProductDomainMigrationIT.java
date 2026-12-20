@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -865,6 +866,7 @@ public class DataProductDomainMigrationIT {
             domainFqn);
 
     // Use Awaitility to poll for the expected state
+    QueuedSearchWrites.await();
     Awaitility.await()
         .atMost(30, TimeUnit.SECONDS)
         .pollInterval(2, TimeUnit.SECONDS)
@@ -917,7 +919,8 @@ public class DataProductDomainMigrationIT {
   private void verifyAssetsInDomainAssetsEndpoint(
       OpenMetadataClient client, Domain domain, List<Table> expectedTables, boolean shouldExist)
       throws Exception {
-    // The asset domains are rewritten in search during the request; when the cluster rejects that
+    QueuedSearchWrites.await();
+    // The asset domains are rewritten in search after the request; when the cluster rejects that
     // update under load, the search retry queue repairs the documents about half a minute later.
     Awaitility.await()
         .atMost(60, TimeUnit.SECONDS)

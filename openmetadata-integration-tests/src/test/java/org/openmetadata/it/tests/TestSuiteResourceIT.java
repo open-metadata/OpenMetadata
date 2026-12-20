@@ -36,6 +36,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -495,6 +496,7 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
 
     createTestSuiteWithDisplayName(reservedSuite, reservedDisplayName);
 
+    QueuedSearchWrites.await();
     Awaitility.await("search matches a display name containing reserved characters")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
         .pollInterval(Duration.ofSeconds(2))
@@ -681,6 +683,7 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
   void searchList_basicSuiteInheritsTableOwner(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     TestSuite testSuite = createBasicTestSuiteForOwnedTable(ns, "search_list_owner_table");
+    QueuedSearchWrites.await();
 
     Awaitility.await("search list returns the basic suite with its table's owner")
         .atMost(SEARCH_CONVERGENCE_TIMEOUT)
@@ -886,6 +889,7 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
     TestSuite fetched = client.testSuites().get(logicalSuite.getId().toString(), "summary");
     assertSummaryCounts(fetched, 3, 1);
 
+    QueuedSearchWrites.await();
     Awaitility.await("search list summary includes unexecuted tests")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
@@ -896,6 +900,7 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
     TestSuite afterDelete = client.testSuites().get(logicalSuite.getId().toString(), "summary");
     assertSummaryCounts(afterDelete, 2, 1);
 
+    QueuedSearchWrites.await();
     Awaitility.await("search list summary excludes soft-deleted tests")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
@@ -906,6 +911,7 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
             new CreateTestSuite()
                 .withName(ns.prefix("logical_suite_without_tests"))
                 .withDescription("Empty logical suite"));
+    QueuedSearchWrites.await();
     Awaitility.await("search list returns a zero summary for an empty suite")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofSeconds(2))
@@ -1145,6 +1151,7 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
     putPipelineStatus(client, pipeline, PipelineStatusType.SUCCESS);
 
     try (Rest5Client searchClient = TestSuiteBootstrap.createSearchClient()) {
+      QueuedSearchWrites.await();
       Awaitility.await("pipeline completion updates test suite and search index")
           .atMost(Duration.ofSeconds(30))
           .pollInterval(Duration.ofSeconds(2))
@@ -1464,6 +1471,7 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
     TestSuite testSuite = createBasicTestSuiteForTable(table);
     List<TestCase> testCases = createTestCases(client, ns, table, 4);
     recordTestCaseResults(client, testCases, 2, 2);
+    QueuedSearchWrites.await();
 
     String scopedQuery = scopedTestCaseQuery(testSuite.getId());
     String statusAgg = "bucketName=status:aggType=terms:field=testCaseResult.testCaseStatus";
@@ -1995,7 +2003,7 @@ public class TestSuiteResourceIT extends BaseEntityIT<TestSuite, CreateTestSuite
     return result.getData().stream()
         .filter(suite -> suite.getId().equals(testSuite.getId()))
         .findFirst()
-        .orElseThrow();
+        .orElseThrow(() -> new AssertionError("test suite not in the search list yet"));
   }
 
   private void assertSummaryCounts(TestSuite testSuite, int total, int success) {

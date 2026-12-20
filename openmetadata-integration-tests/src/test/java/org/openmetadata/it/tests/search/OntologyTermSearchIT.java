@@ -28,6 +28,7 @@ import org.openmetadata.it.search.ReindexHelpers;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -376,6 +377,7 @@ class OntologyTermSearchIT {
               "/v1/ontologyConcepts/restore",
               new RestoreEntity().withId(removed.getId()),
               OntologyConcept.class);
+      QueuedSearchWrites.await();
       assertThat(find(ALIAS, "Removed", removed)).isNotNull();
       assertThat(find(ALIAS, "Deprecated", deprecated)).isNotNull();
       activate(ontology, next);
@@ -434,7 +436,8 @@ class OntologyTermSearchIT {
         assertThat(find(ALIAS, "Order", order).path("displayName").asText()).isEqualTo("Order");
         finishWrite.countDown();
         olderWrite.get(10, TimeUnit.SECONDS);
-        activation.get(10, TimeUnit.SECONDS);
+        // The activation returns once every queued write is applied, other tests' included.
+        activation.get(2, TimeUnit.MINUTES);
       } finally {
         finishWrite.countDown();
       }
@@ -690,6 +693,7 @@ class OntologyTermSearchIT {
             .withReleaseId(releaseId)
             .withExpectedActivationRevision(
                 ontologies.state(ontology.getId()).getActivationRevision()));
+    QueuedSearchWrites.await();
   }
 
   private static Table createTable(TestNamespace ns) {

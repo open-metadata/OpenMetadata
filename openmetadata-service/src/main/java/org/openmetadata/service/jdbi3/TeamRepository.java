@@ -1503,7 +1503,7 @@ public class TeamRepository extends EntityRepository<Team> {
   }
 
   private void reindexAfterCommit(Team team, List<EntityReference> references) {
-    searchRepository.deferIfFlushScopeActive(
+    searchRepository.queueFanOut(
         () -> searchRepository.updateEntitiesByReference(references),
         "reindexTeamMembership",
         team.getId().toString(),

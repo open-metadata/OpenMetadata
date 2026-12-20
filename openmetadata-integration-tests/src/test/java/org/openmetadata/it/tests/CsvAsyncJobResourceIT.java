@@ -45,6 +45,7 @@ import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.BackgroundJobRows;
 import org.openmetadata.it.util.CsvJobClient;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -646,6 +647,7 @@ public class CsvAsyncJobResourceIT {
   @Test
   void test_lineageExportRunsAsBackgroundJob(TestNamespace ns) throws Exception {
     Metric metric = createMetric(ns, "lineage");
+    QueuedSearchWrites.await();
 
     String jobId =
         startJob(

@@ -56,6 +56,8 @@ public final class LineageCsvExport {
    */
   private static List<CSVRecord> exportRows(
       String path, String entityType, String fqn, String extraQuery) throws IOException {
+    // An export of an entity search does not hold yet fails rather than waits.
+    QueuedSearchWrites.await();
     final String csv =
         Awaitility.await("lineage export of " + fqn)
             .atMost(EXPORT_TIMEOUT)

@@ -217,7 +217,7 @@ public class ElasticSearchClient implements SearchClient {
       Rest5ClientTransport transport =
           new Rest5ClientTransport(lowLevelClient, new JacksonJsonpMapper());
       ElasticsearchClient newClient =
-          new ShardFailureAwareElasticsearchClient(new MeteredElasticsearchTransport(transport));
+          new ByQueryAwareElasticsearchClient(new MeteredElasticsearchTransport(transport));
 
       LOG.info("Successfully initialized new Elasticsearch Java API client");
       return newClient;
@@ -590,7 +590,8 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
-  public void createEntities(String indexName, List<Map<String, String>> docsAndIds) {
+  public void createEntities(String indexName, List<Map<String, String>> docsAndIds)
+      throws IOException {
     entityManager.createEntities(indexName, docsAndIds);
   }
 

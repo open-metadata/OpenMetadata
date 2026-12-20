@@ -43,6 +43,7 @@ import org.openmetadata.schema.type.TableProfile;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfLiveWrite;
 import org.openmetadata.service.rdf.RdfUpdater;
+import org.openmetadata.service.search.LiveSearchWrites;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.PostCommitActionQueue;
@@ -136,11 +137,9 @@ class QualityWritesRefreshRdfTest {
   void anIncidentStatusChangeRefreshesItsTestCase() throws ReflectiveOperationException {
     final TestCaseResolutionStatusRepository repository =
         mock(TestCaseResolutionStatusRepository.class, Mockito.CALLS_REAL_METHODS);
-    setField(
-        EntityTimeSeriesRepository.class,
-        repository,
-        "searchRepository",
-        mock(SearchRepository.class));
+    final SearchRepository searchRepository = mock(SearchRepository.class);
+    when(searchRepository.getLiveWrites()).thenReturn(mock(LiveSearchWrites.class));
+    setField(EntityTimeSeriesRepository.class, repository, "searchRepository", searchRepository);
     setField(
         EntityTimeSeriesRepository.class,
         repository,

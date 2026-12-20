@@ -78,6 +78,7 @@ import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.EntityRulesUtil;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
@@ -964,6 +965,7 @@ public class SystemResourceIT {
         // Reindexing must use the current preference, including after caches were populated.
         Entity.getSearchRepository()
             .createEntityIndex(client.tables().get(created.getId().toString(), "*"));
+        QueuedSearchWrites.await();
         await()
             .atMost(Duration.ofSeconds(30))
             .untilAsserted(

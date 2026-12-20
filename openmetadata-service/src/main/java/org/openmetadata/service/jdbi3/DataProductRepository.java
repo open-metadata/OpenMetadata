@@ -352,7 +352,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     try {
       DataProduct dataProduct = find(dataProductId, ALL, false);
       setFieldsInternal(dataProduct, getPutFields());
-      searchRepository.updateEntityIndex(dataProduct);
+      searchRepository.getLiveWrites().updateEntityIndex(dataProduct);
     } catch (EntityNotFoundException e) {
       // A retained product can still be hard-deleted elsewhere in the same domain cascade.
       // This loop runs post-commit, so skip the vanished product and keep reindexing the rest.
@@ -1137,12 +1137,12 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     // Domain CAN now be changed - assets will be migrated to the new domain
   }
 
-  private void updateAssetSearchIndexes(String oldFqn, String newFqn) {
+  private void updateAssetSearchIndexes(UUID dataProductId, String oldFqn, String newFqn) {
     if (searchRepository != null) {
-      searchRepository.deferIfFlushScopeActive(
+      searchRepository.queueFanOut(
           () -> searchRepository.getSearchClient().updateDataProductReferences(oldFqn, newFqn),
           "updateDataProductReferences",
-          null,
+          dataProductId.toString(),
           newFqn,
           DATA_PRODUCT);
     }
@@ -1263,14 +1263,17 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
                   .toList();
           List<UUID> assetIds =
               plan.moving().stream().map(CollectionDAO.EntityRelationshipRecord::getId).toList();
-          searchRepository.updateAssetDomainsByIds(assetIds, oldDomainFqns, updatedDomains);
+          final EntityReference dataProduct = updated.getEntityReference();
+          searchRepository.updateAssetDomainsByIds(
+              dataProduct, assetIds, oldDomainFqns, updatedDomains);
           List<EntityReference> assetRefs =
               plan.moving().stream()
                   .map(
                       record ->
                           new EntityReference().withId(record.getId()).withType(record.getType()))
                   .toList();
-          searchRepository.propagateInheritedDomainsToChildren(assetRefs, updatedDomains);
+          searchRepository.propagateInheritedDomainsToChildren(
+              dataProduct, assetRefs, updatedDomains);
         }
       }
 
@@ -1577,7 +1580,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
 
       recordChange("name", FullyQualifiedName.unquoteName(oldFqn), updated.getName());
       updateEntityLinks(oldFqn, newFqn);
-      updateAssetSearchIndexes(oldFqn, newFqn);
+      updateAssetSearchIndexes(updated.getId(), oldFqn, newFqn);
 
       // Every asset that had this data product in its `dataProducts` reference list now holds a
       // stale FQN in its cache entry. Invalidate them so next read rebuilds with the new FQN.
@@ -1622,7 +1625,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
       // This runs inside the domain-change @Transaction. Defer the batched reindex until commit so
       // its re-reads see the committed (post-detach) rows rather than the in-flight transaction
       // state — matching updateEntitiesByReference's transactional contract.
-      searchRepository.deferIfFlushScopeActive(
+      searchRepository.queueFanOut(
           () -> searchRepository.updateEntitiesByReference(reindexQueue),
           "detachConflictingDataProductsReindex",
           null,

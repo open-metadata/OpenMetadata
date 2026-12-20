@@ -55,6 +55,6 @@ public final class MemoryOutcomeWriter {
     RequestEntityCache.invalidate(Entity.CONTEXT_MEMORY, memoryId, memory.getFullyQualifiedName());
     EntityRepository.invalidateCacheForEntity(
         Entity.CONTEXT_MEMORY, memoryId, memory.getFullyQualifiedName());
-    Entity.getSearchRepository().updateEntity(memory);
+    Entity.getSearchRepository().getLiveWrites().updateEntity(memory);
   }
 }

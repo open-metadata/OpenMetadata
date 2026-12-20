@@ -61,7 +61,9 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.csv.CsvAsyncJobArgs.ColumnImpactExportArgs;
+import org.openmetadata.service.events.lifecycle.OrderedLaneTask;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.search.LiveSearchWrites;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
@@ -90,10 +92,25 @@ class LineageRepositoryTest {
     when(searchRepository.getSearchClient()).thenReturn(searchClient);
     when(searchRepository.getIndexMapping(any())).thenReturn(indexMapping);
     when(searchRepository.getClusterAlias()).thenReturn("default");
+    final LiveSearchWrites liveWrites = liveWritesRunningInline();
+    when(searchRepository.getLiveWrites()).thenReturn(liveWrites);
     mockedEntity = mockStatic(Entity.class);
     mockedEntity.when(Entity::getSearchRepository).thenReturn(searchRepository);
     mockedEntity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
     storedTables = mock(EntityRepository.class);
+  }
+
+  /** Queued search writes run on the calling thread, where the static mocks apply. */
+  private static LiveSearchWrites liveWritesRunningInline() {
+    final LiveSearchWrites liveWrites = mock(LiveSearchWrites.class);
+    doAnswer(
+            call -> {
+              call.<OrderedLaneTask>getArgument(0).run();
+              return null;
+            })
+        .when(liveWrites)
+        .queue(any(OrderedLaneTask.class));
+    return liveWrites;
   }
 
   @AfterAll

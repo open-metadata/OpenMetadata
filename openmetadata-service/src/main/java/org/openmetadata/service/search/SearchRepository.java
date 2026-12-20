@@ -47,6 +47,7 @@ import static org.openmetadata.service.search.SearchClient.UPDATE_PROPAGATED_ENT
 import static org.openmetadata.service.search.SearchClient.UPDATE_TAGS_FIELD_SCRIPT;
 import static org.openmetadata.service.search.SearchConstants.DATABASE_ID;
 import static org.openmetadata.service.search.SearchConstants.DATABASE_SCHEMA_ID;
+import static org.openmetadata.service.search.SearchConstants.DATA_PRODUCTS_ID;
 import static org.openmetadata.service.search.SearchConstants.DOMAINS_ID;
 import static org.openmetadata.service.search.SearchConstants.ENTITY_TYPE;
 import static org.openmetadata.service.search.SearchConstants.FAILED_TO_CREATE_INDEX_MESSAGE;
@@ -167,6 +168,7 @@ import org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink;
 import org.openmetadata.service.clients.llm.LlmConfigHolder;
 import org.openmetadata.service.dataInsight.DataInsightReportAccess;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
+import org.openmetadata.service.events.lifecycle.OrderedLaneTask;
 import org.openmetadata.service.events.lifecycle.handlers.SearchIndexHandler;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CustomPropertyReferences;
@@ -284,17 +286,13 @@ public class SearchRepository {
       "aggregations":{}}""";
 
   /**
-   * When a search-write deferral scope is open on the calling thread, the rename/move/domain-change
-   * cascade ES mutations ({@link #updateEntityIndex}, {@link #updateEntity(EntityReference)}, the
-   * {@code update*ByFqnPrefix} / {@code updateAssetDomains*} bulk rewrites, plus the direct {@code
-   * getSearchClient().*} cascade calls routed through {@link #deferIfFlushScopeActive}) capture their
-   * blocking Elasticsearch round trip here instead of issuing it inline. The create/update flush
-   * opens a scope before its DB transaction so NO Elasticsearch call runs while a pooled DB
-   * connection is held, then drains the captured closures after commit. A deadlock replay re-runs the
-   * flush body, so the scope is reset per attempt and the closures are drained exactly once after the
-   * final successful commit. {@code null} means "no scope active" and the mutation executes inline —
-   * every non-flush caller (reindex apps, the post-commit search-index handler, lineage jobs) is
-   * unaffected.
+   * When a search-write deferral scope is open on the calling thread, search writes ({@link
+   * #updateEntityIndex}, {@link #updateEntity(EntityReference)}, the queued live writes and fan-outs)
+   * are captured here instead of being issued. The create/update flush opens a scope before its DB
+   * transaction so no Elasticsearch call runs while a pooled DB connection is held, then queues the
+   * captured writes after commit (see {@link DeferredSearchWrites}). A deadlock replay re-runs the
+   * flush body, so the scope is reset per attempt and the writes are drained exactly once after the
+   * final successful commit. {@code null} means "no scope active".
    */
   private static final ThreadLocal<List<DeferredSearchWrite>> DEFERRED_SEARCH_WRITES =
       new ThreadLocal<>();
@@ -308,7 +306,17 @@ public class SearchRepository {
    * {@code SearchRepository.update*} methods wrap their own try/catch), so the drain only logs.
    */
   public record DeferredSearchWrite(
-      Runnable esWrite, String operation, String entityId, String entityFqn, String entityType) {
+      Runnable esWrite,
+      String operation,
+      String entityId,
+      String entityFqn,
+      String entityType,
+      boolean runsOnCommit) {
+    public DeferredSearchWrite(
+        Runnable esWrite, String operation, String entityId, String entityFqn, String entityType) {
+      this(esWrite, operation, entityId, entityFqn, entityType, false);
+    }
+
     public void run() {
       esWrite.run();
     }
@@ -378,30 +386,67 @@ public class SearchRepository {
   }
 
   /**
-   * Capture {@code esWrite} for post-commit execution when a flush deferral scope is open on this
-   * thread; otherwise run it inline. The locator is used to enqueue the entity to the durable
-   * search-index retry outbox if the deferred round trip later fails. Use this for the direct {@code
-   * getSearchClient().*} cascade rewrites that bypass the {@code SearchRepository.update*} methods
-   * (glossary-term / classification / container FQN-prefix updates) so they too never run inside the
-   * transaction handle.
+   * Queues a write that rewrites other entities' documents — children, assets, or documents matched
+   * by a prefix or a query — to run after the request, once every search write queued before it has
+   * been applied; inside a transaction, once it commits. A queued fan-out that issues another runs
+   * it directly, since it already follows those writes. The locator is retried if the write fails.
+   *
+   * <p>Fan-outs run one at a time, in order, only when they name the same entity id. One that
+   * replaces an old value by a new one must therefore name the entity that changed by its id: two
+   * renames of an entity have no name in common, and the later one applied first is undone.
    */
-  public void deferIfFlushScopeActive(
+  public void queueFanOut(
       Runnable esWrite, String operation, String entityId, String entityFqn, String entityType) {
-    deferOrRunSearchWrite(esWrite, operation, entityId, entityFqn, entityType);
+    if (!queuedAsFanOut(new OrderedLaneTask(esWrite, operation, entityId, entityFqn, entityType))) {
+      esWrite.run();
+    }
+  }
+
+  /** Queues {@code write} as a fan-out unless the caller is applying one; {@code true} if queued. */
+  private boolean queuedAsFanOut(OrderedLaneTask write) {
+    final boolean queued = !liveWrites.isApplyingFanOut();
+    if (queued) {
+      liveWrites.fanOut(write);
+    }
+    return queued;
   }
 
   /**
-   * Static variant of {@link #deferIfFlushScopeActive} for call sites that have no {@code
-   * SearchRepository} instance in scope (e.g. the static {@code
-   * EntityRepository.invalidateCacheForTaggedEntities} ES-search loop). The {@code entityId}/{@code
-   * entityFqn} locator drives durable retry on a failed post-commit drain.
+   * Runs {@code work} on the committing thread right after the commit, in capture order, or now when
+   * no transaction is open. For handing writes to the search lanes, and for post-commit work that
+   * reads search as the transaction left it, such as finding the documents a rename is about to
+   * rewrite.
+   */
+  public static void runAfterCommit(Runnable work, String operation, String entityFqn) {
+    runAfterCommit(work, new OrderedLaneTask(work, operation, null, entityFqn, null));
+  }
+
+  /**
+   * {@link #runAfterCommit(Runnable, String, String)} for handing {@code write} to its lane; the
+   * captured entry names the document, so a CSV import can fold repeated writes of it into one.
+   */
+  static void runAfterCommit(Runnable handOver, OrderedLaneTask write) {
+    if (!deferSearchWrite(
+        new DeferredSearchWrite(
+            handOver,
+            write.operation(),
+            write.entityId(),
+            write.entityFqn(),
+            write.entityType(),
+            true))) {
+      handOver.run();
+    }
+  }
+
+  /**
+   * Captures {@code esWrite} for the post-commit drain when a transaction's deferral scope is open
+   * on this thread, otherwise runs it now. The {@code entityId}/{@code entityFqn} locator drives
+   * durable retry if the drained write fails.
    */
   public static void deferOrRunSearchWrite(
       Runnable esWrite, String operation, String entityId, String entityFqn, String entityType) {
     if (!deferSearchWrite(
         new DeferredSearchWrite(esWrite, operation, entityId, entityFqn, entityType))) {
-      // No flush deferral scope is open (a non-flush cascade rewrite): run it synchronously inline
-      // on the request thread so the rewrite is read-your-write visible when the request returns.
       esWrite.run();
     }
   }
@@ -409,6 +454,9 @@ public class SearchRepository {
   @Getter private Map<String, IndexMapping> entityIndexMap;
   private Map<String, IndexMapping> aliasIndexMap;
   private Set<String> knownIndexNames = Set.of();
+
+  /** Search writes made for API requests, applied after the request returns. */
+  @Getter private final LiveSearchWrites liveWrites = new LiveSearchWrites(this);
 
   /**
    * Staged index names being populated by an in-flight reindex, keyed by the canonical index name
@@ -1263,8 +1311,8 @@ public class SearchRepository {
   }
 
   /**
-   * Submits a child update to every target, and on failure queues the matched entity for a retry
-   * instead of failing the caller, as the single-index update does.
+   * Submits a child update to every target without failing the caller. {@link ByQueryPolicy}
+   * records the documents a failed update matched, so they are rebuilt from the database.
    */
   private void updateChildrenOrRetryLater(
       List<String> targets,
@@ -1273,8 +1321,6 @@ public class SearchRepository {
     try {
       searchClient.updateChildren(targets, fieldAndValue, updates);
     } catch (IOException | RuntimeException e) {
-      SearchIndexRetryQueue.enqueue(
-          null, fieldAndValue.getValue(), SearchIndexRetryQueue.failureReason("updateChildren", e));
       LOG.error("Failed to update children in {}", targets, e);
     }
   }
@@ -1637,6 +1683,12 @@ public class SearchRepository {
    * {@code service.id} / {@code database.id} / {@code databaseSchema.id}, so delete by whichever
    * ancestor the deleted entity is.
    */
+  private static boolean hasDescendantColumns(String entityType) {
+    return Entity.DATABASE_SERVICE.equals(entityType)
+        || Entity.DATABASE.equals(entityType)
+        || Entity.DATABASE_SCHEMA.equals(entityType);
+  }
+
   private void deleteDescendantColumns(EntityInterface<?> entity, String entityType) {
     String columnParentField =
         switch (entityType) {
@@ -1833,8 +1885,14 @@ public class SearchRepository {
     return Map.of("byQuery", byQuery);
   }
 
-  // Returns whether the table's column documents were written from the table, so that the
-  // change's propagation need not write them again.
+  /**
+   * Keeps the table's column documents in step with it. When only the fields they inherit changed
+   * they are rewritten by id, which needs neither a refresh nor a background task; a table written
+   * without its columns falls back to updating those fields by query.
+   *
+   * @return whether the column documents were written from the table, so that the change's
+   *     propagation need not write them again
+   */
   private boolean syncTableColumns(Table table, ChangeDescription changeDescription) {
     boolean written = true;
     if (hasColumnsChanged(changeDescription)
@@ -1845,14 +1903,22 @@ public class SearchRepository {
       indexTableColumns(table);
     } else if (!isTagsOnlyChange(changeDescription)
         && !changesOnly(changeDescription, Entity.FIELD_FOLLOWERS)) {
-      // Only inherited fields changed - use efficient update. A column cannot be followed and its
-      // entry carries no followers, so a follow or unfollow leaves the column entries alone
+      // Only inherited fields changed. A column cannot be followed and its entry carries no
+      // followers, so a follow or unfollow leaves the column entries alone
       // (ADR:2026-12-16-column-search-documents-carry-no-followers).
-      updateTableColumnsInheritedFields(table);
+      rewriteInheritedColumnFields(table);
     } else {
       written = false;
     }
     return written && columnIndexMappingIfEnabled() != null;
+  }
+
+  private void rewriteInheritedColumnFields(Table table) {
+    if (table.getColumns() == null) {
+      updateTableColumnsInheritedFields(table);
+    } else {
+      indexTableColumns(table);
+    }
   }
 
   /**
@@ -2299,25 +2365,15 @@ public class SearchRepository {
         invalidateMemoryEmbedding(entity);
       }
 
-      Set<String> childAliasesWritten = Set.of();
-      if (Entity.TABLE.equals(entityType)) {
-        try {
-          childAliasesWritten =
-              syncTableColumns((Table) entity, changeDescription)
-                  ? Set.of(Entity.TABLE_COLUMN)
-                  : Set.of();
-        } catch (Exception e) {
-          LOG.error(
-              "Column sync failed for [{}], continuing with propagation",
-              entity.getFullyQualifiedName(),
-              e);
-        }
-      }
+      // Documents other than the entity's own may be rewritten by query, which waits for its task:
+      // off the write lane.
       if (Entity.PIPELINE.equals(entityType) && changesRunAccessFields(changeDescription)) {
-        restampPipelineRuns((Pipeline) entity);
+        fanOutAfterEarlierWrites(
+            entity, "restampPipelineRuns", () -> restampPipelineRuns((Pipeline) entity));
       }
       if (Entity.QUERY.equals(entityType) && changesQueryAccessFields(changeDescription)) {
-        restampQueryCostRecords(entity);
+        fanOutAfterEarlierWrites(
+            entity, "restampQueryCostRecords", () -> restampQueryCostRecords(entity));
       }
 
       long updateTime = System.currentTimeMillis() - startTime;
@@ -2327,15 +2383,19 @@ public class SearchRepository {
       if (requiresPropagation(changeDescription, entityType, entity)) {
         // Time propagation operations
         startTime = System.currentTimeMillis();
-        propagateEntitySearchChanges(
-            new PropagatedChange(
-                entityType,
-                entityId,
-                entity,
-                changeDescription,
-                Origin.CHANGE,
-                childAliasesWritten),
-            indexMapping);
+        fanOutAfterEarlierWrites(
+            entity,
+            "propagateEntitySearchChanges",
+            () ->
+                propagateEntitySearchChanges(
+                    new PropagatedChange(
+                        entityType,
+                        entityId,
+                        entity,
+                        changeDescription,
+                        Origin.CHANGE,
+                        syncColumnsIfTable(entity, changeDescription)),
+                    indexMapping));
         propagateTime = System.currentTimeMillis() - startTime;
 
         LOG.info(
@@ -2346,6 +2406,10 @@ public class SearchRepository {
             propagateTime,
             updateTime + propagateTime);
       } else {
+        if (Entity.TABLE.equals(entityType)) {
+          fanOutAfterEarlierWrites(
+              entity, "syncTableColumns", () -> syncColumnsIfTable(entity, changeDescription));
+        }
         LOG.info(
             "Search index update without propagation - entity: {}, type: {}, update: {}ms",
             entityId,
@@ -2378,6 +2442,25 @@ public class SearchRepository {
         RequestLatencyContext.endSearchOperation(searchSample);
       }
     }
+  }
+
+  /**
+   * Brings a table's column documents in step with it, and returns the child aliases that did. A
+   * failure is queued for a retry instead of thrown, so the change's propagation still runs.
+   */
+  private Set<String> syncColumnsIfTable(
+      EntityInterface<?> entity, ChangeDescription changeDescription) {
+    Set<String> written = Set.of();
+    if (entity instanceof Table table) {
+      try {
+        written =
+            syncTableColumns(table, changeDescription) ? Set.of(Entity.TABLE_COLUMN) : Set.of();
+      } catch (RuntimeException e) {
+        enqueueEntityRetry(entity, "syncTableColumns", e);
+        LOG.error("Column sync failed for [{}]", entity.getFullyQualifiedName(), e);
+      }
+    }
+    return written;
   }
 
   public void bulkIndexPipelineExecutions(
@@ -2609,30 +2692,25 @@ public class SearchRepository {
    * Re-index a moved asset AND propagate its (re-derived) domains to its inherited descendants in
    * search. Used by the Domain-page asset add/remove route: on add the re-read domains are the newly
    * assigned domain; on remove they are whatever the asset now inherits from its own ancestry (or
-   * none). Reuses the same rebuilt-from-DB read {@link #updateEntity(EntityReference)} performs — so
-   * it inherits its deferral (drained post-commit under a flush scope; read-your-writes inline
-   * otherwise) and correctness — then fans the same re-derived domains out to children through the
-   * inherited-guarded {@code ADD_DOMAINS_SCRIPT}, leaving descendants with an explicit domain
-   * untouched.
+   * none). The asset's document is rebuilt from its row on its own lane; the descendants get the
+   * domains it has when the fan-out runs, through the inherited-guarded {@code ADD_DOMAINS_SCRIPT},
+   * leaving descendants with an explicit domain untouched.
    */
   public void updateEntityAndPropagateInheritedDomainsToChildren(EntityReference entityReference) {
-    if (deferSearchWrite(
-        new DeferredSearchWrite(
-            () -> updateEntityAndPropagateInheritedDomainsToChildren(entityReference),
-            "updateEntityAndPropagateInheritedDomainsToChildren",
-            entityReference.getId() != null ? entityReference.getId().toString() : null,
-            entityReference.getFullyQualifiedName(),
-            entityReference.getType()))) {
-      return;
-    }
-    EntityRepository<?> entityRepository = Entity.getEntityRepository(entityReference.getType());
-    String fields =
-        String.join(",", searchIndexFactory.getReindexFieldsFor(entityReference.getType()));
-    EntityInterface<?> entity =
-        entityRepository.get(
-            null, entityReference.getId(), entityRepository.getOnlySupportedFields(fields));
-    clearChangeDescriptions(entity);
-    updateEntityIndex(entity);
+    liveWrites.updateEntity(entityReference);
+    queueFanOut(
+        () -> propagateCurrentDomainsToChildren(entityReference),
+        "propagateInheritedDomainsToChildren",
+        entityReference.getId().toString(),
+        entityReference.getFullyQualifiedName(),
+        entityReference.getType());
+  }
+
+  private void propagateCurrentDomainsToChildren(EntityReference entityReference) {
+    final EntityRepository<?> repository = Entity.getEntityRepository(entityReference.getType());
+    final EntityInterface<?> entity =
+        repository.get(
+            null, entityReference.getId(), repository.getOnlySupportedFields(FIELD_DOMAINS));
     propagateInheritedDomainsForType(
         entityReference.getType(),
         List.of(entityReference.getId()),
@@ -2646,8 +2724,8 @@ public class SearchRepository {
    * #updateEntity(EntityReference)} uses, then push bounded bulk index updates. Use this in place of
    * a per-entity {@code updateEntity} loop when a cascade (e.g. a glossary rename) must re-index many
    * siblings: it keeps the rebuilt-from-DB correctness while batching both DB reads and ES writes.
-   * Duplicate references are resolved only once. Callers inside a transaction should wrap the call
-   * in {@link #deferIfFlushScopeActive} so the re-reads see committed rows.
+   * Duplicate references are resolved only once. Request paths call it through {@link
+   * #queueFanOut}, so the re-reads see committed rows and follow the writes queued before them.
    */
   public void updateEntitiesByReference(List<EntityReference> references) {
     updateEntitiesByReference(references, Include.NON_DELETED);
@@ -3236,6 +3314,38 @@ public class SearchRepository {
                     && Objects.equals(currentTag.getSource(), queuedTag.getSource()));
   }
 
+  /**
+   * Fans an entity's change out to the documents that copy it. Inside a queued write the fan-out
+   * runs once the writes queued before it are applied (see {@link
+   * LiveSearchWrites#applyAfterEarlierWrites}); elsewhere, such as in the retry worker, it runs now.
+   */
+  private void fanOutAfterEarlierWrites(
+      EntityInterface<?> entity, String operation, SearchRetryUtil.IOOperation fanOut)
+      throws IOException {
+    if (liveWrites.isApplyingQueuedWrite()) {
+      EntityReference reference = entity.getEntityReference();
+      liveWrites.applyAfterEarlierWrites(
+          entity.getId(),
+          new OrderedLaneTask(
+              () -> runFanOut(entity, operation, fanOut),
+              operation,
+              entity.getId().toString(),
+              entity.getFullyQualifiedName(),
+              reference == null ? null : reference.getType()));
+    } else {
+      fanOut.execute();
+    }
+  }
+
+  private void runFanOut(
+      EntityInterface<?> entity, String operation, SearchRetryUtil.IOOperation fanOut) {
+    try {
+      fanOut.execute();
+    } catch (IOException | RuntimeException failure) {
+      enqueueEntityRetry(entity, operation, failure);
+    }
+  }
+
   private void propagateEntitySearchChanges(
       EntityInterface<?> entity,
       String entityType,
@@ -3416,8 +3526,8 @@ public class SearchRepository {
    */
   public void updateAssetDomainsForDataProduct(
       String dataProductFqn, List<String> oldDomainFqns, List<EntityReference> newDomains) {
-    if (deferSearchWrite(
-        new DeferredSearchWrite(
+    if (queuedAsFanOut(
+        new OrderedLaneTask(
             () -> updateAssetDomainsForDataProduct(dataProductFqn, oldDomainFqns, newDomains),
             "updateAssetDomainsForDataProduct",
             null,
@@ -3426,107 +3536,71 @@ public class SearchRepository {
       return;
     }
     Timer.Sample s = RequestLatencyContext.startSearchOperation();
-    if (!getSearchClient().isClientAvailable()) {
-      SearchIndexRetryQueue.enqueue(
-          null, dataProductFqn, "updateAssetDomainsForDataProduct: Search client unavailable");
-      return;
-    }
     try {
       getSearchClient().updateAssetDomainsForDataProduct(dataProductFqn, oldDomainFqns, newDomains);
-    } catch (Exception e) {
-      SearchIndexRetryQueue.enqueue(
-          null,
-          dataProductFqn,
-          SearchIndexRetryQueue.failureReason("updateAssetDomainsForDataProduct", e));
     } finally {
       RequestLatencyContext.endSearchOperation(s);
     }
   }
 
+  /** Moves {@code assetIds} from the old domains to the new ones {@code dataProduct} moved to. */
   public void updateAssetDomainsByIds(
-      List<UUID> assetIds, List<String> oldDomainFqns, List<EntityReference> newDomains) {
-    if (deferSearchWrite(
-        new DeferredSearchWrite(
-            () -> updateAssetDomainsByIds(assetIds, oldDomainFqns, newDomains),
+      EntityReference dataProduct,
+      List<UUID> assetIds,
+      List<String> oldDomainFqns,
+      List<EntityReference> newDomains) {
+    if (queuedAsFanOut(
+        rewriteFor(
+            dataProduct,
             "updateAssetDomainsByIds",
-            null,
-            null,
-            null))) {
+            () -> updateAssetDomainsByIds(dataProduct, assetIds, oldDomainFqns, newDomains)))) {
       return;
     }
     Timer.Sample s = RequestLatencyContext.startSearchOperation();
-
-    if (!getSearchClient().isClientAvailable()) {
-      for (UUID assetId : listOrEmpty(assetIds)) {
-        SearchIndexRetryQueue.enqueue(
-            assetId != null ? assetId.toString() : null,
-            null,
-            "updateAssetDomainsByIds: Search client unavailable");
-      }
-      return;
-    }
     try {
       getSearchClient().updateAssetDomainsByIds(assetIds, oldDomainFqns, newDomains);
-    } catch (Exception e) {
-      for (UUID assetId : listOrEmpty(assetIds)) {
-        SearchIndexRetryQueue.enqueue(
-            assetId != null ? assetId.toString() : null,
-            null,
-            SearchIndexRetryQueue.failureReason("updateAssetDomainsByIds", e));
-      }
     } finally {
       RequestLatencyContext.endSearchOperation(s);
     }
   }
 
-  public void updateDomainFqnByPrefix(String oldFqn, String newFqn) {
-    if (deferSearchWrite(
-        new DeferredSearchWrite(
-            () -> updateDomainFqnByPrefix(oldFqn, newFqn),
+  private static OrderedLaneTask rewriteFor(
+      EntityReference changed, String operation, Runnable rewrite) {
+    return new OrderedLaneTask(
+        rewrite,
+        operation,
+        changed.getId().toString(),
+        changed.getFullyQualifiedName(),
+        changed.getType());
+  }
+
+  public void updateDomainFqnByPrefix(EntityReference domain, String oldFqn, String newFqn) {
+    if (queuedAsFanOut(
+        rewriteFor(
+            domain,
             "updateDomainFqnByPrefix",
-            null,
-            newFqn,
-            null))) {
+            () -> updateDomainFqnByPrefix(domain, oldFqn, newFqn)))) {
       return;
     }
     Timer.Sample s = RequestLatencyContext.startSearchOperation();
-    if (!getSearchClient().isClientAvailable()) {
-      SearchIndexRetryQueue.enqueue(
-          null, newFqn, "updateDomainFqnByPrefix: Search client unavailable");
-      return;
-    }
     try {
       getSearchClient().updateDomainFqnByPrefix(oldFqn, newFqn);
-    } catch (Exception e) {
-      SearchIndexRetryQueue.enqueue(
-          null, newFqn, SearchIndexRetryQueue.failureReason("updateDomainFqnByPrefix", e));
     } finally {
       RequestLatencyContext.endSearchOperation(s);
     }
   }
 
-  public void updateAssetDomainFqnByPrefix(String oldFqn, String newFqn) {
-    if (deferSearchWrite(
-        new DeferredSearchWrite(
-            () -> updateAssetDomainFqnByPrefix(oldFqn, newFqn),
+  public void updateAssetDomainFqnByPrefix(EntityReference domain, String oldFqn, String newFqn) {
+    if (queuedAsFanOut(
+        rewriteFor(
+            domain,
             "updateAssetDomainFqnByPrefix",
-            null,
-            newFqn,
-            null))) {
+            () -> updateAssetDomainFqnByPrefix(domain, oldFqn, newFqn)))) {
       return;
     }
     Timer.Sample s = RequestLatencyContext.startSearchOperation();
-
-    if (!getSearchClient().isClientAvailable()) {
-      SearchIndexRetryQueue.enqueue(
-          null, newFqn, "updateAssetDomainFqnByPrefix: Search client unavailable");
-      return;
-    }
     try {
       getSearchClient().updateAssetDomainFqnByPrefix(oldFqn, newFqn);
-    } catch (Exception e) {
-      SearchIndexRetryQueue.enqueue(
-          null, newFqn, SearchIndexRetryQueue.failureReason("updateAssetDomainFqnByPrefix", e));
     } finally {
       RequestLatencyContext.endSearchOperation(s);
     }
@@ -3544,8 +3618,8 @@ public class SearchRepository {
   /**
    * Targeted partial update of a single field in an entity's search document via a Painless script,
    * without rebuilding the whole document. Used to keep a derived denormalized field fresh when a
-   * related entity changes. The ES write is routed through {@link #deferIfFlushScopeActive} so it is
-   * drained after commit when a flush scope is open, never blocking while a DB connection is held.
+   * related entity changes. The write is queued through {@link #queueFanOut}, so it follows the
+   * document's own queued writes and never runs while a DB connection is held.
    */
   public void updateEntityFieldInSearch(
       String entityType, String entityId, String entityFqn, String field, Object value) {
@@ -3562,10 +3636,10 @@ public class SearchRepository {
         String.format(
             "if (ctx.op == 'create') { ctx.op = 'noop'; } else { ctx._source.%s = params.%s; }",
             field, field);
-    deferIfFlushScopeActive(
+    queueFanOut(
         () -> {
           for (String indexName : indexNames) {
-            searchClient.updateEntity(indexName, entityId, params, script);
+            searchClient.updateEntity(indexName, entityId, params, script, entityType);
           }
         },
         "updateEntityFieldInSearch:" + field,
@@ -3900,6 +3974,76 @@ public class SearchRepository {
   }
 
   /**
+   * Waits until every search write queued so far, fan-outs included, is applied, then refreshes
+   * OpenMetadata's indexes so the writes are searchable. Live writes do not force a refresh; this
+   * is for draining and tests, never for a request thread.
+   *
+   * @return {@code false} if {@code timeout} passed before the queued writes were applied
+   */
+  public boolean awaitQueuedWritesSearchable(Duration timeout)
+      throws InterruptedException, IOException {
+    boolean applied = liveWrites.awaitQueuedWrites(timeout);
+    String indexes = nullOrEmpty(clusterAlias) ? "_all" : clusterAlias + INDEX_NAME_SEPARATOR + "*";
+    SearchClient.RawSearchResponse refreshed =
+        searchClient.rawSearchRequest(
+            "POST",
+            "/" + indexes + "/_refresh?ignore_unavailable=true&allow_no_indices=true",
+            null);
+    if (refreshed.statusCode() >= 300) {
+      throw new IOException("Refreshing search indexes failed: " + refreshed.body());
+    }
+    return applied;
+  }
+
+  /**
+   * The documents that inherit fields from {@code parent}: those a propagation from it updates. A
+   * repair rebuilds the ones not rewritten since {@code notRewrittenSince}. Empty when nothing
+   * inherits from the parent's type.
+   */
+  public Optional<SearchRepairScope> inheritingDocuments(
+      EntityReference parent, long notRewrittenSince) {
+    return inheritingDocuments(
+        parent.getType(), List.of(parent.getId().toString()), notRewrittenSince);
+  }
+
+  /** {@link #inheritingDocuments(EntityReference, long)} for several parents of one type. */
+  public Optional<SearchRepairScope> inheritingDocuments(
+      String parentType, List<String> parentIds, long notRewrittenSince) {
+    Optional<SearchRepairScope> scope;
+    if (Entity.DOMAIN.equals(parentType)) {
+      scope =
+          Optional.of(globalScope(List.of(DOMAINS_ID, PARENT_ID), parentIds, notRewrittenSince));
+    } else if (Entity.DATA_PRODUCT.equals(parentType)) {
+      scope = Optional.of(globalScope(List.of(DATA_PRODUCTS_ID), parentIds, notRewrittenSince));
+    } else {
+      IndexMapping indexMapping = entityIndexMap.get(parentType);
+      List<String> children =
+          indexMapping == null
+              ? List.of()
+              : filterChildAliasesByCapability(
+                  indexMapping, capability -> capability == null || !capability.isTimeSeries());
+      scope =
+          children.isEmpty()
+              ? Optional.empty()
+              : Optional.of(
+                  new SearchRepairScope(
+                      children,
+                      SearchRepairScope.anyFieldIn(
+                          List.of(resolveParentFieldName(parentType)), parentIds),
+                      notRewrittenSince));
+    }
+    return scope;
+  }
+
+  private SearchRepairScope globalScope(
+      List<String> fields, List<String> values, long notRewrittenSince) {
+    return new SearchRepairScope(
+        List.of(getIndexOrAliasName(GLOBAL_SEARCH_ALIAS)),
+        SearchRepairScope.anyFieldIn(fields, values),
+        notRewrittenSince);
+  }
+
+  /**
    * The field on a child document that points back at {@code entityType}.
    *
    * <p>A service's children always reference it as {@code service.id} — no index anywhere declares a
@@ -3924,25 +4068,34 @@ public class SearchRepository {
    * performs, reusing {@code ADD_DOMAINS_SCRIPT} which overwrites a child only when its domain is
    * empty or inherited, leaving descendants that carry an explicit domain untouched.
    *
-   * <p>The {@code updateByQuery} fan-out is routed through {@link #deferIfFlushScopeActive}, so when
-   * the move runs inside a create/update flush its blocking Elasticsearch round trip is drained after
-   * the DB commit rather than while a pooled DB connection is held, matching the sibling {@code
-   * updateEntity} / {@code updateAssetDomainsByIds} writes.
+   * <p>The {@code updateByQuery} is queued through {@link #queueFanOut}, so it runs after the
+   * commit and after the descendants' own queued writes, which would otherwise put back the old
+   * domains.
    */
   public void propagateInheritedDomainsToChildren(
-      List<EntityReference> assets, List<EntityReference> newDomains) {
+      EntityReference dataProduct, List<EntityReference> assets, List<EntityReference> newDomains) {
     if (!nullOrEmpty(assets)) {
-      Map<String, List<UUID>> assetIdsByType =
-          assets.stream()
-              .collect(
-                  Collectors.groupingBy(
-                      EntityReference::getType,
-                      Collectors.mapping(EntityReference::getId, Collectors.toList())));
-      assetIdsByType.forEach(
-          (entityType, assetIds) ->
-              propagateInheritedDomainsForType(entityType, assetIds, newDomains));
-      refreshMovedAssetsChunkAccess(assets);
+      queueFanOut(
+          () -> propagateMovedDomains(assets, newDomains),
+          "propagateInheritedDomainsToChildren",
+          dataProduct.getId().toString(),
+          dataProduct.getFullyQualifiedName(),
+          dataProduct.getType());
     }
+  }
+
+  private void propagateMovedDomains(
+      List<EntityReference> assets, List<EntityReference> newDomains) {
+    Map<String, List<UUID>> assetIdsByType =
+        assets.stream()
+            .collect(
+                Collectors.groupingBy(
+                    EntityReference::getType,
+                    Collectors.mapping(EntityReference::getId, Collectors.toList())));
+    assetIdsByType.forEach(
+        (entityType, assetIds) ->
+            propagateInheritedDomainsForType(entityType, assetIds, newDomains));
+    refreshMovedAssetsChunkAccess(assets);
   }
 
   /**
@@ -3976,7 +4129,7 @@ public class SearchRepository {
                     asset ->
                         SearchIndexRetryQueue.enqueueWithPropagation(
                             asset, domainsMoved, ChildChunkAccessRefresh.REQUEUE_REASON)));
-    deferIfFlushScopeActive(
+    queueFanOut(
         () -> childChunkAccess.schedule(refresh),
         "refreshMovedAssetsChunkAccess",
         null,
@@ -4044,7 +4197,7 @@ public class SearchRepository {
       List<String> parentIds,
       Pair<String, Map<String, Object>> updates,
       String entityType) {
-    deferIfFlushScopeActive(
+    queueFanOut(
         () -> {
           try {
             searchClient.updateChildren(childAliases, parentField, parentIds, updates);
@@ -4295,7 +4448,11 @@ public class SearchRepository {
 
     for (String indexName : indexNames) {
       searchClient.updateEntity(
-          indexName, entity.getId().toString(), paramMap, UPDATE_CERTIFICATION_SCRIPT);
+          indexName,
+          entity.getId().toString(),
+          paramMap,
+          UPDATE_CERTIFICATION_SCRIPT,
+          entity.getEntityReference().getType());
     }
   }
 
@@ -4390,7 +4547,11 @@ public class SearchRepository {
           params.put("field", parentFieldPath);
           for (String indexName : indexNames) {
             searchClient.updateEntity(
-                indexName, entity.getId().toString(), params, "ctx._source.remove(params.field)");
+                indexName,
+                entity.getId().toString(),
+                params,
+                "ctx._source.remove(params.field)",
+                entityType);
           }
 
           // Propagate FQN updates to all subchildren
@@ -4455,7 +4616,7 @@ public class SearchRepository {
 
   private void reindexQueriesForDomainSource(String entityType, UUID entityId, String entityFqn) {
     if (QUERY_DOMAIN_REINDEX_SOURCE_TYPES.contains(entityType)) {
-      deferIfFlushScopeActive(
+      queueFanOut(
           () -> {
             final QueryRepository repository = (QueryRepository) Entity.getEntityRepository(QUERY);
             repository.forEachQueryBatchForDomainSource(
@@ -4882,11 +5043,14 @@ public class SearchRepository {
       for (String writeIndex : getWriteIndexNames(indexMapping)) {
         searchClient.deleteEntity(writeIndex, entityId);
       }
-      deleteOrUpdateChildren(entity, indexMapping);
+      fanOutAfterEarlierWrites(
+          entity, "deleteOrUpdateChildren", () -> deleteOrUpdateChildren(entity, indexMapping));
       if (Entity.TABLE.equals(entityType)) {
-        deleteTableColumns((Table) entity);
-      } else {
-        deleteDescendantColumns(entity, entityType);
+        fanOutAfterEarlierWrites(
+            entity, "deleteTableColumns", () -> deleteTableColumns((Table) entity));
+      } else if (hasDescendantColumns(entityType)) {
+        fanOutAfterEarlierWrites(
+            entity, "deleteDescendantColumns", () -> deleteDescendantColumns(entity, entityType));
       }
     } catch (Exception ie) {
       SearchIndexRetryQueue.enqueue(
@@ -4999,11 +5163,17 @@ public class SearchRepository {
         searchClient.softDeleteOrRestoreEntity(
             writeIndex, entityId, script.painless(), script.params());
       }
-      softDeleteOrRestoredChildren(entity.getEntityReference(), indexMapping, delete);
+      fanOutAfterEarlierWrites(
+          entity,
+          "softDeleteOrRestoredChildren",
+          () -> softDeleteOrRestoredChildren(entity.getEntityReference(), indexMapping, delete));
       reindexQueriesForDomainSource(entityType, entity.getId(), entity.getFullyQualifiedName());
 
       if (Entity.TABLE.equals(entityType)) {
-        softDeleteOrRestoreTableColumns((Table) entity, delete);
+        fanOutAfterEarlierWrites(
+            entity,
+            "softDeleteOrRestoreTableColumns",
+            () -> softDeleteOrRestoreTableColumns((Table) entity, delete));
       }
     } catch (Exception ie) {
       SearchIndexRetryQueue.enqueue(
@@ -5169,7 +5339,7 @@ public class SearchRepository {
       }
       case Entity.DATA_PRODUCT -> updateChildrenOrRetryLater(
           globalAliasAndStagedIndexes(),
-          new ImmutablePair<>("dataProducts.id", docId),
+          new ImmutablePair<>(DATA_PRODUCTS_ID, docId),
           new ImmutablePair<>(
               REMOVE_DATA_PRODUCTS_CHILDREN_SCRIPT,
               Collections.singletonMap("fqn", entity.getFullyQualifiedName())));
@@ -6228,6 +6398,15 @@ public class SearchRepository {
   }
 
   public void deleteRelationshipFromSearch(UUID fromTableId, UUID toTableId) {
+    if (queuedAsFanOut(
+        new OrderedLaneTask(
+            () -> deleteRelationshipFromSearch(fromTableId, toTableId),
+            "deleteRelationshipFromSearch",
+            fromTableId.toString(),
+            null,
+            Entity.TABLE))) {
+      return;
+    }
     String relationDocId = fromTableId.toString() + "-" + toTableId.toString();
     try {
       updateChildrenOrRetryLater(

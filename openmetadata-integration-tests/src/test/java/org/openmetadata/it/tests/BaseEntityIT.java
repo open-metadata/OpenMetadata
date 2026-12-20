@@ -46,6 +46,7 @@ import org.openmetadata.it.util.BulkApi;
 import org.openmetadata.it.util.CustomPropertyValueContract;
 import org.openmetadata.it.util.EntityValidation;
 import org.openmetadata.it.util.LineageCsvExport;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -2106,6 +2107,7 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
    * `v1/search/get/<index>/doc/<id>` endpoint so subclasses don't need to override.
    */
   protected void awaitEntityIndexed(UUID id) {
+    QueuedSearchWrites.await();
     OpenMetadataClient client = SdkClients.adminClient();
     String docPath = "/v1/search/get/" + getSearchIndex() + "/doc/" + id;
     Awaitility.await("Entity " + id + " indexed in " + getSearchIndex())
@@ -2685,6 +2687,7 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
         dataProduct.getFullyQualifiedName(),
         apiDataProducts.path(0).path("fullyQualifiedName").asText());
 
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for minimal data product PATCH to update search-backed assets")
         .atMost(Duration.ofSeconds(60))
         .pollDelay(Duration.ZERO)
@@ -6624,6 +6627,7 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
     T entity = createEntity(createRequest);
 
     // Poll until entity appears in search index (async indexing may take time)
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for entity to appear in search index")
         .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(200))
@@ -6652,6 +6656,7 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
     T entity = createEntity(createRequest);
 
     // Poll until entity appears in search index before delete
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for entity to appear in search index")
         .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(200))
@@ -6688,6 +6693,7 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
     T entity = createEntity(createRequest);
 
     // Poll until entity appears in search index
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for entity to appear in search index")
         .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(200))
@@ -6716,6 +6722,7 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
     T entity = createEntity(createRequest);
 
     // First wait for entity to appear in search index
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for entity to appear in search index")
         .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(200))
@@ -6735,6 +6742,7 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
     T updated = patchEntity(entity.getId().toString(), entity);
 
     // Wait for updated entity to be reflected in search
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for search to reflect update")
         .pollDelay(Duration.ZERO)
         .pollInterval(Duration.ofMillis(200))
@@ -6841,6 +6849,7 @@ public abstract class BaseEntityIT<T extends EntityInterface<?>, K> {
    * Subclasses should override to use entity-specific search.
    */
   protected String searchForEntity(String entityId) throws Exception {
+    QueuedSearchWrites.await();
     OpenMetadataClient client = SdkClients.adminClient();
     return client.search().query("id:" + entityId).index(getSearchIndexName()).size(1).execute();
   }

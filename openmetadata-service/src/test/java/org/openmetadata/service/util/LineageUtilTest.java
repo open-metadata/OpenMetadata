@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
@@ -38,7 +39,9 @@ import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.events.lifecycle.OrderedLaneTask;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.search.LiveSearchWrites;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
 
@@ -65,6 +68,7 @@ class LineageUtilTest {
 
   private static SearchRepository failingRemoval(final Exception failure) throws IOException {
     final SearchRepository repository = mock(SearchRepository.class);
+    runQueuedWritesInline(repository);
     final SearchClient client = mock(SearchClient.class);
     when(repository.getSearchClient()).thenReturn(client);
     when(repository.getIndexOrAliasName(SearchClient.GLOBAL_SEARCH_ALIAS)).thenReturn("all");
@@ -99,6 +103,7 @@ class LineageUtilTest {
     CollectionDAO.EntityRelationshipDAO relationshipDAO =
         mock(CollectionDAO.EntityRelationshipDAO.class);
     SearchRepository searchRepository = mock(SearchRepository.class);
+    runQueuedWritesInline(searchRepository);
     SearchClient searchClient = mock(SearchClient.class);
 
     when(collectionDAO.relationshipDAO()).thenReturn(relationshipDAO);
@@ -173,6 +178,7 @@ class LineageUtilTest {
     CollectionDAO.EntityRelationshipDAO relationshipDAO =
         mock(CollectionDAO.EntityRelationshipDAO.class);
     SearchRepository searchRepository = mock(SearchRepository.class);
+    runQueuedWritesInline(searchRepository);
     SearchClient searchClient = mock(SearchClient.class);
     LineageDetails lineageDetails =
         new LineageDetails().withAssetEdges(2).withSource(LineageDetails.Source.CHILD_ASSETS);
@@ -476,6 +482,7 @@ class LineageUtilTest {
     CollectionDAO.EntityRelationshipDAO relationshipDAO =
         mock(CollectionDAO.EntityRelationshipDAO.class);
     SearchRepository searchRepository = mock(SearchRepository.class);
+    runQueuedWritesInline(searchRepository);
     when(collectionDAO.relationshipDAO()).thenReturn(relationshipDAO);
     when(searchRepository.getSearchClient()).thenReturn(mock(SearchClient.class));
     when(searchRepository.getIndexMapping(Entity.DATA_PRODUCT))
@@ -562,6 +569,7 @@ class LineageUtilTest {
           .thenAnswer(
               invocation ->
                   List.of(invocation.getArgument(0, IndexMapping.class).getIndexName("cluster")));
+      runQueuedWritesInline(searchRepository);
     }
 
     private void adjust(int delta) {
@@ -664,6 +672,7 @@ class LineageUtilTest {
     CollectionDAO.EntityRelationshipDAO relationshipDAO =
         mock(CollectionDAO.EntityRelationshipDAO.class);
     SearchRepository searchRepository = mock(SearchRepository.class);
+    runQueuedWritesInline(searchRepository);
     SearchClient searchClient = mock(SearchClient.class);
 
     when(collectionDAO.relationshipDAO()).thenReturn(relationshipDAO);
@@ -724,6 +733,7 @@ class LineageUtilTest {
         .thenReturn(IndexMapping.builder().indexName("domain_search").build());
     when(searchRepository.getWriteIndexNames(any(IndexMapping.class)))
         .thenReturn(List.of("domain_search"));
+    runQueuedWritesInline(searchRepository);
 
     try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
       mockedEntity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
@@ -957,6 +967,19 @@ class LineageUtilTest {
         .fromId(ref.getId().toString())
         .fromEntity(ref.getType())
         .build();
+  }
+
+  /** Runs queued search writes on the calling thread, where the static mocks apply. */
+  private static void runQueuedWritesInline(SearchRepository searchRepository) {
+    LiveSearchWrites liveWrites = mock(LiveSearchWrites.class);
+    doAnswer(
+            call -> {
+              call.<OrderedLaneTask>getArgument(0).run();
+              return null;
+            })
+        .when(liveWrites)
+        .queue(any(OrderedLaneTask.class));
+    when(searchRepository.getLiveWrites()).thenReturn(liveWrites);
   }
 
   @Test

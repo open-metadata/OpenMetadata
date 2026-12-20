@@ -18,6 +18,7 @@ import java.util.function.Supplier;
 import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.DeferredSearchWrites;
 import org.openmetadata.service.util.LineageUtil;
 import org.openmetadata.service.util.PostCommitActionQueue;
 
@@ -73,7 +74,7 @@ final class LineageWriteTransaction {
     final List<LineageUtil.DeferredLineageEsWrite> searchWrites =
         ownsSearchWrites ? LineageUtil.drainLineageDeferred() : List.of();
     final List<Runnable> actions = ownsActions ? PostCommitActionQueue.drain() : List.of();
-    LineageUtil.runDeferred(searchWrites);
+    DeferredSearchWrites.runLineage(searchWrites);
     PostCommitActionQueue.run(actions);
   }
 

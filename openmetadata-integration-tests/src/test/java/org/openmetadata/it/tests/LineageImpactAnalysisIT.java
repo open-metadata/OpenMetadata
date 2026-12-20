@@ -29,6 +29,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.CsvJobClient;
 import org.openmetadata.it.util.LineageCsvExport;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -957,6 +958,7 @@ public class LineageImpactAnalysisIT {
     int downDepth = direction.equals("Downstream") ? depth : 0;
 
     String[] result = {null};
+    QueuedSearchWrites.await();
     Awaitility.await("searchLineageWithDirection")
         .atMost(Duration.ofSeconds(30))
         .pollInterval(Duration.ofMillis(250))
@@ -1078,6 +1080,7 @@ public class LineageImpactAnalysisIT {
   }
 
   private void waitForSearchIndex(String fqn) {
+    QueuedSearchWrites.await();
     Awaitility.await("Wait for ES index of " + fqn)
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofMillis(250))

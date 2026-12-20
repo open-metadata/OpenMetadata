@@ -42,6 +42,7 @@ import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.factories.TopicTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.NamespaceCleanup;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.SharedResourceLocks;
@@ -1474,6 +1475,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     GlossaryTerm updated = patchEntity(term.getId().toString(), term);
     assertEquals(EntityStatus.DEPRECATED, updated.getEntityStatus());
 
+    QueuedSearchWrites.await();
     Awaitility.await("Glossary term status should be reflected in search")
         .atMost(java.time.Duration.ofSeconds(30))
         .pollInterval(java.time.Duration.ofMillis(500))
@@ -3143,6 +3145,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     client.glossaries().update(fetchedGlossary.getId().toString(), fetchedGlossary);
 
     String termId = term.getId().toString();
+    QueuedSearchWrites.await();
     Awaitility.await("GlossaryTerm search index should reflect inherited owner from glossary")
         .atMost(Duration.ofSeconds(30))
         .pollDelay(Duration.ZERO)
@@ -3198,6 +3201,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     GlossaryTerm term = createEntity(termRequest);
 
     String termId = term.getId().toString();
+    QueuedSearchWrites.await();
     Awaitility.await("GlossaryTerm search index should reflect inherited reviewers from glossary")
         .atMost(Duration.ofSeconds(30))
         .pollDelay(Duration.ZERO)
@@ -3284,6 +3288,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
                 .withParent(deepestParent)
                 .withDescription("Child matching " + word));
       }
+      QueuedSearchWrites.await();
 
       String ownGlossary =
           "{\"query\":{\"term\":{\"glossary.name.keyword\":\""
@@ -3851,6 +3856,8 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
     ValidateGlossaryTagsRequest validate =
         new ValidateGlossaryTagsRequest().withGlossaryTags(List.of(setup.glossaryTagLabel));
     String path = "/v1/glossaryTerms/" + setup.term.getId() + "/tags/validate";
+    // Which of the assets the caller may view is read from their search documents.
+    QueuedSearchWrites.await();
     BulkOperationResult result =
         denied.getHttpClient().execute(HttpMethod.PUT, path, validate, BulkOperationResult.class);
 
@@ -5281,6 +5288,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
 
   private void awaitTableGlossaryTag(
       OpenMetadataClient client, ObjectMapper mapper, String tableId, String expectedGlossaryFqn) {
+    QueuedSearchWrites.await();
     Awaitility.await("table search doc carries glossary tag " + expectedGlossaryFqn)
         .atMost(Duration.ofSeconds(60))
         .pollDelay(Duration.ZERO)
@@ -5316,6 +5324,7 @@ public class GlossaryTermResourceIT extends BaseEntityIT<GlossaryTerm, CreateGlo
       OpenMetadataClient client, ObjectMapper mapper, String glossaryFqn, String tableId) {
     String queryFilter =
         "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"tags.tagFQN\":\"" + glossaryFqn + "\"}}]}}}";
+    QueuedSearchWrites.await();
     Awaitility.await("asset is searchable by glossary tag " + glossaryFqn)
         .atMost(Duration.ofSeconds(60))
         .pollDelay(Duration.ZERO)

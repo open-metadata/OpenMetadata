@@ -41,6 +41,7 @@ import {
   visitEntityPageByFqn,
   waitForAllLoadersToDisappear,
 } from './entity';
+import { searchAssetPickerUntilListed } from './waitHelpers';
 
 const waitForSearchDebounce = async (page: Page) => {
   // Wait for loader to appear and disappear after search
@@ -547,10 +548,20 @@ export const checkDomainDisplayName = async (
   );
 };
 
+/**
+ * The count comes from search, which is eventually consistent: a count the
+ * page read just after adding or removing assets can be stale, so the page is
+ * reloaded between reads to query it afresh.
+ */
 export const checkAssetsCount = async (page: Page, count: number) => {
+  let hasRead = false;
   await expect
     .poll(
       async () => {
+        if (hasRead) {
+          await page.reload({ waitUntil: 'domcontentloaded' });
+        }
+        hasRead = true;
         const text = await page
           .getByTestId('assets')
           .getByTestId('count')
@@ -558,7 +569,7 @@ export const checkAssetsCount = async (page: Page, count: number) => {
 
         return text?.trim();
       },
-      { timeout: 30_000, intervals: [500, 1_000, 2_000] }
+      { timeout: 60_000, intervals: [1_000, 2_000, 3_000] }
     )
     .toBe(count.toString());
 };
@@ -676,19 +687,15 @@ export const addServicesToDomain = async (
   await assetRes;
 
   for (const { name = '', fullyQualifiedName: fqn } of services) {
-    const searchRes = page.waitForResponse(
-      `/api/v1/search/query?q=${name}&index=all&from=0&size=25&*`
+    const serviceCard = page.locator(`[data-testid="table-data-card_${fqn}"]`);
+    await searchAssetPickerUntilListed(
+      page,
+      page.getByTestId('asset-selection-modal').getByTestId('searchbar'),
+      name,
+      serviceCard
     );
-    await page
-      .getByTestId('asset-selection-modal')
-      .getByTestId('searchbar')
-      .fill(name);
-    await searchRes;
 
-    await page
-      .locator(`[data-testid="table-data-card_${fqn}"]`)
-      .getByTestId('asset-checkbox')
-      .click();
+    await serviceCard.getByTestId('asset-checkbox').click();
   }
 
   const assetsAddRes = page.waitForResponse(
@@ -736,20 +743,15 @@ export const addAssetsToDataProduct = async (
       );
     }
 
-    const searchRes = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/search/query') &&
-        response.url().includes(`q=${name}`) &&
-        response.url().includes('index=all') &&
-        response.url().includes('size=25')
+    const assetCard = page.locator(`[data-testid="table-data-card_${fqn}"]`);
+    await searchAssetPickerUntilListed(
+      page,
+      page.getByTestId('searchbar'),
+      name,
+      assetCard
     );
-    await page.getByTestId('searchbar').fill(name);
-    await searchRes;
 
-    await page
-      .locator(`[data-testid="table-data-card_${fqn}"]`)
-      .getByTestId('asset-checkbox')
-      .click();
+    await assetCard.getByTestId('asset-checkbox').click();
   }
 
   const assetsAddRes = page.waitForResponse(

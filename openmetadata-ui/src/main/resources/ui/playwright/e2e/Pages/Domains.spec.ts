@@ -32,6 +32,7 @@ import {
 } from '../../utils/domain';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
 import { sidebarClick } from '../../utils/sidebar';
+import { searchAssetPickerUntilListed } from '../../utils/waitHelpers';
 const test = base.extend<{
   page: Page;
 }>({
@@ -133,20 +134,15 @@ test.describe('Domain asset dryRun — add confirmation', () => {
   const pickAssetInModal = async (page: Page, table: TableClass) => {
     const name = table.entityResponseData.name ?? '';
     const fqn = table.entityResponseData.fullyQualifiedName ?? '';
-    const searchRes = page.waitForResponse(
-      `/api/v1/search/query?q=${encodeURIComponent(
-        name
-      )}&index=all&from=0&size=25&*`
+    const assetCard = page.locator(`[data-testid="table-data-card_${fqn}"]`);
+    await searchAssetPickerUntilListed(
+      page,
+      page.getByTestId('asset-selection-modal').getByTestId('searchbar'),
+      name,
+      assetCard
     );
-    await page
-      .getByTestId('asset-selection-modal')
-      .getByTestId('searchbar')
-      .fill(name);
-    await searchRes;
-    await page
-      .locator(`[data-testid="table-data-card_${fqn}"]`)
-      .getByTestId('asset-checkbox')
-      .click();
+
+    await assetCard.getByTestId('asset-checkbox').click();
   };
 
   test(

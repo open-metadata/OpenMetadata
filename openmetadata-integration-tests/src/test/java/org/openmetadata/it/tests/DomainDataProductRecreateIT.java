@@ -26,6 +26,7 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.QueuedSearchWrites;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -137,6 +138,7 @@ public class DomainDataProductRecreateIT {
 
   private static boolean hasAsset(
       final OpenMetadataClient client, final DataProduct product, final Table table) {
+    QueuedSearchWrites.await();
     return client
         .getHttpClient()
         .executeForString(

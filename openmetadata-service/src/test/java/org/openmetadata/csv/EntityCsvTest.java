@@ -85,6 +85,7 @@ import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.rules.RuleEngine;
+import org.openmetadata.service.search.LiveSearchWrites;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.ImpersonationContext;
@@ -1395,7 +1396,7 @@ public class EntityCsvTest {
       testCsv.flushPendingEntityOperations();
 
       assertEquals(2, testCsv.importResult.getNumberOfRowsPassed());
-      assertEquals(List.of(createdEntity, updatedEntity), testCsv.pendingSearchIndexUpdates);
+      assertEquals(List.of(createdEntity, updatedEntity), pendingEntities(testCsv));
       assertEquals(2, testCsv.pendingChangeEvents.size());
       assertTrue(testCsv.pendingEntityOperations.isEmpty());
       assertTrue(testCsv.pendingEntityFQNs.isEmpty());
@@ -1455,7 +1456,7 @@ public class EntityCsvTest {
       assertEquals(1, testCsv.importResult.getNumberOfRowsPassed());
       assertEquals(1, testCsv.importResult.getNumberOfRowsFailed());
       assertEquals("individual insert failed", testCsv.pendingCsvResults.get(failedRecord));
-      assertEquals(List.of(successfulEntity), testCsv.pendingSearchIndexUpdates);
+      assertEquals(List.of(successfulEntity), pendingEntities(testCsv));
       assertTrue(testCsv.pendingEntityOperations.isEmpty());
     }
   }
@@ -1563,7 +1564,7 @@ public class EntityCsvTest {
       assertEquals(1, testCsv.importResult.getNumberOfRowsPassed());
       assertEquals(1, testCsv.pendingEntityOperations.size());
       assertEquals(dependentEntity, testCsv.pendingEntityOperations.get(0).entity);
-      assertEquals(List.of(firstEntity), testCsv.pendingSearchIndexUpdates);
+      assertEquals(List.of(firstEntity), pendingEntities(testCsv));
       assertEquals(1, testCsv.pendingChangeEvents.size());
       assertFalse(testCsv.pendingEntityFQNs.contains(firstEntity.getFullyQualifiedName()));
       assertTrue(testCsv.pendingEntityFQNs.contains(dependentEntity.getFullyQualifiedName()));
@@ -1727,7 +1728,7 @@ public class EntityCsvTest {
       assertEquals(1, testCsv.importResult.getNumberOfRowsPassed());
       assertEquals(1, testCsv.pendingEntityOperations.size());
       assertEquals(dependentEntity, testCsv.pendingEntityOperations.get(0).entity);
-      assertEquals(List.of(firstEntity), testCsv.pendingSearchIndexUpdates);
+      assertEquals(List.of(firstEntity), pendingEntities(testCsv));
       assertEquals(1, testCsv.pendingChangeEvents.size());
       assertFalse(testCsv.pendingEntityFQNs.contains(firstEntity.getFullyQualifiedName()));
       assertTrue(testCsv.pendingEntityFQNs.contains(dependentEntity.getFullyQualifiedName()));
@@ -1872,7 +1873,7 @@ public class EntityCsvTest {
       testCsv.invokeCreateChangeEventAndUpdateInES(noChangeResponse, "admin");
       testCsv.invokeCreateChangeEventForBatchedEntity(entity, EventType.ENTITY_CREATED);
 
-      assertEquals(List.of(entity), testCsv.pendingSearchIndexUpdates);
+      assertEquals(List.of(entity), pendingEntities(testCsv));
       assertEquals(2, testCsv.pendingChangeEvents.size());
       assertTrue(testCsv.pendingChangeEvents.get(0).contains(entity.getFullyQualifiedName()));
       assertTrue(testCsv.pendingChangeEvents.get(1).contains(entity.getFullyQualifiedName()));
@@ -2752,43 +2753,26 @@ public class EntityCsvTest {
   }
 
   @Test
-  void test_flushPendingSearchIndexUpdatesClearsQueueOnSuccessAndFailure() {
+  void test_flushedSearchUpdatesKeepTheTimeTheirEntityWasRead() {
     SearchRepository searchRepository = mock(SearchRepository.class);
-    Table successEntity = tableEntity("orders", "service.db.schema.orders", "Orders");
-    Table failedEntity = tableEntity("payments", "service.db.schema.payments", "Payments");
-    List<List<EntityInterface<?>>> capturedBatches = new ArrayList<>();
+    LiveSearchWrites liveWrites = mock(LiveSearchWrites.class);
+    Table orders = tableEntity("orders", "service.db.schema.orders", "Orders");
+    Table payments = tableEntity("payments", "service.db.schema.payments", "Payments");
 
-    TestCsv successfulCsv = new TestCsv();
-    successfulCsv.pendingSearchIndexUpdates.add(successEntity);
+    TestCsv testCsv = new TestCsv();
+    testCsv.pendingSearchIndexUpdates.add(new ImportedEntity(orders, 1_000L));
+    testCsv.pendingSearchIndexUpdates.add(new ImportedEntity(payments, 2_000L));
 
     try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
       entity.when(Entity::getSearchRepository).thenReturn(searchRepository);
-      Mockito.doAnswer(
-              invocation -> {
-                capturedBatches.add(new ArrayList<>(invocation.getArgument(0)));
-                return null;
-              })
-          .when(searchRepository)
-          .updateEntitiesBulk(Mockito.anyList());
-      successfulCsv.flushPendingSearchIndexUpdates();
-      assertEquals(List.of(successEntity), capturedBatches.get(0));
-      assertTrue(successfulCsv.pendingSearchIndexUpdates.isEmpty());
+      Mockito.when(searchRepository.getLiveWrites()).thenReturn(liveWrites);
+
+      testCsv.flushPendingSearchIndexUpdates();
     }
 
-    TestCsv failingCsv = new TestCsv();
-    failingCsv.pendingSearchIndexUpdates.add(failedEntity);
-    SearchRepository failingRepository = mock(SearchRepository.class);
-
-    try (MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class)) {
-      entity.when(Entity::getSearchRepository).thenReturn(failingRepository);
-      Mockito.doThrow(new IllegalStateException("search bulk failed"))
-          .when(failingRepository)
-          .updateEntitiesBulk(List.of(failedEntity));
-
-      failingCsv.flushPendingSearchIndexUpdates();
-
-      assertTrue(failingCsv.pendingSearchIndexUpdates.isEmpty());
-    }
+    Mockito.verify(liveWrites).updateEntityIndexReadAt(orders, 1_000L);
+    Mockito.verify(liveWrites).updateEntityIndexReadAt(payments, 2_000L);
+    assertTrue(testCsv.pendingSearchIndexUpdates.isEmpty());
   }
 
   @Test
@@ -2927,7 +2911,7 @@ public class EntityCsvTest {
 
       User redactedUser = assertInstanceOf(User.class, eventEntity[0]);
       assertNull(redactedUser.getAuthenticationMechanism());
-      assertEquals(List.of(user), userCsv.pendingSearchIndexUpdates);
+      assertEquals(List.of(user), pendingEntities(userCsv));
       assertEquals(1, userCsv.pendingChangeEvents.size());
       assertTrue(userCsv.pendingChangeEvents.getFirst().contains("charlie"));
       assertEquals(1, userCsv.importResult.getNumberOfRowsPassed());
@@ -3640,5 +3624,11 @@ public class EntityCsvTest {
         .withType(type)
         .withName(name)
         .withFullyQualifiedName(name);
+  }
+
+  private static List<EntityInterface<?>> pendingEntities(EntityCsv<?> csv) {
+    return csv.pendingSearchIndexUpdates.stream()
+        .<EntityInterface<?>>map(ImportedEntity::entity)
+        .toList();
   }
 }

@@ -162,14 +162,14 @@ class EntityCsvImportLoopTest {
         case "skipped" -> {}
         default -> {
           importSuccess(printer, row, "created");
-          pendingSearchIndexUpdates.add(new Table().withName(row.get(0)));
+          pendingSearchIndexUpdates.add(ImportedEntity.readNow(new Table().withName(row.get(0))));
         }
       }
     }
 
     @Override
     protected void flushPendingSearchIndexUpdates() {
-      pendingSearchIndexUpdates.forEach(entity -> indexed.add(entity.getName()));
+      pendingSearchIndexUpdates.forEach(imported -> indexed.add(imported.entity().getName()));
       pendingSearchIndexUpdates.clear();
     }
 

@@ -40,6 +40,7 @@ import org.openmetadata.service.cache.CacheBundle;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.lineage.LineageSceneCache;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
+import org.openmetadata.service.search.DeferredSearchWrites;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
 
@@ -84,7 +85,12 @@ public class LineageUtil {
    * (the same entity-keyed recovery the direct entity-index path uses) instead of silently losing
    * the edge — the DB lineage rows were already committed inside the transaction.
    */
-  public record DeferredLineageEsWrite(Runnable esWrite, EntityReference toEntity) {
+  public record DeferredLineageEsWrite(
+      Runnable esWrite, EntityReference toEntity, boolean runsOnCommit) {
+    public DeferredLineageEsWrite(final Runnable esWrite, final EntityReference toEntity) {
+      this(esWrite, toEntity, false);
+    }
+
     public void run() {
       esWrite.run();
     }
@@ -151,32 +157,34 @@ public class LineageUtil {
 
   private static void deferOrRun(Runnable esWrite, EntityReference toEntity) {
     List<DeferredLineageEsWrite> deferred = DEFERRED_LINEAGE_ES.get();
+    DeferredLineageEsWrite write = new DeferredLineageEsWrite(esWrite, toEntity);
     if (deferred != null) {
-      deferred.add(new DeferredLineageEsWrite(esWrite, toEntity));
+      deferred.add(write);
     } else {
-      esWrite.run();
+      Entity.getSearchRepository().getLiveWrites().queue(DeferredSearchWrites.lineageTask(write));
     }
   }
 
   /**
-   * Runs {@code searchWrite} after the open deferral scope's transaction commits, or now when none
-   * is open. {@code toEntity} is the entity whose document is enqueued for a retry if it fails.
+   * Queues {@code searchWrite} on the lane of {@code toEntity}, the entity whose document holds the
+   * edge, once the open deferral scope's transaction commits, or now when none is open. That
+   * document is retried if the write fails.
    */
   public static void runAfterCommit(Runnable searchWrite, EntityReference toEntity) {
     deferOrRun(searchWrite, toEntity);
   }
 
   /**
-   * Runs captured lineage search writes, enqueuing the document of any that fails to the search
-   * index retry queue: the database rows they mirror are already committed.
+   * Runs {@code work} on the committing thread right after the commit, or now when no scope is open.
+   * For work the writer's next read depends on, such as dropping a cached copy of the edge: a search
+   * write runs later, on its entity's lane.
    */
-  public static void runDeferred(List<DeferredLineageEsWrite> writes) {
-    for (DeferredLineageEsWrite write : writes) {
-      try {
-        write.run();
-      } catch (RuntimeException e) {
-        enqueueRetry(write.toEntity(), e);
-      }
+  public static void runOnCommit(Runnable work) {
+    List<DeferredLineageEsWrite> deferred = DEFERRED_LINEAGE_ES.get();
+    if (deferred == null) {
+      work.run();
+    } else {
+      deferred.add(new DeferredLineageEsWrite(work, null, true));
     }
   }
 

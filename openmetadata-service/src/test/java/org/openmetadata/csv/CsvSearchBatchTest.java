@@ -24,7 +24,6 @@ import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
-import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.service.Entity;
@@ -68,10 +67,10 @@ class CsvSearchBatchTest {
     assertFalse(userInlineWriteRan.get());
     assertFalse(teamCascadeWriteRan.get());
 
-    final List<EntityInterface<?>> toBulkIndex = batch.close();
+    final List<ImportedEntity> toBulkIndex = batch.close();
 
     assertFalse(SearchRepository.isSearchWriteDeferralActive());
-    assertEquals(List.of(user), toBulkIndex);
+    assertEquals(List.of(user), toBulkIndex.stream().map(ImportedEntity::entity).toList());
     assertFalse(userInlineWriteRan.get());
     assertTrue(teamCascadeWriteRan.get());
   }
