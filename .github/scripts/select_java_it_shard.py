@@ -500,9 +500,10 @@ def allocate_shards(
 
     Every group starts at one shard (more only if its -Dit.test list would be too long). The next
     shard always goes to the group whose slowest shard is the run's slowest, the bottleneck, until
-    the run holds model.max_run_shards shards or one more shard would shorten the bottleneck by
-    less than MIN_SHARD_GAIN_SECONDS: then no runner left could end the run sooner. For a min-max
-    goal where more shards never slow a group down, feeding the bottleneck is optimal.
+    the run holds model.max_run_shards shards, the bottleneck is at its pool cap, or no number of
+    the runners left would shorten it by MIN_SHARD_GAIN_SECONDS per added shard. Looking past the
+    next shard matters: whole classes can leave n+1 shards no faster than n, yet n+2 faster. For a
+    min-max goal where more shards never slow a group down, feeding the bottleneck is optimal.
     """
     cache: dict[tuple[tuple[str, str], int], list[_Bin]] = {}
 
@@ -526,7 +527,9 @@ def allocate_shards(
         n = counts[bottleneck]
         if n >= limit[bottleneck]:
             break
-        gain = _slowest(packed(bottleneck, n)) - _slowest(packed(bottleneck, n + 1))
+        now = _slowest(packed(bottleneck, n))
+        reach = min(limit[bottleneck], n + model.max_run_shards - sum(counts.values()))
+        gain = max((now - _slowest(packed(bottleneck, k))) / (k - n) for k in range(n + 1, reach + 1))
         if gain < MIN_SHARD_GAIN_SECONDS:
             break
         counts[bottleneck] = n + 1

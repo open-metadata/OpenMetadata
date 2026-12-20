@@ -196,13 +196,20 @@ def _timing_profiles() -> list[str]:
     return sorted(raw["profiles"])
 
 
+def _ci_shard_counts(model) -> dict[str, dict[str, int]]:
+    """The split CI runs: both profiles share one run cap, as main computes it."""
+    return SELECTOR.run_shard_counts(
+        {p: SELECTOR.discover_test_classes(profile=p) for p in _timing_profiles()}, model
+    )
+
+
 def test_checked_in_timings_cover_both_ci_profiles_and_fit_the_budget() -> None:
     assert _timing_profiles() == ["mysql-elasticsearch", "postgres-opensearch-redis"]
     model = SELECTOR.load_model(SELECTOR.DEFAULT_TIMINGS_PATH)
     for profile in _timing_profiles():
         classes = SELECTOR.discover_test_classes(profile=profile)
-        shards = SELECTOR.build_all_shards(classes, model)
-        # A pool at its shard cap that still misses the budget means MAX_SHARDS needs raising.
+        shards = SELECTOR.build_all_shards(classes, model, _ci_shard_counts(model)[profile])
+        # A pool at its shard or run cap that still misses the budget: see over_budget's warning.
         assert SELECTOR.over_budget(shards, model) == [], profile
         unmeasured = [c.simple_name for c in classes if not c.measured]
         assert len(unmeasured) <= len(classes) * 0.05, unmeasured
@@ -249,15 +256,16 @@ def test_every_shard_runs_the_one_plan_its_profile_made() -> None:
 
 
 def test_parallel_and_serial_shards_are_balanced_by_weight() -> None:
-    classes = SELECTOR.discover_test_classes()
-    shards = SELECTOR.build_all_shards(classes)
-
-    # The rdf pool is a few long classes, where whole classes cannot balance closely.
-    for pool in ("parallel", "serial"):
-        pool_shards = [s for s in shards.values() if s.pool == pool]
-        weights = [s.estimated_seconds for s in pool_shards]
-        # LPT packing keeps the heaviest shard within 15% of the lightest shard.
-        assert max(weights) <= min(weights) * 1.15, f"{pool}: {weights}"
+    model = SELECTOR.load_model(SELECTOR.DEFAULT_TIMINGS_PATH)
+    counts = _ci_shard_counts(model)
+    for profile in _timing_profiles():
+        classes = SELECTOR.discover_test_classes(profile=profile)
+        shards = SELECTOR.build_all_shards(classes, model, counts[profile])
+        # The rdf pool is a few long classes, where whole classes cannot balance closely.
+        for pool in ("parallel", "serial"):
+            weights = [s.estimated_seconds for s in shards.values() if s.pool == pool]
+            # LPT packing keeps the heaviest shard within 15% of the lightest shard.
+            assert max(weights) <= min(weights) * 1.15, f"{profile} {pool}: {weights}"
 
 
 def test_legacy_unsharded_lanes_remain_resolvable() -> None:
@@ -552,8 +560,8 @@ def test_a_shard_is_added_only_while_it_ends_the_run_30_s_sooner() -> None:
 
 def test_serial_pools_sum_their_classes() -> None:
     serial = [_cls(f"Serial{i}IT", 200.0, pool="serial", isolated=True) for i in range(6)]
-    shards = SELECTOR.build_all_shards(serial, MODEL)
-    # Two 200s classes plus startup fill a 600s shard; a third would not fit.
+    shards = SELECTOR.build_all_shards(serial, replace(MODEL, max_run_shards=3))
+    # A serial shard runs its classes one after another: 2 x 200s plus 100s startup.
     assert _pool_count(shards, "serial") == 3
     assert {s.estimated_seconds for s in shards.values()} == {500.0}
 
@@ -576,11 +584,26 @@ def test_long_concurrent_classes_land_on_different_shards() -> None:
 
 def test_a_pool_at_its_cap_is_reported_over_budget(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(SELECTOR.MAX_SHARDS, "serial", 2)
-    serial = [_cls(f"Serial{i}IT", 300.0, pool="serial", isolated=True) for i in range(4)]
+    # 1900s on 1 shard, 1000s on 2, 700s on 3: only the pool cap stops it at 2.
+    serial = [_cls(f"Serial{i}IT", 300.0, pool="serial", isolated=True) for i in range(6)]
     shards = SELECTOR.build_all_shards(serial, MODEL)
 
     assert _pool_count(shards, "serial") == 2
     assert SELECTOR.over_budget(shards, MODEL) == ["serial-1", "serial-2"]
+
+
+def test_a_shard_that_alone_gains_nothing_is_added_when_the_next_one_does() -> None:
+    # 4 serial classes of 300s: 700s on 2 shards, still 700s on 3, 400s on 4.
+    serial = [_cls(f"Serial{i}IT", 300.0, pool="serial", isolated=True) for i in range(4)]
+
+    assert _pool_count(SELECTOR.build_all_shards(serial, MODEL), "serial") == 4
+
+
+def test_a_list_too_long_for_one_command_line_gets_its_own_shard() -> None:
+    # 30 names of 3000 bytes overflow the 64 KiB -Dit.test argument; the time alone fits 1 shard.
+    long_names = [_cls(f"{'L' * 3000}{i}IT", 1.0) for i in range(30)]
+
+    assert _pool_count(SELECTOR.build_all_shards(long_names, MODEL), "parallel") == 2
 
 
 def test_measured_classes_over_the_limit_are_reported_slowest_first() -> None:
@@ -593,13 +616,13 @@ def test_measured_classes_over_the_limit_are_reported_slowest_first() -> None:
     ]
 
 
-def test_a_run_over_its_runner_cap_drops_the_shard_that_costs_least() -> None:
+def test_a_run_over_its_runner_cap_gives_its_runners_to_the_slowest_group() -> None:
     heavy = [_cls(f"Heavy{i}IT", 100.0) for i in range(60)]  # 3 shards
     light = [_cls(f"Light{i}IT", 100.0) for i in range(24)]  # 2 shards; 1 would take 700s
 
     both = {"heavy": heavy, "light": light}
 
-    # Merging heavy into 2 shards would take 850s, so light loses a shard instead.
+    # heavy ends the run until it holds 3 shards; light gets a second only when one is left.
     capped = SELECTOR.run_shard_counts(both, replace(MODEL, max_run_shards=4))
     assert capped == {"heavy": {"parallel": 3}, "light": {"parallel": 1}}
     roomy = SELECTOR.run_shard_counts(both, replace(MODEL, max_run_shards=5))

@@ -31,8 +31,9 @@ predicted every shard's job within about 2 minutes.
   does, so `select_java_it_shard.py` (`allocate_shards`) treats each (profile, pool) pair as a
   group, starts every group at one shard, and gives each next shard to the group whose slowest
   shard is the run's slowest. It stops at the run cap, at a pool's cap in `MAX_SHARDS` (parallel
-  12, serial 8, rdf 4, multi-node 1), or when one more shard would end that slowest shard less
-  than `MIN_SHARD_GAIN_SECONDS` (30 s) sooner: no runner left could then end the run earlier.
+  12, serial 8, rdf 4, multi-node 1), or when no number of the runners left would end that
+  slowest shard `MIN_SHARD_GAIN_SECONDS` (30 s) per added shard sooner. It looks past the next
+  shard because whole classes can leave n+1 shards no faster than n, yet n+2 faster.
   For a min-max goal where more shards never slow a group down, feeding the bottleneck is
   optimal; packing inside a pool stays the longest-first heuristic below. A fixed time target
   was rejected: it leaves runners idle that could end a small suite sooner, and says nothing
