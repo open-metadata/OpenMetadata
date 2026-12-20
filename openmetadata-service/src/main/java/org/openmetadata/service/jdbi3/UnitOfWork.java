@@ -43,7 +43,9 @@ import org.openmetadata.service.util.PostCommitActionQueue;
  * once, on this thread, after it commits ({@link AfterCommitEffects}). They run after the unit has
  * closed, so an effect that writes opens a unit of its own instead of joining a committed one.
  *
- * <p>The pool's {@link DeadlockRetry.Budget} bounds the unit: its statements wait at most the
+ * <p>The unit's connection comes from the pool its thread belongs to ({@link
+ * WorkflowConnections}), and that pool's {@link DeadlockRetry.Budget} bounds the unit: its
+ * statements wait at most the
  * pool's lock wait for a row (MySQL sets it on each connection the pool opens, Postgres with {@code
  * SET LOCAL} when the unit begins), and its replays stop at the budget's attempts and window.
  */
@@ -53,7 +55,7 @@ public final class UnitOfWork {
   private static final Duration SLOW_UNIT = Duration.ofSeconds(5);
   private static final AtomicLong SAVEPOINT_IDS = new AtomicLong();
 
-  private final DeadlockRetry.Budget budget = DeadlockRetry.REQUEST;
+  private final DeadlockRetry.Budget budget = DeadlockRetry.forCurrentPool();
   private final AfterCommitEffects effects = new AfterCommitEffects();
   private Handle handle;
   private CollectionDAO dao;

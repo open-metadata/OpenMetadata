@@ -87,4 +87,15 @@ class HikariCPDataSourceFactoryIsolationTest {
       assertNull(pool.getConnectionInitSql());
     }
   }
+
+  @Test
+  void mysqlEnginePoolWaitsAtMostTheEngineBudgetForARowLock() {
+    try (HikariDataSource pool = mysql().buildEnginePool("engine", 4)) {
+      assertEquals("SET SESSION innodb_lock_wait_timeout = 10", pool.getConnectionInitSql());
+      assertEquals(READ_COMMITTED, pool.getTransactionIsolation());
+    }
+    try (HikariDataSource pool = postgres().buildEnginePool("engine", 4)) {
+      assertNull(pool.getConnectionInitSql());
+    }
+  }
 }

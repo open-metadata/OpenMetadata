@@ -53,6 +53,7 @@ import org.flowable.common.engine.api.FlowableObjectNotFoundException;
 import org.flowable.common.engine.api.FlowableWrongDbException;
 import org.flowable.common.engine.impl.el.DefaultExpressionManager;
 import org.flowable.common.engine.impl.interceptor.CommandContext;
+import org.flowable.common.engine.impl.persistence.StrongUuidGenerator;
 import org.flowable.engine.HistoryService;
 import org.flowable.engine.ManagementService;
 import org.flowable.engine.ProcessEngine;
@@ -94,6 +95,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.exception.UnhandledServerException;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.BatchParallelism;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
 import org.openmetadata.service.governance.workflows.flowable.MainWorkflow;
 import org.openmetadata.service.governance.workflows.flowable.sql.SqlMapper;
@@ -108,6 +110,7 @@ import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory.PoolWorkload;
 import org.openmetadata.service.jdbi3.SystemRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.WorkflowConnections;
 import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceStateRepository;
@@ -140,12 +143,16 @@ public class WorkflowHandler {
 
   private static final String RUNTIME_POOL_NAME = "flowable-runtime-pool";
 
-  // Headroom above the async executor's worker pool for Flowable's three standing background
-  // threads (async job acquisition, timer job acquisition, reset-expired-jobs) plus the history
-  // cleanup job. Under-sizing here is what MAX_CONCURRENT_TASK_RESOLUTIONS below had to defend
-  // against: Flowable's own default is 10 connections for a 20-worker executor, so a burst blocked
-  // in MyBatis popConnection past the client timeout and stranded tasks in review.
+  // Flowable's three standing background threads (async job acquisition, timer job acquisition,
+  // reset-expired-jobs) plus the history cleanup job. Every connection an engine job, timer or
+  // batch helper opens comes from the runtime pool, OpenMetadata's included, so the pool is sized
+  // to
+  // HikariCP's deadlock floor, T x (Cm - 1) + 1: T threads (the executor's workers, the batch
+  // helpers every batch node shares, these four), each holding at most Cm = 2 connections, its
+  // engine command's and its OpenMetadata unit's. Flowable's ids come from StrongUuidGenerator, so
+  // no command takes a third for an id block.
   private static final int RUNTIME_POOL_HEADROOM = 4;
+  private static final String JOB_THREAD_PREFIX = "flowable-async-job-executor-thread-";
 
   // Page size for draining stale ACT_RE_PROCDEF versions during runtime redeploy. Each
   // save-workflow
@@ -235,11 +242,10 @@ public class WorkflowHandler {
    * run.
    */
   private DataSource runtimeDataSource(int asyncExecutorMaxPoolSize) {
-    int maxPoolSize = asyncExecutorMaxPoolSize + RUNTIME_POOL_HEADROOM;
+    int maxPoolSize =
+        asyncExecutorMaxPoolSize + BatchParallelism.MAX_THREADS + RUNTIME_POOL_HEADROOM + 1;
     if (runtimePool == null || runtimePool.isClosed()) {
-      runtimePool =
-          dataSourceFactory.buildSubsystemPool(
-              RUNTIME_POOL_NAME, maxPoolSize, PoolWorkload.LONG_CHECKOUTS);
+      runtimePool = dataSourceFactory.buildEnginePool(RUNTIME_POOL_NAME, maxPoolSize);
     } else if (runtimePool.getHikariConfigMXBean().getMaximumPoolSize() != maxPoolSize) {
       // Resized rather than rebuilt. A settings save rebuilds the engine, and closing the pool
       // underneath it would abort connections the outgoing engine is still using — and strand the
@@ -251,6 +257,7 @@ public class WorkflowHandler {
           maxPoolSize);
       runtimePool.getHikariConfigMXBean().setMaximumPoolSize(maxPoolSize);
     }
+    WorkflowConnections.register(runtimePool);
     return runtimePool;
   }
 
@@ -324,6 +331,7 @@ public class WorkflowHandler {
   }
 
   private void closeRuntimePool() {
+    WorkflowConnections.unregister(runtimePool);
     runtimePool = closePool(runtimePool);
   }
 
@@ -356,6 +364,9 @@ public class WorkflowHandler {
             ? ProcessEngineConfiguration.DB_SCHEMA_UPDATE_TRUE
             : ProcessEngineConfiguration.DB_SCHEMA_UPDATE_FALSE);
     processEngineConfiguration.setAsyncExecutorActivate(!isMigrationContext);
+    processEngineConfiguration.setIdGenerator(new StrongUuidGenerator());
+    processEngineConfiguration.setAsyncExecutorThreadFactory(
+        WorkflowConnections.enginePoolThreads(JOB_THREAD_PREFIX));
     processEngineConfiguration.setAsyncExecutorCorePoolSize(
         workflowSettings.getExecutorConfiguration().getCorePoolSize());
     processEngineConfiguration.setAsyncExecutorMaxPoolSize(

@@ -17,8 +17,10 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
+import com.zaxxer.hikari.metrics.micrometer.MicrometerMetricsTrackerFactory;
 import io.dropwizard.db.DataSourceFactory;
 import io.dropwizard.db.ManagedDataSource;
+import io.micrometer.core.instrument.Metrics;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.io.PrintWriter;
@@ -95,18 +97,9 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
     initializeAwsRdsIamAuth();
 
     HikariConfig config = buildHikariConfig(name);
-
-    if (metricRegistry != null) {
-      config.setMetricRegistry(metricRegistry);
-    }
-
-    try {
-      config.setMetricsTrackerFactory(
-          new com.zaxxer.hikari.metrics.micrometer.MicrometerMetricsTrackerFactory(
-              io.micrometer.core.instrument.Metrics.globalRegistry));
-    } catch (Exception e) {
-      LOG.debug("Could not set Micrometer metrics tracker: {}", e.getMessage());
-    }
+    // Micrometer, not Dropwizard's registry: HikariCP takes one metrics sink, and every reader of
+    // pool metrics (Prometheus, diagnostics) reads Micrometer, where each pool carries its name.
+    attachMicrometerMetrics(config);
 
     LOG.debug(
         "Creating standard ManagedHikariDataSource (custom DataSource handling done in config)");
@@ -168,6 +161,20 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
    */
   public HikariDataSource buildSubsystemPool(
       String poolName, int maxPoolSize, PoolWorkload workload) {
+    return new HikariDataSource(subsystemConfig(poolName, maxPoolSize, workload));
+  }
+
+  /**
+   * The workflow engine's pool: a {@link PoolWorkload#LONG_CHECKOUTS} subsystem pool whose MySQL
+   * connections wait at most the engine budget for a row lock.
+   */
+  public HikariDataSource buildEnginePool(String poolName, int maxPoolSize) {
+    HikariConfig config = subsystemConfig(poolName, maxPoolSize, PoolWorkload.LONG_CHECKOUTS);
+    boundLockWait(config, DeadlockRetry.ENGINE);
+    return new HikariDataSource(config);
+  }
+
+  private HikariConfig subsystemConfig(String poolName, int maxPoolSize, PoolWorkload workload) {
     initializeAwsRdsIamAuth();
     HikariConfig config = buildHikariConfig(poolName, workload);
     config.setMaximumPoolSize(maxPoolSize);
@@ -177,9 +184,8 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
     if (workload != PoolWorkload.SHORT_STATEMENTS && !hasExplicitLeakDetectionThreshold()) {
       config.setLeakDetectionThreshold(0);
     }
-    // The request pool gets Dropwizard's MetricRegistry in build(); these pools have no registry
-    // to attach to, so wire them to the global Micrometer registry instead. Without this a
-    // subsystem pool running dry is invisible — it surfaces only as unexplained slow workflows.
+    // Without this a subsystem pool running dry is invisible: it surfaces only as unexplained slow
+    // workflows.
     attachMicrometerMetrics(config);
     // Defer the first physical connect to first getConnection() rather than to pool construction.
     // These pools are built during startup, after the request pool has already proven the database
@@ -195,7 +201,7 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
         config.getTransactionIsolation() != null
             ? config.getTransactionIsolation()
             : "driver default");
-    return new HikariDataSource(config);
+    return config;
   }
 
   private boolean hasExplicitLeakDetectionThreshold() {
@@ -205,23 +211,21 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
   }
 
   private static void attachMicrometerMetrics(HikariConfig config) {
-    try {
-      config.setMetricsTrackerFactory(
-          new com.zaxxer.hikari.metrics.micrometer.MicrometerMetricsTrackerFactory(
-              io.micrometer.core.instrument.Metrics.globalRegistry));
-    } catch (Exception e) {
-      LOG.debug("Could not set Micrometer metrics tracker: {}", e.getMessage());
-    }
+    config.setMetricsTrackerFactory(new MicrometerMetricsTrackerFactory(Metrics.globalRegistry));
   }
 
   /** The request pool. On MySQL its connections wait at most the request budget for a row lock. */
   HikariConfig buildHikariConfig(String poolNameToUse) {
     HikariConfig config = buildHikariConfig(poolNameToUse, PoolWorkload.SHORT_STATEMENTS);
-    if (isMySql()) {
-      config.setConnectionInitSql(
-          MYSQL_LOCK_WAIT_SQL.formatted(DeadlockRetry.REQUEST.lockWait().toSeconds()));
-    }
+    boundLockWait(config, DeadlockRetry.REQUEST);
     return config;
+  }
+
+  // Postgres bounds it per unit instead, with SET LOCAL, which transaction-pooling proxies keep.
+  private void boundLockWait(HikariConfig config, DeadlockRetry.Budget budget) {
+    if (isMySql()) {
+      config.setConnectionInitSql(MYSQL_LOCK_WAIT_SQL.formatted(budget.lockWait().toSeconds()));
+    }
   }
 
   private boolean isMySql() {

@@ -53,7 +53,15 @@ import org.apache.commons.lang3.exception.ExceptionUtils;
 public final class DeadlockRetry {
   /** API request threads: answer 503 rather than hold a request while the pool drains. */
   public static final Budget REQUEST =
-      new Budget("request", Duration.ofSeconds(5), 3, Duration.ofSeconds(15));
+      new Budget("request", Duration.ofSeconds(5), 3, Duration.ofSeconds(15), true);
+
+  /**
+   * Engine job, timer and batch helper threads: a failure that outlasts the budget goes back to
+   * Flowable, which retries the job and then dead-letters it. The window never ends it first: four
+   * attempts of a 10 s lock wait end within it.
+   */
+  public static final Budget ENGINE =
+      new Budget("engine", Duration.ofSeconds(10), 4, Duration.ofMinutes(1), false);
 
   private static final IntervalFunction BACKOFF =
       IntervalFunction.ofExponentialRandomBackoff(50, 2.0, 0.5);
@@ -110,6 +118,11 @@ public final class DeadlockRetry {
           operation.run();
           return null;
         });
+  }
+
+  /** The budget of the pool this thread's connections come from. */
+  static Budget forCurrentPool() {
+    return WorkflowConnections.isOnEnginePool() ? ENGINE : REQUEST;
   }
 
   /**
@@ -198,10 +211,12 @@ public final class DeadlockRetry {
 
   /**
    * One pool's limits: how long a statement waits for a row lock, and how many attempts a unit on
-   * the pool gets within how long a window. A transient failure that outlasts them answers 503 with
-   * Retry-After, so the client retries instead of a request thread waiting on.
+   * the pool gets within how long a window. On a pool that {@code answersBusy}, a transient failure
+   * that outlasts them answers 503 with Retry-After, so the client retries instead of a request
+   * thread waiting on; elsewhere it is rethrown.
    */
-  public record Budget(String pool, Duration lockWait, int attempts, Duration window) {
+  public record Budget(
+      String pool, Duration lockWait, int attempts, Duration window, boolean answersBusy) {
 
     /** Runs {@code attempt}, and again after a transient failure while the budget lasts. */
     public <T> T execute(final Supplier<T> attempt) {
@@ -222,8 +237,10 @@ public final class DeadlockRetry {
       final String reason = transientReason(failure).orElseThrow(() -> failure);
       if (number >= attempts || System.nanoTime() >= deadline) {
         Metrics.counter("om.unit.exhausted", POOL_TAG, pool).increment();
-        throw new ServiceUnavailableException(
-            "The database is busy; retry the request", lockWait.toSeconds(), failure);
+        throw answersBusy
+            ? new ServiceUnavailableException(
+                "The database is busy; retry the request", lockWait.toSeconds(), failure)
+            : failure;
       }
       Metrics.counter("om.unit.retries", POOL_TAG, pool, "reason", reason).increment();
       final long waitMillis = BACKOFF.apply(number);

@@ -1,6 +1,5 @@
 package org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl;
 
-import io.dropwizard.db.DataSourceFactory;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -17,8 +16,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
-import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.OpenMetadataApplicationConfigHolder;
+import org.openmetadata.service.jdbi3.WorkflowConnections;
 import org.openmetadata.service.util.PerRequestContextCleaner;
 
 /**
@@ -34,19 +33,18 @@ import org.openmetadata.service.util.PerRequestContextCleaner;
  * which every run in the server shares. All batch nodes together therefore never run more entities
  * at once, nor hold more OpenMetadata database connections for them, than there are permits,
  * whatever number of workflow jobs Flowable runs at once. Each run starts its own pool, whose
- * threads wait for those permits. The budget is a quarter of the database pool, at most {@link
- * #MAX_THREADS}, which leaves the rest of the pool to API traffic. Outside a running server, where
- * there is no pool to size against, work runs on the calling thread.
+ * threads wait for those permits. Pool threads take their connections from the workflow engine's
+ * pool, which is sized for {@link #MAX_THREADS} of them, never from the pool API requests use.
+ * Outside a running server, work runs on the calling thread.
  */
-@Slf4j
-final class BatchParallelism {
-  static final int MAX_THREADS = 8;
-  static final int DB_POOL_SHARE_DIVISOR = 4;
+public final class BatchParallelism {
+  /** The permits every batch node in the server shares. */
+  public static final int MAX_THREADS = 8;
+
   static final String THREAD_NAME_PREFIX = "workflow-batch-";
 
   private static final Budget INLINE = Budget.of(1);
-
-  private static volatile Budget sharedBudget;
+  private static final Budget SHARED = Budget.of(MAX_THREADS);
 
   private BatchParallelism() {}
 
@@ -81,37 +79,9 @@ final class BatchParallelism {
     return entityLinks.stream().map(outcomes::get).toList();
   }
 
-  /**
-   * The server-wide budget, sized from the database pool the first time a batch needs it. Without
-   * a server configuration there is no pool to size against, and the work runs on the calling
-   * thread.
-   */
+  /** The server-wide budget; without a server configuration, the calling thread alone. */
   static Budget budget() {
-    Budget budget = sharedBudget;
-    if (budget == null && OpenMetadataApplicationConfigHolder.isInitialized()) {
-      synchronized (BatchParallelism.class) {
-        if (sharedBudget == null) {
-          int databasePoolSize = databasePoolSize();
-          sharedBudget = Budget.of(threadsFor(databasePoolSize));
-          LOG.info(
-              "Batch workflow nodes run on up to {} threads (database pool size {})",
-              sharedBudget.threads(),
-              databasePoolSize);
-        }
-        budget = sharedBudget;
-      }
-    }
-    return budget != null ? budget : INLINE;
-  }
-
-  static int threadsFor(int databasePoolSize) {
-    return Math.clamp(databasePoolSize / DB_POOL_SHARE_DIVISOR, 1, MAX_THREADS);
-  }
-
-  private static int databasePoolSize() {
-    DataSourceFactory dataSource =
-        OpenMetadataApplicationConfigHolder.getInstance().getDataSourceFactory();
-    return dataSource != null ? dataSource.getMaxSize() : 0;
+    return OpenMetadataApplicationConfigHolder.isInitialized() ? SHARED : INLINE;
   }
 
   private static <T> Map<String, Outcome<T>> runInline(
@@ -165,7 +135,7 @@ final class BatchParallelism {
     return runnable -> {
       Thread thread =
           new Thread(
-              runnable,
+              WorkflowConnections.routedToEnginePool(runnable),
               "%s%s-%d".formatted(THREAD_NAME_PREFIX, nodeName, number.incrementAndGet()));
       thread.setDaemon(true);
       return thread;

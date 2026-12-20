@@ -107,6 +107,32 @@ class UnitOfWorkTest {
   }
 
   @Test
+  void anEngineThreadsUnitGetsTheEngineBudgetAndRethrowsTheDatabaseFailure() {
+    DataSource enginePool = mock(DataSource.class);
+    AtomicInteger attempts = new AtomicInteger();
+    WorkflowConnections.register(enginePool);
+    try {
+      TransactionException refused =
+          assertThrows(
+              TransactionException.class,
+              () ->
+                  WorkflowConnections.onEnginePool(
+                      () ->
+                          UnitOfWork.run(
+                              () -> {
+                                attempts.incrementAndGet();
+                                UnitOfWork.recordRollback(deadlock());
+                                return "caught and carried on";
+                              })));
+      assertTrue(DeadlockRetry.isTransient(refused), "the engine retries the job itself");
+    } finally {
+      WorkflowConnections.unregister(enginePool);
+    }
+
+    assertEquals(DeadlockRetry.ENGINE.attempts(), attempts.get());
+  }
+
+  @Test
   void replaysTheWholeUnitAfterADeadlock() throws SQLException {
     AtomicInteger attempts = new AtomicInteger();
 

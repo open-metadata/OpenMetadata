@@ -46,6 +46,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.service.jdbi3.BulkExecutor;
 import org.openmetadata.service.monitoring.JettyMetrics;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.util.jdbi.JdbiUtils;
 
 @Path("/v1/system/diagnostics")
 @Tag(
@@ -54,6 +55,7 @@ import org.openmetadata.service.security.Authorizer;
 @Produces(MediaType.APPLICATION_JSON)
 @Slf4j
 public class DiagnosticsResource {
+  private static final String POOL_TAG = "pool";
   private final Authorizer authorizer;
 
   public DiagnosticsResource(Authorizer authorizer) {
@@ -155,11 +157,11 @@ public class DiagnosticsResource {
     Map<String, Object> db = new LinkedHashMap<>();
     MeterRegistry registry = Metrics.globalRegistry;
 
-    double active = gaugeValue(registry, "hikaricp.connections.active");
-    double idle = gaugeValue(registry, "hikaricp.connections.idle");
+    double active = requestPoolGauge(registry, "hikaricp.connections.active");
+    double idle = requestPoolGauge(registry, "hikaricp.connections.idle");
     double total = active + idle;
-    double max = gaugeValue(registry, "hikaricp.connections.max");
-    double pending = gaugeValue(registry, "hikaricp.connections.pending");
+    double max = requestPoolGauge(registry, "hikaricp.connections.max");
+    double pending = requestPoolGauge(registry, "hikaricp.connections.pending");
 
     db.put("pool_active", (int) active);
     db.put("pool_idle", (int) idle);
@@ -168,10 +170,11 @@ public class DiagnosticsResource {
     db.put("pool_pending", (int) pending);
     db.put("pool_usage_pct", max > 0 ? Math.round(active / max * 1000.0) / 10.0 : 0.0);
 
-    double timeoutMs = gaugeValue(registry, "hikaricp.connections.timeout");
+    double timeoutMs = requestPoolGauge(registry, "hikaricp.connections.timeout");
     db.put("connection_timeout_ms", timeoutMs > 0 ? (long) timeoutMs : 30000L);
 
-    Timer acquireTimer = registry.find("hikaricp.connections.acquire").timer();
+    Timer acquireTimer =
+        registry.find("hikaricp.connections.acquire").tag(POOL_TAG, JdbiUtils.REQUEST_POOL).timer();
     if (acquireTimer != null && acquireTimer.count() > 0) {
       db.put(
           "connection_acquire_avg_ms",
@@ -314,7 +317,16 @@ public class DiagnosticsResource {
   }
 
   private static double gaugeValue(MeterRegistry registry, String name) {
-    Gauge gauge = registry.find(name).gauge();
+    return gaugeValue(registry.find(name));
+  }
+
+  /** Every pool reports under the same names; the request pool is the one diagnostics shows. */
+  private static double requestPoolGauge(MeterRegistry registry, String name) {
+    return gaugeValue(registry.find(name).tag(POOL_TAG, JdbiUtils.REQUEST_POOL));
+  }
+
+  private static double gaugeValue(Search search) {
+    Gauge gauge = search.gauge();
     if (gauge != null) {
       return gauge.value();
     }

@@ -45,6 +45,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.flowable.common.engine.api.FlowableWrongDbException;
+import org.flowable.common.engine.impl.persistence.StrongUuidGenerator;
 import org.flowable.engine.ManagementService;
 import org.flowable.engine.ProcessEngine;
 import org.flowable.engine.ProcessEngineConfiguration;
@@ -74,6 +75,7 @@ import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
 import org.openmetadata.service.jdbi3.SystemRepository;
+import org.openmetadata.service.jdbi3.WorkflowConnections;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
 @ExtendWith(MockitoExtension.class)
@@ -83,6 +85,8 @@ class WorkflowHandlerSchemaUpdateTest {
   @BeforeEach
   @AfterEach
   void resetWorkflowHandlerState() throws ReflectiveOperationException {
+    // Closes the pools a test built, so none stays registered for OpenMetadata's connections.
+    WorkflowHandler.shutDown();
     setStaticField("initialized", false);
     setStaticField("instance", null);
   }
@@ -441,15 +445,25 @@ class WorkflowHandlerSchemaUpdateTest {
 
       WorkflowHandler.initialize(buildMockConfig(), false);
 
-      // Flowable's own default is 10 connections no matter how many workers the executor runs,
-      // which starves a 20-worker pool. The pool must track the configured worker count plus
-      // headroom for the acquisition/reset threads and history cleaning.
+      // Every engine job, timer and batch helper takes its connection from this pool: 20
+      // workers, 8 batch helpers and 4 standing engine threads, plus one so that a thread holding
+      // a connection can always get its second (HikariCP's deadlock floor). It is the pool
+      // OpenMetadata's own connections route to on those threads.
       StandaloneProcessEngineConfiguration engineConfig = engineMock.constructed().getLast();
       ArgumentCaptor<DataSource> dsCaptor = ArgumentCaptor.forClass(DataSource.class);
       verify(engineConfig).setDataSource(dsCaptor.capture());
       HikariDataSource pool = assertInstanceOf(HikariDataSource.class, dsCaptor.getValue());
-      assertEquals(24, pool.getMaximumPoolSize());
+      assertEquals(33, pool.getMaximumPoolSize());
       assertEquals("flowable-runtime-pool", pool.getPoolName());
+      verify(engineConfig).setIdGenerator(any(StrongUuidGenerator.class));
+      assertTrue(
+          WorkflowConnections.onEnginePool(WorkflowConnections::isOnEnginePool),
+          "OpenMetadata's connections on engine threads must route to the runtime pool");
+
+      WorkflowHandler.shutDown();
+      assertFalse(
+          WorkflowConnections.onEnginePool(WorkflowConnections::isOnEnginePool),
+          "a closed runtime pool must no longer receive OpenMetadata's connections");
     }
   }
 
@@ -603,7 +617,7 @@ class WorkflowHandlerSchemaUpdateTest {
       ArgumentCaptor<DataSource> first = ArgumentCaptor.forClass(DataSource.class);
       verify(engineMock.constructed().getLast()).setDataSource(first.capture());
       HikariDataSource pool = assertInstanceOf(HikariDataSource.class, first.getValue());
-      assertEquals(24, pool.getMaximumPoolSize());
+      assertEquals(33, pool.getMaximumPoolSize());
 
       setupEntityMock(entityMock, 40);
       handler.initializeNewProcessEngine(handler.getProcessEngineConfiguration());
@@ -614,7 +628,7 @@ class WorkflowHandlerSchemaUpdateTest {
       verify(engineMock.constructed().getLast()).setDataSource(second.capture());
       assertSame(pool, second.getValue(), "the runtime pool must be resized, not replaced");
       assertFalse(pool.isClosed());
-      assertEquals(44, pool.getHikariConfigMXBean().getMaximumPoolSize());
+      assertEquals(53, pool.getHikariConfigMXBean().getMaximumPoolSize());
     }
   }
 
