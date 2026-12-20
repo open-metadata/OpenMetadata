@@ -220,12 +220,23 @@ test(
         await expect(reviewerPage).toHaveURL(
           (url) => url.pathname === `${skillPath}/activity_feed/tasks`
         );
-        await expect(async () => {
-          await ownerPage.reload();
-          await expect(
-            ownerPage.getByText('Approved', { exact: true })
-          ).toBeVisible();
-        }).toPass({ timeout: 60_000 });
+        await expect
+          .poll(
+            async () => {
+              const { entityStatus } = await okJson<{ entityStatus?: string }>(
+                await api.get(`/api/v1/aiSkills/${skillId}`),
+                'Read approved skill status'
+              );
+
+              return entityStatus;
+            },
+            { timeout: 60_000 }
+          )
+          .toBe('Approved');
+        await ownerPage.reload();
+        await expect(
+          ownerPage.getByText('Approved', { exact: true })
+        ).toBeVisible();
       });
     } finally {
       if (skillId) {
@@ -274,11 +285,10 @@ test(
       const form = page.getByTestId('registry-asset-form');
       await form.getByRole('textbox', { name: 'Name', exact: true }).fill(name);
       const assetType = form.getByRole('button', { name: /Asset type/i });
-      await assetType.press('ArrowDown');
-      await page.getByRole('listbox').press('p');
+      await assetType.click();
       await page
         .getByRole('option', { name: 'Prompt Template', exact: true })
-        .press('Enter');
+        .click();
       await expect(assetType).toHaveText(/Prompt Template/);
       const next = form.getByRole('button', { name: 'Continue', exact: true });
       await next.click();

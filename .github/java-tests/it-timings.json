@@ -9,6 +9,8 @@
     "AIFrameworkControlResourceIT": 1.49,
     "AIGovernancePolicyResourceIT": 6.87,
     "AIGovernanceVisibilityIT": 5.95,
+    "AIRegistryApprovalIT": 165.0,
+    "AISkillPermissionIT": 30.99,
     "APICollectionResourceIT": 133.8,
     "APIEndpointResourceIT": 135.4,
     "APIServiceResourceIT": 12.78,

@@ -535,7 +535,6 @@ class AIRegistryApprovalIT {
   }
 
   @Test
-  @ResourceLock(SharedResourceLocks.SEARCH_SETTINGS)
   void assignedTeamMemberReadsOnlyTheirActiveRegistrationTask(TestNamespace ns) {
     final var admin = SdkClients.adminClient();
     final var policy =
@@ -628,7 +627,6 @@ class AIRegistryApprovalIT {
             reviewer
                 .getHttpClient()
                 .execute(HttpMethod.GET, asset + "?fields=files", null, JsonNode.class));
-    assertHiddenFromCatalogSearch(admin, reviewer, id);
     final String fields = "assignees,about,payload,comments,availableTransitions";
     final var detail = reviewer.tasks().get(taskId, fields);
     assertEquals(id, detail.getAbout().getId());
@@ -664,6 +662,43 @@ class AIRegistryApprovalIT {
             reviewer
                 .getHttpClient()
                 .execute(HttpMethod.GET, asset + "/published", null, JsonNode.class));
+  }
+
+  @Test
+  @ResourceLock(SharedResourceLocks.SEARCH_SETTINGS)
+  void restrictedReviewerCannotSeeHiddenSkillInCatalogSearch(TestNamespace ns) {
+    final var admin = SdkClients.adminClient();
+    final var policy =
+        ns.trackRoot(
+            Entity.POLICY,
+            admin
+                .policies()
+                .create(
+                    new CreatePolicy()
+                        .withName(ns.prefix("registrySearch"))
+                        .withRules(
+                            List.of(
+                                new Rule()
+                                    .withName("restrictedAssetSearch")
+                                    .withResources(List.of(Entity.AI_SKILL))
+                                    .withOperations(List.of(MetadataOperation.VIEW_ALL))
+                                    .withEffect(Rule.Effect.DENY)))));
+    final var role =
+        ns.trackRoot(
+            Entity.ROLE,
+            admin
+                .roles()
+                .create(
+                    new CreateRole()
+                        .withName(ns.prefix("restrictedSearch"))
+                        .withPolicies(List.of(policy.getFullyQualifiedName()))));
+    final var reviewer = restrictedReader(ns, role, null);
+    final String name = ns.shortPrefix("searchSkill");
+    final var request = AIRegistryAssetTestFactory.createRequest(Entity.AI_SKILL, name, ns);
+    final var skill = http(HttpMethod.POST, "/v1/aiSkills", request);
+    final UUID id = UUID.fromString(skill.get("id").asText());
+    ns.trackRoot(Entity.AI_SKILL, id);
+    assertHiddenFromCatalogSearch(admin, reviewer, id);
   }
 
   private void assertHiddenFromCatalogSearch(
