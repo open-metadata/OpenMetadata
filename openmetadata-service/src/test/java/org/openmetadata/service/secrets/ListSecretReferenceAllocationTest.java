@@ -57,6 +57,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.jdbi.v3.core.Handle;
+import org.jdbi.v3.core.HandleCallback;
 import org.jdbi.v3.core.HandleConsumer;
 import org.jdbi.v3.core.result.ResultIterable;
 import org.jdbi.v3.core.statement.Query;
@@ -1745,6 +1746,12 @@ class ListSecretReferenceAllocationTest {
             })
         .when(collection)
         .useHandle(any());
+    when(collection.withHandle(any()))
+        .thenAnswer(
+            invocation ->
+                invocation
+                    .<HandleCallback<Object, RuntimeException>>getArgument(0)
+                    .withHandle(mock(Handle.class)));
     when(collection.inTransaction(
             ArgumentMatchers.<TransactionalCallback<Object, CollectionDAO, RuntimeException>>any()))
         .thenAnswer(
