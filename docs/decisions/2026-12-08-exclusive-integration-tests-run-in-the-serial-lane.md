@@ -64,3 +64,6 @@ growth" decision above no longer applies: shards are added as the budget needs t
 `serial` tag runs in the `isolated-N` shards, one class at a time; the local test planner still
 names that lane `global-state`. Later on 20 Dec the shards were renamed `serial-N`, after the tag
 (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).
+
+2026-12-20: The merge queue runs none of these lanes while
+ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit holds; until it is lifted, every integration test runs nightly and on a `java` dispatch.

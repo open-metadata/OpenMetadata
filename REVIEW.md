@@ -599,7 +599,7 @@ Severity:
 | A governance, authorization or write-path fix | A regression IT that fails before the fix (null PATCH, omitted PUT field, bulk, inherited fields) |
 | A security bypass, or a new read path that must mask | A REST and MCP regression for a reader who can view the entity but not the PII |
 | A workflow node or trigger change | An IT that runs the real Flowable process; unit tests cannot prove the call-activity output mapping |
-| A SQL migration, collation or index change | An IT whose `@World` declares a starting schema, run on the MySQL and Postgres profiles, with legacy rows and a no-op second run. Until `@World` exists: a serial IT in `platform.migration` on both profiles, with legacy rows and a no-op second run |
+| A SQL migration, collation or index change | An IT whose `@World` declares a starting schema, run on the MySQL and Postgres profiles, with legacy rows and a no-op second run. Until `@World` exists: an IT placed and laned as `.claude/rules/java-it.md` I9 and I10 say, on both profiles, with legacy rows and a no-op second run |
 | A search field, mapping or refresh change | An IT on a real engine, including documents written in the old shape |
 | A switch or mapping that gains a value | A case in the existing table-driven test |
 | A page's behaviour, or a fix to the classic page and its AI-mode twin | A browser test (`*.browser.test.tsx`) for each surface, asserting what the user sees and the request the page sent |
