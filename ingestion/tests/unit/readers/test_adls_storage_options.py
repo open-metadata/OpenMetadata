@@ -18,7 +18,9 @@ the partial-credential setups the schema marks optional (managed identity /
 ``DefaultAzureCredential`` with only ``accountName``, or a lone ``clientSecret``).
 Before the fix this helper crashed with ``AttributeError`` whenever
 ``clientSecret`` was unset, and silently leaked ``None`` values for unset
-``tenantId`` / ``clientId`` into adlfs.
+``tenantId`` / ``clientId`` into adlfs. Mirroring ``AzureClient.create_client``,
+the helper now returns ``{}`` unless all three service-principal fields are set,
+so any partial config falls back to adlfs's own credential resolution.
 """
 
 import unittest
@@ -75,31 +77,32 @@ class TestReturnAzureStorageOptions(unittest.TestCase):
         self.assertEqual(storage_options, {})
 
     def test_only_client_secret_set_no_none_leakage(self):
-        """A lone ``clientSecret`` must not produce ``tenant_id``/``client_id``
-        keys with ``None`` values, since adlfs cannot authenticate with them."""
+        """A lone ``clientSecret`` is a partial service-principal set, so the
+        helper must return ``{}`` (matching ``AzureClient.create_client``) and
+        let adlfs use its default credentials — no ``None`` SP fields."""
         config = AzureConfig(securityConfig=AzureCredentials(clientSecret="secret-789"))
 
         storage_options = return_azure_storage_options(config)
 
-        self.assertEqual(storage_options, {"client_secret": "secret-789"})
+        self.assertEqual(storage_options, {})
         self.assertNotIn("tenant_id", storage_options)
         self.assertNotIn("client_id", storage_options)
+        self.assertNotIn("client_secret", storage_options)
 
     def test_tenant_and_client_without_secret_does_not_crash(self):
-        """Missing ``clientSecret`` but present ids must not crash and must
-        omit the ``client_secret`` key entirely."""
+        """Missing ``clientSecret`` but present ids is a partial set, so the
+        helper must return ``{}`` rather than forwarding an unusable partial
+        credential set to adlfs."""
         config = AzureConfig(securityConfig=AzureCredentials(tenantId="tenant-123", clientId="client-456"))
 
         storage_options = return_azure_storage_options(config)
 
-        self.assertEqual(
-            storage_options,
-            {"tenant_id": "tenant-123", "client_id": "client-456"},
-        )
+        self.assertEqual(storage_options, {})
 
 
 # Credential shapes that must all be accepted by the read path, paired with the
-# exact ``storage_options`` the helper must produce.
+# exact ``storage_options`` the helper must produce. Partial sets return ``{}``
+# (matching ``AzureClient.create_client``) so adlfs uses its default credentials.
 PARTIAL_CREDENTIAL_CASES = [
     (
         "full_service_principal",
@@ -110,12 +113,12 @@ PARTIAL_CREDENTIAL_CASES = [
     (
         "client_secret_only",
         AzureCredentials(accountName=ACCOUNT, clientSecret="s"),
-        {"client_secret": "s"},
+        {},
     ),
     (
         "tenant_and_client_only",
         AzureCredentials(accountName=ACCOUNT, tenantId="t", clientId="c"),
-        {"tenant_id": "t", "client_id": "c"},
+        {},
     ),
 ]
 
