@@ -173,6 +173,7 @@ import org.openmetadata.service.ontology.OntologyPackInstallJobManager;
 import org.openmetadata.service.rdf.RdfBackgroundScheduler;
 import org.openmetadata.service.rdf.RdfDisabledMark;
 import org.openmetadata.service.rdf.RdfUpdater;
+import org.openmetadata.service.rdf.repair.RdfRepairJob;
 import org.openmetadata.service.resources.CollectionRegistry;
 import org.openmetadata.service.resources.ai.AuditPackGenerator;
 import org.openmetadata.service.resources.audit.AuditLogResource;
@@ -558,6 +559,11 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
 
     // One server at a time repairs what live writes missed and rebuilds indexes that went missing.
     environment.lifecycle().manage(Entity.getSearchRepository().getRepairJob());
+
+    // Likewise for the RDF projection, which has no routine rebuild either.
+    if (RdfUpdater.isEnabled()) {
+      environment.lifecycle().manage(new RdfRepairJob(Entity.getCollectionDAO()));
+    }
 
     environment.lifecycle().manage(new ChangeRequestRecoveryScheduler());
     environment.lifecycle().manage(new GlossaryTermPendingLabels());

@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import lombok.extern.slf4j.Slf4j;
@@ -419,15 +420,7 @@ public final class RdfLiveWriteStore {
 
   /** Each failure bumps the version by one, so replayed letters must cover the whole gap. */
   private void clearHealthIfEveryFailureWasReplayed(final Handle handle) {
-    final HealthVersions health =
-        handle
-            .createQuery(
-                "SELECT failureVersion, repairedVersion FROM rdf_projection_health WHERE id = 'active' FOR UPDATE")
-            .map(
-                (result, context) ->
-                    new HealthVersions(
-                        result.getLong("failureVersion"), result.getLong("repairedVersion")))
-            .one();
+    final HealthVersions health = healthVersions(handle, " FOR UPDATE");
     if (health.unrepaired() > 0
         && replayedFailureVersions(handle, health) == health.unrepaired()
         && unreplayedDeadLetters(handle, health) == 0) {
@@ -439,6 +432,40 @@ public final class RdfLiveWriteStore {
           health.failureVersion());
       LOG.info("Every RDF projection failure was replayed; projection is healthy again");
     }
+  }
+
+  /**
+   * Whether the graph misses something that replaying dead letters cannot restore, so only a full
+   * rebuild repairs it: a failure that left no dead letter, as when a server ran with RDF off, or a
+   * dead letter that still fails {@code replayWindow} after it was queued.
+   */
+  public boolean needsRebuild(final Duration replayWindow) {
+    return jdbi.withHandle(
+        handle -> {
+          final HealthVersions health = healthVersions(handle, "");
+          final long queuedBefore = clock.millis() - replayWindow.toMillis();
+          return health.unrepaired() > 0
+              && (countDeadLetters(handle, "COUNT(DISTINCT failureVersion)", "1 = 1", health)
+                      < health.unrepaired()
+                  || countDeadLetters(
+                          handle,
+                          "COUNT(*)",
+                          "replayedAt IS NULL AND createdAt <= " + queuedBefore,
+                          health)
+                      > 0);
+        });
+  }
+
+  private static HealthVersions healthVersions(final Handle handle, final String lock) {
+    return handle
+        .createQuery(
+            "SELECT failureVersion, repairedVersion FROM rdf_projection_health WHERE id = 'active'"
+                + lock)
+        .map(
+            (result, context) ->
+                new HealthVersions(
+                    result.getLong("failureVersion"), result.getLong("repairedVersion")))
+        .one();
   }
 
   private static long replayedFailureVersions(final Handle handle, final HealthVersions health) {
@@ -588,6 +615,15 @@ public final class RdfLiveWriteStore {
             ? 0
             : handle.createQuery(LAST_COMPACTION).mapTo(Long.class).one();
     return last > 0 && clock.millis() - last > compactionDeadline.toMillis();
+  }
+
+  /** When the oldest write still queued was queued; empty when the queue is drained. */
+  public OptionalLong oldestPendingWriteAt() {
+    return jdbi.withHandle(
+        handle -> {
+          final QueueHead head = queueHead(handle);
+          return head == null ? OptionalLong.empty() : OptionalLong.of(head.createdAt());
+        });
   }
 
   public long pendingWrites() {

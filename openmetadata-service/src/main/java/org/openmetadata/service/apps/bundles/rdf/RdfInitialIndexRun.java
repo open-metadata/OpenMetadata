@@ -27,9 +27,9 @@ import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.search.SearchRepository;
 
 /**
- * Queues one {@code RdfIndexApp} run on a stack that has never run it. The app is scheduled weekly,
- * and until its first run the projection reports REBUILDING, which blocks the agent SPARQL path
- * for up to a week on a new install.
+ * Queues one {@code RdfIndexApp} run on a stack that has never run it. The app ships
+ * with no schedule, and until its first run the projection reports REBUILDING, which blocks the agent SPARQL path
+ * on a new install until the scheduled repair finds that out.
  *
  * <p>The run record is the idempotency key: a restart, an upgrade or a reinstall that finds one
  * queues nothing.
@@ -55,7 +55,7 @@ public final class RdfInitialIndexRun {
   /**
    * Call after the app entity is persisted: the run's job listener loads the app by name, so a run
    * queued earlier can start before the row exists. Never throws; a failed enqueue leaves the
-   * weekly schedule as the fallback.
+   * scheduled repair as the fallback.
    */
   public static void enqueueIfNeverRun(
       final App app, final CollectionDAO dao, final SearchRepository searchRepository) {
@@ -86,7 +86,7 @@ public final class RdfInitialIndexRun {
       }
     } catch (RuntimeException e) {
       LOG.warn(
-          "Could not queue the first {} run; the weekly schedule will build the projection",
+          "Could not queue the first {} run; the scheduled repair will build the projection",
           RDF_INDEX_APP,
           e);
     }

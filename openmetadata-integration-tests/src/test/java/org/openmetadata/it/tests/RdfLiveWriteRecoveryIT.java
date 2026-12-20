@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.net.ConnectException;
 import java.net.URI;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -716,6 +717,26 @@ public class RdfLiveWriteRecoveryIT {
       fixture.primary.markRebuilt(fixture.primary.failureVersion());
       assertFalse(fixture.newStore().isDegraded());
       assertEquals(0, fixture.deadLetters());
+    }
+  }
+
+  @ParameterizedTest
+  @MethodSource("org.openmetadata.it.tests.RdfTestDatabase#backends")
+  void onlyChangesNoReplayRestoresAskForARebuild(final RdfTestDatabase.Backend backend) {
+    final Duration window = Duration.ofDays(1);
+    try (Fixture fixture = new Fixture(backend)) {
+      assertFalse(fixture.primary.needsRebuild(window));
+
+      fixture.deadLetter(insert(1));
+      assertFalse(fixture.primary.needsRebuild(window), "a replay may still restore the write");
+      fixture.clock.advance(window.toMillis());
+      assertTrue(fixture.primary.needsRebuild(window), "replays had a day and did not restore it");
+
+      fixture.primary.markRebuilt(fixture.primary.failureVersion());
+      assertFalse(fixture.primary.needsRebuild(window));
+
+      fixture.primary.recordRdfDisabled();
+      assertTrue(fixture.primary.needsRebuild(window), "nothing records what RDF off missed");
     }
   }
 

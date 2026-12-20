@@ -48,7 +48,8 @@ public final class RdfProjectionStateResolver {
 
   public static final int CURRENT_AUTH_PROJECTION_VERSION = 1;
 
-  private record ParsedRun(RdfProjectionState statusState, boolean authProjectionCurrent) {}
+  private record ParsedRun(
+      RdfProjectionState statusState, boolean authProjectionCurrent, AppRunRecord run) {}
 
   private final AppExtensionTimeSeries runStore;
   private final BooleanSupplier isDegraded;
@@ -116,6 +117,12 @@ public final class RdfProjectionStateResolver {
             run -> leftProjectionUnchanged(run) || isCurrentRun(run, excludeStartTime))
         .map(run -> run.statusState() == RdfProjectionState.READY && run.authProjectionCurrent())
         .orElse(false);
+  }
+
+  /** The newest run that touched the projection; empty when none did. */
+  public Optional<AppRunRecord> latestProjectingRun() {
+    return latestProjectingRun(RdfProjectionStateResolver::leftProjectionUnchanged)
+        .map(ParsedRun::run);
   }
 
   /**
@@ -193,10 +200,11 @@ public final class RdfProjectionStateResolver {
               : Optional.of(
                   new ParsedRun(
                       fromStatus(run == null ? null : run.getStatus()),
-                      hasCurrentAuthProjectionVersion(run)));
+                      hasCurrentAuthProjectionVersion(run),
+                      run));
     } catch (JsonParsingException exception) {
       LOG.warn("RDF projection run state is malformed", exception);
-      state = Optional.of(new ParsedRun(RdfProjectionState.DEGRADED, false));
+      state = Optional.of(new ParsedRun(RdfProjectionState.DEGRADED, false, null));
     }
     return state;
   }
@@ -215,7 +223,7 @@ public final class RdfProjectionStateResolver {
     return matches;
   }
 
-  private static boolean hasCurrentAuthProjectionVersion(final AppRunRecord run) {
+  public static boolean hasCurrentAuthProjectionVersion(final AppRunRecord run) {
     boolean current = false;
     if (run != null
         && run.getSuccessContext() != null

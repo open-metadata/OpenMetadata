@@ -59,6 +59,8 @@ import org.openmetadata.schema.api.configuration.MCPConfiguration;
 import org.openmetadata.schema.api.configuration.pipelineServiceClient.Parameters;
 import org.openmetadata.schema.api.configuration.pipelineServiceClient.PipelineServiceClientConfiguration;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.schema.entity.app.AppExtension;
+import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.type.IndexMappingLanguage;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -120,6 +122,7 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
   private static final String CONFIG_PATH =
       ResourceHelpers.resourceFilePath("openmetadata-secure-test.yaml");
 
+  private static final String RDF_INDEX_APP = "RdfIndexApp";
   private static final String ELASTIC_USER = "elastic";
   private static final String ELASTIC_PASSWORD = "password";
   private static final String ELASTIC_SCHEME = "http";
@@ -258,6 +261,9 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
 
       SharedEntities.initialize(SdkClients.adminClient());
       excludeGlossaryStatusFixturesFromApproval();
+      if (rdfEnabled) {
+        awaitFirstRdfProjection();
+      }
       startStallWatchdog();
 
     } catch (Exception e) {
@@ -289,6 +295,34 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
             HttpMethod.PATCH,
             "/v1/governance/workflowDefinitions/name/GlossaryTermApprovalWorkflow",
             patch);
+  }
+
+  /**
+   * Waits for the projection the server start queues on a fresh install, so it is not built in the
+   * middle of the tests, clearing the graph under them.
+   */
+  private static void awaitFirstRdfProjection() {
+    Awaitility.await("the RDF projection is built")
+        .atMost(Duration.ofMinutes(5))
+        .pollInterval(Duration.ofSeconds(2))
+        .until(TestSuiteBootstrap::isRdfProjectionBuilt);
+    LOG.info("RDF projection built");
+  }
+
+  private static boolean isRdfProjectionBuilt() {
+    final List<String> latest =
+        Entity.getCollectionDAO()
+            .appExtensionTimeSeriesDao()
+            .listAppExtensionByName(
+                RDF_INDEX_APP, 1, 0, AppExtension.ExtensionType.STATUS.toString());
+    final AppRunRecord.Status status =
+        latest.isEmpty()
+            ? null
+            : JsonUtils.readValue(latest.getFirst(), AppRunRecord.class).getStatus();
+    if (status == AppRunRecord.Status.FAILED) {
+      throw new IllegalStateException("The RDF projection build failed: " + latest.getFirst());
+    }
+    return status == AppRunRecord.Status.SUCCESS || status == AppRunRecord.Status.COMPLETED;
   }
 
   /** Leaves a wedged lane a thread dump and the database's lock picture to be diagnosed from. */

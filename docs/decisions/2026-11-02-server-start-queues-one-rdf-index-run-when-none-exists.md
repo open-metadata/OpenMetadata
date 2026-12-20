@@ -1,7 +1,7 @@
 # Server start queues one `RdfIndexApp` run when none exists
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-02 (initial) · v2 2026-11-12 (a server that ran with RDF off marks the projection not ready; the key stays any run record)
+- **Revisions:** v1 2026-11-02 (initial) · v2 2026-11-12 (a server that ran with RDF off marks the projection not ready; the key stays any run record) · v3 2026-12-19 (the scheduled RDF repair takes the weekly run's place)
 - **Deciders:** Ontology Studio program
 - **Guard:** `RdfInitialIndexRunTest`, `RdfDisabledMarkTest`, `RdfDisabledMarkLifecycleIT`, `RdfFirstIndexRunIT`, `RdfProjectionStateResolverTest`, `RdfLiveWriteRecoveryIT`
 - **Related:** ADR:2026-09-16-agent-sparql-execution, `AppResource.loadDefaultApplications`, `OmAppJobListener`, `RdfProjectionStateResolver`, ADR:2026-11-06-an-rdf-index-run-that-ends-before-indexing-leaves-the-projection-state-alone, #36440
@@ -122,3 +122,12 @@ changes is that the state no longer trusts the graph after RDF was off.
 changes, with a staleness hint in the response, instead of refusing in every state but `READY`.
 That would make the interval after RDF was off less costly, and needs its own decision on what
 an agent may be told about a graph it cannot vouch for.
+
+## Amendment — 2026-12-19: the scheduled RDF repair takes the weekly run's place
+
+`RdfIndexApp` ships without a schedule
+(ADR:2026-10-11-a-scheduled-repair-replaces-the-weekly-rdf-reindex). Wherever this record names the
+weekly run as the fallback, the scheduled RDF repair now is: it builds a projection with no run
+record if the start-up enqueue failed, and a day after the last run it rebuilds a graph whose build
+failed or that a server with RDF off marked as missing changes. Running `RdfIndexApp` with Recreate
+after enabling RDF is still the way to have the graph ready sooner.

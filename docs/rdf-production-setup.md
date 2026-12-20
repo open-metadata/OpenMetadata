@@ -399,16 +399,15 @@ are in flight whatever `producerThreads` is.
 
 ## Scheduling
 
-The recommended RDF schedule is a weekly recreate on Saturday at midnight; search indexing defaults
-to Sunday at 00:30:
+`RdfIndexApp` ships without a schedule. Live writes keep the graph current, and a scheduled repair
+runs every 15 minutes on one server: it refreshes entities whose projection is missing or stale,
+removes once a day the ones without a live row, and starts a full rebuild when the graph was never
+built or lost its data. Once the last rebuild is a day old it also starts one when that rebuild
+failed, or when the graph misses changes that only a rebuild restores.
 
-```text
-RDF:    0 0 * * 6
-Search: 30 0 * * 0
-```
-
-Both jobs scan the metadata database and hydrate entity relationships, so running them together
-thrashes the database. Two mechanisms keep them apart:
+A schedule you set yourself still runs. A full RDF rebuild and a search reindex both scan the
+metadata database and hydrate entity relationships, so running them together thrashes the database.
+These mechanisms keep them apart:
 
 - **Missed-run suppression.** RDF and search reindex triggers use the Quartz `DoNothing` misfire
   policy: a pod that restarts after a missed weekend fire does **not** launch a surprise full
@@ -426,8 +425,7 @@ thrashes the database. Two mechanisms keep them apart:
   scheduled run waits for the guard is skipped the same way; stop the waiting run to start at once.
   The lock of a run whose server stopped expires after five minutes.
 
-Upgrades migrate an RDF app that still has the former exact daily default (`0 0 * * *`) to the
-weekly schedule. Custom schedules and applications with scheduling disabled are not changed.
+The 2.2.0 upgrade removes the shipped weekly schedule (`0 0 * * 6`). Custom schedules are not changed.
 
 **Turning RDF on.** Changes made while RDF is off never reach the graph. So every server with RDF
 off records it in `rdf_projection_health` when it starts, when its stop begins and again at the end
@@ -436,9 +434,10 @@ of its stop: each write raises `failureVersion`. Once RDF is on, `/v1/rdf/status
 until a full Recreate that started after the last of those writes completes. A run on a server with
 RDF off indexes nothing and does not count.
 
-Nothing queues that rebuild. After enabling RDF, run `RdfIndexApp` with Recreate once: from the
+The scheduled repair starts that rebuild only once the last one is a day old. To have the graph
+ready sooner, after enabling RDF run `RdfIndexApp` with Recreate once: from the
 application page or through the API (`POST /v1/apps/trigger/RdfIndexApp` with
-`recreateIndex: true`); otherwise the weekly run does it. `openmetadata-ops.sh reindex-rdf` cannot
+`recreateIndex: true`); `openmetadata-ops.sh reindex-rdf` cannot
 do it today: it stops before it queues a run. This is the way search reindexing is handled too. A
 server start queues one `RdfIndexApp` run only when no run record exists at all: a new install, or
 an upgrade from 2.0.x that starts with RDF on, whose 2.1.0 migration deletes the old records.

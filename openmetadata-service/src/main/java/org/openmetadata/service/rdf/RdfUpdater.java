@@ -19,6 +19,7 @@ import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -280,6 +281,28 @@ public final class RdfUpdater {
                   entity -> new RdfLiveWrite.EntityUpdate(entity.getType(), entity.getId()))
               .toList());
     }
+  }
+
+  /**
+   * Queues a refresh of an entity's projection from its row, like a live write: the entity is
+   * projected as the database holds it then, or removed if its row is gone.
+   */
+  public static void refreshEntity(final String entityType, final UUID entityId) {
+    if (isEnabled() && !RdfExcludedEntities.isExcluded(entityType)) {
+      submit(new RdfLiveWrite.EntityUpdate(entityType, entityId));
+    }
+  }
+
+  /** Whether only a full rebuild can repair the graph; see {@link RdfLiveWriteStore#needsRebuild}. */
+  public static boolean needsRebuild(final Duration replayWindow) {
+    final RdfLiveWriteStore store = liveWriteStore;
+    return store != null && store.needsRebuild(replayWindow);
+  }
+
+  /** When the oldest live write still queued was queued; empty when none is, or RDF is off. */
+  public static OptionalLong oldestQueuedWriteAt() {
+    final RdfLiveWriteStore store = liveWriteStore;
+    return store == null ? OptionalLong.empty() : store.oldestPendingWriteAt();
   }
 
   public static void deleteEntity(final EntityReference entity) {
