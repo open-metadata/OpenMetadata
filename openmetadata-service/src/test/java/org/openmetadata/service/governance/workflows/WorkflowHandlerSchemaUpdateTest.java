@@ -74,6 +74,7 @@ import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
 import org.openmetadata.service.jdbi3.SystemRepository;
+import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
 @ExtendWith(MockitoExtension.class)
 @MockitoSettings(strictness = Strictness.LENIENT)
@@ -473,11 +474,15 @@ class WorkflowHandlerSchemaUpdateTest {
           .when(() -> PipelineServiceClientFactory.createPipelineServiceClient(any()))
           .thenReturn(null);
 
-      WorkflowHandler.initialize(buildMockConfig(), false);
+      OpenMetadataApplicationConfig config = buildMockConfig();
+      HikariCPDataSourceFactory dsf = (HikariCPDataSourceFactory) config.getDataSourceFactory();
+      dsf.setUrl("jdbc:mysql://localhost:3306/openmetadata_db");
+      dsf.setDriverClass(ConnectionType.MYSQL.label);
+      WorkflowHandler.initialize(config, false);
 
-      // MySQL's REPEATABLE_READ gap locks deadlock Flowable's concurrent ACT_RU_* writes. The
-      // isolation level has to ride on the pool now: an engine handed a ready-made DataSource
-      // ignores setJdbcDefaultTransactionIsolationLevel.
+      // The engine pool opens at READ COMMITTED like every MySQL pool
+      // (ADR:2026-12-20-every-connection-runs-at-read-committed). The level rides on the pool:
+      // an engine handed a ready-made DataSource ignores setJdbcDefaultTransactionIsolationLevel.
       StandaloneProcessEngineConfiguration engineConfig = engineMock.constructed().getLast();
       ArgumentCaptor<DataSource> dsCaptor = ArgumentCaptor.forClass(DataSource.class);
       verify(engineConfig).setDataSource(dsCaptor.capture());

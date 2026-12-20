@@ -71,7 +71,7 @@ public final class ReindexControlPlane {
     if (pooled == null) {
       final HikariDataSource dataSource =
           dataSourceFactory.buildSubsystemPool(
-              POOL_NAME, POOL_MAX_SIZE, null, PoolWorkload.SHORT_STATEMENTS);
+              POOL_NAME, POOL_MAX_SIZE, PoolWorkload.SHORT_STATEMENTS);
       final Jdbi jdbi = controlPlaneJdbi(dataSource, dataSourceFactory.getDriverClass());
       pooledDataSource = dataSource;
       pooled =

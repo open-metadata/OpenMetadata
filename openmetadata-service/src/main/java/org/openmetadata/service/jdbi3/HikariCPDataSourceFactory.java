@@ -39,6 +39,7 @@ import org.openmetadata.service.util.jdbi.AwsRdsDatabaseAuthenticationProvider;
 @Getter
 @Setter
 public class HikariCPDataSourceFactory extends DataSourceFactory {
+  private static final String READ_COMMITTED = "TRANSACTION_READ_COMMITTED";
 
   @JsonProperty
   @Min(1)
@@ -160,19 +161,16 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
    * RDS IAM, the per-connection token minting that a captured static password cannot replicate
    * once the 15-minute token expires.
    *
-   * @param transactionIsolation a {@code Connection.TRANSACTION_*} constant name, or null for the
-   *     driver default. Belongs on the pool because an engine handed a ready-made DataSource
-   *     ignores the isolation knobs it would have applied to a pool of its own making.
+   * <p>The pool opens its connections at the same isolation level as the request pool (see {@link
+   * #buildHikariConfig(String, PoolWorkload)}), which an engine handed a ready-made DataSource
+   * keeps: it ignores the isolation knobs it would have applied to a pool of its own making.
    */
   public HikariDataSource buildSubsystemPool(
-      String poolName, int maxPoolSize, String transactionIsolation, PoolWorkload workload) {
+      String poolName, int maxPoolSize, PoolWorkload workload) {
     initializeAwsRdsIamAuth();
     HikariConfig config = buildHikariConfig(poolName, workload);
     config.setMaximumPoolSize(maxPoolSize);
     config.setMinimumIdle(1);
-    if (transactionIsolation != null) {
-      config.setTransactionIsolation(transactionIsolation);
-    }
     // Only a default, never an override — same precedence the socketTimeout relaxation follows.
     // An operator who deliberately tuned leakDetectionThreshold for these pools keeps their value.
     if (workload != PoolWorkload.SHORT_STATEMENTS && !hasExplicitLeakDetectionThreshold()) {
@@ -193,7 +191,9 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
         poolName,
         maxPoolSize,
         workload,
-        transactionIsolation != null ? transactionIsolation : "driver default");
+        config.getTransactionIsolation() != null
+            ? config.getTransactionIsolation()
+            : "driver default");
     return new HikariDataSource(config);
   }
 
@@ -213,7 +213,7 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
     }
   }
 
-  private HikariConfig buildHikariConfig(String poolNameToUse) {
+  HikariConfig buildHikariConfig(String poolNameToUse) {
     return buildHikariConfig(poolNameToUse, PoolWorkload.SHORT_STATEMENTS);
   }
 
@@ -320,6 +320,8 @@ public class HikariCPDataSourceFactory extends DataSourceFactory {
         configurePostgreSQLProperties(dataSourceProperties);
       } else if (driverClassName.contains("mysql") || driverClassName.contains("mariadb")) {
         configureMySQLProperties(dataSourceProperties);
+        // ADR:2026-12-20-every-connection-runs-at-read-committed: Postgres opens at this level.
+        config.setTransactionIsolation(READ_COMMITTED);
       }
     }
 

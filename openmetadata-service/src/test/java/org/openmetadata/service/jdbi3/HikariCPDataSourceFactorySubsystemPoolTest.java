@@ -16,7 +16,6 @@ package org.openmetadata.service.jdbi3;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
-import static org.junit.jupiter.api.Assertions.assertNull;
 
 import com.zaxxer.hikari.HikariDataSource;
 import java.util.Map;
@@ -45,8 +44,7 @@ class HikariCPDataSourceFactorySubsystemPoolTest {
   @Test
   void appliesTheRequestedNameAndSize() {
     try (HikariDataSource pool =
-        factory()
-            .buildSubsystemPool("some-subsystem-pool", 7, null, PoolWorkload.SHORT_STATEMENTS)) {
+        factory().buildSubsystemPool("some-subsystem-pool", 7, PoolWorkload.SHORT_STATEMENTS)) {
       assertEquals("some-subsystem-pool", pool.getPoolName());
       assertEquals(7, pool.getMaximumPoolSize());
       // Background subsystems idle for long stretches; holding a full complement of warm
@@ -61,7 +59,7 @@ class HikariCPDataSourceFactorySubsystemPoolTest {
     factory.setMaxSize(100);
 
     try (HikariDataSource pool =
-        factory.buildSubsystemPool("bounded-pool", 12, null, PoolWorkload.SHORT_STATEMENTS)) {
+        factory.buildSubsystemPool("bounded-pool", 12, PoolWorkload.SHORT_STATEMENTS)) {
       assertEquals(
           12,
           pool.getMaximumPoolSize(),
@@ -76,7 +74,7 @@ class HikariCPDataSourceFactorySubsystemPoolTest {
     factory.setConnectionTimeout(45_000L);
 
     try (HikariDataSource pool =
-        factory.buildSubsystemPool("timeout-pool", 4, null, PoolWorkload.SHORT_STATEMENTS)) {
+        factory.buildSubsystemPool("timeout-pool", 4, PoolWorkload.SHORT_STATEMENTS)) {
       assertEquals(45_000L, pool.getConnectionTimeout());
     }
   }
@@ -90,24 +88,8 @@ class HikariCPDataSourceFactorySubsystemPoolTest {
     factory.setProperties(Map.of("connectionTimeout", "45000"));
 
     try (HikariDataSource pool =
-        factory.buildSubsystemPool("timeout-pool", 4, null, PoolWorkload.SHORT_STATEMENTS)) {
+        factory.buildSubsystemPool("timeout-pool", 4, PoolWorkload.SHORT_STATEMENTS)) {
       assertEquals(45_000L, pool.getConnectionTimeout());
-    }
-  }
-
-  @Test
-  void appliesTransactionIsolationOnlyWhenRequested() {
-    try (HikariDataSource isolated =
-            factory()
-                .buildSubsystemPool(
-                    "isolated-pool",
-                    4,
-                    "TRANSACTION_READ_COMMITTED",
-                    PoolWorkload.SHORT_STATEMENTS);
-        HikariDataSource dflt =
-            factory().buildSubsystemPool("default-pool", 4, null, PoolWorkload.SHORT_STATEMENTS)) {
-      assertEquals("TRANSACTION_READ_COMMITTED", isolated.getTransactionIsolation());
-      assertNull(dflt.getTransactionIsolation(), "null must leave the driver default in place");
     }
   }
 
@@ -117,9 +99,9 @@ class HikariCPDataSourceFactorySubsystemPoolTest {
     // cluster check-in, and a Flowable command holding a connection across a REST call must not
     // be able to starve API traffic.
     try (HikariDataSource first =
-            factory().buildSubsystemPool("first-pool", 4, null, PoolWorkload.SHORT_STATEMENTS);
+            factory().buildSubsystemPool("first-pool", 4, PoolWorkload.SHORT_STATEMENTS);
         HikariDataSource second =
-            factory().buildSubsystemPool("second-pool", 4, null, PoolWorkload.SHORT_STATEMENTS)) {
+            factory().buildSubsystemPool("second-pool", 4, PoolWorkload.SHORT_STATEMENTS)) {
       assertNotSame(first, second);
     }
   }
@@ -129,7 +111,7 @@ class HikariCPDataSourceFactorySubsystemPoolTest {
     // Quartz job-store operations are short and returned promptly. A hung query or an unreturned
     // connection is a real problem when the pool holds a dozen connections, so both guards stay.
     try (HikariDataSource pool =
-        factory().buildSubsystemPool("quartz-pool", 12, null, PoolWorkload.SHORT_STATEMENTS)) {
+        factory().buildSubsystemPool("quartz-pool", 12, PoolWorkload.SHORT_STATEMENTS)) {
       assertEquals(60_000L, pool.getLeakDetectionThreshold());
       assertEquals("300", pool.getDataSourceProperties().getProperty("socketTimeout"));
     }
@@ -142,7 +124,7 @@ class HikariCPDataSourceFactorySubsystemPoolTest {
     // leak" traces for correct behaviour. The individual reads are still short, so the socket
     // timeout remains useful and stays.
     try (HikariDataSource pool =
-        factory().buildSubsystemPool("runtime-pool", 24, null, PoolWorkload.LONG_CHECKOUTS)) {
+        factory().buildSubsystemPool("runtime-pool", 24, PoolWorkload.LONG_CHECKOUTS)) {
       assertEquals(0L, pool.getLeakDetectionThreshold(), "0 disables HikariCP leak detection");
       assertEquals("300", pool.getDataSourceProperties().getProperty("socketTimeout"));
     }
@@ -154,7 +136,7 @@ class HikariCPDataSourceFactorySubsystemPoolTest {
     // large ACT_HI_* table. Inheriting socketTimeout=300 would sever that statement and leave the
     // migration half-applied.
     try (HikariDataSource pool =
-        factory().buildSubsystemPool("migration-pool", 10, null, PoolWorkload.LONG_STATEMENTS)) {
+        factory().buildSubsystemPool("migration-pool", 10, PoolWorkload.LONG_STATEMENTS)) {
       assertEquals(0L, pool.getLeakDetectionThreshold());
       assertEquals(
           "0",
@@ -171,7 +153,7 @@ class HikariCPDataSourceFactorySubsystemPoolTest {
     factory.setProperties(Map.of("socketTimeout", "900"));
 
     try (HikariDataSource pool =
-        factory.buildSubsystemPool("migration-pool", 10, null, PoolWorkload.LONG_STATEMENTS)) {
+        factory.buildSubsystemPool("migration-pool", 10, PoolWorkload.LONG_STATEMENTS)) {
       assertEquals("900", pool.getDataSourceProperties().getProperty("socketTimeout"));
     }
   }
@@ -184,7 +166,7 @@ class HikariCPDataSourceFactorySubsystemPoolTest {
     factory.setLeakDetectionThreshold(120_000L);
 
     try (HikariDataSource pool =
-        factory.buildSubsystemPool("runtime-pool", 24, null, PoolWorkload.LONG_CHECKOUTS)) {
+        factory.buildSubsystemPool("runtime-pool", 24, PoolWorkload.LONG_CHECKOUTS)) {
       assertEquals(120_000L, pool.getLeakDetectionThreshold());
     }
   }
@@ -195,7 +177,7 @@ class HikariCPDataSourceFactorySubsystemPoolTest {
     factory.setProperties(Map.of("leakDetectionThreshold", "120000"));
 
     try (HikariDataSource pool =
-        factory.buildSubsystemPool("migration-pool", 10, null, PoolWorkload.LONG_STATEMENTS)) {
+        factory.buildSubsystemPool("migration-pool", 10, PoolWorkload.LONG_STATEMENTS)) {
       assertEquals(120_000L, pool.getLeakDetectionThreshold());
     }
   }
@@ -205,7 +187,7 @@ class HikariCPDataSourceFactorySubsystemPoolTest {
     // Without a metrics tracker a subsystem pool running dry is invisible — it shows up only as
     // unexplained slow workflows, with nothing to alert on.
     try (HikariDataSource pool =
-        factory().buildSubsystemPool("metered-pool", 8, null, PoolWorkload.SHORT_STATEMENTS)) {
+        factory().buildSubsystemPool("metered-pool", 8, PoolWorkload.SHORT_STATEMENTS)) {
       assertNotNull(pool.getMetricsTrackerFactory(), "subsystem pools must be instrumented");
     }
   }

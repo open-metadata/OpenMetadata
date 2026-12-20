@@ -1,7 +1,7 @@
 # Ontology definitions use independent entity storage
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-14 (initial) · v2 2026-10-14 (semantic identity) · v3 2026-10-14 (native IRI creation) · v4 2026-10-14 (client IRI fidelity) · v5 2026-10-15 (native axiom ownership) · v6 2026-10-15 (derived reference index) · v7 2026-10-15 (unreleased 2.1.0 migrations and scoped axiom reset) · v8 2026-10-15 (metadata usage search by concept UUID) · v9 2026-10-15 (shared search and CSV definitions) · v10 2026-10-15 (release-only review and affected-definition validation) · v11 2026-10-15 (metadata annotations moved to a follow-up) · v12 2026-11-21 (2.1.0 has shipped)
+- **Revisions:** v1 2026-10-14 (initial) · v2 2026-10-14 (semantic identity) · v3 2026-10-14 (native IRI creation) · v4 2026-10-14 (client IRI fidelity) · v5 2026-10-15 (native axiom ownership) · v6 2026-10-15 (derived reference index) · v7 2026-10-15 (unreleased 2.1.0 migrations and scoped axiom reset) · v8 2026-10-15 (metadata usage search by concept UUID) · v9 2026-10-15 (shared search and CSV definitions) · v10 2026-10-15 (release-only review and affected-definition validation) · v11 2026-10-15 (metadata annotations moved to a follow-up) · v12 2026-11-21 (2.1.0 has shipped) · v13 2026-12-20 (every connection runs at READ COMMITTED)
 - **Deciders:** Harsha
 - **Guard:** `OntologyEntityDAOTest`, `OntologyDefinitionTest`, `CollectionDAOCompositionTest`, `IndependentOntologyAxiomIT`, `OntologyReferencesTest`, `OntologyReferenceDAOTest`, `OntologyReleaseCaptureTest`, `IndependentOntologyReferenceIT`
 - **Related:** [Organizational ontology design](../plans/2026-10-14-organizational-ontology-design.md)
@@ -164,3 +164,12 @@ Every outer transaction that writes ontology definitions (including native chang
 pack installs via `OntologyChangeApplicationService`) must open at `READ_COMMITTED`;
 `EntityRepository.enterRetryableBoundary` fails fast if a `READ_COMMITTED` repository attempts to
 join an outer transaction opened at a different isolation level.
+
+## Amendment: every connection runs at READ COMMITTED
+
+Ontology writes no longer choose their own isolation level. Every MySQL connection the server
+opens runs at `READ COMMITTED` (ADR:2026-12-20-every-connection-runs-at-read-committed), so an
+ontology write runs there whichever transaction it joins, and the outer transactions named above
+need no level of their own. `OntologyEntityRepository` and `OntologyReleaseRepository` no longer
+override the level, and `EntityRepository.enterRetryableBoundary` no longer checks it on join.
+The `ontology_state` row lock and the pinned `ontology_reference` joins stay as described above.

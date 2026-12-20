@@ -221,7 +221,7 @@ public class WorkflowHandler {
       closeMigrationPool();
       migrationPool =
           dataSourceFactory.buildSubsystemPool(
-              MIGRATION_POOL_NAME, MIGRATION_POOL_MAX_SIZE, null, PoolWorkload.LONG_STATEMENTS);
+              MIGRATION_POOL_NAME, MIGRATION_POOL_MAX_SIZE, PoolWorkload.LONG_STATEMENTS);
       result = migrationPool;
     }
     return result;
@@ -234,20 +234,16 @@ public class WorkflowHandler {
    * and defaulted to 10 connections regardless of how many workers the executor was configured to
    * run.
    */
-  private DataSource runtimeDataSource(String databaseType, int asyncExecutorMaxPoolSize) {
+  private DataSource runtimeDataSource(int asyncExecutorMaxPoolSize) {
     int maxPoolSize = asyncExecutorMaxPoolSize + RUNTIME_POOL_HEADROOM;
     if (runtimePool == null || runtimePool.isClosed()) {
       runtimePool =
           dataSourceFactory.buildSubsystemPool(
-              RUNTIME_POOL_NAME,
-              maxPoolSize,
-              mysqlIsolationLevel(databaseType),
-              PoolWorkload.LONG_CHECKOUTS);
+              RUNTIME_POOL_NAME, maxPoolSize, PoolWorkload.LONG_CHECKOUTS);
     } else if (runtimePool.getHikariConfigMXBean().getMaximumPoolSize() != maxPoolSize) {
       // Resized rather than rebuilt. A settings save rebuilds the engine, and closing the pool
       // underneath it would abort connections the outgoing engine is still using — and strand the
-      // new engine if the rebuild then failed. Size is the only thing a settings change can move;
-      // the isolation level follows the database type, which cannot change at runtime.
+      // new engine if the rebuild then failed. Size is the only thing a settings change can move.
       LOG.info(
           "Resizing '{}' from {} to {}",
           RUNTIME_POOL_NAME,
@@ -256,24 +252,6 @@ public class WorkflowHandler {
       runtimePool.getHikariConfigMXBean().setMaximumPoolSize(maxPoolSize);
     }
     return runtimePool;
-  }
-
-  /**
-   * MySQL defaults to REPEATABLE_READ, whose gap / next-key locks deadlock Flowable's concurrent
-   * ACT_RU_* runtime writes — insert-intention locks (timer/variable inserts on a workflow advance)
-   * against range locks from PROC_INST_ID_ cleanup deletes and timer-job sweeps. READ_COMMITTED
-   * drops those gap locks (record locks on non-matching rows are released after the WHERE),
-   * removing the cycle. It is Flowable's recommended level for MySQL and Postgres's default (which
-   * this stack already runs deadlock-free); Flowable's concurrency control is optimistic (REV_
-   * version columns), so it is correct at READ_COMMITTED.
-   *
-   * <p>Set on the pool rather than via {@code setJdbcDefaultTransactionIsolationLevel}, which
-   * Flowable only applies to a pool of its own making and ignores once handed a DataSource.
-   */
-  private static String mysqlIsolationLevel(String databaseType) {
-    return ProcessEngineConfiguration.DATABASE_TYPE_MYSQL.equals(databaseType)
-        ? "TRANSACTION_READ_COMMITTED"
-        : null;
   }
 
   /**
@@ -370,9 +348,7 @@ public class WorkflowHandler {
           new IdempotentDdlDataSource(migrationDataSource(currentProcessEngineConfiguration)));
     } else {
       processEngineConfiguration.setDataSource(
-          runtimeDataSource(
-              currentProcessEngineConfiguration.getDatabaseType(),
-              workflowSettings.getExecutorConfiguration().getMaxPoolSize()));
+          runtimeDataSource(workflowSettings.getExecutorConfiguration().getMaxPoolSize()));
     }
     processEngineConfiguration.setDatabaseType(currentProcessEngineConfiguration.getDatabaseType());
     processEngineConfiguration.setDatabaseSchemaUpdate(

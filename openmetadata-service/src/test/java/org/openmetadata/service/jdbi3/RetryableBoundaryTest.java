@@ -13,8 +13,6 @@ package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -29,7 +27,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.StatementContext;
-import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -75,20 +72,8 @@ class RetryableBoundaryTest {
 
   /** A repository with no persistence of its own — only the transaction boundary is under test. */
   private static class BoundaryRepo extends EntityRepository<Pipeline> {
-    private final TransactionIsolationLevel isolation;
-
     BoundaryRepo(final CollectionDAO.PipelineDAO dao) {
-      this(dao, null);
-    }
-
-    BoundaryRepo(final CollectionDAO.PipelineDAO dao, final TransactionIsolationLevel isolation) {
       super("pipelines", Entity.PIPELINE, Pipeline.class, dao, "", "");
-      this.isolation = isolation;
-    }
-
-    @Override
-    protected TransactionIsolationLevel transactionIsolation() {
-      return isolation;
     }
 
     /** Test-side entry into the inherited production boundary. */
@@ -304,68 +289,6 @@ class RetryableBoundaryTest {
 
     assertEquals(1, attempts.get(), "a lock wait timeout rolls back only its statement");
     verify(connection, times(1)).commit();
-  }
-
-  @Test
-  void executeInTransactionOpensAtConfiguredIsolationLevel() throws SQLException {
-    Entity.setCollectionDAO(Entity.getJdbi().onDemand(CollectionDAO.class));
-    final AtomicInteger currentIsolation = trackTransactionIsolation();
-    final BoundaryRepo readCommittedRepo =
-        new BoundaryRepo(
-            mock(CollectionDAO.PipelineDAO.class), TransactionIsolationLevel.READ_COMMITTED);
-
-    final int insideIsolation = readCommittedRepo.executeInTransaction(currentIsolation::get);
-
-    assertEquals(Connection.TRANSACTION_READ_COMMITTED, insideIsolation);
-    assertEquals(Connection.TRANSACTION_REPEATABLE_READ, currentIsolation.get());
-  }
-
-  @Test
-  void joiningDefaultTransactionFromReadCommittedRepositoryFailsFast() {
-    Entity.setCollectionDAO(Entity.getJdbi().onDemand(CollectionDAO.class));
-    final BoundaryRepo defaultRepo = new BoundaryRepo(mock(CollectionDAO.PipelineDAO.class));
-    final BoundaryRepo readCommittedRepo =
-        new BoundaryRepo(
-            mock(CollectionDAO.PipelineDAO.class), TransactionIsolationLevel.READ_COMMITTED);
-
-    assertThrows(
-        IllegalStateException.class,
-        () ->
-            defaultRepo.executeInTransaction(
-                () -> readCommittedRepo.executeInTransaction(() -> "unexpected")));
-  }
-
-  @Test
-  void joiningReadCommittedTransactionFromMatchingOrDefaultRepositorySucceeds()
-      throws SQLException {
-    Entity.setCollectionDAO(Entity.getJdbi().onDemand(CollectionDAO.class));
-    final AtomicInteger currentIsolation = trackTransactionIsolation();
-    final BoundaryRepo defaultRepo = new BoundaryRepo(mock(CollectionDAO.PipelineDAO.class));
-    final BoundaryRepo readCommittedRepo =
-        new BoundaryRepo(
-            mock(CollectionDAO.PipelineDAO.class), TransactionIsolationLevel.READ_COMMITTED);
-
-    final int insideIsolation =
-        readCommittedRepo.executeInTransaction(
-            () ->
-                readCommittedRepo.executeInTransaction(
-                    () -> defaultRepo.executeInTransaction(currentIsolation::get)));
-
-    assertEquals(Connection.TRANSACTION_READ_COMMITTED, insideIsolation);
-    assertEquals(Connection.TRANSACTION_REPEATABLE_READ, currentIsolation.get());
-  }
-
-  private AtomicInteger trackTransactionIsolation() throws SQLException {
-    final AtomicInteger current = new AtomicInteger(Connection.TRANSACTION_REPEATABLE_READ);
-    when(connection.getTransactionIsolation()).thenAnswer(ignored -> current.get());
-    doAnswer(
-            invocation -> {
-              current.set(invocation.getArgument(0));
-              return null;
-            })
-        .when(connection)
-        .setTransactionIsolation(anyInt());
-    return current;
   }
 
   /** What the SQL logger sees when a statement loses a deadlock that its caller then catches. */

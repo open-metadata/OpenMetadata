@@ -16,7 +16,6 @@ import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
-import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.OntologyReleaseReview;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -264,15 +263,6 @@ public final class OntologyReleaseRepository extends OntologyEntityRepository<On
   protected void preDelete(
       final OntologyRelease release, final String user, final boolean hardDelete) {
     throw immutableContent();
-  }
-
-  /**
-   * Release rows never run working-model reference validation and participate inside {@link
-   * TaskRepository} transactions during review completion and cancellation.
-   */
-  @Override
-  protected TransactionIsolationLevel transactionIsolation() {
-    return null;
   }
 
   @Override

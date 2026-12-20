@@ -64,7 +64,7 @@ final class OntologyWorkingModel {
   private static final int SUBJECTS_PER_RULE_QUERY = 20;
   private static final int SHAPE_NAMES_SHOWN = 3;
   // Ontology writes serialize per ontology on ontology_state and run at READ COMMITTED
-  // (OntologyEntityRepository.transactionIsolation), so plain SELECTs already read the latest
+  // (ADR:2026-12-20-every-connection-runs-at-read-committed), so plain SELECTs read the latest
   // committed rows of this ontology without taking MySQL secondary-index gap locks across
   // unrelated ontologies. ADR:2026-10-14-ontology-definitions-have-independent-entity-storage
   private static final String NO_LOCK = "";

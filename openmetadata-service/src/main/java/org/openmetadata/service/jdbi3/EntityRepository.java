@@ -184,7 +184,6 @@ import org.apache.commons.lang3.StringUtils;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
 import org.jdbi.v3.core.HandleCallback;
-import org.jdbi.v3.core.transaction.TransactionIsolationLevel;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.csv.CsvEntityDiff;
@@ -6996,21 +6995,19 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * description for the follow-up to remove it along with {@code ownsRdf}/{@code rdfCheckpoint}.
    */
   private void runInTransactionWithRetry(final Runnable flushBody) {
-    final TransactionIsolationLevel isolation = transactionIsolation();
-    final boolean ownsRetry = enterRetryableBoundary(isolation);
+    final boolean ownsRetry = enterRetryableBoundary();
     try {
       if (!ownsRetry) {
         flushBody.run();
       } else {
-        DeadlockRetry.execute(() -> runJdbiTransactionAttempt(isolation, flushBody));
+        DeadlockRetry.execute(() -> runJdbiTransactionAttempt(flushBody));
       }
     } finally {
       exitRetryableBoundary(ownsRetry);
     }
   }
 
-  private Void runJdbiTransactionAttempt(
-      final TransactionIsolationLevel isolation, final Runnable flushBody) {
+  private Void runJdbiTransactionAttempt(final Runnable flushBody) {
     final HandleCallback<Void, RuntimeException> attempt =
         handle ->
             TransactionRollbackTracker.runAttempt(
@@ -7019,9 +7016,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                       handle.attach(CollectionDAO.class), flushBody);
                   return null;
                 });
-    return isolation == null
-        ? Entity.getJdbi().inTransaction(attempt)
-        : Entity.getJdbi().inTransaction(isolation, attempt);
+    return Entity.getJdbi().inTransaction(attempt);
   }
 
   /**
@@ -7039,34 +7034,11 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   private static final ThreadLocal<Boolean> RETRYABLE_BOUNDARY_OPEN =
       ThreadLocal.withInitial(() -> Boolean.FALSE);
 
-  private static final ThreadLocal<TransactionIsolationLevel> ACTIVE_TRANSACTION_ISOLATION =
-      new ThreadLocal<>();
-
   /** {@code true} when this call opened the outermost boundary and therefore owns the retry. */
   static boolean enterRetryableBoundary() {
-    return enterRetryableBoundary(null);
-  }
-
-  /**
-   * Opens the outermost boundary with {@code isolation}, or joins an open transaction after
-   * verifying that any explicit isolation requirement matches the outer transaction.
-   */
-  static boolean enterRetryableBoundary(final TransactionIsolationLevel isolation) {
-    final boolean ownsRetry;
-    if (Boolean.TRUE.equals(RETRYABLE_BOUNDARY_OPEN.get())) {
-      final TransactionIsolationLevel active = ACTIVE_TRANSACTION_ISOLATION.get();
-      if (isolation != null && !Objects.equals(isolation, active)) {
-        throw new IllegalStateException(
-            "Cannot join an open transaction at isolation "
-                + active
-                + " from a repository requiring "
-                + isolation);
-      }
-      ownsRetry = false;
-    } else {
+    final boolean ownsRetry = !Boolean.TRUE.equals(RETRYABLE_BOUNDARY_OPEN.get());
+    if (ownsRetry) {
       RETRYABLE_BOUNDARY_OPEN.set(Boolean.TRUE);
-      ACTIVE_TRANSACTION_ISOLATION.set(isolation);
-      ownsRetry = true;
     }
     return ownsRetry;
   }
@@ -7075,7 +7047,6 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   static void exitRetryableBoundary(boolean ownsRetry) {
     if (ownsRetry) {
       RETRYABLE_BOUNDARY_OPEN.remove();
-      ACTIVE_TRANSACTION_ISOLATION.remove();
     }
   }
 
@@ -7274,7 +7245,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   public final <R> R executeInTransaction(final Supplier<R> work) {
     final DeferralScope scope = new DeferralScope();
     boolean committed = false;
-    final boolean ownsRetry = enterRetryableBoundary(transactionIsolation());
+    final boolean ownsRetry = enterRetryableBoundary();
     try {
       final R result =
           ownsRetry ? retryingInTransaction(scope, work) : joinOpenTransaction(scope, work);
@@ -7286,24 +7257,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     }
   }
 
-  protected TransactionIsolationLevel transactionIsolation() {
-    return null;
-  }
-
   private <R> R retryingInTransaction(final DeferralScope scope, final Supplier<R> work) {
-    final TransactionIsolationLevel isolation = transactionIsolation();
-    return DeadlockRetry.execute(() -> runAttemptInTransaction(isolation, scope, work));
+    return DeadlockRetry.execute(() -> runAttemptInTransaction(scope, work));
   }
 
-  private <R> R runAttemptInTransaction(
-      final TransactionIsolationLevel isolation,
-      final DeferralScope scope,
-      final Supplier<R> work) {
+  private <R> R runAttemptInTransaction(final DeferralScope scope, final Supplier<R> work) {
     final Supplier<R> attempt =
         () -> TransactionRollbackTracker.runAttempt(() -> runTransactionWork(scope, work));
-    return isolation == null
-        ? daoCollection.inTransaction(ignored -> attempt.get())
-        : daoCollection.inTransaction(isolation, ignored -> attempt.get());
+    return daoCollection.inTransaction(ignored -> attempt.get());
   }
 
   /** Nested boundary: the outermost one owns the retry, so this only joins its transaction. */

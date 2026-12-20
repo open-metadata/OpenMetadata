@@ -115,8 +115,7 @@ public class EventSubscriptionScheduler {
             new QuartzConnectionProvider(
                 config
                     .getDataSourceFactory()
-                    .buildSubsystemPool(
-                        POOL_NAME, POOL_MAX_SIZE, null, PoolWorkload.SHORT_STATEMENTS)));
+                    .buildSubsystemPool(POOL_NAME, POOL_MAX_SIZE, PoolWorkload.SHORT_STATEMENTS)));
     this.alertsScheduler = factory.getScheduler();
 
     DIContainer di = new DIContainer();
