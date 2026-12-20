@@ -435,4 +435,5 @@ def test_not_regex_count_pandas_does_not_count_nulls():
     column = Column("nickname", String)
 
     assert NotRegexCount.update_accumulator(0, df, column, "^N") == 0
+    assert NotRegexCount.update_accumulator(0, df, column, "^nan$") == 0
     assert NotRegexCount.update_accumulator(0, df, column, "^Johnny") == 1
