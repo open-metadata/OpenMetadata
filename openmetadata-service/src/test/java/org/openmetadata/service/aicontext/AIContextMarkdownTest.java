@@ -845,7 +845,13 @@ class AIContextMarkdownTest {
                                 .withDistinctCount(2.0)
                                 .withCardinalityDistribution(
                                     new CardinalityDistribution()
-                                        .withCategories(List.of("foo`bar", " padded "))))));
+                                        .withCategories(List.of("foo`bar", " padded "))),
+                            new ColumnProfileSummary()
+                                .withName("empty_enum")
+                                .withDistinctCount(2.0)
+                                .withCardinalityDistribution(
+                                    new CardinalityDistribution()
+                                        .withCategories(Arrays.asList("", "Active", null))))));
 
     final String markdown = AIContextMarkdown.render(context);
 
@@ -859,6 +865,9 @@ class AIContextMarkdownTest {
     assertTrue(
         markdown.contains("``foo`bar``, `  padded  `"),
         "Backticks and surrounding spaces in observed categories must be preserved verbatim");
+    assertTrue(
+        markdown.contains("| empty_enum |  | 2 |  |  | \"\", `Active` |"),
+        "Empty string category must be preserved explicitly while null categories are skipped");
   }
 
   @Test
@@ -897,6 +906,7 @@ class AIContextMarkdownTest {
     context.withObservability(
         new Observability()
             .withProfileSample(null)
+            .withProfileSampleType("PERCENTAGE")
             .withColumnProfiles(
                 List.of(
                     new ColumnProfileSummary().withName("profile_id").withUniqueProportion(1.0),
@@ -949,6 +959,7 @@ class AIContextMarkdownTest {
     context.withObservability(
         new Observability()
             .withProfileSample(null)
+            .withProfileSampleType("PERCENTAGE")
             .withColumnProfiles(
                 List.of(
                     new ColumnProfileSummary().withName("ID").withUniqueProportion(1.0),

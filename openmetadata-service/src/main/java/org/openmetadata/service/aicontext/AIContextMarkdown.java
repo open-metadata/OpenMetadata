@@ -85,6 +85,7 @@ public final class AIContextMarkdown {
   private static final String JSON_DATA_TYPE_LOWER = "json";
   private static final String CODE_SEPARATOR = ", ";
   private static final String ELLIPSIS = "…";
+  private static final String EMPTY_STRING_DISPLAY = "\"\"";
   private static final String CARDINALITY_ONE_TO_ONE = " [1:1]";
   private static final String CARDINALITY_OBSERVED_ONE_TO_ONE = " [1:1 observed in profile]";
   private static final String CARDINALITY_MANY_TO_ONE = " [N:1]";
@@ -246,8 +247,8 @@ public final class AIContextMarkdown {
     for (final String category : categories) {
       final boolean skipSyntheticOthers =
           !hasExactCategories && SYNTHETIC_OTHERS_BUCKET.equals(category);
-      if (!nullOrEmpty(category) && !skipSyntheticOthers) {
-        spans.add(literalCodeSpan(category));
+      if (category != null && !skipSyntheticOthers) {
+        spans.add(category.isEmpty() ? EMPTY_STRING_DISPLAY : literalCodeSpan(category));
         if (spans.size() >= MAX_PROFILE_ENUM_DISTINCT) {
           break;
         }
@@ -1030,9 +1031,7 @@ public final class AIContextMarkdown {
         }
       }
       final boolean isFullTableProfile =
-          observability != null
-              && observability.getProfileSample() == null
-              && observability.getProfileSampleType() == null;
+          observability != null && observability.getProfileSample() == null;
       return new ForeignKeyEvidence(
           nonEmptySet(table.getPrimaryKey()),
           ColumnIndex.build(constraintEntries),
