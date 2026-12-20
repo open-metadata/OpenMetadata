@@ -148,6 +148,34 @@ class ChangeEventDomainFilterTest {
     assertEquals(List.of(ownContract), visible);
   }
 
+  @Test
+  @DisplayName("A body with domains set to null falls back to the event's domain ids")
+  void testNullBodyDomainsFallBackToEventIds() {
+    UUID foreignId = domain(FOREIGN);
+    ChangeEvent foreign =
+        eventWithoutBody()
+            .withDomains(List.of(foreignId))
+            .withEntity(JsonUtils.readValue("{\"name\":\"t\",\"domains\":null}", Map.class));
+
+    assertEquals(List.of(), filter(scopedBot(OWN)).retain(List.of(foreign)));
+  }
+
+  @Test
+  @DisplayName("An event whose lookup fails is dropped and the rest of the page is kept")
+  void testDropsEventWhoseLookupFails() {
+    ChangeEvent broken = eventWithoutBody().withEntityType("noSuchType");
+    ChangeEvent own = eventWithBody("own", OWN);
+    ChangeEventDomainFilter filter =
+        new ChangeEventDomainFilter(
+            scopedBot(OWN),
+            domainsById::get,
+            (type, id) -> {
+              throw new IllegalArgumentException("Entity type " + type + " is not registered");
+            });
+
+    assertEquals(List.of(own), filter.retain(List.of(broken, own)));
+  }
+
   private ChangeEventDomainFilter filter(SubjectContext subject) {
     return new ChangeEventDomainFilter(
         subject,

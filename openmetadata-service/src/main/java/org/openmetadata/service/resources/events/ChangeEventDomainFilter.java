@@ -34,7 +34,6 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.security.policyevaluator.DomainAccessFilter;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -134,13 +133,15 @@ final class ChangeEventDomainFilter {
     return node;
   }
 
+  // An explicit null records nothing, so the event's domain ids or the stored entity decide.
   private static List<EntityReference> readDomains(JsonNode domains) {
-    List<EntityReference> refs;
-    try {
-      refs = listOrEmpty(JsonUtils.convertValue(domains, DOMAIN_REFS));
-    } catch (IllegalArgumentException e) {
-      LOG.debug("Change event body has unreadable domains", e);
-      refs = null;
+    List<EntityReference> refs = null;
+    if (domains != null && !domains.isNull()) {
+      try {
+        refs = listOrEmpty(JsonUtils.convertValue(domains, DOMAIN_REFS));
+      } catch (IllegalArgumentException e) {
+        LOG.debug("Change event body has unreadable domains", e);
+      }
     }
     return refs;
   }
@@ -169,8 +170,9 @@ final class ChangeEventDomainFilter {
     EntityReference domain;
     try {
       domain = domainById.apply(id);
-    } catch (EntityNotFoundException e) {
-      LOG.debug("Domain {} of a change event no longer exists", id, e);
+    } catch (RuntimeException e) {
+      // one unreadable event is dropped rather than failing the whole page
+      LOG.debug("Domain {} of a change event could not be looked up", id, e);
       domain = null;
     }
     return domain;
@@ -181,7 +183,8 @@ final class ChangeEventDomainFilter {
     if (event.getEntityType() != null && event.getEntityId() != null) {
       try {
         domains = storedDomains.apply(event.getEntityType(), event.getEntityId());
-      } catch (EntityNotFoundException e) {
+      } catch (RuntimeException e) {
+        // one unreadable event is dropped rather than failing the whole page
         LOG.debug(
             "Dropping event {} for a domain-scoped caller: domains of {} {} unknown",
             event.getId(),
