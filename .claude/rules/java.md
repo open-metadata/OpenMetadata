@@ -172,18 +172,15 @@ repository) and `common/src/main/java/org/openmetadata/common/utils/CommonUtil.j
 
 ## Testing (backend)
 
-- Unit-test pure validation, parsing, normalization, query-building, and serialization directly.
-  Mock only the repository or external-system boundary, injected through the constructor.
-- Assert typed fields and observable state — not map keys, static singleton wiring, or internal call
-  choreography.
-- Production-ready code, not tutorial code. **Never `Thread.sleep()` in tests** — use condition-based
-  waiting / `Awaitility`. Bug fixes include a test that fails without the fix. **90% line coverage on
-  changed classes** — see the `test-enforcement` skill.
-- **All backend API integration tests go in
-  `openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/`.** Name them `*IT.java`;
-  extend `BaseEntityIT<T, K>` for entity CRUD; run concurrently (`@Execution(ExecutionMode.CONCURRENT)`);
-  use `TestNamespace` for isolation and `SdkClients` for API calls
-  (`SdkClients.adminClient().tables().create(...)`).
+- Tests follow `java-tests.md` and `java-it.md`, the one place the testing rules are stated:
+  the lowest kind that can see the behaviour (E2), real classes or fakes before mocks (U1), no sleeps
+  (E7, I7), one regression test per bug (E6), coverage finds gaps and is not a target (E9).
+- Assert typed fields and observable state, not map keys, static singleton wiring or internal call
+  choreography (E4).
+- Production-ready code, not tutorial code. Unit-test pure validation, parsing, normalization,
+  query-building and serialization directly.
+- A new IT goes in its context package from the impact map (I9), named `*IT.java`, with
+  `TestNamespace` for its data and `SdkClients` for API calls (`SdkClients.adminClient().tables().create(...)`).
 
 ## Commands
 
