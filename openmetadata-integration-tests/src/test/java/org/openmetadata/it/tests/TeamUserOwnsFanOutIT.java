@@ -24,9 +24,9 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
+import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlQueryCounter;
@@ -50,10 +50,7 @@ import org.openmetadata.service.jdbi3.EntityRepository;
  * keeps an entry for 30 seconds, rarely absorbed them.
  *
  * <p>How many assets a team or user owns must not change how often the listing reads their table.
- * {@code SqlQueryCounter.forRequests} decorates the application-wide SQL logger and matches any
- * in-flight request, so this class has to run alone.
  */
-@Isolated("Decorates the application's SQL logger to count statements for one request")
 @ExtendWith(TestNamespaceExtension.class)
 class TeamUserOwnsFanOutIT {
 
@@ -72,8 +69,8 @@ class TeamUserOwnsFanOutIT {
     assertEquals(narrowAssets, ownsOfOnlyListedTeam(narrowParent));
     assertEquals(wideAssets, ownsOfOnlyListedTeam(wideParent));
 
-    int narrow = coldReadsOfOwnedAssets(() -> ownsOfOnlyListedTeam(narrowParent));
-    int wide = coldReadsOfOwnedAssets(() -> ownsOfOnlyListedTeam(wideParent));
+    int narrow = coldReadsOfOwnedAssets(narrowAssets, () -> ownsOfOnlyListedTeam(narrowParent));
+    int wide = coldReadsOfOwnedAssets(wideAssets, () -> ownsOfOnlyListedTeam(wideParent));
 
     assertEquals(
         narrow,
@@ -95,8 +92,8 @@ class TeamUserOwnsFanOutIT {
     assertEquals(narrowAssets, ownsOfOnlyListedUser(narrowGroup));
     assertEquals(wideAssets, ownsOfOnlyListedUser(wideGroup));
 
-    int narrow = coldReadsOfOwnedAssets(() -> ownsOfOnlyListedUser(narrowGroup));
-    int wide = coldReadsOfOwnedAssets(() -> ownsOfOnlyListedUser(wideGroup));
+    int narrow = coldReadsOfOwnedAssets(narrowAssets, () -> ownsOfOnlyListedUser(narrowGroup));
+    int wide = coldReadsOfOwnedAssets(wideAssets, () -> ownsOfOnlyListedUser(wideGroup));
 
     assertEquals(
         narrow,
@@ -163,14 +160,15 @@ class TeamUserOwnsFanOutIT {
   }
 
   /**
-   * Counts reads of the owned assets' table for one listing, with the entity cache empty. The
-   * cache drops an entry 30 seconds after loading it, so a Teams page visit normally finds it
-   * cold; a warm cache would also hide a per-asset read entirely.
+   * Counts reads of the owned assets' table for one listing, with only this test's assets evicted
+   * from the entity cache so sibling concurrent tests keep their warm caches untouched.
    */
-  private static int coldReadsOfOwnedAssets(Supplier<Set<UUID>> listing) {
+  private static int coldReadsOfOwnedAssets(
+      final Set<UUID> ownedAssetIds, final Supplier<Set<UUID>> listing) {
     // Warm the auth caches so the count reflects the listing itself.
     listing.get();
-    EntityRepository.CACHE_WITH_ID.invalidateAll();
+    ownedAssetIds.forEach(
+        id -> EntityRepository.CACHE_WITH_ID.invalidate(new ImmutablePair<>(Entity.CONTAINER, id)));
     try (SqlQueryCounter counter =
         SqlQueryCounter.forRequests(Entity.getJdbi(), OWNED_ASSET_TABLE)) {
       listing.get();

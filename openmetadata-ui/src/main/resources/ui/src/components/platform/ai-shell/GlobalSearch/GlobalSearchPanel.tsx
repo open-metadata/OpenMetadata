@@ -375,6 +375,10 @@ const GlobalSearchPanel = () => {
     queryAction,
     isScoped,
   });
+  const actionHint = useMemo(
+    () => (labelKeys.actionHint ? t(labelKeys.actionHint) : undefined),
+    [labelKeys.actionHint, t]
+  );
 
   const items = useGlobalSearchItems({
     query: trimmed,
@@ -559,7 +563,7 @@ const GlobalSearchPanel = () => {
       {view.showTabBar ? <Divider /> : null}
       {QueryAction && view.showQueryAction ? (
         <Box
-          aria-label={t(labelKeys.actionHint)}
+          aria-label={actionHint}
           direction="col"
           id={QUERY_ACTION_LIST_ID}
           role="listbox">
@@ -623,7 +627,7 @@ const GlobalSearchPanel = () => {
               onExplore: openInExplore,
               onNavigate: goTo,
             })}
-            actionHint={t(labelKeys.actionHint)}
+            actionHint={actionHint}
             enterLabel={activeRow?.enterLabel}
             showActionHint={view.showQueryAction}
           />

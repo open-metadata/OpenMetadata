@@ -295,6 +295,7 @@ public class SdkClients {
             .serverUrl(BASE_URL)
             .accessToken(token)
             .header("X-Auth-Params-Email", email)
+            .headerProvider(TestRequestScope::currentHeaders)
             .readTimeout(300000)
             .writeTimeout(300000)
             .build();
@@ -364,6 +365,7 @@ public class SdkClients {
             .serverUrl(BASE_URL)
             .accessToken(accessToken)
             .header("X-Auth-Params-Email", "admin@open-metadata.org")
+            .headerProvider(TestRequestScope::currentHeaders)
             .readTimeout(300000)
             .writeTimeout(300000)
             .build();
