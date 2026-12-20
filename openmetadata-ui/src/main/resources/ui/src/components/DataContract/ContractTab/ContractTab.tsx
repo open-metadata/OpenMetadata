@@ -273,7 +273,7 @@ export const ContractTab = () => {
   return isContractLoading || isPermissionLoading ? (
     <Loader />
   ) : (
-    <div className="contract-tab-container">
+    <div>
       {content}
       <DeleteModal
         entityTitle={contract?.name ?? ''}

@@ -686,7 +686,7 @@ const EntitySearchSettings = () => {
   }, [searchSettings, searchConfig, entityType]);
 
   const renderRankingFields = (fields: string[] = []) => (
-    <div className="ranking-field-list tw:mt-1 tw:flex tw:flex-wrap tw:gap-1.5">
+    <div className="tw:mt-1 tw:flex tw:flex-wrap tw:gap-1.5">
       {fields.map((field) => (
         // The tooltip trigger is capped too, or its max-content width lets a
         // long field name overflow the card instead of truncating.
@@ -728,7 +728,7 @@ const EntitySearchSettings = () => {
           wrap="wrap">
           <Box className="layout-column tw:block" style={{ flex: 'auto' }}>
             <Typography
-              className="ranking-stage-title tw:text-primary"
+              className="tw:text-primary"
               size="text-md"
               weight="medium">
               {stageName ? startCase(stageName) : t('label.no-data')}
@@ -754,14 +754,14 @@ const EntitySearchSettings = () => {
         {stage.purpose && (
           <Typography
             as="p"
-            className="ranking-stage-purpose tw:mt-2 tw:mb-3.5 tw:leading-5.5"
+            className="tw:mt-2 tw:mb-3.5 tw:leading-5.5"
             color="secondary"
             size="text-sm">
             {stage.purpose}
           </Typography>
         )}
         <Grid
-          className="layout-row layout-grid ranking-stage-meta tw:mb-0"
+          className="layout-row layout-grid tw:mb-0"
           style={getLayoutGutter(12, 12)}>
           <Grid.Item className="layout-column" span={12}>
             <Typography className="text-xs font-normal" color="secondary">
@@ -769,7 +769,7 @@ const EntitySearchSettings = () => {
             </Typography>
             <Typography
               as="p"
-              className="ranking-stage-value tw:m-0 tw:leading-5.5 tw:text-primary"
+              className="tw:m-0 tw:leading-5.5 tw:text-primary"
               size="text-sm">
               {matchType}
             </Typography>
@@ -800,7 +800,7 @@ const EntitySearchSettings = () => {
 
     return (
       <div
-        className="ranking-configuration tw:flex tw:flex-col tw:gap-3"
+        className="tw:flex tw:flex-col tw:gap-3"
         data-testid="ranking-settings">
         <div className="ranking-settings-card tw:rounded-xl tw:border tw:border-secondary tw:bg-surface tw:px-5 tw:py-4">
           <Grid
@@ -817,7 +817,7 @@ const EntitySearchSettings = () => {
               </Typography>
             </Grid.Item>
             <Grid.Item
-              className="layout-column ranking-enabled-control tw:flex tw:flex-col tw:items-end tw:gap-1.5"
+              className="layout-column tw:flex tw:flex-col tw:items-end tw:gap-1.5"
               span={8}>
               <Typography className="text-xs font-normal" color="secondary">
                 {t('label.enabled')}
@@ -947,16 +947,16 @@ const EntitySearchSettings = () => {
         </Grid.Item>
       </Grid>
       <Box
-        className="layout-row d-flex gap-5 items-start entity-search-settings-content m-x-0 tw:my-5 tw:h-[calc(100vh-250px)] tw:overflow-hidden"
+        className="layout-row d-flex gap-5 items-start m-x-0 tw:my-5 tw:h-[calc(100vh-250px)] tw:overflow-hidden"
         wrap="wrap">
         <Box
-          className="layout-column d-flex flex-column settings-left-panel no-scrollbar tw:h-full tw:overflow-y-auto"
+          className="layout-column d-flex flex-column no-scrollbar tw:h-full tw:overflow-y-auto"
           style={{
             maxWidth: '33.33333333333333%',
             flex: '0 0 33.33333333333333%',
           }}>
           <Accordion
-            className="w-full entity-collapse-container"
+            className="w-full"
             expandedKeys={new Set([activeKey].filter(Boolean))}
             onExpandedChange={(keys) =>
               handleCollapseChange([...keys].map(String))
@@ -968,7 +968,7 @@ const EntitySearchSettings = () => {
                 </Typography>
               </AccordionHeader>
               <AccordionPanel>
-                <div className="bg-white border-radius-card configuration-container ranking-configuration-container tw:max-h-[45vh] tw:w-full tw:overflow-y-auto tw:p-0">
+                <div className="bg-white border-radius-card configuration-container tw:max-h-[45vh] tw:w-full tw:overflow-y-auto tw:p-0">
                   {renderRankingSettings()}
                 </div>
               </AccordionPanel>
@@ -1112,7 +1112,7 @@ const EntitySearchSettings = () => {
           </Accordion>
         </Box>
         <Box
-          className="layout-column bg-white border-radius-card p-box h-full d-flex flex-column preview-section tw:flex-2 tw:border tw:border-secondary"
+          className="layout-column bg-white border-radius-card p-box h-full d-flex flex-column tw:flex-2 tw:border tw:border-secondary"
           style={{ maxWidth: '66.66666666666666%' }}>
           <SearchPreview
             disabledSave={!searchSettings.isUpdated || isSaving}

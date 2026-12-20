@@ -1038,7 +1038,7 @@ export default function EntitySummaryPanel({
         />
       )}
 
-      <div className="overview-tab-content">{summaryComponentV1}</div>
+      <div>{summaryComponentV1}</div>
     </>
   );
 

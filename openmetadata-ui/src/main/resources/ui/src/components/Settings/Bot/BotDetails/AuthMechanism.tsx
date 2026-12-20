@@ -112,7 +112,7 @@ const AuthMechanism: FC<Props> = ({
           inline
           align="center"
           className={`layout-space layout-space-horizontal ${classNames(
-            'w-full justify-between auth-mechanism-space tw:*:first:w-full',
+            'w-full justify-between tw:*:first:w-full',
             isSCIMBot && 'm-t-xs'
           )}`}
           gap={2}
@@ -149,7 +149,7 @@ const AuthMechanism: FC<Props> = ({
   const renderScimFooter = () =>
     isSCIMBot && (
       <div className="flex justify-between mt-4">
-        <div className="flex  gap-8">
+        <div className="flex gap-8">
           <div className="flex flex-col gap-2">
             <Typography className="created-by-label">
               {t('label.created-by')}

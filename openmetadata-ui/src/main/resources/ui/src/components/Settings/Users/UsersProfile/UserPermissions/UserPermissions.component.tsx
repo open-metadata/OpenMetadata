@@ -174,7 +174,7 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
       policy.effect === 'ALLOW' ? 'success' : nonAllowPolicyColor;
 
     return (
-      <Accordion allowsMultipleExpanded className="policy-collapse" key={index}>
+      <Accordion allowsMultipleExpanded key={index}>
         <AccordionItem id={String(index)} key={index}>
           <Box align="center" gap={2}>
             <AccordionHeader
@@ -213,7 +213,7 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
             </Box>
           </Box>
           <AccordionPanel>
-            <div className="rules-container tw:max-h-100 tw:overflow-y-auto">
+            <div className="tw:max-h-100 tw:overflow-y-auto">
               {policy.rules.map((rule, ruleIndex) =>
                 renderRule(rule, ruleIndex)
               )}
@@ -416,7 +416,7 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
                 </Box>
                 {teamIndex <
                   (permissionInfo?.teamPermissions.length ?? 0) - 1 && (
-                  <Divider className="team-permission-divider tw:my-6" />
+                  <Divider className="tw:my-6" />
                 )}
               </div>
             )
@@ -618,7 +618,7 @@ const UserPermissions: React.FC<UserPermissionsProps> = ({
   }
 
   return (
-    <div className="user-permissions-container tw:max-w-300 tw:p-4">
+    <div className="tw:max-w-300 tw:p-4">
       {renderSummary()}
       {renderDirectRoles()}
       {renderTeamPermissions()}

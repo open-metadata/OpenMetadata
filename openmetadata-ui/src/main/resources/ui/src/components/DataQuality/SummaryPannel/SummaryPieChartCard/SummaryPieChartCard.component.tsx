@@ -58,7 +58,7 @@ const SummaryPieChartCard = ({
           gap={4}
           justify="between">
           <Box className="tw:shrink-100" direction="col" gap={2}>
-            <div className="summary-title-row tw:mr-2 tw:flex tw:items-center tw:gap-2 tw:@max-md:flex-col tw:@max-md:items-start">
+            <div className="tw:mr-2 tw:flex tw:items-center tw:gap-2 tw:@max-md:flex-col tw:@max-md:items-start">
               {iconData && (
                 <div
                   className={classNames(

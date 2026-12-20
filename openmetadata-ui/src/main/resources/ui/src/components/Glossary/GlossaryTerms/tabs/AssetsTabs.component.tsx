@@ -327,7 +327,7 @@ const AssetsFilterBar = ({
         </div>
       </Grid.Item>
       {selectedFilter.length > 0 && (
-        <Grid.Item className="layout-column searched-data-container" span={24}>
+        <Grid.Item className="layout-column" span={24}>
           <div className="d-flex justify-between">
             <ExploreQuickFilters
               aggregations={aggregations}
@@ -378,7 +378,7 @@ const BulkDeleteNotification = ({
   return (
     <div
       className={classNames(
-        'asset-tab-delete-notification tw:absolute tw:bottom-16',
+        'tw:absolute tw:bottom-16',
         'tw:left-1/2 tw:mx-auto tw:h-16 tw:w-87.5 tw:-translate-x-1/2 tw:rounded-xl',
         'tw:bg-primary-solid tw:transition-opacity tw:duration-100 tw:ease-in',
         // Only one state's classes at a time: both would leave the winner to

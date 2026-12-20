@@ -302,7 +302,7 @@ const BotListV1 = ({
           return (
             <Link data-testid={`bot-link-${name}`} to={getBotsPath(fqn)}>
               <Typography
-                className="text-ellipsis bot-link tw:text-link"
+                className="text-ellipsis tw:text-link"
                 ellipsis={{ tooltip: true, excludeTriggerFromTabOrder: true }}>
                 {renderHighlightedText(highlightSearchText(name, searchTerm))}
               </Typography>
@@ -530,7 +530,7 @@ const BotListV1 = ({
           onSearch={handleSearch}
         />
       </Grid.Item>
-      <Grid.Item className="layout-column bot-list-v1-container" span={24}>
+      <Grid.Item className="layout-column" span={24}>
         <Table
           columns={columns}
           customPaginationProps={{

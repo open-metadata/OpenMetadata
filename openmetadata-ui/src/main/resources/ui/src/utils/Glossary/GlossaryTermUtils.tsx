@@ -162,12 +162,7 @@ export const getGlossaryTermDetailPageTabs = (
       />
     ),
     key: EntityTabs.GLOSSARY_TERMS,
-    children: (
-      <GlossaryTermTab
-        className="glossary-term-table-container"
-        isGlossary={false}
-      />
-    ),
+    children: <GlossaryTermTab isGlossary={false} />,
   });
 
   const buildAssetsTab = (): TabProps => ({

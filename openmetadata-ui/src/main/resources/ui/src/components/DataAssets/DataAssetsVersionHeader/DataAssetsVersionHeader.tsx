@@ -72,7 +72,7 @@ function DataAssetsVersionHeader({
 
   return (
     <Box
-      className="layout-row version-header-container"
+      className="layout-row"
       justify="between"
       style={{ ...getLayoutGutter(8, 12) }}
       wrap="wrap">

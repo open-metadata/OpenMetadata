@@ -69,19 +69,18 @@ export const StorylaneTour: React.FC<StorylaneTourProps> = ({
       justify="center">
       <div
         className={classNames(
-          'storylane-tour-container',
           fill
             ? 'tw:relative tw:h-full tw:w-full tw:overflow-hidden'
             : PLAYER_CONTAINER_CLASS
         )}>
         {isLoading && (
-          <div className={`storylane-tour-loading ${PLAYER_LOADING_CLASS}`}>
+          <div className={PLAYER_LOADING_CLASS}>
             <Loader />
           </div>
         )}
         {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- onLoad hides spinner */}
         <iframe
-          className={`storylane-tour-iframe ${PLAYER_IFRAME_CLASS}`}
+          className={PLAYER_IFRAME_CLASS}
           frameBorder="0"
           sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-forms"
           src={tourUrl}

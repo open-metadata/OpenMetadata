@@ -239,7 +239,7 @@ export const ContractDetailFormTab: React.FC<{
                   <Box className="tw:gap-1.5" direction="col">
                     <FormItemLabel label={t('label.description')} />
                     <RichTextEditor
-                      className="contract-description new-form-style"
+                      className="new-form-style"
                       initialValue={initialValues?.description ?? ''}
                       onTextChange={field.onChange}
                     />

@@ -379,7 +379,7 @@ const AppearanceConfigSettingsPage = () => {
                             <Box
                               className="layout-column tw:block"
                               style={{ placeSelf: 'center' }}>
-                              <Card className="theme-preview">
+                              <Card>
                                 <Card.Content>
                                   <Box gap={4}>
                                     {/* Colour swatches, not buttons: they preview an arbitrary
@@ -437,7 +437,7 @@ const AppearanceConfigSettingsPage = () => {
             <Box
               inline
               align="center"
-              className="layout-space layout-space-horizontal w-full justify-end appearance-cta-buttons"
+              className="layout-space layout-space-horizontal w-full justify-end"
               data-testid="cta-buttons"
               gap={4}
               itemClassName="layout-space-item">

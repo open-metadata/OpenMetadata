@@ -178,7 +178,7 @@ const ContractPolicyCard = ({
   });
 
   const renderRowFilters = (isDisabled: boolean) => (
-    <div className="contract-consumer-security-card-rule-container tw:px-5">
+    <div className="tw:px-5">
       {rowFilterFields.map((rowFilter, rowFilterIndex) => {
         const name = `${prefix}.rowFilters.${rowFilterIndex}`;
 
@@ -225,7 +225,7 @@ const ContractPolicyCard = ({
   );
 
   const actions = (
-    <div className="contract-consumer-security-card-form-actions-items tw:flex tw:items-center tw:justify-end tw:border-t tw:border-secondary tw:px-4 tw:py-6 tw:gap-3">
+    <div className="tw:flex tw:items-center tw:justify-end tw:border-t tw:border-secondary tw:px-4 tw:py-6 tw:gap-3">
       <Button
         color="secondary"
         data-testid="cancel-policy-button"
@@ -242,16 +242,13 @@ const ContractPolicyCard = ({
     <ExpandableCard
       bodyClassName="tw:px-0 tw:py-5"
       cardProps={{
-        className: classNames(
-          'contract-consumer-security-card expandable-card',
-          {
-            'expanded-active-card': isEditing,
-          }
-        ),
+        className: classNames('expandable-card', {
+          'expanded-active-card': isEditing,
+        }),
         title: isEditing ? null : (
-          <div className="security-form-item-title-container tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-3 tw:*:first:min-w-0 tw:*:first:flex-1 tw:*:first:overflow-hidden">
+          <div className="tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-3 tw:*:first:min-w-0 tw:*:first:flex-1 tw:*:first:overflow-hidden">
             <Typography
-              className="consumer-form-item-title tw:leading-8"
+              className="tw:leading-8"
               size="text-md"
               weight="semibold">
               {accessPolicy || t('label.untitled')}
@@ -281,8 +278,8 @@ const ContractPolicyCard = ({
       defaultExpanded={isEditing}
       hideHeader={isEditing}>
       {isEditing ? (
-        <div className="security-form-item-content">
-          <div className="contract-consumer-security-card-row tw:px-5 tw:pt-5 tw:flex tw:flex-col tw:gap-4">
+        <div>
+          <div className="tw:px-5 tw:pt-5 tw:flex tw:flex-col tw:gap-4">
             {getField({
               id: `access-policy-input-${policyIndex}`,
               label: t('label.access-policy'),
@@ -308,7 +305,7 @@ const ContractPolicyCard = ({
               <Divider className="tw:my-6" />
               <div className="tw:flex tw:items-center tw:justify-between tw:pr-5">
                 <Typography
-                  className="row-filter-title tw:block tw:px-5 tw:pb-3"
+                  className="tw:block tw:px-5 tw:pb-3"
                   size="text-sm"
                   weight="medium">
                   {t('label.row-filter-plural')}
@@ -433,16 +430,13 @@ export const ContractSecurityFormTab: React.FC<{
           <Card.Content>
             <Box direction="col" gap={6}>
               <div className="tw:flex tw:items-center tw:justify-between">
-                <div className="consumer-title-container">
-                  <Typography
-                    className="consumer-title"
-                    size="text-md"
-                    weight="medium">
+                <div>
+                  <Typography size="text-md" weight="medium">
                     {t('label.policy-plural')}
                   </Typography>
                   <Typography
                     as="p"
-                    className="consumer-description tw:mb-0"
+                    className="tw:mb-0"
                     color="secondary"
                     size="text-sm">
                     {t('message.contract-security-consume-description')}

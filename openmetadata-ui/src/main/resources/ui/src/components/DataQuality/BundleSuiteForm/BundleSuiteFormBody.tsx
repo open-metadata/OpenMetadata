@@ -273,9 +273,7 @@ const BundleSuiteFormBody: FC<BundleSuiteFormBodyProps> = ({
       </FormField>
 
       {ingestionPipeline.Create && (
-        <Card
-          className="scheduler-section tw:mb-5"
-          data-testid="scheduler-card">
+        <Card className="tw:mb-5" data-testid="scheduler-card">
           <Card.Content>
             <Box direction="col" gap={4}>
               <div className="tw:flex tw:items-center tw:gap-3">

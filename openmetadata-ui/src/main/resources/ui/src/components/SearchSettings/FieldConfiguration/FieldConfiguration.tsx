@@ -117,7 +117,7 @@ const FieldConfiguration: React.FC<FieldConfigurationProps> = ({
         ((key) => handleCollapseChange(key, index))([...keys].map(String))
       }>
       <AccordionItem
-        className="custom-panel m-b-md"
+        className="m-b-md"
         data-testid={`field-configuration-panel-${field.fieldName}`}
         id={String(String(index))}
         key={String(index)}>
@@ -152,7 +152,7 @@ const FieldConfiguration: React.FC<FieldConfigurationProps> = ({
                       {fieldDescription ?? t('label.no-description')}
                     </span>
                     <span
-                      className="p-x-xs font-semibold d-flex items-center field-weightage tw:gap-1.5 tw:rounded-md tw:bg-utility-brand-50 tw:text-utility-brand-700"
+                      className="p-x-xs font-semibold d-flex items-center tw:gap-1.5 tw:rounded-md tw:bg-utility-brand-50 tw:text-utility-brand-700"
                       data-testid="field-weight">
                       <SettingsSliders
                         className="tw:shrink-0 tw:text-utility-blue-700"
@@ -220,7 +220,7 @@ const FieldConfiguration: React.FC<FieldConfigurationProps> = ({
             <div className="m-y-md m-b-lg d-flex items-center justify-between">
               <Typography>{t('label.weight')}</Typography>
               <Typography
-                className="font-semibold field-weightage-text tw:text-utility-brand-700"
+                className="font-semibold tw:text-utility-brand-700"
                 data-testid="field-weight-value">
                 {fieldWeight}
               </Typography>

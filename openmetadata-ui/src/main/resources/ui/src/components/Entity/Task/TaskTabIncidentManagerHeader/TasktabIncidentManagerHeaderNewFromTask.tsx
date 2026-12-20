@@ -178,7 +178,7 @@ const TaskTabIncidentManagerHeaderNewFromTask = ({ task }: { task: Task }) => {
           {t('label.load-more')}
         </Button>
       )}
-      <div className="task-resolution-steps-container tw:overflow-x-auto tw:rounded-xl tw:bg-secondary tw:p-6">
+      <div className="tw:overflow-x-auto tw:rounded-xl tw:bg-secondary tw:p-6">
         <ProgressSteps
           // Fixed-width steps scroll inside the container, as the antd Steps did,
           // instead of squeezing their labels together.

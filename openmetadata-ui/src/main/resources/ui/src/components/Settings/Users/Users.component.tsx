@@ -186,9 +186,9 @@ const Users = ({
       type: AssetsOfEntity;
       noDataPlaceholder: AssetNoDataPlaceholderProps;
     }) => (
-      <Box className="user-page-layout" gap={5} key={currentTab} wrap="nowrap">
+      <Box gap={5} key={currentTab} wrap="nowrap">
         <div className="tw:min-w-0 tw:flex-auto">
-          <div className="user-layout-scroll tw:h-[calc(100vh-var(--navbar-height)-84px)] tw:overflow-y-scroll">
+          <div className="tw:h-[calc(100vh-var(--navbar-height)-84px)] tw:overflow-y-scroll">
             <AssetsTabs
               isSummaryPanelOpen={Boolean(previewAsset)}
               permissions={{ ...DEFAULT_ENTITY_PERMISSION, Create: true }}
@@ -200,7 +200,7 @@ const Users = ({
         </div>
 
         {previewAsset && (
-          <div className="user-page-layout-right-panel tw:min-w-0 tw:flex-[0_0_400px]">
+          <div className="tw:min-w-0 tw:flex-[0_0_400px]">
             <EntitySummaryPanel
               containerClassName="tw:border"
               entityDetails={previewAsset}
@@ -455,7 +455,7 @@ const Users = ({
     <div data-testid="user-profile">
       <Box gap={5} wrap="nowrap">
         <div className="tw:flex-[0_0_250px]">
-          <div className="profile-section tw:h-[calc(100vh-var(--navbar-height)-20px)] tw:overflow-y-scroll">
+          <div className="tw:h-[calc(100vh-var(--navbar-height)-20px)] tw:overflow-y-scroll">
             <ProfileSectionUserDetailsCard
               afterDeleteAction={afterDeleteAction}
               handleRestoreUser={handleRestoreUser}
@@ -508,7 +508,7 @@ const Users = ({
             </Tabs.List>
             {allTabs.map((tab) => (
               <Tabs.Panel
-                className="users-tabs-container tw:min-h-0 tw:flex-1"
+                className="tw:min-h-0 tw:flex-1"
                 id={tab.key}
                 key={tab.key}>
                 {tab.children}

@@ -73,11 +73,11 @@ export const MathEquationComponent: FC<NodeViewProps> = ({
     <NodeViewWrapper className="block-math-equation">
       <div
         className={classNames(
-          'math-equation-wrapper tw:group tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:rounded-sm tw:p-2 tw:select-none',
+          'tw:group tw:flex tw:flex-wrap tw:items-center tw:justify-between tw:gap-2 tw:rounded-sm tw:p-2 tw:select-none',
           isEditing ? 'isediting tw:bg-black' : 'tw:bg-transparent'
         )}>
         {isEditing ? (
-          <div className="math-equation-edit-input-wrapper tw:flex tw:w-full tw:justify-between">
+          <div className="tw:flex tw:w-full tw:justify-between">
             <TextArea
               // eslint-disable-next-line jsx-a11y/no-autofocus -- focus required to edit equation inline
               autoFocus
@@ -87,10 +87,9 @@ export const MathEquationComponent: FC<NodeViewProps> = ({
               rows={2}
               size="sm"
               textAreaClassName={({ isFocused }) =>
-                classNames(
-                  'math-equation-input tw:bg-transparent tw:text-white tw:shadow-none',
-                  { 'tw:outline-transparent': !isFocused }
-                )
+                classNames('tw:bg-transparent tw:text-white tw:shadow-none', {
+                  'tw:outline-transparent': !isFocused,
+                })
               }
               textAreaRef={inputRef}
             />

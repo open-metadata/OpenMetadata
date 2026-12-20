@@ -85,9 +85,7 @@ export const ArticleViewer: React.FC<ArticleViewerProps> = ({ resource }) => {
         align="start"
         className={`article-viewer-wrapper ${PLAYER_PADDING_CLASS}`}
         justify="center">
-        <Card
-          className={`article-viewer-loading ${ARTICLE_CARD_CLASS}`}
-          variant="muted">
+        <Card className={ARTICLE_CARD_CLASS} variant="muted">
           <Card.Content>
             <Box
               align="center"
@@ -112,9 +110,7 @@ export const ArticleViewer: React.FC<ArticleViewerProps> = ({ resource }) => {
         align="start"
         className={`article-viewer-wrapper ${PLAYER_PADDING_CLASS}`}
         justify="center">
-        <Card
-          className={`article-viewer-error ${ARTICLE_CARD_CLASS}`}
-          variant="muted">
+        <Card className={ARTICLE_CARD_CLASS} variant="muted">
           <Card.Content>
             <Box
               align="center"
@@ -148,12 +144,10 @@ export const ArticleViewer: React.FC<ArticleViewerProps> = ({ resource }) => {
       align="start"
       className={`article-viewer-wrapper ${PLAYER_PADDING_CLASS}`}
       justify="center">
-      <Card
-        className={`article-viewer-container ${ARTICLE_CARD_CLASS}`}
-        variant="muted">
+      <Card className={ARTICLE_CARD_CLASS} variant="muted">
         <Card.Content
           className={`tw:overflow-y-auto ${PLAYER_MAX_HEIGHT_CLASS}`}>
-          <div className="article-viewer-content tw:mx-auto tw:max-w-200">
+          <div className="tw:mx-auto tw:max-w-200">
             <RichTextEditorPreviewerV1
               enableSeeMoreVariant={false}
               markdown={content}

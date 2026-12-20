@@ -122,13 +122,10 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
   }
 
   return (
-    <Box
-      align="center"
-      className={`video-player-wrapper ${PLAYER_PADDING_CLASS}`}
-      justify="center">
-      <div className={`video-player-container ${PLAYER_CONTAINER_CLASS}`}>
+    <Box align="center" className={PLAYER_PADDING_CLASS} justify="center">
+      <div className={PLAYER_CONTAINER_CLASS}>
         {isLoading && (
-          <div className={`video-player-loading ${PLAYER_LOADING_CLASS}`}>
+          <div className={PLAYER_LOADING_CLASS}>
             <Loader />
           </div>
         )}
@@ -136,7 +133,7 @@ export const VideoPlayer: React.FC<VideoPlayerProps> = ({ resource }) => {
         <iframe
           allowFullScreen
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen"
-          className={`video-player-iframe ${PLAYER_IFRAME_CLASS}`}
+          className={PLAYER_IFRAME_CLASS}
           frameBorder="0"
           sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
           src={embedUrl}

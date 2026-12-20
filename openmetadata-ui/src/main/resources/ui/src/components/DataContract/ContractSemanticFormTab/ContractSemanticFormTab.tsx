@@ -195,13 +195,13 @@ export const ContractSemanticFormTab: React.FC<{
   });
 
   const renderCardTitle = (index: number) => (
-    <div className="semantic-form-item-title-container tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-3 tw:*:first:min-w-0 tw:*:first:flex-1 tw:*:first:overflow-hidden">
+    <div className="tw:flex tw:w-full tw:items-center tw:justify-between tw:gap-3 tw:*:first:min-w-0 tw:*:first:flex-1 tw:*:first:overflow-hidden">
       <Box align="center" gap={6}>
         <FormField control={form.control} name={`semantics.${index}.enabled`}>
           {({ field }) => (
             <Toggle
               aria-label={t('label.enabled')}
-              className="enable-form-item tw:mb-0"
+              className="tw:mb-0"
               isSelected={Boolean(field.value)}
               size="md"
               onChange={field.onChange}
@@ -250,7 +250,7 @@ export const ContractSemanticFormTab: React.FC<{
 
     return (
       <>
-        <div className="semantic-form-item-content tw:p-5 tw:flex tw:flex-col tw:gap-5">
+        <div className="tw:p-5 tw:flex tw:flex-col tw:gap-5">
           {getField({
             // Keeps the antd-generated id the e2e suites target.
             id: `semantics_${index}_name`,
@@ -314,7 +314,7 @@ export const ContractSemanticFormTab: React.FC<{
           </FormField>
         </div>
 
-        <div className="semantic-form-item-actions tw:flex tw:justify-between tw:border-t tw:border-secondary tw:px-6 tw:py-4">
+        <div className="tw:flex tw:justify-between tw:border-t tw:border-secondary tw:px-6 tw:py-4">
           <Button
             color="link-color"
             data-testid="add-new-rule-btn"
@@ -341,7 +341,6 @@ export const ContractSemanticFormTab: React.FC<{
 
   return (
     <ContractFormStep
-      className="contract-semantic-form-container"
       description={t('message.semantics-description')}
       extra={
         <Button

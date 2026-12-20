@@ -123,8 +123,8 @@ const TaskFormBuilderSection = ({
   };
 
   return (
-    <div className="task-form-builder-section tw:grid tw:gap-5">
-      <div className="task-form-builder-section__header tw:flex tw:items-start tw:justify-between tw:gap-4">
+    <div className="tw:grid tw:gap-5">
+      <div className="tw:flex tw:items-start tw:justify-between tw:gap-4">
         <div>
           <Typography
             as="h5"
@@ -148,8 +148,8 @@ const TaskFormBuilderSection = ({
         </Button>
       </div>
 
-      <div className="task-form-builder-section__workspace tw:grid tw:grid-cols-1 tw:items-start tw:gap-5 tw:min-[1441px]:grid-cols-[minmax(0,1.6fr)_minmax(320px,0.9fr)]">
-        <div className="task-form-builder-section__fields tw:grid tw:gap-4">
+      <div className="tw:grid tw:grid-cols-1 tw:items-start tw:gap-5 tw:min-[1441px]:grid-cols-[minmax(0,1.6fr)_minmax(320px,0.9fr)]">
+        <div className="tw:grid tw:gap-4">
           {fields.length ? (
             fields.map((field, index) => {
               const supportsOptions =
@@ -165,7 +165,6 @@ const TaskFormBuilderSection = ({
 
               return (
                 <Card
-                  className="task-form-builder-section__field-card"
                   data-testid={`${testIdPrefix}-field-card-${index}`}
                   key={field.key}
                   size="sm">
@@ -187,15 +186,15 @@ const TaskFormBuilderSection = ({
                       </Button>
                     }
                     title={
-                      <div className="task-form-builder-section__field-heading tw:grid tw:gap-0.5">
+                      <div className="tw:grid tw:gap-0.5">
                         <Typography
-                          className="task-form-builder-section__field-title tw:leading-5 tw:text-brand-primary"
+                          className="tw:leading-5 tw:text-brand-primary"
                           size="text-lg"
                           weight="semibold">
                           {field.label || field.name || `Field ${index + 1}`}
                         </Typography>
                         <Typography
-                          className="task-form-builder-section__field-meta not-prose tw:text-[13px]"
+                          className="not-prose tw:text-[13px]"
                           color="quaternary">
                           {summary}
                         </Typography>
@@ -204,7 +203,7 @@ const TaskFormBuilderSection = ({
                   />
                   <Card.Content>
                     <div className="d-grid gap-3">
-                      <div className="task-form-builder-section__field-grid tw:grid tw:grid-cols-1 tw:gap-4 tw:min-[1121px]:grid-cols-3">
+                      <div className="tw:grid tw:grid-cols-1 tw:gap-4 tw:min-[1121px]:grid-cols-3">
                         <Input
                           inputDataTestId={`${testIdPrefix}-field-name-${index}`}
                           label="Field name"
@@ -363,7 +362,7 @@ const TaskFormBuilderSection = ({
         </div>
 
         <Card
-          className="task-form-builder-section__preview tw:min-[1441px]:sticky tw:min-[1441px]:top-6"
+          className="tw:min-[1441px]:sticky tw:min-[1441px]:top-6"
           data-testid={`${testIdPrefix}-preview`}
           size="sm">
           <Card.Header title="Preview" />
