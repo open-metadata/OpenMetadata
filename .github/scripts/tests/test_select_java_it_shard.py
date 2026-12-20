@@ -62,27 +62,9 @@ def _independent_expected_fqcns() -> tuple[set[str], set[str]]:
         raw = pom_root.findtext(f"m:properties/m:{prop_name}", namespaces=ns) or ""
         props[prop_name] = [p.strip() for p in raw.split(",") if p.strip()]
 
-    explicit_isolated_and_multi = (
-        props["integrationTests.globalStateTests"]
-        + props["integrationTests.multiNodeTests"]
-        + props["integrationTests.retryQueueTests"]
-    )
-    # Also read <includes> from postgres-os-redis isolated-tests directly from XML.
-    xml_isolated_includes: list[str] = []
-    found_isolated_execution = False
-    for profile in pom_root.findall("m:profiles/m:profile", ns):
-        if profile.findtext("m:id", namespaces=ns) == "postgres-os-redis":
-            for execution in profile.findall(".//m:execution", ns):
-                if execution.findtext("m:id", namespaces=ns) == "isolated-tests":
-                    found_isolated_execution = True
-                    xml_isolated_includes = [
-                        el.text.strip().removeprefix("**/")
-                        for el in execution.findall(".//m:includes/m:include", ns)
-                        if el.text
-                    ]
-    assert found_isolated_execution and xml_isolated_includes, (
-        "postgres-os-redis/isolated-tests execution or its <includes> not found in pom.xml"
-    )
+    # Lane tags are TestLane constants; read their values without the selector's parser.
+    tags_text = (src_root / "org/openmetadata/it/util/TestLane.java").read_text(encoding="utf-8")
+    tag_values = dict(re.findall(r'String\s+([A-Z_]+)\s*=\s*"([^"]+)"', tags_text))
 
     expected_runnable: set[str] = set()
     explicitly_excluded: set[str] = set()
@@ -119,21 +101,16 @@ def _independent_expected_fqcns() -> tuple[set[str], set[str]]:
             continue
 
         header = code[: class_match.start()]
-        if '@Tag("scale")' in header or '@Tag("benchmark")' in header:
+        class_tags = set(re.findall(r'@Tag\(\s*"([^"]+)"\s*\)', header)) | {
+            tag_values[name] for name in re.findall(
+                r"@(?:org\.junit\.jupiter\.api\.)?Tag\(\s*TestLane\.([A-Z_]+)\s*\)", header
+            )
+        }
+        if class_tags & {"scale", "benchmark", "load"}:
             explicitly_excluded.add(fqcn)
             continue
-
-        is_explicit_lane_member = any(
-            fnmatch.fnmatch(stem, pat) or fnmatch.fnmatch(f"{stem}.java", pat)
-            for pat in [*explicit_isolated_and_multi, *xml_isolated_includes]
-        )
-        # Direct children of tests/search/*IT.java run in search-it unless explicitly in isolated/global-state.
-        if (
-            not is_explicit_lane_member
-            and rel.startswith("org/openmetadata/it/tests/search/")
-            and "/" not in rel.removeprefix("org/openmetadata/it/tests/search/")
-            and stem.endswith("IT")
-        ):
+        # The nightly search-it suite owns search-cluster classes unless they are also serial.
+        if "search-cluster" in class_tags and "serial" not in class_tags:
             explicitly_excluded.add(fqcn)
             continue
 
@@ -153,7 +130,6 @@ def test_repo_partition_covers_every_runnable_class_without_overlap() -> None:
         f"unexpected={sorted(sharded_fqcns - expected_fqcns)}"
     )
     assert sharded_fqcns.isdisjoint(excluded_fqcns)
-    assert list(shards.keys()) == SELECTOR.expected_shard_lanes()
 
     # Concurrent shards must never include @Isolated or global-state classes.
     for lane_name, shard in shards.items():
@@ -214,10 +190,26 @@ def test_repo_partition_covers_every_runnable_class_without_overlap() -> None:
     assert "AgentSparqlResourceIT" in rdf_names
 
 
+def _timing_profiles() -> list[str]:
+    raw = json.loads(SELECTOR.DEFAULT_TIMINGS_PATH.read_text(encoding="utf-8"))
+    return sorted(raw["profiles"])
+
+
+def test_checked_in_timings_cover_both_ci_profiles_and_fit_the_budget() -> None:
+    assert _timing_profiles() == ["mysql-elasticsearch", "postgres-opensearch-redis"]
+    model = SELECTOR.load_model(SELECTOR.DEFAULT_TIMINGS_PATH)
+    for profile in _timing_profiles():
+        classes = SELECTOR.discover_test_classes(profile=profile)
+        shards = SELECTOR.build_all_shards(classes, model)
+        # A pool at its shard cap that still misses the budget means MAX_SHARDS needs raising.
+        assert SELECTOR.over_budget(shards, model) == [], profile
+        unmeasured = [c.simple_name for c in classes if not c.measured]
+        assert len(unmeasured) <= len(classes) * 0.05, unmeasured
+
+
 @pytest.mark.parametrize("workflow_name", ["ci-merge-queue.yml", "ci-nightly.yml"])
-def test_ci_workflows_lanes_json_matches_expected_shards(workflow_name: str) -> None:
+def test_ci_workflows_leave_the_shard_lanes_to_the_plan(workflow_name: str) -> None:
     workflow = yaml.safe_load((WORKFLOWS / workflow_name).read_text(encoding="utf-8"))
-    expected = SELECTOR.expected_shard_lanes()
     it_jobs = [
         (name, job)
         for name, job in workflow["jobs"].items()
@@ -227,9 +219,32 @@ def test_ci_workflows_lanes_json_matches_expected_shards(workflow_name: str) -> 
         "it-mysql-elasticsearch",
         "it-postgres-opensearch-redis",
     ]
+    profiles = set(_timing_profiles())
     for name, job in it_jobs:
-        configured = json.loads(job["with"]["lanes_json"])
-        assert configured == expected, f"{workflow_name}:{name}"
+        assert "lanes_json" not in job["with"], f"{workflow_name}:{name}"
+        assert job["with"]["profile_label"] in profiles, f"{workflow_name}:{name}"
+
+
+def test_every_shard_runs_the_one_plan_its_profile_made() -> None:
+    lanes = yaml.safe_load(
+        (WORKFLOWS / "reusable-java-integration-lanes.yml").read_text(encoding="utf-8")
+    )
+    plan_job = lanes["jobs"]["plan-shards"]
+    shard_job = lanes["jobs"]["integration-test-lanes"]
+    [plan_step] = [s for s in plan_job["steps"] if s.get("id") == "plan"]
+    assert "--plan" in plan_step["run"]
+    assert '--profile "$IT_PROFILE_LABEL"' in plan_step["run"]
+    assert plan_step["env"]["IT_PROFILE_LABEL"] == "${{ inputs.profile_label }}"
+    assert shard_job["needs"] == "plan-shards"
+    assert shard_job["strategy"]["matrix"]["lane"] == "${{ fromJSON(needs.plan-shards.outputs.lanes) }}"
+
+    [run_step] = [s for s in shard_job["steps"] if s.get("id") == "integration-tests"]
+    # A shard re-planning would pick up timings refreshed since the plan and drop or repeat classes.
+    assert "select_java_it_shard.py" not in run_step["run"]
+    assert run_step["env"]["IT_SHARD"] == (
+        "${{ toJSON(fromJSON(needs.plan-shards.outputs.plan)[matrix.lane]) }}"
+    )
+    assert "-DintegrationTests.classOrderFile=" in run_step["run"]
 
 
 def test_parallel_and_isolated_shards_are_balanced_by_weight() -> None:
@@ -410,6 +425,7 @@ def test_same_stem_in_different_packages_string_comments_and_path_patterns(
     )
     (search_dir / "SearchOnlyIT.java").write_text(
         "package org.openmetadata.it.tests.search;\n"
+        '@Tag("search-cluster")\n'
         "class SearchOnlyIT { @Test void s() {} }\n",
         encoding="utf-8",
     )
@@ -444,3 +460,167 @@ def test_same_stem_in_different_packages_string_comments_and_path_patterns(
     assert "org.openmetadata.it.tests.search.SearchGlobalIT" in by_fqcn
     assert by_fqcn["org.openmetadata.it.tests.search.SearchGlobalIT"].pool == "isolated"
     assert "org.openmetadata.it.tests.search.SearchOnlyIT" not in by_fqcn
+
+
+def test_test_tags_constants_pick_the_pool(tmp_path: Path) -> None:
+    src = tmp_path / "src"
+    util = src / "org/openmetadata/it/util"
+    tests = src / "org/openmetadata/it/tests"
+    util.mkdir(parents=True)
+    tests.mkdir(parents=True)
+    (util / "TestLane.java").write_text(
+        "package org.openmetadata.it.util;\n"
+        "public final class TestLane {\n"
+        '  public static final String SERIAL = "serial";\n'
+        '  public static final String RDF = "rdf";\n'
+        '  public static final String SEARCH_CLUSTER = "search-cluster";\n'
+        '  public static final String SCALE = "scale";\n'
+        "}\n",
+        encoding="utf-8",
+    )
+    bodies = {
+        "SerialIT": "@Tag(TestLane.SERIAL)\n",
+        "RdfIT": "@Tag(TestLane.RDF)\n",
+        "QualifiedSerialIT": "@org.junit.jupiter.api.Tag(TestLane.SERIAL)\n",
+        "SearchClusterIT": "@Tag(TestLane.SEARCH_CLUSTER)\n",
+        "SerialSearchClusterIT": "@Tag(TestLane.SEARCH_CLUSTER)\n@Tag(TestLane.SERIAL)\n",
+        "ScaleIT": "@Tag(TestLane.SCALE)\n",
+        "PlainIT": "",
+    }
+    for name, tags in bodies.items():
+        (tests / f"{name}.java").write_text(
+            f"package org.openmetadata.it.tests;\n{tags}class {name} {{ @Test void t() {{}} }}\n",
+            encoding="utf-8",
+        )
+    pom = tmp_path / "pom.xml"
+    pom.write_text(
+        "<project><properties>\n"
+        "<integrationTests.multiNodeTests>NoMultiIT</integrationTests.multiNodeTests>\n"
+        "<integrationTests.retryQueueTests>NoRetryIT</integrationTests.retryQueueTests>\n"
+        "</properties></project>\n",
+        encoding="utf-8",
+    )
+
+    classes = SELECTOR.discover_test_classes(src, pom, tmp_path / "missing.json")
+    pools = {c.simple_name: c.pool for c in classes}
+
+    assert pools == {
+        "SerialIT": "isolated",
+        "QualifiedSerialIT": "isolated",
+        "RdfIT": "rdf",
+        "SerialSearchClusterIT": "isolated",
+        "PlainIT": "parallel",
+    }
+
+
+def _cls(name: str, seconds: float, pool: str = "parallel", isolated: bool = False):
+    return SELECTOR.TestClassInfo(
+        simple_name=name,
+        fqcn=f"org.openmetadata.it.tests.{name}",
+        rel_path=f"org/openmetadata/it/tests/{name}.java",
+        pool=pool,
+        is_isolated=isolated,
+        weight_seconds=seconds,
+        measured=True,
+        test_method_count=1,
+    )
+
+
+MODEL = SELECTOR.PlanModel(startup_seconds=100.0, parallel_overlap=4.0, budget_seconds=600.0)
+
+
+def _pool_count(shards, pool: str) -> int:
+    return sum(1 for shard in shards.values() if shard.pool == pool)
+
+
+def test_shard_count_grows_with_the_suite_to_stay_inside_the_budget() -> None:
+    # 20 classes of 100s: 2000s / 4 overlap = 500s + 100s startup fits one 600s shard.
+    small = [_cls(f"Small{i}IT", 100.0) for i in range(20)]
+    grown = [*small, *[_cls(f"Grown{i}IT", 100.0) for i in range(20)]]
+
+    assert _pool_count(SELECTOR.build_all_shards(small, MODEL), "parallel") == 1
+    shards = SELECTOR.build_all_shards(grown, MODEL)
+    assert _pool_count(shards, "parallel") == 2
+    assert all(s.estimated_seconds <= MODEL.budget_seconds for s in shards.values())
+    assert SELECTOR.over_budget(shards, MODEL) == []
+
+
+def test_serial_pools_sum_their_classes() -> None:
+    serial = [_cls(f"Serial{i}IT", 200.0, pool="isolated", isolated=True) for i in range(6)]
+    shards = SELECTOR.build_all_shards(serial, MODEL)
+    # Two 200s classes plus startup fill a 600s shard; a third would not fit.
+    assert _pool_count(shards, "isolated") == 3
+    assert {s.estimated_seconds for s in shards.values()} == {500.0}
+
+
+def test_long_concurrent_classes_land_on_different_shards() -> None:
+    classes = [
+        _cls("LongAIT", 450.0),
+        _cls("LongBIT", 440.0),
+        *[_cls(f"Short{i}IT", 20.0) for i in range(30)],
+    ]
+    shards = SELECTOR.build_all_shards(classes, MODEL, shard_counts={"parallel": 2})
+    homes = {
+        shard.lane_name
+        for shard in shards.values()
+        for cls in shard.classes
+        if cls.simple_name.startswith("Long")
+    }
+    assert homes == {"parallel-1", "parallel-2"}
+
+
+def test_a_pool_at_its_cap_is_reported_over_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(SELECTOR.MAX_SHARDS, "isolated", 2)
+    serial = [_cls(f"Serial{i}IT", 300.0, pool="isolated", isolated=True) for i in range(4)]
+    shards = SELECTOR.build_all_shards(serial, MODEL)
+
+    assert _pool_count(shards, "isolated") == 2
+    assert SELECTOR.over_budget(shards, MODEL) == ["isolated-1", "isolated-2"]
+
+
+def test_lane_names_never_collide_with_legacy_unsharded_lanes() -> None:
+    classes = [_cls("OnlyIT", 10.0), _cls("MultiIT", 10.0, pool="multi-node")]
+    shards = SELECTOR.build_all_shards(classes, MODEL)
+
+    assert list(shards) == ["parallel-1", "multi-node-1"]
+    assert SELECTOR.resolve_lane("parallel", classes, MODEL)["sharded"] is False
+
+
+def test_a_profiles_own_timings_win_over_the_shared_table(tmp_path: Path) -> None:
+    timings = tmp_path / "timings.json"
+    timings.write_text(
+        json.dumps(
+            {
+                "model": {"startup_seconds": 60, "parallel_overlap": 3, "budget_seconds": 700},
+                "classes": {"SharedIT": 10.0, "org.openmetadata.it.tests.OwnIT": 20.0},
+                "profiles": {"mysql-elasticsearch": {"classes": {"org.openmetadata.it.tests.OwnIT": 90.0}}},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    mysql = SELECTOR.load_timings(timings, "mysql-elasticsearch")
+    assert mysql == {"SharedIT": 10.0, "org.openmetadata.it.tests.OwnIT": 90.0}
+    assert SELECTOR.load_timings(timings, "postgres-opensearch-redis")["org.openmetadata.it.tests.OwnIT"] == 20.0
+    assert SELECTOR.load_model(timings) == SELECTOR.PlanModel(60.0, 3.0, 700.0)
+    assert SELECTOR.load_model(timings, budget_seconds=500).budget_seconds == 500.0
+    assert SELECTOR.load_model(tmp_path / "missing.json") == SELECTOR.PlanModel()
+
+
+def test_plan_writes_every_shard_for_the_matrix_longest_class_first(tmp_path: Path) -> None:
+    output = tmp_path / "github_output"
+    assert SELECTOR.main(["--plan", "--profile", "mysql-elasticsearch", "--github-output", str(output)]) == 0
+
+    values = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+    lanes = json.loads(values["lanes"])
+    plan = json.loads(values["plan"])
+    assert list(plan) == lanes
+    weights = {
+        c.fqcn: c.weight_seconds
+        for c in SELECTOR.discover_test_classes(profile="mysql-elasticsearch")
+    }
+    for lane in lanes:
+        names = plan[lane]["it_test"].split(",")
+        assert len(names) == plan[lane]["class_count"]
+        seconds = [weights[name] for name in names]
+        assert seconds == sorted(seconds, reverse=True), lane

@@ -1,0 +1,62 @@
+# Java IT shard counts follow a time budget and nightly-refreshed class timings
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-20 (initial)
+- **Deciders:** Platform
+- **Guard:** `.github/scripts/tests/test_select_java_it_shard.py`,
+  `.github/scripts/tests/test_refresh_java_it_timings.py`, and
+  `org.openmetadata.it.util.ShardClassOrdererTest`
+- **Related:** ADR:2026-12-19-java-it-consolidates-to-two-profiles-with-measured-time-sharding,
+  #39679
+
+## Context
+ADR:2026-12-19-java-it-consolidates-to-two-profiles-with-measured-time-sharding fixed each pool's
+shard count (6 parallel, 4 isolated, 2 rdf, 1 multi-node) and packed classes by their summed
+seconds from one run's timings, kept in a hand-edited file and shared by both profiles. Within a
+day the suite had moved: classes changed pools, MySQL ran slower than PostgreSQL, and shards
+planned at the same summed seconds took between roughly 50 and 100 class-minutes. The slowest
+shard set the wall clock (20 to 26 minutes) while the isolated shards finished in about 10.
+Summed seconds also ignore that a parallel shard can finish no sooner than its longest class:
+three classes of 6 to 9 minutes landed in one shard, and one of them, started late, ran alone for
+its last minutes.
+
+The nightly of 20 Dec 2026 calibrated a model of a shard's job length. Outside the test classes a
+job spends a median of 4 minutes (checkout, runtime restore, containers, server boot). A parallel
+shard completes a median 5.6 class-seconds per wall-clock second. With actual class times, the
+model `startup + serial classes + max(concurrent classes / overlap, longest concurrent class)`
+predicted every shard's job within about 2 minutes.
+
+## Decision
+- **Counts follow a budget.** `select_java_it_shard.py` gives each pool the fewest shards whose
+  slowest estimated job fits `budget_seconds`, up to the pool's cap in `MAX_SHARDS` (parallel 12,
+  isolated 8, rdf 4, multi-node 1) and below the 64 KiB `-Dit.test` limit. The budget is 15
+  minutes: it keeps the 20 Dec shard count while cutting its slowest shard from 20-26 minutes. A
+  pool that misses the budget at its cap is printed as a workflow warning, never capped silently.
+- **Packing minimises the estimate.** Serial classes, then concurrent ones longest first, each go
+  to the shard whose estimate they raise least, which keeps long concurrent classes apart.
+- **Each profile packs against its own timings.** `.github/java-tests/it-timings.json` holds, per
+  CI profile label, each class's median over its last 5 nightly samples, keyed by FQCN; `classes`
+  is the slowest profile's value for a profile with none; `model` holds the calibration above.
+- **The nightly refreshes them.** On main, `ci-nightly.yml` job `refresh-it-timings` reads the
+  failsafe reports with `refresh_java_it_timings.py` and pushes the file to the data-only
+  `ci/java-it-timing` branch, as Playwright does with `ci/playwright-timing`. A profile whose
+  reports cover under 90% of its known classes is left unchanged; a class absent from its
+  profile's last 5 accepted runs is dropped. The checked-in file is the fallback and is re-seeded
+  by hand when the format or model changes.
+- **One plan per profile and run.** `reusable-java-integration-lanes.yml` job `plan-shards` plans
+  once; its `lanes` output is the shard matrix and each shard takes its class list from the `plan`
+  output. Callers pass no lane list, and a shard never re-plans, so a rerun of one shard runs the
+  same classes even if the timings were refreshed in between.
+- **Longest classes start first.** The shard's class list is longest first and
+  `ShardClassOrderer` (set in `junit-platform.properties`) starts classes in that order when
+  `-DintegrationTests.classOrderFile` names the list; without it JUnit's order is unchanged.
+- Lanes are always numbered (`multi-node-1`), so none collides with a legacy unsharded lane name.
+
+## Consequences
+- A growing suite gains shards on its own, and a slow new class is measured the night after it
+  lands. No workflow edit is needed to rebalance.
+- Shard check names (`Integration Test Report (<profile>, <lane>)`) vary in number from run to
+  run; required checks must stay on the aggregate jobs, as they are today.
+- The model is recalibrated by hand in the `model` section; the refresh updates class timings
+  only. Revisit when the estimate drifts from job lengths by more than a few minutes, or if a
+  pool keeps hitting its cap.
