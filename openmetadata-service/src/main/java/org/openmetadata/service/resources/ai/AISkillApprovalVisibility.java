@@ -13,6 +13,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Stream;
+import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.governance.changeRequest.ChangeConflict;
 import org.openmetadata.schema.governance.changeRequest.ChangeRef;
@@ -31,6 +32,7 @@ import org.openmetadata.service.security.ViewPermissionFilter;
  * Projects approval requests, revisions, and previews to the fields and referenced targets the
  * caller may view.
  */
+@Slf4j
 public final class AISkillApprovalVisibility {
   private static final Map<String, Set<String>> REFERENCE_FIELDS =
       Map.of(
@@ -38,6 +40,8 @@ public final class AISkillApprovalVisibility {
           Entity.LLM_MODEL, Set.of(LLMModelResource.CONSUMERS.name()),
           Entity.MCP_SERVER, Set.of(McpServerResource.CONSUMERS.name()),
           Entity.PROMPT_TEMPLATE, Set.of(PromptTemplateResource.CONSUMERS.name()));
+  private static final Set<String> APPLICATION_REFERENCE_FIELDS =
+      Set.of(AISkillVisibility.USED_BY_AGENTS, McpServerResource.CONSUMERS.name());
 
   private final ViewPermissionFilter permissions;
 
@@ -211,9 +215,31 @@ public final class AISkillApprovalVisibility {
           refs.addAll(collectOpRefs(request.getActiveRevision().getOps(), refFields));
         }
         collectConflictRefs(request.getConflicts(), refFields, refs);
+        collectChangeRefTargets(request, refFields, refs);
       }
     }
     return refs;
+  }
+
+  private static void collectChangeRefTargets(
+      final ChangeRequest request, final Set<String> refFields, final List<EntityReference> refs) {
+    Stream.of(request.getAlreadyPublished(), request.getSuperseded(), request.getDisagreed())
+        .filter(Objects::nonNull)
+        .flatMap(List::stream)
+        .filter(
+            ref ->
+                refFields.contains(ref.getField())
+                    && APPLICATION_REFERENCE_FIELDS.contains(ref.getField())
+                    && !nullOrEmpty(ref.getKey()))
+        .forEach(ref -> addApplicationKeyRef(ref.getKey(), refs));
+  }
+
+  private static void addApplicationKeyRef(final String key, final List<EntityReference> refs) {
+    try {
+      refs.add(new EntityReference().withType(Entity.AI_APPLICATION).withId(UUID.fromString(key)));
+    } catch (IllegalArgumentException e) {
+      LOG.debug("Ignoring non-UUID approval ChangeRef key");
+    }
   }
 
   private static List<EntityReference> collectOpRefs(
@@ -274,7 +300,11 @@ public final class AISkillApprovalVisibility {
         result = op.withBaseValue(base).withValue(value);
       }
     } else if (isSingleRefReadable(op.getValue(), readableTargets)) {
-      result = op;
+      final String base = filterConflictValue(op.getBaseValue(), readableTargets);
+      result =
+          op.getBaseValue() == null || base != null
+              ? op.withBaseValue(base)
+              : op.withBaseValue(null);
     } else if (!nullOrEmpty(op.getKey())) {
       hiddenKeys.add(opKey(op.getField(), op.getKey()));
     }
@@ -366,8 +396,8 @@ public final class AISkillApprovalVisibility {
         } else if (node != null && node.isObject()) {
           addSingleRef(node, target);
         }
-      } catch (JsonParsingException | IllegalArgumentException ignored) {
-        // Malformed reference JSON is rejected when filtering.
+      } catch (JsonParsingException | IllegalArgumentException e) {
+        LOG.debug("Ignoring malformed approval reference JSON");
       }
     }
   }
