@@ -50,10 +50,7 @@ import org.openmetadata.schema.entity.services.SearchService;
 import org.openmetadata.schema.entity.services.SecurityService;
 import org.openmetadata.schema.entity.services.StorageService;
 import org.openmetadata.schema.entity.services.connections.TestConnectionDefinition;
-import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlQuery;
-import org.openmetadata.service.jdbi3.locator.ConnectionAwareSqlUpdate;
-import org.openmetadata.service.util.FullyQualifiedName;
 
 public interface DataAssetServiceDAOs {
   @CreateSqlObject
@@ -550,55 +547,11 @@ public interface DataAssetServiceDAOs {
         @Bind("nameLike") String nameLike,
         @Bind("includeDeleted") String includeDeleted);
 
-    /**
-     * Cascade an FQN rename to every descendant container row when a parent is reassigned
-     * (#24294). The generic {@link EntityDAO#updateFqn(String, String)} only rewrites the
-     * top-level {@code $.fullyQualifiedName} via MySQL {@code JSON_REPLACE}, which leaves
-     * nested column FQNs ({@code $.dataModel.columns[*].fullyQualifiedName}) pointing at the
-     * old parent — silently breaking column lookups on MySQL. Postgres works only by accident
-     * because the base impl does a global {@code REPLACE(json::text, ...)}.
-     *
-     * <p>This override rewrites every {@code "fullyQualifiedName": "OLD_PREFIX..."} occurrence
-     * in the JSON document so column FQNs follow their container. {@code WHERE fqnHash LIKE
-     * 'oldHash.%'} restricts the update to descendants — the moved row itself updates via the
-     * standard {@code storeEntity} path after {@code setFullyQualifiedName} runs in memory.
-     * Container names are user input, so like {@link EntityDAO#updateFqn} the prefixes are bound.
-     */
     @Override
-    default void updateFqn(String oldPrefix, String newPrefix) {
-      if (!getNameHashColumn().equals("fqnHash")) {
-        return;
-      }
-      String oldHash = FullyQualifiedName.buildHash(oldPrefix);
-      String newHash = FullyQualifiedName.buildHash(newPrefix);
-      updateDescendantFqnsInternal(
-          EntityDAO.jsonFqnPrefix(oldPrefix),
-          EntityDAO.jsonFqnPrefix(newPrefix),
-          oldHash + Entity.SEPARATOR,
-          newHash + Entity.SEPARATOR,
-          oldHash + Entity.SEPARATOR + "%");
+    default FqnPrefixRewrite.Scope getFqnRewriteScope() {
+      // Container columns store their own FQNs, so they must follow the moved ancestor.
+      return FqnPrefixRewrite.Scope.NESTED;
     }
-
-    @ConnectionAwareSqlUpdate(
-        value =
-            "UPDATE storage_container_entity SET json = "
-                + "CAST(REPLACE(CAST(json AS CHAR), :oldJsonPrefix, :newJsonPrefix) AS JSON), "
-                + "fqnHash = REPLACE(fqnHash, :oldHashPrefix, :newHashPrefix) "
-                + "WHERE fqnHash LIKE :oldHashLike",
-        connectionType = MYSQL)
-    @ConnectionAwareSqlUpdate(
-        value =
-            "UPDATE storage_container_entity SET json = "
-                + "REPLACE(json::text, :oldJsonPrefix, :newJsonPrefix)::jsonb, "
-                + "fqnHash = REPLACE(fqnHash, :oldHashPrefix, :newHashPrefix) "
-                + "WHERE fqnHash LIKE :oldHashLike",
-        connectionType = POSTGRES)
-    void updateDescendantFqnsInternal(
-        @Bind("oldJsonPrefix") String oldJsonPrefix,
-        @Bind("newJsonPrefix") String newJsonPrefix,
-        @Bind("oldHashPrefix") String oldHashPrefix,
-        @Bind("newHashPrefix") String newHashPrefix,
-        @Bind("oldHashLike") String oldHashLike);
 
     /**
      * Cheap descendant count used by the PATCH re-parent guard (#24294) to short-circuit

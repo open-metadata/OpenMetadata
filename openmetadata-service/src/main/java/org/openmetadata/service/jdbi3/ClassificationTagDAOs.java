@@ -819,28 +819,23 @@ public interface ClassificationTagDAOs {
 
     /** Update all the tagFQN starting with oldPrefix to start with newPrefix due to tag or glossary name change */
     default void updateTagPrefix(int source, String oldPrefix, String newPrefix) {
-      String oldHash = FullyQualifiedName.buildHash(oldPrefix);
-      String newHash = FullyQualifiedName.buildHash(newPrefix);
       updateTagPrefixInternal(
           source,
-          oldPrefix + Entity.SEPARATOR,
-          newPrefix + Entity.SEPARATOR,
-          oldHash + Entity.SEPARATOR,
-          newHash + Entity.SEPARATOR,
-          oldHash + Entity.SEPARATOR + "%");
+          oldPrefix,
+          newPrefix,
+          FullyQualifiedName.buildHash(oldPrefix),
+          FullyQualifiedName.buildHash(newPrefix));
     }
 
     default void updateTargetFQNHashPrefix(
         int source, String oldTargetFQNHashPrefix, String newTargetFQNHashPrefix) {
-      String oldHash = FullyQualifiedName.buildHash(oldTargetFQNHashPrefix);
-      String newHash = FullyQualifiedName.buildHash(newTargetFQNHashPrefix);
       updateTargetFQNHashPrefixInternal(
           source,
-          oldHash + Entity.SEPARATOR,
-          newHash + Entity.SEPARATOR,
-          oldHash + Entity.SEPARATOR + "%");
+          FullyQualifiedName.buildHash(oldTargetFQNHashPrefix),
+          FullyQualifiedName.buildHash(newTargetFQNHashPrefix));
     }
 
+    @Transaction
     default void rename(int source, String oldFQN, String newFQN) {
       renameInternal(source, oldFQN, newFQN, newFQN); // First rename tagFQN from oldFQN to newFQN
       updateTagPrefix(
@@ -871,26 +866,42 @@ public interface ClassificationTagDAOs {
         @BindFQN("oldTargetFQNHash") String oldTargetFQNHash,
         @BindFQN("newTargetFQNHash") String newTargetFQNHash);
 
+    // Rewrite only the leading prefix: REPLACE also rewrote later segments that merely contain it
+    // ("Sales.PreSales.x" became "Revenue.PreRevenue.x") while the hash kept the original segment.
     @SqlUpdate(
-        "UPDATE tag_usage SET tagFQN = REPLACE(tagFQN, :oldPrefix, :newPrefix), "
-            + "tagFQNHash = REPLACE(tagFQNHash, :oldHashPrefix, :newHashPrefix) "
-            + "WHERE source = :source AND tagFQNHash LIKE :oldHashLike")
+        """
+        UPDATE tag_usage SET tagFQN = CASE
+            WHEN LEFT(tagFQN, CHAR_LENGTH(:oldPrefix) + 1) = CONCAT(:oldPrefix, '.')
+              THEN CONCAT(:newPrefix, SUBSTRING(tagFQN, CHAR_LENGTH(:oldPrefix) + 1))
+            ELSE tagFQN END,
+          tagFQNHash = CONCAT(:newHashPrefix, SUBSTRING(tagFQNHash, CHAR_LENGTH(:oldHashPrefix) + 1))
+        WHERE source = :source AND tagFQNHash LIKE :hashPrefixPattern
+        """)
     void updateTagPrefixInternal(
         @Bind("source") int source,
         @Bind("oldPrefix") String oldPrefix,
         @Bind("newPrefix") String newPrefix,
-        @Bind("oldHashPrefix") String oldHashPrefix,
-        @Bind("newHashPrefix") String newHashPrefix,
-        @Bind("oldHashLike") String oldHashLike);
+        @BindConcat(
+                value = "hashPrefixPattern",
+                original = "oldHashPrefix",
+                parts = {":oldHashPrefix", ".%"})
+            String oldHashPrefix,
+        @Bind("newHashPrefix") String newHashPrefix);
 
     @SqlUpdate(
-        "UPDATE tag_usage SET targetFQNHash = REPLACE(targetFQNHash, :oldHashPrefix, :newHashPrefix) "
-            + "WHERE source = :source AND targetFQNHash LIKE :oldHashLike")
+        """
+        UPDATE tag_usage
+        SET targetFQNHash = CONCAT(:newHashPrefix, SUBSTRING(targetFQNHash, CHAR_LENGTH(:oldHashPrefix) + 1))
+        WHERE source = :source AND targetFQNHash LIKE :hashPrefixPattern
+        """)
     void updateTargetFQNHashPrefixInternal(
         @Bind("source") int source,
-        @Bind("oldHashPrefix") String oldHashPrefix,
-        @Bind("newHashPrefix") String newHashPrefix,
-        @Bind("oldHashLike") String oldHashLike);
+        @BindConcat(
+                value = "hashPrefixPattern",
+                original = "oldHashPrefix",
+                parts = {":oldHashPrefix", ".%"})
+            String oldHashPrefix,
+        @Bind("newHashPrefix") String newHashPrefix);
 
     @SqlQuery("select targetFQNHash FROM tag_usage where tagFQNHash = :tagFQNHash")
     @RegisterRowMapper(TagLabelMapper.class)
