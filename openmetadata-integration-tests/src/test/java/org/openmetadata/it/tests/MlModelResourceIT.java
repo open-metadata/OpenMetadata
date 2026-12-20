@@ -59,7 +59,7 @@ public class MlModelResourceIT extends BaseEntityIT<MlModel, CreateMlModel> {
   }
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("MlModelResourceIT");
-  private static MlModelService sharedService;
+  private static volatile MlModelService sharedService;
 
   @BeforeAll
   static void createSharedService() {
@@ -68,7 +68,15 @@ public class MlModelResourceIT extends BaseEntityIT<MlModel, CreateMlModel> {
 
   @AfterAll
   static void deleteSharedService() {
+    sharedService = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private MlModelService resolveService(TestNamespace ns) {
+    MlModelService service = sharedService;
+    return service != null && ns.belongsTo(MlModelResourceIT.class)
+        ? service
+        : MlModelServiceTestFactory.createMlflow(ns);
   }
 
   // ===================================================================
@@ -79,7 +87,7 @@ public class MlModelResourceIT extends BaseEntityIT<MlModel, CreateMlModel> {
   protected CreateMlModel createMinimalRequest(TestNamespace ns) {
     CreateMlModel request = new CreateMlModel();
     request.setName(ns.prefix("mlmodel"));
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setAlgorithm("Random Forest");
     request.setDescription("Test ML model created by integration test");
 
@@ -90,7 +98,7 @@ public class MlModelResourceIT extends BaseEntityIT<MlModel, CreateMlModel> {
   protected CreateMlModel createRequest(String name, TestNamespace ns) {
     CreateMlModel request = new CreateMlModel();
     request.setName(name);
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setAlgorithm("Random Forest");
 
     return request;

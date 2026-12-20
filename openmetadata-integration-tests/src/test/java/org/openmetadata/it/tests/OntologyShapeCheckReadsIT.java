@@ -95,6 +95,7 @@ import org.openmetadata.service.ontology.OntologyMappingShapes.TableSpec;
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   private static final String SELECT = "select";
+  private static final String CONCEPT = "from ontology_concept_entity";
   private static final String SHAPES = "from ontology_shape_entity";
   private static final String PROPERTIES = "from ontology_property_entity";
   private static final String BINDING_ROWS = "from ontology_concept_binding";
@@ -310,9 +311,9 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
 
   /**
    * The statements of the request that read the binding rows. Work that an earlier request left
-   * running keeps the context of that request, and it reads no binding. A server setting is cached
-   * for every request, and the request that finds the cached value lapsed reads it again, so a read
-   * of a setting is not a read for the answer.
+   * running keeps the context of that request, and it reads no binding. A server setting or user
+   * subject context is cached across requests, so a concurrent test invalidating {@code
+   * SubjectCache} or a lapsed setting reload before the concept read is not part of the answer.
    */
   private static List<String> ofTheRequestThatReadTheBindings(final List<Issued> issued) {
     return ofTheAnsweringRequest(issued).stream()
@@ -331,6 +332,7 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         .filter(read -> read.request() == answering)
         .map(Issued::statement)
         .filter(statement -> statement.startsWith(SELECT) && !statement.contains(SETTINGS))
+        .dropWhile(statement -> !statement.contains(CONCEPT))
         .toList();
   }
 

@@ -73,7 +73,7 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
   }
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("ContainerResourceIT");
-  private static StorageService sharedService;
+  private static volatile StorageService sharedService;
 
   @BeforeAll
   static void createSharedService() {
@@ -82,7 +82,15 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
 
   @AfterAll
   static void deleteSharedService() {
+    sharedService = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private StorageService resolveService(TestNamespace ns) {
+    StorageService service = sharedService;
+    return service != null && ns.belongsTo(ContainerResourceIT.class)
+        ? service
+        : StorageServiceTestFactory.createS3(ns);
   }
 
   // ===================================================================
@@ -93,7 +101,7 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
   protected CreateContainer createMinimalRequest(TestNamespace ns) {
     CreateContainer request = new CreateContainer();
     request.setName(ns.prefix("container"));
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setDescription("Test container created by integration test");
 
     return request;
@@ -103,7 +111,7 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
   protected CreateContainer createRequest(String name, TestNamespace ns) {
     CreateContainer request = new CreateContainer();
     request.setName(name);
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
 
     return request;
   }
