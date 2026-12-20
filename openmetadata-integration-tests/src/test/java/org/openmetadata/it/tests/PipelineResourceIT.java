@@ -133,7 +133,7 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
   }
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("PipelineResourceIT");
-  private static PipelineService sharedService;
+  private static volatile PipelineService sharedService;
 
   @BeforeAll
   static void createSharedService() {
@@ -142,7 +142,15 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
 
   @AfterAll
   static void deleteSharedService() {
+    sharedService = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private PipelineService resolveService(TestNamespace ns) {
+    PipelineService service = sharedService;
+    return service != null && ns.belongsTo(PipelineResourceIT.class)
+        ? service
+        : PipelineServiceTestFactory.createAirflow(ns);
   }
 
   // ===================================================================
@@ -153,7 +161,7 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
   protected CreatePipeline createMinimalRequest(TestNamespace ns) {
     CreatePipeline request = new CreatePipeline();
     request.setName(ns.prefix("pipeline"));
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setDescription("Test pipeline created by integration test");
 
     return request;
@@ -163,7 +171,7 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
   protected CreatePipeline createRequest(String name, TestNamespace ns) {
     CreatePipeline request = new CreatePipeline();
     request.setName(name);
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
 
     return request;
   }

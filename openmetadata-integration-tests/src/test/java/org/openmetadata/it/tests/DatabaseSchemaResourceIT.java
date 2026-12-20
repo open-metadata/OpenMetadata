@@ -89,7 +89,7 @@ public class DatabaseSchemaResourceIT extends BaseEntityIT<DatabaseSchema, Creat
 
   private static final TestNamespace CLASS_NAMESPACE =
       new TestNamespace("DatabaseSchemaResourceIT");
-  private static Database sharedDatabase;
+  private static volatile Database sharedDatabase;
 
   @BeforeAll
   static void createSharedDatabase() {
@@ -103,7 +103,15 @@ public class DatabaseSchemaResourceIT extends BaseEntityIT<DatabaseSchema, Creat
 
   @AfterAll
   static void deleteSharedDatabase() {
+    sharedDatabase = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private Database resolveDatabase(TestNamespace ns) {
+    Database database = sharedDatabase;
+    return database != null && ns.belongsTo(DatabaseSchemaResourceIT.class)
+        ? database
+        : createDatabase(ns, DatabaseServiceTestFactory.createPostgres(ns));
   }
 
   // Store last created schema for import/export tests
@@ -117,7 +125,7 @@ public class DatabaseSchemaResourceIT extends BaseEntityIT<DatabaseSchema, Creat
   protected CreateDatabaseSchema createMinimalRequest(TestNamespace ns) {
     CreateDatabaseSchema request = new CreateDatabaseSchema();
     request.setName(ns.prefix("schema"));
-    request.setDatabase(sharedDatabase.getFullyQualifiedName());
+    request.setDatabase(resolveDatabase(ns).getFullyQualifiedName());
     request.setDescription("Test schema created by integration test");
 
     return request;
@@ -127,7 +135,7 @@ public class DatabaseSchemaResourceIT extends BaseEntityIT<DatabaseSchema, Creat
   protected CreateDatabaseSchema createRequest(String name, TestNamespace ns) {
     CreateDatabaseSchema request = new CreateDatabaseSchema();
     request.setName(name);
-    request.setDatabase(sharedDatabase.getFullyQualifiedName());
+    request.setDatabase(resolveDatabase(ns).getFullyQualifiedName());
 
     return request;
   }

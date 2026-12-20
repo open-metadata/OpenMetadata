@@ -109,8 +109,8 @@ public class GlossaryTermApprovedTaggingIT {
   private static final String UPPERCASE_ID = "ID";
   private static final TestNamespace CLASS_NAMESPACE =
       new TestNamespace("GlossaryTermApprovedTaggingIT");
-  private static Database sharedDatabase;
-  private static DatabaseSchema sharedSchema;
+  private static volatile Database sharedDatabase;
+  private static volatile DatabaseSchema sharedSchema;
 
   // Compact service/database/schema names keep table FQNs short enough for test-case suites.
   @BeforeAll
@@ -136,6 +136,8 @@ public class GlossaryTermApprovedTaggingIT {
 
   @AfterAll
   static void deleteSharedSchema() {
+    sharedSchema = null;
+    sharedDatabase = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
   }
 
