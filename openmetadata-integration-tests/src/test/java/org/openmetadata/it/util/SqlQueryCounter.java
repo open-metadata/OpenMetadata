@@ -6,50 +6,63 @@ import java.util.function.Predicate;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.StatementContext;
+import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
 /** Counts matching SQL statements via a thread-safe multiplexed {@link SqlLogger}. */
 public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
   private static final StackWalker STACK_WALKER = StackWalker.getInstance();
-  private static final String SUBJECT_CACHE_CLASS_PREFIX =
-      "org.openmetadata.service.security.policyevaluator.SubjectCache";
+  private static final String SUBJECT_CACHE_CLASS_PREFIX = SubjectCache.class.getName();
+  private static final Predicate<StatementContext> EXCLUDING_SUBJECT_CACHE_RELOADS =
+      excludingClassPrefix(SUBJECT_CACHE_CLASS_PREFIX);
 
   private final JdbiSqlLoggerRegistry.Registration registration;
   private final TestRequestScope.Scope requestScope;
   private final String fragment;
   private final Predicate<StatementContext> inScope;
+  private final Predicate<StatementContext> statementFilter;
   private final AtomicInteger count = new AtomicInteger();
 
-  /** Counts statements issued on the calling thread, so background jobs cannot contribute. */
+  /**
+   * Counts statements issued on the calling thread, excluding {@link SubjectCache} reloads triggered
+   * when concurrent tests invalidate the shared subject cache.
+   */
   public SqlQueryCounter(final Jdbi jdbi, final String fragment) {
-    this(jdbi, fragment, callingThread(), null);
+    this(jdbi, fragment, callingThread(), EXCLUDING_SUBJECT_CACHE_RELOADS, null);
   }
 
   /**
    * Counts statements issued while serving HTTP requests sent by the calling test thread.
    *
    * <p>Opens a re-entrant {@link TestRequestScope} so outbound requests carry {@code X-OM-Test-Id}
-   * and only statements belonging to this test's correlated requests are counted.
+   * and only statements belonging to this test's correlated requests are counted. Statements
+   * executed inside {@link SubjectCache} reloads are excluded by default.
    */
   public static SqlQueryCounter forRequests(final Jdbi jdbi, final String fragment) {
-    return forRequests(jdbi, fragment, ignored -> true);
+    return forRequests(jdbi, fragment, EXCLUDING_SUBJECT_CACHE_RELOADS);
   }
 
   /**
    * As {@link #forRequests(Jdbi, String)}, narrowing the match further with {@code statement} on
-   * top of the active {@link TestRequestScope} correlation ID.
+   * top of the active {@link TestRequestScope} correlation ID and default {@link SubjectCache}
+   * reload exclusion.
    */
   public static SqlQueryCounter forRequests(
       final Jdbi jdbi, final String fragment, final Predicate<StatementContext> statement) {
     Objects.requireNonNull(jdbi, "jdbi");
     Objects.requireNonNull(fragment, "fragment");
     Objects.requireNonNull(statement, "statement");
+    final Predicate<StatementContext> filter =
+        statement == EXCLUDING_SUBJECT_CACHE_RELOADS
+            ? EXCLUDING_SUBJECT_CACHE_RELOADS
+            : EXCLUDING_SUBJECT_CACHE_RELOADS.and(statement);
     final TestRequestScope.Scope scope = TestRequestScope.open();
     final String scopeId = scope.id();
     try {
       return new SqlQueryCounter(
           jdbi,
           fragment,
-          context -> TestRequestScope.matchesCurrentRequest(scopeId) && statement.test(context),
+          ignored -> TestRequestScope.matchesCurrentRequest(scopeId),
+          filter,
           scope);
     } catch (final Throwable failure) {
       scope.close();
@@ -59,15 +72,17 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
 
   SqlQueryCounter(
       final Jdbi jdbi, final String fragment, final Predicate<StatementContext> inScope) {
-    this(jdbi, fragment, inScope, null);
+    this(jdbi, fragment, inScope, EXCLUDING_SUBJECT_CACHE_RELOADS, null);
   }
 
   private SqlQueryCounter(
       final Jdbi jdbi,
       final String fragment,
       final Predicate<StatementContext> inScope,
+      final Predicate<StatementContext> statementFilter,
       final TestRequestScope.Scope requestScope) {
     this.inScope = inScope;
+    this.statementFilter = statementFilter;
     this.requestScope = requestScope;
     this.fragment = SqlFailureProbe.matchable(fragment);
     this.registration = JdbiSqlLoggerRegistry.register(jdbi, this);
@@ -82,8 +97,12 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
    * the match and the scope can be exercised without a database.
    */
   boolean record(final StatementContext context, final String renderedSql) {
+    // Check thread/request scope and SQL fragment before running statementFilter so stack walking
+    // only happens on candidate statements belonging to this test.
     final boolean matched =
-        inScope.test(context) && SqlFailureProbe.matchable(renderedSql).contains(fragment);
+        inScope.test(context)
+            && SqlFailureProbe.matchable(renderedSql).contains(fragment)
+            && statementFilter.test(context);
     if (matched) {
       count.incrementAndGet();
     }
@@ -91,13 +110,11 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
   }
 
   /**
-   * Matches statements not executed inside a {@code SubjectCache} reload. Concurrent tests that
-   * mutate domains, teams, roles, personas, or policies call {@code SubjectCache.invalidateAll()},
-   * forcing unrelated requests to reload the caller's subject context mid-request; query-budget ITs
-   * measuring endpoint SQL compose this predicate so those cache-miss reloads do not skew counts.
+   * Matches statements not executed inside a {@link SubjectCache} reload. Applied by default on
+   * {@link #SqlQueryCounter(Jdbi, String)} and {@link #forRequests(Jdbi, String, Predicate)}.
    */
   public static Predicate<StatementContext> excludingSubjectCacheReloads() {
-    return excludingClassPrefix(SUBJECT_CACHE_CLASS_PREFIX);
+    return EXCLUDING_SUBJECT_CACHE_RELOADS;
   }
 
   static Predicate<StatementContext> excludingClassPrefix(final String classPrefix) {

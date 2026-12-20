@@ -339,6 +339,40 @@ class SqlQueryCounterTest {
     }
   }
 
+  @Test
+  void statementFilterIsSkippedForOutOfScopeOrNonMatchingStatements() {
+    final Jdbi jdbi = unconnectedJdbi();
+    final AtomicInteger filterInvocations = new AtomicInteger();
+    try (var counter =
+        SqlQueryCounter.forRequests(
+            jdbi,
+            ENTITY_RELATIONSHIP,
+            ignored -> {
+              filterInvocations.incrementAndGet();
+              return true;
+            })) {
+      final String scopeId = TestRequestScope.currentId();
+      assertFalse(counter.record(null, SELECT_ENTITY_RELATIONSHIP));
+      runWithRequestCorrelation(
+          scopeId, () -> assertFalse(counter.record(null, "SELECT 1 FROM table_entity")));
+      assertEquals(
+          0,
+          filterInvocations.get(),
+          "statementFilter should not walk the stack when scope or SQL fragment does not match");
+      runWithRequestCorrelation(
+          scopeId, () -> assertTrue(counter.record(null, SELECT_ENTITY_RELATIONSHIP)));
+      assertEquals(1, filterInvocations.get());
+      assertEquals(1, counter.count());
+    }
+  }
+
+  @Test
+  void excludingSubjectCacheReloadsReturnsSharedPredicateInstance() {
+    assertSame(
+        SqlQueryCounter.excludingSubjectCacheReloads(),
+        SqlQueryCounter.excludingSubjectCacheReloads());
+  }
+
   private static final class FakeSubjectCacheLoader {
     private static void load(final Runnable work) {
       work.run();

@@ -48,6 +48,7 @@ import org.flowable.engine.ProcessEngines;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.engine.runtime.ProcessInstanceQuery;
 import org.flowable.job.service.impl.asyncexecutor.AsyncExecutor;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -149,6 +150,11 @@ public class AppsResourceIT {
   @BeforeAll
   static void setup() {
     Apps.setDefaultClient(SdkClients.adminClient());
+  }
+
+  @AfterAll
+  static void waitForTriggeredAppsToFinish() {
+    waitForAppJobCompletion("SearchIndexingApplication");
   }
 
   @Test
@@ -256,7 +262,7 @@ public class AppsResourceIT {
     }
   }
 
-  private void waitForAppJobCompletion(String appName) {
+  private static void waitForAppJobCompletion(String appName) {
     HttpClient httpClient = SdkClients.adminClient().getHttpClient();
     try {
       // AppRunRecord.status is a lowercase enum (see appRunRecord.json: started, running,
@@ -268,27 +274,58 @@ public class AppsResourceIT {
       // hit its own 2-minute "already running" wall.
       Awaitility.await("Wait for app job completion: " + appName)
           .atMost(Duration.ofMinutes(5))
-          .pollDelay(Duration.ofMillis(500))
-          .pollInterval(Duration.ofSeconds(2))
+          .pollDelay(Duration.ZERO)
+          .pollInterval(Duration.ofSeconds(1))
           .ignoreExceptions()
-          .until(
-              () -> {
-                AppRunRecord latestRun =
-                    httpClient.execute(
-                        HttpMethod.GET,
-                        "/v1/apps/name/" + appName + "/runs/latest",
-                        null,
-                        AppRunRecord.class);
-                if (latestRun == null || latestRun.getStatus() == null) {
-                  return true;
-                }
-                String status = latestRun.getStatus().value();
-                return !"running".equalsIgnoreCase(status) && !"started".equalsIgnoreCase(status);
-              });
+          .until(() -> isAppIdle(httpClient, appName));
     } catch (org.awaitility.core.ConditionTimeoutException e) {
       // Best-effort wait — the app may be continuously running under parallel test load.
       // The subsequent trigger call handles "already running" with its own retry.
     }
+  }
+
+  private static Long readLatestRunStartTime(HttpClient httpClient, String appName) {
+    Long startTime = null;
+    try {
+      AppRunRecord latestRun =
+          httpClient.execute(
+              HttpMethod.GET,
+              "/v1/apps/name/" + appName + "/runs/latest",
+              null,
+              AppRunRecord.class);
+      if (latestRun != null) {
+        startTime = latestRun.getStartTime();
+      }
+    } catch (Exception ignored) {
+      // No prior run record exists yet.
+    }
+    return startTime;
+  }
+
+  private static boolean isAppIdle(HttpClient httpClient, String appName) throws Exception {
+    AppRunRecord latestRun =
+        httpClient.execute(
+            HttpMethod.GET, "/v1/apps/name/" + appName + "/runs/latest", null, AppRunRecord.class);
+    boolean runTerminal =
+        latestRun == null
+            || latestRun.getStatus() == null
+            || (!"running".equalsIgnoreCase(latestRun.getStatus().value())
+                && !"started".equalsIgnoreCase(latestRun.getStatus().value()));
+    boolean idle = runTerminal;
+    if (idle && "SearchIndexingApplication".equals(appName)) {
+      // Distributed search reindex can still hold SEARCH_REINDEX_LOCK or an active job row right
+      // after triggering or before final lock release, which breaks subsequent isolated tests such
+      // as SearchReindexOrphanSweepIT if this class exits early.
+      var dao = Entity.getCollectionDAO();
+      var lockInfo = dao.searchReindexLockDAO().getLockInfo("SEARCH_REINDEX_LOCK");
+      boolean lockFree = lockInfo == null || lockInfo.isExpired();
+      boolean noActiveJobs =
+          dao.searchIndexJobDAO()
+              .findByStatuses(List.of("INITIALIZING", "READY", "RUNNING", "STOPPING"))
+              .isEmpty();
+      idle = lockFree && noActiveJobs;
+    }
+    return idle;
   }
 
   /** The app shell lists the installed apps on every page load (`GET /apps/installed`). */
@@ -559,39 +596,48 @@ public class AppsResourceIT {
     String appName = "SearchIndexingApplication";
 
     waitForAppJobCompletion(appName);
-
-    // Wait for any in-flight job to finish, then trigger
-    Awaitility.await("Trigger " + appName)
-        .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(3))
-        .ignoreException(ConflictException.class)
-        .until(
-            () -> {
-              Apps.trigger(appName).run();
-              return true;
-            });
-
     HttpClient httpClient = SdkClients.adminClient().getHttpClient();
-    Awaitility.await("Wait for app run record to be available")
-        .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
-        .ignoreExceptions()
-        .untilAsserted(
-            () -> {
-              AppRunRecord run =
-                  httpClient.execute(
-                      HttpMethod.GET,
-                      "/v1/apps/name/" + appName + "/runs/latest",
-                      null,
-                      AppRunRecord.class);
-              assertNotNull(run);
-              assertNotNull(run.getStatus());
-              assertEquals(
-                  "admin",
-                  run.getTriggeredBy(),
-                  "On-demand run must record the principal that triggered it");
-            });
+    Long previousStartTime = readLatestRunStartTime(httpClient, appName);
+
+    try {
+      // Wait for any in-flight job to finish, then trigger
+      Awaitility.await("Trigger " + appName)
+          .atMost(Duration.ofMinutes(2))
+          .pollInterval(Duration.ofSeconds(3))
+          .ignoreException(ConflictException.class)
+          .until(
+              () -> {
+                Apps.trigger(appName).run();
+                return true;
+              });
+
+      Awaitility.await("Wait for app run record to be available")
+          .atMost(Duration.ofSeconds(30))
+          .pollDelay(Duration.ofMillis(500))
+          .pollInterval(Duration.ofSeconds(2))
+          .ignoreExceptions()
+          .untilAsserted(
+              () -> {
+                AppRunRecord run =
+                    httpClient.execute(
+                        HttpMethod.GET,
+                        "/v1/apps/name/" + appName + "/runs/latest",
+                        null,
+                        AppRunRecord.class);
+                assertNotNull(run);
+                assertNotNull(run.getStatus());
+                assertTrue(
+                    previousStartTime == null
+                        || (run.getStartTime() != null && run.getStartTime() > previousStartTime),
+                    "Expected a new run record newer than " + previousStartTime);
+                assertEquals(
+                    "admin",
+                    run.getTriggeredBy(),
+                    "On-demand run must record the principal that triggered it");
+              });
+    } finally {
+      waitForAppJobCompletion(appName);
+    }
   }
 
   @Test
@@ -604,35 +650,39 @@ public class AppsResourceIT {
     Map<String, Object> config = new HashMap<>();
     config.put("batchSize", 1234);
 
-    Awaitility.await("Trigger app with custom config")
-        .atMost(Duration.ofMinutes(2))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(3))
-        .ignoreException(ConflictException.class)
-        .until(
-            () -> {
-              httpClient.execute(
-                  HttpMethod.POST, "/v1/apps/trigger/" + appName, config, Void.class);
-              return true;
-            });
+    try {
+      Awaitility.await("Trigger app with custom config")
+          .atMost(Duration.ofMinutes(2))
+          .pollDelay(Duration.ofMillis(500))
+          .pollInterval(Duration.ofSeconds(3))
+          .ignoreException(ConflictException.class)
+          .until(
+              () -> {
+                httpClient.execute(
+                    HttpMethod.POST, "/v1/apps/trigger/" + appName, config, Void.class);
+                return true;
+              });
 
-    Awaitility.await("Wait for app run with custom config")
-        .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
-        .ignoreExceptions()
-        .untilAsserted(
-            () -> {
-              AppRunRecord run =
-                  httpClient.execute(
-                      HttpMethod.GET,
-                      "/v1/apps/name/" + appName + "/runs/latest",
-                      null,
-                      AppRunRecord.class);
-              assertNotNull(run);
-              assertNotNull(run.getConfig());
-              assertEquals(1234, run.getConfig().get("batchSize"));
-            });
+      Awaitility.await("Wait for app run with custom config")
+          .atMost(Duration.ofSeconds(30))
+          .pollDelay(Duration.ofMillis(500))
+          .pollInterval(Duration.ofSeconds(2))
+          .ignoreExceptions()
+          .untilAsserted(
+              () -> {
+                AppRunRecord run =
+                    httpClient.execute(
+                        HttpMethod.GET,
+                        "/v1/apps/name/" + appName + "/runs/latest",
+                        null,
+                        AppRunRecord.class);
+                assertNotNull(run);
+                assertNotNull(run.getConfig());
+                assertEquals(1234, run.getConfig().get("batchSize"));
+              });
+    } finally {
+      waitForAppJobCompletion(appName);
+    }
   }
 
   @Test
