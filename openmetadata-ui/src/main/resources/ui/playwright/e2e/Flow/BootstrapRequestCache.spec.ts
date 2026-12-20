@@ -200,6 +200,7 @@ test.describe('Bootstrap request cache', () => {
           return [...keysToPersist].filter((key) => !storedKeys.includes(key));
         })
         .toEqual([]);
+      expect(keysToPersist.size).toBeGreaterThan(0);
 
       const initiallySeenRequests = getRequestsSeen(firstLoadCounts);
 
