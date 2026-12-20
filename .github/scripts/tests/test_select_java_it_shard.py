@@ -19,6 +19,7 @@ import json
 import re
 import sys
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -592,14 +593,28 @@ def test_a_run_over_its_runner_cap_drops_the_shard_that_costs_least() -> None:
     heavy = [_cls(f"Heavy{i}IT", 100.0) for i in range(60)]  # 3 shards
     light = [_cls(f"Light{i}IT", 100.0) for i in range(24)]  # 2 shards; 1 would take 700s
 
-    counts = SELECTOR.run_shard_counts({"heavy": heavy, "light": light}, MODEL, cap=4)
+    both = {"heavy": heavy, "light": light}
 
     # Merging heavy into 2 shards would take 850s, so light loses a shard instead.
-    assert counts == {"heavy": {"parallel": 3}, "light": {"parallel": 1}}
-    assert SELECTOR.run_shard_counts({"heavy": heavy, "light": light}, MODEL, cap=5) == {
-        "heavy": {"parallel": 3},
-        "light": {"parallel": 2},
-    }
+    capped = SELECTOR.run_shard_counts(both, replace(MODEL, max_run_shards=4))
+    assert capped == {"heavy": {"parallel": 3}, "light": {"parallel": 1}}
+    roomy = SELECTOR.run_shard_counts(both, replace(MODEL, max_run_shards=5))
+    assert roomy == {"heavy": {"parallel": 3}, "light": {"parallel": 2}}
+    with pytest.raises(ValueError, match="below the 2 non-empty pools"):
+        SELECTOR.run_shard_counts(both, replace(MODEL, max_run_shards=1))
+
+
+@pytest.mark.parametrize("cap", [26, 20, 12])
+def test_the_repo_plan_never_takes_more_runners_than_the_run_cap(
+    cap: int, capsys: pytest.CaptureFixture[str]
+) -> None:
+    total = 0
+    for profile in ("mysql-elasticsearch", "postgres-opensearch-redis"):
+        args = ["--plan", "--format", "json", "--profile", profile, "--max-run-shards", str(cap)]
+        assert SELECTOR.main(args) == 0
+        total += len(json.loads(capsys.readouterr().out)["lanes"])
+    assert total <= cap
+    assert SELECTOR.load_model(SELECTOR.DEFAULT_TIMINGS_PATH).max_run_shards == 26
 
 
 def test_the_checked_in_model_and_seeds_win_over_the_refreshed_timings(

@@ -1,7 +1,7 @@
 # Java IT shard counts follow a time budget and nightly-refreshed class timings
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s); v3 2026-12-20 (the serial pool's shards are named `serial-N`); v4 2026-12-20 (a run uses at most 26 runners; the checked-in model and seeds always apply)
+- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s); v3 2026-12-20 (the serial pool's shards are named `serial-N`); v4 2026-12-20 (a run uses at most `max_run_shards` runners, 26; the checked-in model and seeds always apply)
 - **Deciders:** Platform
 - **Guard:** `.github/scripts/tests/test_select_java_it_shard.py`,
   `.github/scripts/tests/test_refresh_java_it_timings.py`, and
@@ -32,10 +32,14 @@ predicted every shard's job within about 2 minutes.
   isolated 8, rdf 4, multi-node 1) and below the 64 KiB `-Dit.test` limit. The budget is 15
   minutes: it keeps the 20 Dec shard count while cutting its slowest shard from 20-26 minutes. A
   pool that misses the budget at its cap is printed as a workflow warning, never capped silently.
-- **A run uses at most 26 runners.** Both CI profiles together get at most `MAX_RUN_SHARDS` (26)
-  shards, what the fixed plan of 19 Dec used (13 per profile). Over it, the shard whose removal
-  lengthens the run's slowest shard least is dropped first, so the runners follow the load
-  between profiles. Each profile's plan job computes the same split from the same timings.
+- **A run never uses more than `max_run_shards` runners.** It is a hard cap on both CI profiles
+  together, set in the `model` section of `.github/java-tests/it-timings.json` (26, what the fixed
+  plan of 19 Dec used: 13 per profile) and overridable with `--max-run-shards`. To change it, edit
+  that one value. Over the cap, the shard whose removal lengthens the run's slowest shard least is
+  dropped first, so any cap spreads the runners by load between profiles and pools; the shards
+  then run past the budget and the plan warns. A cap below the run's number of non-empty pools
+  (8 today) fails the plan rather than exceeding it. Each profile's plan job computes the same
+  split from the same timings.
 - **Packing minimises the estimate.** Serial classes, then concurrent ones longest first, each go
   to the shard whose estimate they raise least, which keeps long concurrent classes apart.
 - **Each profile packs against its own timings.** `.github/java-tests/it-timings.json` holds, per

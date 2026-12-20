@@ -49,9 +49,6 @@ SERIAL_POOLS = frozenset({"serial", "multi-node"})
 # The most shards the planner gives a pool. A pool that misses the budget at its cap is reported
 # over budget rather than allowed to keep adding runners unnoticed.
 MAX_SHARDS: dict[str, int] = {"parallel": 12, "serial": 8, "rdf": 4, "multi-node": 1}
-# Runners for every profile of one run together, as the fixed plan of 19 Dec 2026 used (13 per
-# profile). Over it, the shard whose removal lengthens the slowest shard least goes first.
-MAX_RUN_SHARDS = 26
 
 
 @dataclass(frozen=True)
@@ -63,11 +60,14 @@ class PlanModel:
     parallel shard completes per wall-clock second (sum of class elapsed / test span), median
     5.6 on the same runs. budget_seconds: the job length each pool is sized to; 15 minutes
     keeps the shard count of 20 Dec 2026 while cutting its slowest shard from 20-26 minutes.
+    max_run_shards: the hard cap on runners for every profile of one run together; 26 is what
+    the fixed plan of 19 Dec 2026 used (13 per profile).
     """
 
     startup_seconds: float = 240.0
     parallel_overlap: float = 5.6
     budget_seconds: float = 900.0
+    max_run_shards: int = 26
 
 # Maps each pool to the Maven -DintegrationTests.lane=<profile> value in pom.xml. The serial pool's
 # shards (serial-N) are named after the tag their classes carry and run the pom's isolated profile.
@@ -202,7 +202,9 @@ def load_timings(timings_path: Path, profile: str | None = None) -> dict[str, fl
     return merged
 
 
-def load_model(timings_path: Path, budget_seconds: float | None = None) -> PlanModel:
+def load_model(
+    timings_path: Path, budget_seconds: float | None = None, max_run_shards: int | None = None
+) -> PlanModel:
     """The timing model stored beside the timings, with the measured defaults for gaps."""
     stored = dict(_read_timings(timings_path).get("model", {}))
     default = PlanModel()
@@ -211,6 +213,9 @@ def load_model(timings_path: Path, budget_seconds: float | None = None) -> PlanM
         parallel_overlap=max(1.0, float(stored.get("parallel_overlap", default.parallel_overlap))),
         budget_seconds=float(
             budget_seconds or stored.get("budget_seconds", default.budget_seconds)
+        ),
+        max_run_shards=int(
+            max_run_shards or stored.get("max_run_shards", default.max_run_shards)
         ),
     )
 
@@ -540,17 +545,23 @@ def _slowest(bins: list[_Bin]) -> float:
 
 
 def run_shard_counts(
-    classes_by_profile: dict[str, list[TestClassInfo]], model: PlanModel, cap: int = MAX_RUN_SHARDS
+    classes_by_profile: dict[str, list[TestClassInfo]], model: PlanModel
 ) -> dict[str, dict[str, int]]:
-    """Each profile's shard count per pool, together at most cap for the whole run.
+    """Each profile's shard count per pool, together never more than model.max_run_shards.
 
-    Every profile's plan job runs this over the same inputs, so all reach the same split.
+    Pools start at the fewest shards that fit the budget. While the run is over its cap, the
+    shard whose removal lengthens the slowest shard least goes, so any cap spreads the runners
+    by load. Every profile's plan job runs this over the same inputs, so all reach the same split.
     """
+    cap = model.max_run_shards
     pools = {profile: _pool_classes(classes) for profile, classes in classes_by_profile.items()}
     counts = {
         profile: {pool: len(_plan_pool(pool, cls, model, None)) for pool, cls in by_pool.items() if cls}
         for profile, by_pool in pools.items()
     }
+    floor = sum(len(c) for c in counts.values())
+    if cap < floor:
+        raise ValueError(f"max_run_shards {cap} is below the {floor} non-empty pools of the run")
     while sum(sum(c.values()) for c in counts.values()) > cap:
         candidates = [
             (_slowest(_pack(pools[profile][pool], n - 1, pool, model)), profile, pool)
@@ -558,15 +569,13 @@ def run_shard_counts(
             for pool, n in by_pool.items()
             if n > 1
         ]
-        if not candidates:
-            break
         _, profile, pool = min(candidates)
         counts[profile][pool] -= 1
     return counts
 
 
 def over_budget(shards: dict[str, ShardPlan], model: PlanModel) -> list[str]:
-    """Lanes the model expects to run past the budget even with their pool at its shard cap."""
+    """Lanes the model expects to run past the budget within the pool and run shard caps."""
     return [name for name, shard in shards.items() if shard.estimated_seconds > model.budget_seconds]
 
 
@@ -641,6 +650,7 @@ def build_plan(
             "startup_seconds": model.startup_seconds,
             "parallel_overlap": model.parallel_overlap,
             "budget_seconds": model.budget_seconds,
+            "max_run_shards": model.max_run_shards,
         },
         "lanes": list(shards),
         "over_budget": over_budget(shards, model),
@@ -689,6 +699,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--profile", help="CI profile label whose own timings to prefer")
     parser.add_argument("--budget-seconds", type=float, help="Override the job-length budget")
+    parser.add_argument("--max-run-shards", type=int, help="Override the run's runner cap")
     parser.add_argument("--github-output", type=Path, help="Append step outputs here")
     parser.add_argument(
         "--it-test-file",
@@ -716,7 +727,7 @@ def main(argv: list[str] | None = None) -> int:
 
     classes = discover(args.profile)
     # The checked-in model wins over the refreshed copy, so a recalibration takes effect.
-    model = load_model(args.seed_timings, args.budget_seconds)
+    model = load_model(args.seed_timings, args.budget_seconds, args.max_run_shards)
     # A CI profile shares the run's runners with the other CI profiles in the timings.
     run_profiles = sorted(dict(_read_timings(args.seed_timings).get("profiles", {})))
     shard_counts = None
@@ -736,7 +747,8 @@ def main(argv: list[str] | None = None) -> int:
         minutes = shards[lane].estimated_seconds / 60.0
         print(
             f"::warning::Java IT shard {lane} is estimated at {minutes:.1f}m, over the "
-            f"{model.budget_seconds / 60.0:.1f}m budget with its pool at the shard cap",
+            f"{model.budget_seconds / 60.0:.1f}m budget within the shard caps "
+            f"(pool cap, run cap {model.max_run_shards})",
             file=sys.stderr if args.format == "json" else sys.stdout,
         )
     if not args.lane:
