@@ -36,6 +36,7 @@ from typing import (
 import giturlparse
 import lkml
 import networkx as nx
+from cachetools import LRUCache
 from liquid import Template
 from looker_sdk.sdk.api40.methods import Looker40SDK
 from looker_sdk.sdk.api40.models import Dashboard as LookerDashboard
@@ -179,6 +180,10 @@ REPO_TMP_LOCAL_PATH = f"{TEMP_FOLDER_DIRECTORY}/lookml_repos"
 
 LOOKER_TAG_CATEGORY = "LookerTags"
 
+# `_views_cache` holds one entry per view name and one per model-scoped view data model, so it
+# grows with the number of (model, view) pairs. Cap it explicitly: every cache must be bounded.
+VIEWS_CACHE_MAXSIZE = 4096
+
 
 class _EndOfExplores:
     """Producer-side end-of-stream marker for the bulk data-model stage.
@@ -280,7 +285,7 @@ class LookerSource(DashboardServiceSource):
         self.today = datetime.now().strftime("%Y-%m-%d")
 
         self._explores_cache = {}
-        self._views_cache = {}
+        self._views_cache: LRUCache[str, DashboardDataModel] = LRUCache(maxsize=VIEWS_CACHE_MAXSIZE)
         # Measures are project-scoped, while `_views_cache` is keyed by view name alone, so two
         # projects declaring an `orders` view would hand each other's metrics the wrong data model.
         self._project_views_cache: dict[tuple[str, str], DashboardDataModel | None] = {}
