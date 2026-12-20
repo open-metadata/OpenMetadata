@@ -14,10 +14,27 @@ server:
   adminConnectors:
     - type: http
       port: 0
+  # The request log goes to a file only. CI uploads target/ci-diagnostics with each shard.
+  requestLog:
+    appenders:
+      - type: file
+        currentLogFilename: target/ci-diagnostics/access.log
+        archive: false
+# The console shows warnings and errors only; the full INFO log goes to a file. Logger levels stay
+# at INFO, so a test that attaches an appender to a logger still sees every event. A forked server
+# drops the file appender and logs everything to its own console (ForkedServerConfig).
 logging:
   level: INFO
   appenders:
     - type: console
+      threshold: WARN
+      layout:
+        type: om-event-layout
+        format: ${LOG_FORMAT:-text}
+        appendLineSeparator: true
+    - type: file
+      currentLogFilename: target/ci-diagnostics/server.log
+      archive: false
       layout:
         type: om-event-layout
         format: ${LOG_FORMAT:-text}

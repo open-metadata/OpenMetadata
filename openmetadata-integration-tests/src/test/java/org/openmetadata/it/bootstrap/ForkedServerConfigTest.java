@@ -13,9 +13,11 @@
 package org.openmetadata.it.bootstrap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import ch.qos.logback.classic.spi.ILoggingEvent;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import io.dropwizard.configuration.EnvironmentVariableSubstitutor;
 import io.dropwizard.configuration.FileConfigurationSourceProvider;
@@ -25,10 +27,16 @@ import io.dropwizard.core.server.DefaultServerFactory;
 import io.dropwizard.jackson.Jackson;
 import io.dropwizard.jersey.validation.Validators;
 import io.dropwizard.jetty.HttpConnectorFactory;
+import io.dropwizard.logging.common.AppenderFactory;
+import io.dropwizard.logging.common.ConsoleAppenderFactory;
+import io.dropwizard.logging.common.DefaultLoggingFactory;
+import io.dropwizard.logging.common.FileAppenderFactory;
+import io.dropwizard.request.logging.LogbackAccessRequestLogFactory;
 import io.dropwizard.testing.ResourceHelpers;
 import io.dropwizard.util.Duration;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -119,6 +127,24 @@ class ForkedServerConfigTest {
         forked.getFernetConfiguration().getFernetKey());
     assertEquals("suite-key-id", forked.getJwtTokenConfiguration().getKeyId());
     assertEquals("suite-secret", forked.getDataSourceFactory().getPassword());
+  }
+
+  @Test
+  void aForkedServerLogsEverythingToItsOwnConsoleAndNoSharedFile(@TempDir Path dir)
+      throws Exception {
+    OpenMetadataApplicationConfig forked = render(dir, Map.of());
+
+    List<AppenderFactory<ILoggingEvent>> appenders =
+        ((DefaultLoggingFactory) forked.getLoggingFactory()).getAppenders();
+    assertEquals(1, appenders.size());
+    ConsoleAppenderFactory<?> console =
+        assertInstanceOf(ConsoleAppenderFactory.class, appenders.get(0));
+    assertEquals("TRACE", console.getThreshold());
+    LogbackAccessRequestLogFactory requestLog =
+        assertInstanceOf(
+            LogbackAccessRequestLogFactory.class,
+            ((DefaultServerFactory) forked.getServerFactory()).getRequestLogFactory());
+    assertTrue(requestLog.getAppenders().stream().noneMatch(FileAppenderFactory.class::isInstance));
   }
 
   @Test

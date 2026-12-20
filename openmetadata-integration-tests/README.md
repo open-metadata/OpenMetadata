@@ -203,6 +203,13 @@ Tests use `TestSuiteBootstrap` (a JUnit `LauncherSessionListener`) that:
 
 All containers are started **once** per test run and shared across all tests.
 
+### Server logs
+
+The console shows only the server's warnings and errors. Its full log is in
+`target/ci-diagnostics/server.log` and its request log in `target/ci-diagnostics/access.log`. In
+CI, each shard uploads that folder as its `java-it-<profile>-<lane>-...` artifact, kept 7 days. A
+server forked by a multi-node test logs everything to its own `target/forked-node-N.log`.
+
 ## Running in CI
 
 These tests run in the merge queue (`.github/workflows/ci-merge-queue.yml`) when
