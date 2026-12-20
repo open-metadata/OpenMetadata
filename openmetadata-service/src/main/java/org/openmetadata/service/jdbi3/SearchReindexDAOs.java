@@ -250,6 +250,19 @@ public interface SearchReindexDAOs {
         @BindJson("stagedIndexMapping") String stagedIndexMapping,
         @Bind("updatedAt") long updatedAt);
 
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE search_index_job SET inPlaceIndexMapping = :inPlaceIndexMapping, updatedAt = :updatedAt WHERE id = :id",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "UPDATE search_index_job SET inPlaceIndexMapping = :inPlaceIndexMapping::jsonb, updatedAt = :updatedAt WHERE id = :id",
+        connectionType = POSTGRES)
+    void updateInPlaceIndexMapping(
+        @Bind("id") String id,
+        @BindJson("inPlaceIndexMapping") String inPlaceIndexMapping,
+        @Bind("updatedAt") long updatedAt);
+
     @SqlUpdate("UPDATE search_index_job SET updatedAt = :updatedAt WHERE id = :id")
     void touchJob(@Bind("id") String id, @Bind("updatedAt") long updatedAt);
 
@@ -275,7 +288,8 @@ public interface SearchReindexDAOs {
             rs.getLong("updatedAt"),
             rs.getString("errorMessage"),
             (Long) rs.getObject("registrationDeadline"),
-            (Integer) rs.getObject("registeredServerCount"));
+            (Integer) rs.getObject("registeredServerCount"),
+            rs.getString("inPlaceIndexMapping"));
       }
     }
 
@@ -298,7 +312,51 @@ public interface SearchReindexDAOs {
         long updatedAt,
         String errorMessage,
         Long registrationDeadline,
-        Integer registeredServerCount) {}
+        Integer registeredServerCount,
+        String inPlaceIndexMapping) {
+
+      /** A job that rebuilds every entity type into a staged index. */
+      public SearchIndexJobRecord(
+          String id,
+          String status,
+          String jobConfiguration,
+          String targetIndexPrefix,
+          String stagedIndexMapping,
+          long totalRecords,
+          long processedRecords,
+          long successRecords,
+          long failedRecords,
+          String stats,
+          String createdBy,
+          long createdAt,
+          Long startedAt,
+          Long completedAt,
+          long updatedAt,
+          String errorMessage,
+          Long registrationDeadline,
+          Integer registeredServerCount) {
+        this(
+            id,
+            status,
+            jobConfiguration,
+            targetIndexPrefix,
+            stagedIndexMapping,
+            totalRecords,
+            processedRecords,
+            successRecords,
+            failedRecords,
+            stats,
+            createdBy,
+            createdAt,
+            startedAt,
+            completedAt,
+            updatedAt,
+            errorMessage,
+            registrationDeadline,
+            registeredServerCount,
+            null);
+      }
+    }
   }
 
   /** DAO for distributed search index partitions */
@@ -322,16 +380,16 @@ public interface SearchReindexDAOs {
     @ConnectionAwareSqlUpdate(
         value =
             "INSERT INTO search_index_partition (id, jobId, entityType, partitionIndex, rangeStart, rangeEnd, "
-                + "estimatedCount, workUnits, priority, status, processingCursor, claimableAt) "
+                + "estimatedCount, workUnits, priority, status, processingCursor, claimableAt, startCursor) "
                 + "VALUES (:id, :jobId, :entityType, :partitionIndex, :rangeStart, :rangeEnd, "
-                + ":estimatedCount, :workUnits, :priority, :status, :cursor, :claimableAt)",
+                + ":estimatedCount, :workUnits, :priority, :status, :cursor, :claimableAt, :startCursor)",
         connectionType = MYSQL)
     @ConnectionAwareSqlUpdate(
         value =
             "INSERT INTO search_index_partition (id, jobId, entityType, partitionIndex, rangeStart, rangeEnd, "
-                + "estimatedCount, workUnits, priority, status, processingCursor, claimableAt) "
+                + "estimatedCount, workUnits, priority, status, processingCursor, claimableAt, startCursor) "
                 + "VALUES (:id, :jobId, :entityType, :partitionIndex, :rangeStart, :rangeEnd, "
-                + ":estimatedCount, :workUnits, :priority, :status, :cursor, :claimableAt)",
+                + ":estimatedCount, :workUnits, :priority, :status, :cursor, :claimableAt, :startCursor)",
         connectionType = POSTGRES)
     void insert(
         @Bind("id") String id,
@@ -345,7 +403,8 @@ public interface SearchReindexDAOs {
         @Bind("priority") int priority,
         @Bind("status") String status,
         @Bind("cursor") long cursor,
-        @Bind("claimableAt") long claimableAt);
+        @Bind("claimableAt") long claimableAt,
+        @Bind("startCursor") String startCursor);
 
     @SqlUpdate(
         "UPDATE search_index_partition SET status = :status, processingCursor = :cursor, "
@@ -628,7 +687,8 @@ public interface SearchReindexDAOs {
             (Long) rs.getObject("lastUpdateAt"),
             rs.getString("lastError"),
             rs.getInt("retryCount"),
-            rs.getLong("claimableAt"));
+            rs.getLong("claimableAt"),
+            rs.getString("startCursor"));
       }
     }
 
@@ -688,7 +748,8 @@ public interface SearchReindexDAOs {
         Long lastUpdateAt,
         String lastError,
         int retryCount,
-        long claimableAt) {}
+        long claimableAt,
+        String startCursor) {}
 
     /** Record for entity stats aggregation */
     record EntityStatsRecord(

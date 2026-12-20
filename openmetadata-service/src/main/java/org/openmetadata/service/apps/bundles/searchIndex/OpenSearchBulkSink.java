@@ -17,7 +17,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -356,10 +355,11 @@ public class OpenSearchBulkSink implements BulkSink {
           entities.size());
     }
 
-    String indexName =
-        (String)
-            contextData.getOrDefault(
-                TARGET_INDEX_KEY, indexMapping.getIndexName(searchRepository.getClusterAlias()));
+    if (!contextData.containsKey(TARGET_INDEX_KEY)) {
+      writeToLiveTargets(entities, contextData, searchRepository.getWriteIndexNames(indexMapping));
+      return;
+    }
+    String indexName = (String) contextData.get(TARGET_INDEX_KEY);
 
     try {
       if (searchRepository.writeSpecializedIndexBatch(
@@ -462,6 +462,19 @@ public class OpenSearchBulkSink implements BulkSink {
               .withMessage(e.getMessage());
 
       throw new SearchIndexException(error);
+    }
+  }
+
+  /**
+   * A write outside a reindex reaches the serving index and, while a rebuild stages a replacement
+   * for it, the staged index too, like every live write.
+   */
+  private void writeToLiveTargets(
+      List<?> entities, Map<String, Object> contextData, List<String> targets) throws Exception {
+    for (String target : targets) {
+      Map<String, Object> targeted = new HashMap<>(contextData);
+      targeted.put(TARGET_INDEX_KEY, target);
+      write(entities, targeted);
     }
   }
 
@@ -918,14 +931,11 @@ public class OpenSearchBulkSink implements BulkSink {
       return;
     }
 
-    String columnIndexName;
-    if (reindexContext != null) {
-      Optional<String> stagedIndex = reindexContext.getStagedIndex(Entity.TABLE_COLUMN);
-      columnIndexName =
-          stagedIndex.orElse(columnIndexMapping.getIndexName(searchRepository.getClusterAlias()));
-    } else {
-      columnIndexName = columnIndexMapping.getIndexName(searchRepository.getClusterAlias());
-    }
+    String servingColumnIndex = columnIndexMapping.getIndexName(searchRepository.getClusterAlias());
+    List<String> columnIndexNames =
+        reindexContext != null
+            ? List.of(reindexContext.getStagedIndex(Entity.TABLE_COLUMN).orElse(servingColumnIndex))
+            : searchRepository.writeIndexesFor(servingColumnIndex);
 
     List<Column> flattenedColumns = ColumnSearchIndex.flattenColumns(table.getColumns());
     List<String> tablePolicyTags = SearchIndexUtils.policyTagFqns(table);
@@ -936,17 +946,19 @@ public class OpenSearchBulkSink implements BulkSink {
         String json = JsonUtils.pojoToJson(searchIndexDoc);
         String docId = searchIndexDoc.get("id").toString();
 
-        BulkOperation operation =
-            BulkOperation.of(
-                op ->
-                    op.index(
-                        idx ->
-                            idx.index(columnIndexName)
-                                .id(docId)
-                                .document(OsUtils.toJsonData(json))));
         long estimatedSize =
             (long) json.getBytes(StandardCharsets.UTF_8).length + BULK_OPERATION_METADATA_OVERHEAD;
-        columnBulkProcessor.add(operation, docId, Entity.TABLE_COLUMN, null, estimatedSize);
+        for (String columnIndexName : columnIndexNames) {
+          BulkOperation operation =
+              BulkOperation.of(
+                  op ->
+                      op.index(
+                          idx ->
+                              idx.index(columnIndexName)
+                                  .id(docId)
+                                  .document(OsUtils.toJsonData(json))));
+          columnBulkProcessor.add(operation, docId, Entity.TABLE_COLUMN, null, estimatedSize);
+        }
       } catch (Exception e) {
         columnBuildFailed.incrementAndGet();
         LOG.error(

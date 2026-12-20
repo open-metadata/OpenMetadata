@@ -206,3 +206,12 @@ CREATE TABLE IF NOT EXISTS metadata_projection_extension (
     entityId VARCHAR(36) NOT NULL
 );
 CREATE INDEX IF NOT EXISTS projection_extension_page ON metadata_projection_extension(mutationId, id);
+
+-- Search reindex: entity types rewritten in their live index rather than a staged one, so every
+-- server taking part in the job writes those types in place.
+ALTER TABLE search_index_job ADD COLUMN IF NOT EXISTS inPlaceIndexMapping JSONB NULL;
+
+-- Search reindex: the keyset cursor each partition starts after, recorded when the job is created.
+-- Every server claiming the partition starts at that row; finding it again with OFFSET skips rows
+-- once earlier rows are deleted during the run.
+ALTER TABLE search_index_partition ADD COLUMN IF NOT EXISTS startCursor TEXT NULL;

@@ -28,6 +28,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
@@ -284,6 +285,7 @@ class DefaultRecreateHandlerTest {
 
       SearchClient client = aliasState.toMock();
       when(client.getIndexedDocumentCount("table_search_index_rebuild_new")).thenReturn(7L);
+      when(client.servedDocumentCount(anySet(), anyString())).thenReturn(OptionalLong.of(0));
 
       SearchRepository repo = mock(SearchRepository.class);
       when(repo.getSearchClient()).thenReturn(client);
@@ -328,6 +330,7 @@ class DefaultRecreateHandlerTest {
 
       SearchClient client = aliasState.toMock();
       when(client.getIndexedDocumentCount("table_search_index_rebuild_new")).thenReturn(-1L);
+      when(client.servedDocumentCount(anySet(), anyString())).thenReturn(OptionalLong.of(0));
 
       SearchRepository repo = mock(SearchRepository.class);
       when(repo.getSearchClient()).thenReturn(client);
@@ -906,6 +909,7 @@ class DefaultRecreateHandlerTest {
 
       SearchClient client = aliasState.toMock();
       when(client.getIndexedDocumentCount("table_search_index_rebuild_new")).thenReturn(12L);
+      when(client.servedDocumentCount(anySet(), anyString())).thenReturn(OptionalLong.of(0));
 
       SearchRepository repo = mock(SearchRepository.class);
       when(repo.getSearchClient()).thenReturn(client);
@@ -1074,6 +1078,7 @@ class DefaultRecreateHandlerTest {
     void aRunStoppedByAWriteBlockKeepsALiveIndexItCannotCount() throws IOException {
       SearchClient client = mock(SearchClient.class);
       when(client.servedDocumentCount(anySet(), anyString())).thenCallRealMethod();
+      when(client.getIndexedDocumentCount("table_search_index_rebuild_new")).thenReturn(12L);
       when(client.getAllIndexStats())
           .thenThrow(new IllegalStateException("429 Too Many Requests: cluster_block_exception"));
       lenient().when(client.indexExists("table_search_index_rebuild_new")).thenReturn(true);
@@ -1776,6 +1781,103 @@ class DefaultRecreateHandlerTest {
         .stagedIndex("table_search_index_rebuild_new")
         .stoppedByWriteBlock(true)
         .build();
+  }
+
+  @Nested
+  @DisplayName("A failed rebuild and the index users search")
+  class FailedRebuildTests {
+    private static final String SERVING = "table_search_index_rebuild_old";
+    private static final String PARTIAL_REBUILD = "table_search_index_rebuild_new";
+
+    @Test
+    @DisplayName("Promotion keeps the serving index when a failed rebuild would replace documents")
+    void promotionKeepsTheServingIndexWhenTheRebuildFailed() {
+      final AliasState aliasState = servingTablesAndAPartialRebuild();
+      final SearchClient client = aliasState.toMock();
+      lenient().when(client.getIndexedDocumentCount(PARTIAL_REBUILD)).thenReturn(7L);
+      servingDocuments(client, OptionalLong.of(1_000L));
+
+      final SearchRepository repo = tables(client);
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getSearchRepository).thenReturn(repo);
+        new DefaultRecreateHandler().promoteEntityIndex(partialRebuild(), false);
+      }
+
+      assertTrue(aliasState.deletedIndices.contains(PARTIAL_REBUILD));
+      assertTrue(aliasState.indexAliases.get(SERVING).contains("table_search_index"));
+    }
+
+    @Test
+    @DisplayName("Finalizing keeps the serving index when a failed rebuild would replace documents")
+    void finalizingKeepsTheServingIndexWhenTheRebuildFailed() {
+      final AliasState aliasState = servingTablesAndAPartialRebuild();
+      final SearchClient client = aliasState.toMock();
+      lenient().when(client.getIndexedDocumentCount(PARTIAL_REBUILD)).thenReturn(7L);
+      servingDocuments(client, OptionalLong.of(1_000L));
+
+      final SearchRepository repo = tables(client);
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getSearchRepository).thenReturn(repo);
+        new DefaultRecreateHandler().finalizeReindex(partialRebuild(), false);
+      }
+
+      assertTrue(aliasState.deletedIndices.contains(PARTIAL_REBUILD));
+      assertTrue(aliasState.indexAliases.get(SERVING).contains("table_search_index"));
+    }
+
+    @Test
+    @DisplayName("An unreadable serving count is treated as documents worth keeping")
+    void anUnknownServingCountKeepsTheServingIndex() {
+      final AliasState aliasState = servingTablesAndAPartialRebuild();
+      final SearchClient client = aliasState.toMock();
+      lenient().when(client.getIndexedDocumentCount(PARTIAL_REBUILD)).thenReturn(7L);
+      servingDocuments(client, OptionalLong.empty());
+
+      final SearchRepository repo = tables(client);
+      try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+        entityMock.when(Entity::getSearchRepository).thenReturn(repo);
+        new DefaultRecreateHandler().promoteEntityIndex(partialRebuild(), false);
+      }
+
+      assertTrue(aliasState.deletedIndices.contains(PARTIAL_REBUILD));
+      assertTrue(aliasState.indexAliases.get(SERVING).contains("table_search_index"));
+    }
+
+    private static void servingDocuments(final SearchClient client, final OptionalLong documents) {
+      when(client.servedDocumentCount(anySet(), eq(PARTIAL_REBUILD))).thenReturn(documents);
+    }
+
+    private static AliasState servingTablesAndAPartialRebuild() {
+      final AliasState aliasState = new AliasState();
+      aliasState.put(SERVING, Set.of("table_search_index", "table", "all"));
+      aliasState.put(PARTIAL_REBUILD, new HashSet<>());
+      return aliasState;
+    }
+
+    private static SearchRepository tables(final SearchClient client) {
+      final SearchRepository repo = mock(SearchRepository.class);
+      when(repo.getSearchClient()).thenReturn(client);
+      lenient().when(repo.getClusterAlias()).thenReturn("");
+      lenient()
+          .when(repo.getIndexMapping("table"))
+          .thenReturn(
+              IndexMapping.builder()
+                  .indexName("table_search_index")
+                  .alias("table")
+                  .parentAliases(List.of("all"))
+                  .childAliases(List.of())
+                  .build());
+      return repo;
+    }
+
+    private static EntityReindexContext partialRebuild() {
+      return EntityReindexContext.builder()
+          .entityType("table")
+          .canonicalIndex("table_search_index")
+          .activeIndex(SERVING)
+          .stagedIndex(PARTIAL_REBUILD)
+          .build();
+    }
   }
 
   private static class AliasState {

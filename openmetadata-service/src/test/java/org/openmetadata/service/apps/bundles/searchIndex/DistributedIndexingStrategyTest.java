@@ -9,6 +9,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -34,6 +35,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,6 +50,7 @@ import org.openmetadata.schema.system.Stats;
 import org.openmetadata.schema.system.StepStats;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.apps.bundles.searchIndex.ReindexModePlanner.Mode;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.DistributedSearchIndexExecutor;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.EntityCompletionTracker;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.IndexJobStatus;
@@ -89,7 +93,17 @@ class DistributedIndexingStrategyTest {
             APP_ID,
             1234L,
             "admin",
-            stopSignal);
+            stopSignal) {
+          // The search cluster is stubbed, so plan what every run did before in-place rewrites.
+          @Override
+          ReindexTargets planTargets(Set<String> requestedTypes, boolean forceRecreate) {
+            return new ReindexTargets(
+                searchRepository,
+                requestedTypes,
+                requestedTypes.stream()
+                    .collect(Collectors.toMap(Function.identity(), type -> Mode.NEW_INDEX)));
+          }
+        };
   }
 
   @AfterEach
@@ -942,7 +956,10 @@ class DistributedIndexingStrategyTest {
     verify(run.promotionHandler()).discardStagedIndexes(any(ReindexContext.class));
   }
 
-  /** Workers ran, so entities may already be live from their staged indexes: none is dropped. */
+  /**
+   * Workers ran, so entities may already be live from their staged indexes: none is dropped. This
+   * server stops writing to them, as nothing will promote them.
+   */
   @Test
   void aRunThatFailsAfterItsWorkersStartedKeepsItsStagedIndexes() {
     FinishedRun run =
@@ -956,6 +973,7 @@ class DistributedIndexingStrategyTest {
             });
 
     verify(run.promotionHandler(), never()).discardStagedIndexes(any(ReindexContext.class));
+    verify(searchRepository).unregisterStagedIndex(eq(Entity.TABLE), anyString());
   }
 
   private record FinishedRun(

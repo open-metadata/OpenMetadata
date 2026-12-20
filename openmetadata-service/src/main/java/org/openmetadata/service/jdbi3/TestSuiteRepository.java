@@ -657,11 +657,13 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
               .buildIndex(entity.getBasicEntityReference().getType(), entityInterface);
       Map<String, Object> doc = index.buildSearchIndexDoc();
       try {
-        searchClient.updateEntity(
-            indexMapping.getIndexName(searchRepository.getClusterAlias()),
-            entity.getBasicEntityReference().getId().toString(),
-            doc,
-            "ctx._source.testSuite = params.testSuite;");
+        for (String indexName : searchRepository.getWriteIndexNames(indexMapping)) {
+          searchClient.updateEntity(
+              indexName,
+              entity.getBasicEntityReference().getId().toString(),
+              doc,
+              "ctx._source.testSuite = params.testSuite;");
+        }
       } catch (Exception e) {
         SearchIndexRetryQueue.enqueue(
             entity.getBasicEntityReference().getId().toString(),

@@ -1353,6 +1353,7 @@ class DistributedJobParticipantTest {
         now,
         null,
         0,
-        0L);
+        0L,
+        null);
   }
 }

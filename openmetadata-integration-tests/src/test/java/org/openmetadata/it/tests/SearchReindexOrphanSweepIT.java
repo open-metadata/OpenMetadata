@@ -252,7 +252,8 @@ public class SearchReindexOrphanSweepIT {
     final String jobId = insertJob(IndexJobStatus.RUNNING, now);
     final String partitionId = UUID.randomUUID().toString();
     final CollectionDAO.SearchIndexPartitionDAO partitions = dao.searchIndexPartitionDAO();
-    partitions.insert(partitionId, jobId, "table", 0, 0, 100, 100, 100, 1, "PROCESSING", 0, now);
+    partitions.insert(
+        partitionId, jobId, "table", 0, 0, 100, 100, 100, 1, "PROCESSING", 0, now, null);
     partitions.update(
         partitionId, "PROCESSING", 10, 10, 10, 0, "server-a", now, now, null, now, null, 0);
 

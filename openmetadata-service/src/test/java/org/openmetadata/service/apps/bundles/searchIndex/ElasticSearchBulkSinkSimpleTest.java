@@ -76,6 +76,7 @@ class ElasticSearchBulkSinkSimpleTest {
   void testCountsSuccessfulOntologyBatch() throws Exception {
     var entities = List.of(new OntologyConcept(), new OntologyConcept());
     when(searchRepository.getIndexMapping(Entity.ONTOLOGY_CONCEPT)).thenReturn(indexMapping);
+    when(searchRepository.getWriteIndexNames(indexMapping)).thenReturn(List.of("test_index"));
     when(searchRepository.writeSpecializedIndexBatch(
             Entity.ONTOLOGY_CONCEPT, entities, "test_index", null))
         .thenReturn(true);

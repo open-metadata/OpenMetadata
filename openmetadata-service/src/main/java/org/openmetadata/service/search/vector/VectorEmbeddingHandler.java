@@ -9,12 +9,12 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
-import org.openmetadata.search.IndexMapping;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventHandler;
 import org.openmetadata.service.search.OntologyTermSearch;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
+import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
@@ -138,17 +138,23 @@ public class VectorEmbeddingHandler implements EntityLifecycleEventHandler {
   }
 
   private boolean hasCurrentEmbedding(EntityInterface<?> entity) {
-    if (entity == null
-        || !isSupported(entity)
-        || Boolean.TRUE.equals(entity.getDeleted())
-        || !Entity.isVectorEmbeddable(entity)) {
-      return false;
+    boolean current = false;
+    if (entity != null
+        && isSupported(entity)
+        && !Boolean.TRUE.equals(entity.getDeleted())
+        && Entity.isVectorEmbeddable(entity)) {
+      List<String> indexNames = resolveEntityIndexNames(extractEntityType(entity));
+      String entityId = entity.getId().toString();
+      String fingerprint = VectorDocBuilder.computeFingerprintForEntity(entity);
+      current =
+          !indexNames.isEmpty()
+              && indexNames.stream()
+                  .allMatch(
+                      index ->
+                          Objects.equals(
+                              fingerprint, vectorService.getExistingFingerprint(index, entityId)));
     }
-    String indexName = resolveEntityIndexName(extractEntityType(entity));
-    return indexName != null
-        && Objects.equals(
-            VectorDocBuilder.computeFingerprintForEntity(entity),
-            vectorService.getExistingFingerprint(indexName, entity.getId().toString()));
+    return current;
   }
 
   @Override
@@ -170,8 +176,7 @@ public class VectorEmbeddingHandler implements EntityLifecycleEventHandler {
   private void clearEntityEmbedding(EntityInterface<?> entity) {
     if (entity != null && entity.getId() != null && isSupported(entity)) {
       try {
-        String entityIndexName = resolveEntityIndexName(extractEntityType(entity));
-        if (entityIndexName != null) {
+        for (String entityIndexName : resolveEntityIndexNames(extractEntityType(entity))) {
           vectorService.clearEntityEmbedding(entityIndexName, entity.getId().toString());
         }
       } catch (Exception e) {
@@ -205,10 +210,9 @@ public class VectorEmbeddingHandler implements EntityLifecycleEventHandler {
   }
 
   public void refreshOntologyEmbedding(EntityReference reference) {
-    final var index = resolveEntityIndexName(reference.getType());
-    if (index != null) {
-      refreshOntologyEmbedding(
-          reference, Entity.getSearchRepository().getWriteFanoutTargets(index));
+    final List<String> indexNames = resolveEntityIndexNames(reference.getType());
+    if (!indexNames.isEmpty()) {
+      refreshOntologyEmbedding(reference, indexNames);
     }
   }
 
@@ -232,8 +236,8 @@ public class VectorEmbeddingHandler implements EntityLifecycleEventHandler {
       return;
     }
     try {
-      String entityIndexName = resolveEntityIndexName(extractEntityType(entity));
-      if (entityIndexName == null) {
+      List<String> entityIndexNames = resolveEntityIndexNames(extractEntityType(entity));
+      if (entityIndexNames.isEmpty()) {
         LOG.warn("No index mapping found for entity type: {}", extractEntityType(entity));
         return;
       }
@@ -241,23 +245,25 @@ public class VectorEmbeddingHandler implements EntityLifecycleEventHandler {
       // the embedding on the entity doc) working, while the chunk index carries every chunk for
       // the semantic vector path (issue #4789). The combined call embeds each chunk once and
       // reuses chunk 0 for the entity doc.
-      vectorService.updateEntityEmbeddings(entity, entityIndexName);
+      for (String entityIndexName : entityIndexNames) {
+        vectorService.updateEntityEmbeddings(entity, entityIndexName);
+      }
     } catch (Exception e) {
       LOG.error("Failed to update embedding for entity {}: {}", entity.getId(), e.getMessage(), e);
     }
   }
 
-  private String resolveEntityIndexName(String entityType) {
+  /** The serving index, and the one a reindex is building to replace it, which needs it too. */
+  private List<String> resolveEntityIndexNames(String entityType) {
+    List<String> indexNames = List.of();
     try {
-      IndexMapping mapping = Entity.getSearchRepository().getIndexMapping(entityType);
-      if (mapping == null) {
-        return null;
-      }
-      return mapping.getIndexName(Entity.getSearchRepository().getClusterAlias());
+      SearchRepository searchRepository = Entity.getSearchRepository();
+      indexNames =
+          searchRepository.getWriteIndexNames(searchRepository.getIndexMapping(entityType));
     } catch (Exception e) {
       LOG.warn("Failed to resolve index name for entity type {}: {}", entityType, e.getMessage());
-      return null;
     }
+    return indexNames;
   }
 
   private String extractEntityType(EntityInterface<?> entity) {

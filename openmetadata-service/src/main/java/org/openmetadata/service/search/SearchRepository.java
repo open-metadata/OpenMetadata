@@ -450,7 +450,7 @@ public class SearchRepository {
     }
   }
 
-  private final String language;
+  @Getter private final String language;
 
   @Getter @Setter public SearchIndexFactory searchIndexFactory = new SearchIndexFactory();
 
@@ -1153,6 +1153,11 @@ public class SearchRepository {
     return indexMapping == null
         ? List.of()
         : writeIndexesFor(indexMapping.getIndexName(clusterAlias));
+  }
+
+  /** Whether a reindex on any server is staging a replacement for this serving index. */
+  public boolean isRebuilding(String canonicalIndexName) {
+    return stagedIndexFor(canonicalIndexName) != null;
   }
 
   /** {@link #getWriteIndexNames(IndexMapping)} for a resolved canonical index name. */
@@ -2407,9 +2412,27 @@ public class SearchRepository {
     }
   }
 
+  /**
+   * The change one entity write makes to its document. A staged index may not hold the document
+   * yet, and a partial one written there would look complete, so while one is being built the
+   * update carries the whole document.
+   */
   private SearchDocumentUpdate prepareLiveUpdate(
       final EntityInterface<?> entity, final Long relationshipRevision) {
-    return documentBuilder.prepareUpdate(entity, relationshipRevision);
+    SearchDocumentUpdate update = documentBuilder.prepareUpdate(entity, relationshipRevision);
+    final boolean staged = isRebuilding(canonicalIndexFor(entity.getEntityReference().getType()));
+    if (staged && !update.scriptedUpsert()) {
+      final String entityType = entity.getEntityReference().getType();
+      final EntityInterface<?> current =
+          Entity.getEntity(
+              entityType,
+              entity.getId(),
+              String.join(",", getProjectionFields().forEntityType(entityType)),
+              Include.ALL,
+              false);
+      update = documentBuilder.prepareDocumentUpdate(current, relationshipRevision);
+    }
+    return update;
   }
 
   /** Writes {@code update} to every index serving or being built for the entity's type. */
@@ -2514,7 +2537,8 @@ public class SearchRepository {
     return true;
   }
 
-  void sweepOntologyChunks(String entityType) throws IOException {
+  /** Deletes the embedding chunks of terms that are gone or whose active release moved on. */
+  public void sweepOntologyChunks(String entityType) throws IOException {
     OntologyChunkIndex.sweep(searchClient, clusterAlias, entityType);
   }
 

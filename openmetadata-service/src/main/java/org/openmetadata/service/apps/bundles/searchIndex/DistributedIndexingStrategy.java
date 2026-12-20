@@ -34,6 +34,7 @@ import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.search.DefaultRecreateHandler;
 import org.openmetadata.service.search.RecreateIndexHandler;
 import org.openmetadata.service.search.ReindexContext;
+import org.openmetadata.service.search.SearchDocumentRebuilder;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.util.FullyQualifiedName;
 
@@ -107,9 +108,23 @@ public class DistributedIndexingStrategy {
 
   private ExecutionResult doExecute(
       ReindexingConfiguration config, ReindexingJobContext context, long startTime) {
-
     this.config = config;
-    Set<String> entityTypes = SearchIndexEntityTypes.normalizeEntityTypes(config.entities());
+    // CLI --force sets force; it rebuilds every index instead of rewriting live ones in place.
+    ReindexTargets targets =
+        planTargets(SearchIndexEntityTypes.normalizeEntityTypes(config.entities()), config.force());
+    return targets.typesToRead().isEmpty()
+        ? ExecutionResult.fromStats(
+            initializeTotalRecords(Set.of()), ExecutionResult.Status.COMPLETED, startTime)
+        : reindex(targets, startTime);
+  }
+
+  /** Which indexes the run rewrites in place and which it rebuilds into new ones. */
+  ReindexTargets planTargets(Set<String> requestedTypes, boolean forceRecreate) {
+    return ReindexTargets.plan(collectionDAO, searchRepository, requestedTypes, forceRecreate);
+  }
+
+  private ExecutionResult reindex(ReindexTargets targets, long startTime) {
+    Set<String> entityTypes = targets.typesToRead();
     LOG.info("Starting distributed reindexing for entities: {}", entityTypes);
 
     Stats stats = initializeTotalRecords(entityTypes);
@@ -138,7 +153,7 @@ public class DistributedIndexingStrategy {
     try (LocalReindexRegistry.Registration running =
         LocalReindexRegistry.register(
             distributedJob.getId(), LocalReindexRegistry.Role.COORDINATOR)) {
-      return runAndPromote(distributedJob, entityTypes, stats, startTime);
+      return runAndPromote(distributedJob, targets, stats, startTime);
     } catch (RuntimeException e) {
       distributedExecutor.failIfNotStarted(
           "Reindex setup failed before indexing started: " + e.getMessage());
@@ -155,7 +170,7 @@ public class DistributedIndexingStrategy {
   }
 
   private ExecutionResult runAndPromote(
-      SearchIndexJob distributedJob, Set<String> entityTypes, Stats stats, long startTime) {
+      SearchIndexJob distributedJob, ReindexTargets targets, Stats stats, long startTime) {
     searchIndexSink =
         searchRepository.createBulkSink(
             config.batchSize(),
@@ -166,9 +181,29 @@ public class DistributedIndexingStrategy {
     if (stagedIndexHandler instanceof DefaultRecreateHandler defaultHandler) {
       defaultHandler.withJobData(jobData);
     }
-    final ReindexContext stagedIndexContext = prepareStagedIndexes(stagedIndexHandler, entityTypes);
+    final ReindexContext stagedIndexContext = prepareIndexes(stagedIndexHandler, targets);
     runIndexingOrDiscard(distributedJob.getId(), stagedIndexHandler, stagedIndexContext);
+    try {
+      return finishRun(
+          distributedJob.getId(),
+          targets,
+          stagedIndexHandler,
+          stagedIndexContext,
+          stats,
+          startTime);
+    } catch (RuntimeException e) {
+      stopRoutingLiveWritesTo(stagedIndexContext);
+      throw e;
+    }
+  }
 
+  private ExecutionResult finishRun(
+      UUID jobId,
+      ReindexTargets targets,
+      RecreateIndexHandler stagedIndexHandler,
+      ReindexContext stagedIndexContext,
+      Stats stats,
+      long startTime) {
     final SearchIndexJob finalJob = distributedExecutor.getJobWithFreshStats();
     final boolean stoppedByWriteBlock = ReindexWriteBlock.isWriteBlockFailure(finalJob);
     final Map<String, Object> metadata = collectFinalStats(stats, finalJob);
@@ -176,23 +211,33 @@ public class DistributedIndexingStrategy {
     if (!ownsIndexes) {
       stopRoutingLiveWritesTo(stagedIndexContext);
     }
-    final boolean allPromoted =
-        ownsIndexes
-            && promoteAll(
-                distributedJob.getId(),
-                stagedIndexHandler,
-                stagedIndexContext,
-                stats,
-                stoppedByWriteBlock);
+    boolean allFinished = false;
+    if (ownsIndexes) {
+      final boolean ranToTheEnd = !isStopped() && !stoppedByWriteBlock;
+      if (ranToTheEnd) {
+        fillMissingDocuments(stagedIndexContext);
+      }
+      // Batches are read after startTime, so this run did not rewrite a document read before it.
+      final boolean inPlaceFinished =
+          !ranToTheEnd || targets.finishInPlace(stagedIndexHandler, stagedIndexContext, startTime);
+      allFinished =
+          promoteAll(
+              jobId,
+              stagedIndexHandler,
+              stagedIndexContext,
+              stats,
+              stoppedByWriteBlock,
+              inPlaceFinished);
+    }
     final Optional<String> failure = runFailure(finalJob, ownsIndexes);
     failure.ifPresent(reason -> metadata.put(ExecutionResult.FAILURE_REASON_KEY, reason));
     return buildResult(
-        stats, resultStatus(stats, allPromoted, failure.isPresent()), metadata, startTime);
+        stats, resultStatus(stats, allFinished, failure.isPresent()), metadata, startTime);
   }
 
   /**
-   * Stops this server's live writes to the staged indexes of a run that lost its lock, without
-   * deleting them. Promotion was the only step that unregistered them, and this server's own
+   * Stops this server's live writes to the staged indexes of a run that lost its lock or failed
+   * after its workers started, without deleting them. Promotion was the only step that unregistered them, and this server's own
    * routing outranks the cluster-wide one, so its edits kept going to indexes nothing will promote
    * instead of to the new run's, until a restart.
    */
@@ -227,34 +272,37 @@ public class DistributedIndexingStrategy {
     return failure;
   }
 
-  private ReindexContext prepareStagedIndexes(
-      RecreateIndexHandler stagedIndexHandler, Set<String> entityTypes) {
-    final ReindexContext stagedIndexContext = stagedIndexHandler.reCreateIndexes(entityTypes);
-    if (stagedIndexContext == null || stagedIndexContext.isEmpty()) {
-      throw new IllegalStateException(
-          "Staged index preparation did not produce any target indexes");
-    }
+  /** Creates the new indexes and tells every server which indexes the run writes. */
+  private ReindexContext prepareIndexes(
+      RecreateIndexHandler stagedIndexHandler, ReindexTargets targets) {
+    final ReindexContext context = targets.prepare(stagedIndexHandler);
     try {
-      distributedExecutor.updateStagedIndexMapping(stagedIndexContext.getStagedIndexMapping());
-      awaitClusterWideRouting();
+      distributedExecutor.updateInPlaceIndexMapping(context.getInPlaceIndexMapping());
+      distributedExecutor.updateStagedIndexMapping(context.getStagedIndexMapping());
+      if (!context.getEntities().isEmpty()) {
+        awaitClusterWideRouting();
+      }
     } catch (RuntimeException e) {
-      stagedIndexHandler.discardStagedIndexes(stagedIndexContext);
+      stagedIndexHandler.discardStagedIndexes(context);
       throw e;
     }
-    return stagedIndexContext;
+    return context;
   }
 
   /**
    * A run that fails before its workers start never promotes, so its staged indexes are deleted
    * and live writes stop being routed to them; this server's own routing never expires. Once
-   * workers ran, entities may already have been promoted, and what is left is the finalizer's.
+   * workers ran, entities may already have been promoted, so none is deleted and this server only
+   * stops writing to them.
    */
   private void runIndexingOrDiscard(
       UUID jobId, RecreateIndexHandler stagedIndexHandler, ReindexContext stagedIndexContext) {
     try {
       runIndexing(jobId, stagedIndexContext);
     } catch (RuntimeException e) {
-      if (!distributedExecutor.indexingStarted()) {
+      if (distributedExecutor.indexingStarted()) {
+        stopRoutingLiveWritesTo(stagedIndexContext);
+      } else {
         stagedIndexHandler.discardStagedIndexes(stagedIndexContext);
       }
       throw e;
@@ -266,6 +314,32 @@ public class DistributedIndexingStrategy {
     distributedExecutor.execute(searchIndexSink, stagedIndexContext, config);
     monitorDistributedJob(jobId);
     flushAndAwaitSink();
+  }
+
+  /** Rows the partitions did not reach are written to each new index before it is promoted. */
+  private void fillMissingDocuments(ReindexContext stagedIndexContext) {
+    final StagedIndexCompleteness completeness =
+        new StagedIndexCompleteness(
+            searchRepository, new SearchDocumentRebuilder(searchRepository));
+    stagedIndexContext.getStagedIndexMapping().entrySet().stream()
+        .filter(staged -> hasRowsToCheck(staged.getKey()))
+        .forEach(staged -> fillMissing(completeness, staged.getKey(), staged.getValue()));
+  }
+
+  private void fillMissing(
+      StagedIndexCompleteness completeness, String entityType, String stagedIndex) {
+    try {
+      completeness.fillMissing(entityType, stagedIndex, config.getTimeSeriesStartTs(entityType));
+    } catch (Exception e) {
+      LOG.warn("Could not check {} for rows the run did not write", stagedIndex, e);
+    }
+  }
+
+  /** Column documents and data insight reports are not rows; some types have no repository. */
+  private static boolean hasRowsToCheck(String entityType) {
+    return !Entity.TABLE_COLUMN.equals(entityType)
+        && !SearchIndexEntityTypes.isDataInsightEntity(entityType)
+        && Entity.hasEntityRepository(entityType);
   }
 
   /** Folds the job's final counts into {@code stats}; returns the run's result metadata. */
@@ -299,7 +373,8 @@ public class DistributedIndexingStrategy {
       RecreateIndexHandler stagedIndexHandler,
       ReindexContext stagedIndexContext,
       Stats stats,
-      boolean stoppedByWriteBlock) {
+      boolean stoppedByWriteBlock,
+      boolean inPlaceFinished) {
     final boolean allPromoted =
         finalizeAllEntityReindex(
             jobId,
@@ -307,17 +382,19 @@ public class DistributedIndexingStrategy {
             stagedIndexContext,
             !isStopped() && !hasIncompleteProcessing(stats),
             stoppedByWriteBlock);
-    distributedExecutor.markPromotionComplete(jobId, allPromoted, unpromotedEntities);
-    return allPromoted;
+    final boolean allFinished = allPromoted && inPlaceFinished;
+    distributedExecutor.markPromotionComplete(jobId, allFinished, unpromotedEntities);
+    return allFinished;
   }
 
-  private ExecutionResult.Status resultStatus(Stats stats, boolean allPromoted, boolean failed) {
+  private ExecutionResult.Status resultStatus(Stats stats, boolean allFinished, boolean failed) {
     final ExecutionResult.Status status = determineStatus(stats);
-    final boolean staleIndexesLeft = !allPromoted && status == ExecutionResult.Status.COMPLETED;
+    final boolean staleIndexesLeft = !allFinished && status == ExecutionResult.Status.COMPLETED;
     if (staleIndexesLeft) {
       LOG.error(
-          "Reindex finished but one or more staged indexes could not be promoted; reporting "
-              + "COMPLETED_WITH_ERRORS so the stale indexes are not treated as a clean rebuild");
+          "Reindex finished but a staged index could not be promoted or an index rewritten in "
+              + "place could not be cleaned up; reporting COMPLETED_WITH_ERRORS so the indexes "
+              + "are not treated as a clean rebuild");
     }
     final ExecutionResult.Status promotedStatus =
         staleIndexesLeft ? ExecutionResult.Status.COMPLETED_WITH_ERRORS : status;

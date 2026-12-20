@@ -542,6 +542,13 @@ class OntologyTermSearchIT {
       assertThat(chunkCount(client, index, active.getId())).isEqualTo(1);
       assertThat(chunkCount(client, index, draft.getId())).isZero();
       assertThat(chunkCount(client, index, missing)).isZero();
+
+      // The first run may have built a new index; this one rewrites it in place, promoting nothing.
+      seedChunk(client, index, missing, 0, "missing");
+      reindexTerms();
+
+      assertThat(chunkCount(client, index, active.getId())).isEqualTo(1);
+      assertThat(chunkCount(client, index, missing)).isZero();
     } finally {
       if (createIndex) {
         client.delete("/" + index);

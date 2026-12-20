@@ -75,12 +75,32 @@ class VectorEmbeddingHandlerTest {
       entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
       entityMock.when(() -> Entity.isVectorEmbeddable(entity)).thenReturn(true);
       when(searchRepository.getIndexMapping("table")).thenReturn(indexMapping);
-      when(searchRepository.getClusterAlias()).thenReturn("");
-      when(indexMapping.getIndexName("")).thenReturn("table_search_index");
+      when(searchRepository.getWriteIndexNames(indexMapping))
+          .thenReturn(List.of("table_search_index"));
 
       handler.onEntityCreated(entity, subjectContext);
 
       verify(vectorIndexService).updateEntityEmbeddings(any(), anyString());
+    }
+  }
+
+  @Test
+  void anEditDuringARebuildEmbedsTheServingAndTheStagedDocument() {
+    EntityInterface<?> entity = createMockEntity("table");
+
+    try (MockedStatic<Entity> entityMock = mockStatic(Entity.class)) {
+      SearchRepository searchRepository = mock(SearchRepository.class);
+      IndexMapping indexMapping = mock(IndexMapping.class);
+      entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
+      entityMock.when(() -> Entity.isVectorEmbeddable(entity)).thenReturn(true);
+      when(searchRepository.getIndexMapping("table")).thenReturn(indexMapping);
+      when(searchRepository.getWriteIndexNames(indexMapping))
+          .thenReturn(List.of("table_search_index", "table_search_index_rebuild_1"));
+
+      handler.onEntityUpdated(entity, null, subjectContext);
+
+      verify(vectorIndexService).updateEntityEmbeddings(entity, "table_search_index");
+      verify(vectorIndexService).updateEntityEmbeddings(entity, "table_search_index_rebuild_1");
     }
   }
 
@@ -104,8 +124,8 @@ class VectorEmbeddingHandlerTest {
       entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
       entityMock.when(() -> Entity.isVectorEmbeddable(entity)).thenReturn(true);
       when(searchRepository.getIndexMapping("table")).thenReturn(indexMapping);
-      when(searchRepository.getClusterAlias()).thenReturn("");
-      when(indexMapping.getIndexName("")).thenReturn("table_search_index");
+      when(searchRepository.getWriteIndexNames(indexMapping))
+          .thenReturn(List.of("table_search_index"));
 
       handler.onEntityUpdated(entity, null, subjectContext);
 
@@ -123,8 +143,8 @@ class VectorEmbeddingHandlerTest {
       entityMock.when(() -> Entity.isVectorEmbeddable(entity)).thenReturn(false);
       entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
       when(searchRepository.getIndexMapping("contextMemory")).thenReturn(indexMapping);
-      when(searchRepository.getClusterAlias()).thenReturn("");
-      when(indexMapping.getIndexName("")).thenReturn("context_memory_search_index");
+      when(searchRepository.getWriteIndexNames(indexMapping))
+          .thenReturn(List.of("context_memory_search_index"));
 
       handler.onEntityUpdated(entity, null, subjectContext);
 
@@ -157,8 +177,7 @@ class VectorEmbeddingHandlerTest {
       entities.when(Entity::getSearchRepository).thenReturn(search);
       entities.when(() -> Entity.isVectorEmbeddable(entity)).thenReturn(true);
       when(search.getIndexMapping(Entity.TABLE)).thenReturn(mapping);
-      when(search.getClusterAlias()).thenReturn("");
-      when(mapping.getIndexName("")).thenReturn("table_search_index");
+      when(search.getWriteIndexNames(mapping)).thenReturn(List.of("table_search_index"));
       String fingerprint = VectorDocBuilder.computeFingerprintForEntity(entity);
       when(vectorIndexService.getExistingFingerprint(
               "table_search_index", entity.getId().toString()))
@@ -357,8 +376,8 @@ class VectorEmbeddingHandlerTest {
       entityMock.when(Entity::getSearchRepository).thenReturn(searchRepository);
       entityMock.when(() -> Entity.isVectorEmbeddable(any())).thenReturn(true);
       when(searchRepository.getIndexMapping("table")).thenReturn(indexMapping);
-      when(searchRepository.getClusterAlias()).thenReturn("");
-      when(indexMapping.getIndexName("")).thenReturn("table_search_index");
+      when(searchRepository.getWriteIndexNames(indexMapping))
+          .thenReturn(List.of("table_search_index"));
 
       handler.onEntitySoftDeletedOrRestored(restoredRoot, false, subjectContext);
       handler.onEntityUpdated(restoredDescendant, null, subjectContext);

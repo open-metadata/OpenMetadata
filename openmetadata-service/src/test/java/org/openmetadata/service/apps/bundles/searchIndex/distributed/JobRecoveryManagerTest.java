@@ -802,7 +802,8 @@ class JobRecoveryManagerTest {
             1L,
             null,
             0,
-            0L);
+            0L,
+            null);
     when(partitionDAO.findByJobIdAndStatus(jobId.toString(), PartitionStatus.PROCESSING.name()))
         .thenReturn(List.of(ownPartition, peerPartition));
 
@@ -1095,6 +1096,7 @@ class JobRecoveryManagerTest {
         System.currentTimeMillis(),
         null,
         0,
-        0L); // claimableAt
+        0L,
+        null); // claimableAt
   }
 }
