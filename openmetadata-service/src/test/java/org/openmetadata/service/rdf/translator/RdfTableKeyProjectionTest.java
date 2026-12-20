@@ -308,6 +308,48 @@ class RdfTableKeyProjectionTest {
     assertTrue(model.contains(fk, property("inferredCardinality"), "ONE_TO_ONE"));
   }
 
+  @Test
+  void undeclaredForeignKeyOnNotNullUniqueColumnInfersOneToOne() {
+    final Table table =
+        table(
+                column("line_id").withConstraint(ColumnConstraint.PRIMARY_KEY),
+                column("customer_id").withConstraint(ColumnConstraint.NOT_NULL_UNIQUE))
+            .withTableConstraints(
+                List.of(
+                    new TableConstraint()
+                        .withConstraintType(ConstraintType.FOREIGN_KEY)
+                        .withColumns(List.of("customer_id"))
+                        .withReferredColumns(List.of(CUSTOMERS + ".id"))));
+
+    final Model model = translator.toRdf(table);
+    final Resource fk = onlyConstraint(model, "FOREIGN_KEY");
+
+    assertTrue(model.contains(columnNode("customer_id"), property("isUnique"), literal(true)));
+    assertTrue(model.contains(fk, property("inferredCardinality"), "ONE_TO_ONE"));
+  }
+
+  @Test
+  void compositePrimaryKeyMemberWithNotNullUniqueRetainsUniquenessAndInfersOneToOne() {
+    final Table table =
+        table(
+                column("tenant_id"),
+                column("customer_id").withConstraint(ColumnConstraint.NOT_NULL_UNIQUE))
+            .withTableConstraints(
+                List.of(
+                    key(ConstraintType.PRIMARY_KEY, "tenant_id", "customer_id"),
+                    new TableConstraint()
+                        .withConstraintType(ConstraintType.FOREIGN_KEY)
+                        .withColumns(List.of("customer_id"))
+                        .withReferredColumns(List.of(CUSTOMERS + ".id"))));
+
+    final Model model = translator.toRdf(table);
+    final Resource fk = onlyConstraint(model, "FOREIGN_KEY");
+
+    assertFalse(model.contains(columnNode("tenant_id"), property("isUnique")));
+    assertTrue(model.contains(columnNode("customer_id"), property("isUnique"), literal(true)));
+    assertTrue(model.contains(fk, property("inferredCardinality"), "ONE_TO_ONE"));
+  }
+
   private static List<Member> members(final Model model, final Resource constraint) {
     final List<Member> members = new ArrayList<>();
     model

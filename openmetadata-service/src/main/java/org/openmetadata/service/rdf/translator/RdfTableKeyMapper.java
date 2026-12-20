@@ -27,6 +27,7 @@ final class RdfTableKeyMapper {
   private static final String OM_NS = "https://open-metadata.org/ontology/";
   private static final String PRIMARY_KEY = "PRIMARY_KEY";
   private static final String UNIQUE = "UNIQUE";
+  private static final String NOT_NULL_UNIQUE = "NOT_NULL_UNIQUE";
   private static final String FOREIGN_KEY = "FOREIGN_KEY";
   private static final String INFERRED_CARDINALITY = "inferredCardinality";
   private static final String ONE_TO_ONE = "ONE_TO_ONE";
@@ -186,7 +187,7 @@ final class RdfTableKeyMapper {
     declared.stream()
         .filter(key -> key.isPrimaryKey() && key.columns().size() > 1)
         .forEach(key -> shared.addAll(key.columns()));
-    shared.removeAll(markedColumns(entityJson, UNIQUE));
+    shared.removeAll(markedUniqueColumns(entityJson));
     declared.stream()
         .filter(key -> key.isKey() && key.columns().size() == 1)
         .forEach(key -> shared.removeAll(key.columns()));
@@ -225,8 +226,9 @@ final class RdfTableKeyMapper {
 
   /**
    * Every column-FQN set that uniquely identifies a row in the table: declared PRIMARY_KEY and
-   * UNIQUE table constraints, column-level UNIQUE markers, and column-level PRIMARY_KEY markers
-   * when no declared PRIMARY_KEY exists.
+   * UNIQUE table constraints, column-level UNIQUE and NOT_NULL_UNIQUE markers, and column-level
+   * PRIMARY_KEY markers when no declared PRIMARY_KEY exists
+   * (ADR:2026-12-20-undeclared-foreign-key-cardinality-is-inferred-from-unique-keys).
    */
   private static List<Set<String>> uniqueKeySets(final JsonNode entityJson, final String tableFqn) {
     final List<Set<String>> uniqueKeys = new ArrayList<>();
@@ -246,10 +248,16 @@ final class RdfTableKeyMapper {
         uniqueKeys.add(Set.copyOf(markedPrimary));
       }
     }
-    for (final String uniqueCol : markedColumns(entityJson, UNIQUE)) {
+    for (final String uniqueCol : markedUniqueColumns(entityJson)) {
       uniqueKeys.add(Set.of(uniqueCol));
     }
     return uniqueKeys;
+  }
+
+  private static List<String> markedUniqueColumns(final JsonNode entityJson) {
+    final List<String> uniqueCols = new ArrayList<>(markedColumns(entityJson, UNIQUE));
+    uniqueCols.addAll(markedColumns(entityJson, NOT_NULL_UNIQUE));
+    return uniqueCols;
   }
 
   private static List<Key> declaredKeys(final JsonNode entityJson, final String tableFqn) {
