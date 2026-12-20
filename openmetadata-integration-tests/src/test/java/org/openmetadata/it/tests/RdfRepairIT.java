@@ -43,6 +43,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.AppRepository;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.RdfInfraDAOs.RdfReindexLockDAO;
 import org.openmetadata.service.rdf.RdfRepository;
@@ -64,6 +65,7 @@ class RdfRepairIT {
   private static final String MODIFIED = "<http://purl.org/dc/terms/modified>";
   private static final String RDF_INDEX_APP = "RdfIndexApp";
   private static final String STATUS = AppExtension.ExtensionType.STATUS.toString();
+  private static final int MAX_RUNS = 1000;
 
   @BeforeAll
   static void setup() {
@@ -188,25 +190,32 @@ class RdfRepairIT {
   void aProjectionNeverBuiltIsBuiltByTheNextPass() {
     final AppRepository apps = (AppRepository) Entity.getEntityRepository(Entity.APPLICATION);
     final App rdfIndexApp = apps.getByName(null, RDF_INDEX_APP, apps.getFields("id"));
-    Entity.getCollectionDAO()
-        .appExtensionTimeSeriesDao()
-        .delete(rdfIndexApp.getId().toString(), STATUS);
-    assertFalse(latestRebuild().isPresent());
+    final CollectionDAO.AppExtensionTimeSeries runs =
+        Entity.getCollectionDAO().appExtensionTimeSeriesDao();
+    final List<String> earlierRuns =
+        runs.listAppExtensionByName(RDF_INDEX_APP, MAX_RUNS, 0, STATUS);
+    runs.delete(rdfIndexApp.getId().toString(), STATUS);
+    try {
+      assertFalse(latestRebuild().isPresent());
 
-    RdfRepairPasses.run(false);
+      RdfRepairPasses.run(false);
 
-    Awaitility.await("the repair builds the whole projection")
-        .atMost(Duration.ofMinutes(5))
-        .pollInterval(Duration.ofSeconds(2))
-        .until(
-            () ->
-                latestRebuild()
-                    .map(AppRunRecord::getStatus)
-                    .filter(
-                        status ->
-                            status == AppRunRecord.Status.SUCCESS
-                                || status == AppRunRecord.Status.COMPLETED)
-                    .isPresent());
+      Awaitility.await("the repair builds the whole projection")
+          .atMost(Duration.ofMinutes(5))
+          .pollInterval(Duration.ofSeconds(2))
+          .until(
+              () ->
+                  latestRebuild()
+                      .map(AppRunRecord::getStatus)
+                      .filter(
+                          status ->
+                              status == AppRunRecord.Status.SUCCESS
+                                  || status == AppRunRecord.Status.COMPLETED)
+                      .isPresent());
+    } finally {
+      // RdfFirstIndexRunIT looks for the run the server's start queued.
+      earlierRuns.forEach(run -> runs.insert(run, STATUS));
+    }
   }
 
   private static Optional<AppRunRecord> latestRebuild() {
