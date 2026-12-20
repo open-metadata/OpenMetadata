@@ -6,10 +6,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 
 import java.io.IOException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -36,28 +36,30 @@ class TestCaseResultScopeRefreshJobTest {
         new BackgroundJob()
             .withId(1L)
             .withJobArgs(Map.of("sources", List.of(failed, healthy), "attempt", 1));
-    try (var entities = mockStatic(Entity.class);
-        var resultScopes = mockStatic(TestCaseResultDomains.class)) {
-      entities.when(Entity::getJobDAO).thenReturn(jobs);
-      resultScopes
-          .when(() -> TestCaseResultDomains.refresh(any(), eq(failed)))
-          .thenThrow(new IOException("Could not write result scope"));
+    final List<EntityReference> refreshed = new ArrayList<>();
+    final TestCaseResultScopeRefreshJob handler =
+        new TestCaseResultScopeRefreshJob(
+            source -> {
+              if (failed.equals(source)) {
+                throw new IOException("Could not write result scope");
+              }
+              refreshed.add(source);
+            },
+            () -> jobs);
 
-      assertThrows(
-          BackgroundJobException.class, () -> new TestCaseResultScopeRefreshJob().runJob(job));
-      resultScopes.verify(() -> TestCaseResultDomains.refresh(any(), eq(healthy)));
-      final ArgumentCaptor<String> retry = ArgumentCaptor.forClass(String.class);
-      verify(jobs)
-          .insertJob(
-              eq(BackgroundJobTypes.TEST_RESULT_SCOPE_REFRESH),
-              any(JobHandler.class),
-              retry.capture(),
-              eq("system"),
-              anyLong());
-      final var args = JsonUtils.readTree(retry.getValue());
-      assertEquals(2, args.path("attempt").asInt());
-      assertEquals(1, args.path("sources").size());
-      assertEquals(failed.getId().toString(), args.path("sources").path(0).path("id").asText());
-    }
+    assertThrows(BackgroundJobException.class, () -> handler.runJob(job));
+    assertEquals(List.of(healthy), refreshed);
+    final ArgumentCaptor<String> retry = ArgumentCaptor.forClass(String.class);
+    verify(jobs)
+        .insertJob(
+            eq(BackgroundJobTypes.TEST_RESULT_SCOPE_REFRESH),
+            any(JobHandler.class),
+            retry.capture(),
+            eq("system"),
+            anyLong());
+    final var args = JsonUtils.readTree(retry.getValue());
+    assertEquals(2, args.path("attempt").asInt());
+    assertEquals(1, args.path("sources").size());
+    assertEquals(failed.getId().toString(), args.path("sources").path(0).path("id").asText());
   }
 }

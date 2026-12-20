@@ -40,7 +40,6 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.util.OssTestServer;
@@ -58,7 +57,6 @@ import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.service.Entity;
 
 /** {@code POST /dataGraph/pages}: the loaded context that cluster and binding pages grow. */
-@Isolated("Counts SQL statements while serving the native data graph over HTTP")
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphContextIT extends BaseOntologyApprovalIT {
   private static final int TABLE_ONLY_RANK = 57;

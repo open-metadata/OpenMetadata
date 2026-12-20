@@ -376,7 +376,11 @@ export const TreeSelect = <T = unknown,>({
     enabled: hasOpened || isButtonVariant,
   });
 
-  const loading = dataLoading || isLoading;
+  // A remote search is pending from the keystroke, not only once the debounce fires,
+  // so the gap never shows "No data found".
+  const searchPending =
+    searchable && Boolean(fetchData) && inputValue !== searchTerm;
+  const loading = dataLoading || isLoading || searchPending;
 
   const visibleNodeIds = useMemo(
     () =>

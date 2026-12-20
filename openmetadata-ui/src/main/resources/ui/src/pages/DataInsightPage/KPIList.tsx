@@ -36,7 +36,7 @@ import { Kpi, KpiTargetType } from '../../generated/dataInsight/kpi/kpi';
 import { Operation } from '../../generated/entity/policies/policy';
 import { Paging } from '../../generated/type/paging';
 import { useSavedPageSize } from '../../hooks/paging/useSavedPageSize';
-import { useApplicationStore } from '../../hooks/useApplicationStore';
+import { useBulkEntityPermissions } from '../../hooks/useEntityPermissions/useBulkEntityPermissions';
 import { getListKPIs } from '../../rest/KpiAPI';
 import { formatDateTime } from '../../utils/date-time/DateTimeUtils';
 import { hardDeleteEntity } from '../../utils/DeleteWidget/DeleteWidgetUtils';
@@ -48,8 +48,6 @@ import { descriptionTableObject } from '../../utils/TableColumn.util';
 
 const KPIList = () => {
   const navigate = useNavigate();
-  const { currentUser } = useApplicationStore();
-  const isAdminUser = currentUser?.isAdmin ?? false;
   const { savedPageSize: kpiPageSize } = useSavedPageSize();
   const { t } = useTranslation();
   const { permissions } = usePermissionProvider();
@@ -63,6 +61,10 @@ const KPIList = () => {
   const [kpiPaging, setKpiPaging] = useState<Paging>(pagingObject);
   const [selectedKpi, setSelectedKpi] = useState<Kpi>();
   const [isDeleting, setIsDeleting] = useState(false);
+  const { flagsByFqn } = useBulkEntityPermissions(
+    ResourceEntity.KPI,
+    kpiList.map((kpi) => kpi.fullyQualifiedName ?? '')
+  );
 
   const fetchKpiList = useCallback(
     async (param?: Record<string, string>) => {
@@ -151,20 +153,24 @@ const KPIList = () => {
         width: '80px',
         key: 'actions',
         render: (_, record) => {
+          const flags = flagsByFqn[record.fullyQualifiedName ?? ''];
+          const canEditAll = Boolean(flags?.canEditAll);
+          const canDelete = Boolean(flags?.canDelete);
+
           return (
             <div className="d-flex items-center">
               <Tooltip
                 arrow
                 placement="left"
                 title={
-                  isAdminUser
+                  canEditAll
                     ? t('label.edit')
                     : t('message.no-permission-for-action')
                 }>
                 <ButtonUtility
                   data-testid={`edit-action-${getEntityName(record)}`}
                   icon={Edit01}
-                  isDisabled={!isAdminUser}
+                  isDisabled={!canEditAll}
                   size="lg"
                   onClick={() => navigate(getKpiPath(record.name))}
                 />
@@ -173,14 +179,14 @@ const KPIList = () => {
                 arrow
                 placement="left"
                 title={
-                  isAdminUser
+                  canDelete
                     ? t('label.delete')
                     : t('message.no-permission-for-action')
                 }>
                 <ButtonUtility
                   data-testid={`delete-action-${getEntityName(record)}`}
                   icon={Trash01}
-                  isDisabled={!isAdminUser}
+                  isDisabled={!canDelete}
                   size="lg"
                   onClick={() => setSelectedKpi(record)}
                 />
@@ -192,7 +198,7 @@ const KPIList = () => {
     ];
 
     return col;
-  }, [kpiList]);
+  }, [kpiList, flagsByFqn]);
 
   const kpiPagingHandler = ({
     cursorType,
