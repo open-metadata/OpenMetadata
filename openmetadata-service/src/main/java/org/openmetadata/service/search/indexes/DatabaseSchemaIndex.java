@@ -6,7 +6,8 @@ import java.util.Set;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.service.Entity;
 
-public record DatabaseSchemaIndex(DatabaseSchema databaseSchema) implements TaggableIndex {
+public record DatabaseSchemaIndex(DatabaseSchema databaseSchema)
+    implements TaggableIndex, ServiceBackedIndex {
 
   @Override
   public Set<String> getRequiredReindexFields() {

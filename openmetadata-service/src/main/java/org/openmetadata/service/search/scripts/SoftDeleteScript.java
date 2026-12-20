@@ -14,6 +14,8 @@ package org.openmetadata.service.search.scripts;
 
 import java.util.Collections;
 import java.util.Map;
+import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.service.search.SearchVersionGuard;
 import org.openmetadata.service.search.capability.EntityIndexCapability;
 
 /**
@@ -29,30 +31,66 @@ import org.openmetadata.service.search.capability.EntityIndexCapability;
  * Consumers that read {@code _source.deleted} as a boolean (the UI does) accept both forms today
  * but a stricter parser would not.
  */
-public record SoftDeleteScript(boolean deleted, String field) implements IndexUpdateScript {
+public record SoftDeleteScript(
+    boolean deleted, String field, Double version, Long updatedAt, Long sourceReadAt)
+    implements IndexUpdateScript {
 
+  /** For descendants: their documents carry their own read times, so the write is not ordered. */
   public SoftDeleteScript(boolean deleted) {
     this(deleted, EntityIndexCapability.FIELD_DELETED);
+  }
+
+  public SoftDeleteScript(boolean deleted, String field) {
+    this(deleted, field, null, null, null);
+  }
+
+  /** The entity's own delete or restore, ordered by when it was read, like its other writes. */
+  public static SoftDeleteScript forEntity(boolean deleted, EntityInterface<?> entity) {
+    return forEntity(deleted, entity, SearchVersionGuard.readTime());
+  }
+
+  public static SoftDeleteScript forEntity(
+      boolean deleted, EntityInterface<?> entity, long readAt) {
+    return new SoftDeleteScript(
+        deleted,
+        EntityIndexCapability.FIELD_DELETED,
+        entity.getVersion(),
+        entity.getUpdatedAt(),
+        readAt);
   }
 
   // An embedded field is set only where its parent object exists.
   @Override
   public String painless() {
     int lastDot = field.lastIndexOf('.');
-    return lastDot < 0
-        ? "ctx._source.put('" + field + "', " + deleted + ")"
-        : "if (ctx._source."
-            + field.substring(0, lastDot)
-            + " != null) { ctx._source."
-            + field
-            + " = "
-            + deleted
-            + "; }";
+    String update =
+        lastDot < 0
+            ? "ctx._source.put('" + field + "', " + deleted + ")"
+            : "if (ctx._source."
+                + field.substring(0, lastDot)
+                + " != null) { ctx._source."
+                + field
+                + " = "
+                + deleted
+                + "; }";
+    return isOrdered() ? SearchVersionGuard.guard(update) : update;
   }
 
   @Override
   public Map<String, Object> params() {
-    return Collections.emptyMap();
+    return isOrdered()
+        ? Map.of(
+            SearchVersionGuard.VERSION,
+            version,
+            SearchVersionGuard.UPDATED_AT,
+            updatedAt,
+            SearchVersionGuard.SOURCE_READ_AT,
+            sourceReadAt)
+        : Collections.emptyMap();
+  }
+
+  private boolean isOrdered() {
+    return version != null && updatedAt != null && sourceReadAt != null;
   }
 
   @Override

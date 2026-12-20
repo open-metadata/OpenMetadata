@@ -1,7 +1,5 @@
 package org.openmetadata.service.apps.bundles.searchIndex;
 
-import static org.openmetadata.service.apps.bundles.searchIndex.BulkSink.RELATIONSHIP_REVISIONS_CONTEXT_KEY;
-import static org.openmetadata.service.apps.bundles.searchIndex.BulkSink.SCRIPTED_PARTIAL_UPDATES_CONTEXT_KEY;
 import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.ENTITY_TYPE_KEY;
 import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.RECREATE_CONTEXT;
 import static org.openmetadata.service.workflows.searchIndex.ReindexingUtil.TARGET_INDEX_KEY;
@@ -61,19 +59,22 @@ import org.openmetadata.service.apps.bundles.searchIndex.stats.StatsResult;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.SearchIndexException;
 import org.openmetadata.service.search.ReindexContext;
+import org.openmetadata.service.search.SearchDocumentBuilder;
+import org.openmetadata.service.search.SearchDocumentUpdate;
 import org.openmetadata.service.search.SearchIndexUtils;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.EsUtils;
 import org.openmetadata.service.search.indexes.ColumnSearchIndex;
 import org.openmetadata.service.search.indexes.DocBuildContext;
-import org.openmetadata.service.search.indexes.SearchIndex;
 
 /**
  * Elasticsearch implementation using new Java API client with custom bulk handler
  */
 @Slf4j
 public class ElasticSearchBulkSink implements BulkSink {
+  private final SearchDocumentBuilder documentBuilder =
+      new SearchDocumentBuilder(Entity::buildSearchIndex);
   private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
   private static final JacksonJsonpMapper JACKSON_JSONP_MAPPER =
       new JacksonJsonpMapper(OBJECT_MAPPER);
@@ -324,8 +325,7 @@ public class ElasticSearchBulkSink implements BulkSink {
         contextData.containsKey(RECREATE_CONTEXT)
             ? (ReindexContext) contextData.get(RECREATE_CONTEXT)
             : null;
-    boolean scriptedPartialUpdates =
-        Boolean.TRUE.equals(contextData.get(SCRIPTED_PARTIAL_UPDATES_CONTEXT_KEY));
+    BulkWriteOptions writeOptions = BulkWriteOptions.from(contextData);
 
     // Extract StageStatsTracker from context for stats recording
     StageStatsTracker tracker = extractTracker(contextData);
@@ -372,7 +372,9 @@ public class ElasticSearchBulkSink implements BulkSink {
                 .map(
                     entity ->
                         CompletableFuture.runAsync(
-                            () -> addTimeSeriesEntity(entity, indexName, entityType, tracker),
+                            () ->
+                                addTimeSeriesEntity(
+                                    entity, indexName, entityType, tracker, writeOptions),
                             docBuildExecutor))
                 .toList();
         CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
@@ -398,11 +400,6 @@ public class ElasticSearchBulkSink implements BulkSink {
                 ? embeddingEnricher.reusableEmbeddings(entityInterfaces, indexName, reindexContext)
                 : Collections.emptyMap();
 
-        Map<UUID, Long> relationshipRevisions =
-            (Map<UUID, Long>)
-                contextData.getOrDefault(
-                    RELATIONSHIP_REVISIONS_CONTEXT_KEY, Collections.emptyMap());
-
         // Add entities to search index in parallel
         List<CompletableFuture<Void>> futures =
             entityInterfaces.stream()
@@ -418,8 +415,7 @@ public class ElasticSearchBulkSink implements BulkSink {
                                     embeddingsEnabled,
                                     existingEmbeddingsById,
                                     docBuildContexts,
-                                    scriptedPartialUpdates,
-                                    relationshipRevisions),
+                                    writeOptions),
                             docBuildExecutor))
                 .toList();
         CompletableFuture.allOf(futures.toArray(CompletableFuture[]::new)).join();
@@ -432,7 +428,7 @@ public class ElasticSearchBulkSink implements BulkSink {
             submitColumnIndexTask(entity, reindexContext);
           }
         }
-        if (Entity.PIPELINE.equals(entityType) && !scriptedPartialUpdates) {
+        if (Entity.PIPELINE.equals(entityType) && !writeOptions.scriptedPartialUpdates()) {
           searchRepository.restampPipelineRuns(entityInterfaces);
         }
       }
@@ -476,17 +472,17 @@ public class ElasticSearchBulkSink implements BulkSink {
       boolean embeddingsEnabled,
       Map<String, JsonNode> existingEmbeddingsById,
       Map<UUID, DocBuildContext> docBuildContexts,
-      boolean scriptedPartialUpdates,
-      Map<UUID, Long> relationshipRevisions) {
+      BulkWriteOptions writeOptions) {
     try {
       String entityType = Entity.getEntityTypeFromObject(entity);
       String docId = entity.getId().toString();
-      final SearchIndex index = Entity.buildSearchIndex(entityType, entity);
       final DocBuildContext ctx = docBuildContexts.get(entity.getId());
       Map<String, Object> searchIndexDoc =
-          new HashMap<>(index.buildSearchIndexDoc(ctx == null ? DocBuildContext.empty() : ctx));
-      Long relationshipRevision = relationshipRevisions.get(entity.getId());
-      SearchRepository.applyRelationshipRevision(entity, searchIndexDoc, relationshipRevision);
+          documentBuilder.build(
+              entityType,
+              entity,
+              ctx == null ? DocBuildContext.empty() : ctx,
+              writeOptions.relationshipRevision(entity));
       String json = JsonUtils.pojoToJson(searchIndexDoc);
 
       if (embeddingsEnabled) {
@@ -517,29 +513,14 @@ public class ElasticSearchBulkSink implements BulkSink {
         estimatedSize = rawDocSize + BULK_OPERATION_METADATA_OVERHEAD;
       }
 
-      if (scriptedPartialUpdates) {
-        SearchRepository.ScriptedPartialUpdate partialUpdate =
-            searchRepository.buildBulkScriptedPartialUpdate(entity, relationshipRevision);
-        if (relationshipRevision != null && partialUpdate == null) {
-          throw new IllegalStateException(
-              "Missing fenced relationship update for " + entityType + " " + docId);
-        }
-        if (partialUpdate != null) {
-          addScriptedPartialUpdate(indexName, docId, entityType, partialUpdate, json, tracker);
-          processSuccess.incrementAndGet();
-          if (tracker != null) {
-            tracker.recordProcess(StatsResult.SUCCESS);
-          }
-          return;
-        }
-      }
-
-      SearchRepository.ScriptedPartialUpdate relationshipDocumentUpdate =
-          searchRepository.buildRelationshipDocumentUpdate(
-              entity, JsonUtils.readValue(json, new TypeReference<Map<String, Object>>() {}));
-      if (relationshipDocumentUpdate != null) {
+      final String preparedJson = json;
+      SearchDocumentUpdate scriptedDocumentUpdate =
+          writeOptions.scriptedUpdate(
+              entity,
+              () -> JsonUtils.readValue(preparedJson, new TypeReference<Map<String, Object>>() {}));
+      if (scriptedDocumentUpdate != null) {
         addScriptedPartialUpdate(
-            indexName, docId, entityType, relationshipDocumentUpdate, json, tracker);
+            indexName, docId, entityType, scriptedDocumentUpdate, json, tracker);
         processSuccess.incrementAndGet();
         if (tracker != null) {
           tracker.recordProcess(StatsResult.SUCCESS);
@@ -613,7 +594,7 @@ public class ElasticSearchBulkSink implements BulkSink {
       String indexName,
       String docId,
       String entityType,
-      SearchRepository.ScriptedPartialUpdate partialUpdate,
+      SearchDocumentUpdate partialUpdate,
       String upsertDocument,
       StageStatsTracker tracker) {
     String effectiveUpsertDocument = partialUpdate.scriptedUpsert() ? "{}" : upsertDocument;
@@ -684,7 +665,7 @@ public class ElasticSearchBulkSink implements BulkSink {
       String indexName,
       String docId,
       String entityType,
-      SearchRepository.ScriptedPartialUpdate partialUpdate,
+      SearchDocumentUpdate partialUpdate,
       String upsertDocument,
       Map<String, JsonData> params,
       StageStatsTracker tracker,
@@ -810,9 +791,11 @@ public class ElasticSearchBulkSink implements BulkSink {
       EntityTimeSeriesInterface entity,
       String indexName,
       String entityType,
-      StageStatsTracker tracker) {
+      StageStatsTracker tracker,
+      BulkWriteOptions writeOptions) {
     try {
-      Object searchIndexDoc = Entity.buildSearchIndex(entityType, entity).buildSearchIndexDoc();
+      Map<String, Object> searchIndexDoc = documentBuilder.build(entityType, entity);
+      writeOptions.stampTimeSeriesDocument(searchIndexDoc);
       String json = JsonUtils.pojoToJson(searchIndexDoc);
       String docId = entity.getId().toString();
       long estimatedSize =
@@ -930,8 +913,8 @@ public class ElasticSearchBulkSink implements BulkSink {
 
     for (Column column : flattenedColumns) {
       try {
-        ColumnSearchIndex columnIndex = new ColumnSearchIndex(column, table, tablePolicyTags);
-        Map<String, Object> searchIndexDoc = columnIndex.buildSearchIndexDoc();
+        Map<String, Object> searchIndexDoc =
+            documentBuilder.buildColumn(column, table, tablePolicyTags);
         String json = JsonUtils.pojoToJson(searchIndexDoc);
         String docId = searchIndexDoc.get("id").toString();
 

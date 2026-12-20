@@ -330,7 +330,7 @@ public abstract class ScriptedDeleteRetryBase {
       case CREATE -> manager.createEntity(index, "held", matchingDocument(4));
       case CREATE_TIME_SERIES -> manager.createTimeSeriesEntity(index, "held", matchingDocument(4));
       case SOFT_DELETE -> manager.softDeleteOrRestoreEntity(
-          index, "held", "ctx._source.deleted = true");
+          index, "held", "ctx._source.deleted = true", Map.of());
     }
   }
 

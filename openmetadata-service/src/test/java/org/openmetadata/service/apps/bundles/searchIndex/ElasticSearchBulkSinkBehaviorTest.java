@@ -42,6 +42,7 @@ import org.mockito.MockedStatic;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
 import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.search.IndexMapping;
@@ -50,6 +51,7 @@ import org.openmetadata.service.apps.bundles.searchIndex.stats.StageStatsTracker
 import org.openmetadata.service.apps.bundles.searchIndex.stats.StatsResult;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.ReindexContext;
+import org.openmetadata.service.search.SearchDocumentUpdate;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.EsUtils;
@@ -149,8 +151,7 @@ class ElasticSearchBulkSinkBehaviorTest {
             boolean.class,
             Map.class,
             Map.class,
-            boolean.class,
-            Map.class
+            BulkWriteOptions.class
           },
           entity,
           "table_index",
@@ -159,8 +160,7 @@ class ElasticSearchBulkSinkBehaviorTest {
           false,
           Map.of(),
           Map.of(),
-          false,
-          Map.of());
+          new BulkWriteOptions(false, Map.of(), null));
 
       verify(processor)
           .add(any(), eq(entityId.toString()), eq(ENTITY_TYPE), eq(tracker), anyLong());
@@ -209,8 +209,7 @@ class ElasticSearchBulkSinkBehaviorTest {
             boolean.class,
             Map.class,
             Map.class,
-            boolean.class,
-            Map.class
+            BulkWriteOptions.class
           },
           entity,
           "table_index",
@@ -219,8 +218,7 @@ class ElasticSearchBulkSinkBehaviorTest {
           true,
           Map.of(entityId.toString(), storedEmbedding),
           Map.of(),
-          false,
-          Map.of());
+          new BulkWriteOptions(false, Map.of(), null));
 
       ArgumentCaptor<BulkOperation> operationCaptor = ArgumentCaptor.forClass(BulkOperation.class);
       verify(processor)
@@ -243,16 +241,9 @@ class ElasticSearchBulkSinkBehaviorTest {
   @Test
   void relationshipPartialUpdateUsesFullDocumentUpsertWithoutRewritingOtherFields()
       throws Exception {
-    EntityInterface<?> entity = mock(EntityInterface.class);
     UUID entityId = UUID.randomUUID();
-    when(entity.getId()).thenReturn(entityId);
-    when(entity.getEntityReference())
-        .thenReturn(new EntityReference().withId(entityId).withType(Entity.TEST_CASE));
-    SearchRepository.ScriptedPartialUpdate partialUpdate =
-        new SearchRepository.ScriptedPartialUpdate(
-            "ctx._source.testSuites = params.testSuites;",
-            Map.of("testSuites", List.of(Map.of("id", "suite-id"))));
-    when(searchRepository.buildBulkScriptedPartialUpdate(entity, 17L)).thenReturn(partialUpdate);
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("testcase", Entity.TEST_CASE);
+    TestCase entity = new TestCase().withId(entityId).withName("current");
 
     try (MockedConstruction<ElasticSearchBulkSink.CustomBulkProcessor> processorConstruction =
             mockConstruction(ElasticSearchBulkSink.CustomBulkProcessor.class);
@@ -278,8 +269,7 @@ class ElasticSearchBulkSinkBehaviorTest {
             boolean.class,
             Map.class,
             Map.class,
-            boolean.class,
-            Map.class
+            BulkWriteOptions.class
           },
           entity,
           "table_index",
@@ -288,8 +278,7 @@ class ElasticSearchBulkSinkBehaviorTest {
           false,
           Map.of(),
           Collections.emptyMap(),
-          true,
-          Map.of(entityId, 17L));
+          new BulkWriteOptions(true, Map.of(entityId, 17L), null));
 
       ArgumentCaptor<BulkOperation> operationCaptor = ArgumentCaptor.forClass(BulkOperation.class);
       verify(processor)
@@ -312,9 +301,14 @@ class ElasticSearchBulkSinkBehaviorTest {
                   EsUtils.jsonDataToMap((JsonData) operation.update().action().upsert())
                       .get("testSuitesRevision"))
               .longValue());
-      assertEquals(
-          "ctx._source.testSuites = params.testSuites;",
-          operation.update().action().script().source().scriptString());
+      assertTrue(
+          operation
+              .update()
+              .action()
+              .script()
+              .source()
+              .scriptString()
+              .contains("params.testSuitesRevision >= ctx._source.testSuitesRevision"));
     }
   }
 
@@ -324,8 +318,8 @@ class ElasticSearchBulkSinkBehaviorTest {
     parameters.put("name", "current");
     parameters.put("description", null);
     parameters.put("fieldsToRemove", List.of("displayName"));
-    SearchRepository.ScriptedPartialUpdate partialUpdate =
-        new SearchRepository.ScriptedPartialUpdate("remove-null-fields", parameters, true);
+    SearchDocumentUpdate partialUpdate =
+        new SearchDocumentUpdate("remove-null-fields", parameters, true);
 
     try (MockedConstruction<ElasticSearchBulkSink.CustomBulkProcessor> processorConstruction =
         mockConstruction(ElasticSearchBulkSink.CustomBulkProcessor.class)) {
@@ -338,7 +332,7 @@ class ElasticSearchBulkSinkBehaviorTest {
             String.class,
             String.class,
             String.class,
-            SearchRepository.ScriptedPartialUpdate.class,
+            SearchDocumentUpdate.class,
             String.class,
             StageStatsTracker.class
           },
@@ -373,8 +367,8 @@ class ElasticSearchBulkSinkBehaviorTest {
     ElasticsearchClient rawClient = mock(ElasticsearchClient.class);
     StageStatsTracker tracker = mock(StageStatsTracker.class);
     when(searchClient.getNewClient()).thenReturn(rawClient);
-    SearchRepository.ScriptedPartialUpdate partialUpdate =
-        new SearchRepository.ScriptedPartialUpdate(
+    SearchDocumentUpdate partialUpdate =
+        new SearchDocumentUpdate(
             "ctx._source.tests = params.tests;", Map.of("tests", "x".repeat(2048)));
 
     try (MockedConstruction<ElasticSearchBulkSink.CustomBulkProcessor> processorConstruction =
@@ -388,7 +382,7 @@ class ElasticSearchBulkSinkBehaviorTest {
             String.class,
             String.class,
             String.class,
-            SearchRepository.ScriptedPartialUpdate.class,
+            SearchDocumentUpdate.class,
             String.class,
             StageStatsTracker.class
           },
@@ -414,11 +408,8 @@ class ElasticSearchBulkSinkBehaviorTest {
     EntityInterface<?> entity = mock(EntityInterface.class);
     UUID entityId = UUID.randomUUID();
     when(entity.getId()).thenReturn(entityId);
-    SearchRepository.ScriptedPartialUpdate documentUpdate =
-        new SearchRepository.ScriptedPartialUpdate(
-            "preserve-test-suites", Map.of("name", "current"), true);
-    when(searchRepository.buildRelationshipDocumentUpdate(eq(entity), any()))
-        .thenReturn(documentUpdate);
+    when(entity.getEntityReference())
+        .thenReturn(new EntityReference().withId(entityId).withType(Entity.TEST_CASE));
 
     try (MockedConstruction<ElasticSearchBulkSink.CustomBulkProcessor> processorConstruction =
             mockConstruction(ElasticSearchBulkSink.CustomBulkProcessor.class);
@@ -443,8 +434,7 @@ class ElasticSearchBulkSinkBehaviorTest {
             boolean.class,
             Map.class,
             Map.class,
-            boolean.class,
-            Map.class
+            BulkWriteOptions.class
           },
           entity,
           "test_case_index",
@@ -453,8 +443,7 @@ class ElasticSearchBulkSinkBehaviorTest {
           false,
           Map.of(),
           Collections.emptyMap(),
-          false,
-          Map.of());
+          new BulkWriteOptions(false, Map.of(), null));
 
       ArgumentCaptor<BulkOperation> operationCaptor = ArgumentCaptor.forClass(BulkOperation.class);
       verify(processor)
@@ -470,9 +459,15 @@ class ElasticSearchBulkSinkBehaviorTest {
       assertTrue(
           EsUtils.jsonDataToMap((JsonData) operationCaptor.getValue().update().action().upsert())
               .isEmpty());
-      assertEquals(
-          "preserve-test-suites",
-          operationCaptor.getValue().update().action().script().source().scriptString());
+      assertTrue(
+          operationCaptor
+              .getValue()
+              .update()
+              .action()
+              .script()
+              .source()
+              .scriptString()
+              .contains("preserveRelationship"));
     }
   }
 
@@ -507,8 +502,7 @@ class ElasticSearchBulkSinkBehaviorTest {
             boolean.class,
             Map.class,
             Map.class,
-            boolean.class,
-            Map.class
+            BulkWriteOptions.class
           },
           entity,
           "table_index",
@@ -517,8 +511,7 @@ class ElasticSearchBulkSinkBehaviorTest {
           false,
           Map.of(),
           Collections.emptyMap(),
-          false,
-          Map.of());
+          new BulkWriteOptions(false, Map.of(), null));
 
       verify(processorConstruction.constructed().getFirst()).setFailureCallback(failureCallback);
       verify(tracker).recordProcess(StatsResult.WARNING);
@@ -562,22 +555,32 @@ class ElasticSearchBulkSinkBehaviorTest {
           sink,
           "addTimeSeriesEntity",
           new Class<?>[] {
-            EntityTimeSeriesInterface.class, String.class, String.class, StageStatsTracker.class
+            EntityTimeSeriesInterface.class,
+            String.class,
+            String.class,
+            StageStatsTracker.class,
+            BulkWriteOptions.class
           },
           successEntity,
           "table_index",
           ENTITY_TYPE,
-          tracker);
+          tracker,
+          new BulkWriteOptions(false, Map.of(), null));
       invokePrivate(
           sink,
           "addTimeSeriesEntity",
           new Class<?>[] {
-            EntityTimeSeriesInterface.class, String.class, String.class, StageStatsTracker.class
+            EntityTimeSeriesInterface.class,
+            String.class,
+            String.class,
+            StageStatsTracker.class,
+            BulkWriteOptions.class
           },
           failedEntity,
           "table_index",
           ENTITY_TYPE,
-          tracker);
+          tracker,
+          new BulkWriteOptions(false, Map.of(), null));
 
       verify(processor)
           .add(any(), eq(successId.toString()), eq(ENTITY_TYPE), eq(tracker), anyLong());
@@ -688,8 +691,7 @@ class ElasticSearchBulkSinkBehaviorTest {
             boolean.class,
             Map.class,
             Map.class,
-            boolean.class,
-            Map.class
+            BulkWriteOptions.class
           },
           entity,
           "table_index",
@@ -698,8 +700,7 @@ class ElasticSearchBulkSinkBehaviorTest {
           false,
           Map.of(),
           docBuildContexts,
-          false,
-          Map.of());
+          new BulkWriteOptions(false, Map.of(), null));
 
       assertSame(ctxForEntity, ContextCapturingIndex.observedContext);
       assertSame(edges, ContextCapturingIndex.observedContext.prefetchedUpstreamLineage());
@@ -733,8 +734,7 @@ class ElasticSearchBulkSinkBehaviorTest {
             boolean.class,
             Map.class,
             Map.class,
-            boolean.class,
-            Map.class
+            BulkWriteOptions.class
           },
           entity,
           "table_index",
@@ -743,8 +743,7 @@ class ElasticSearchBulkSinkBehaviorTest {
           false,
           Map.of(),
           Collections.emptyMap(),
-          false,
-          Map.of());
+          new BulkWriteOptions(false, Map.of(), null));
 
       assertSame(DocBuildContext.empty(), ContextCapturingIndex.observedContext);
     }
@@ -796,8 +795,7 @@ class ElasticSearchBulkSinkBehaviorTest {
             boolean.class,
             Map.class,
             Map.class,
-            boolean.class,
-            Map.class
+            BulkWriteOptions.class
           },
           entity,
           "table_index",
@@ -806,8 +804,7 @@ class ElasticSearchBulkSinkBehaviorTest {
           true,
           Map.of(entityId.toString(), storedEmbedding),
           Map.of(),
-          false,
-          Map.of());
+          new BulkWriteOptions(false, Map.of(), null));
 
       sink.close();
     }

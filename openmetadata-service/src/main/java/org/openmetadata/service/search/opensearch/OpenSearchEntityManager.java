@@ -53,6 +53,7 @@ import org.openmetadata.service.search.ColumnLineageReconciler;
 import org.openmetadata.service.search.EntityManagementClient;
 import org.openmetadata.service.search.EntityManagementClient.ChildUpdateStatus;
 import org.openmetadata.service.search.SearchClient;
+import org.openmetadata.service.search.SearchDocumentBuilder;
 import org.openmetadata.service.search.SearchEngineErrors;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchIndexUtils;
@@ -101,6 +102,9 @@ import os.org.opensearch.client.opensearch.tasks.TaskResponse;
  */
 @Slf4j
 public class OpenSearchEntityManager implements EntityManagementClient {
+  private static final SearchDocumentBuilder DOCUMENT_BUILDER =
+      new SearchDocumentBuilder(Entity::buildSearchIndex);
+
   private static final String MATCHING_INDICES = "matchingIndices";
   // A full page may be cut short, so the rewrite then targets the whole alias
   // (ADR:2026-11-11-a-global-alias-rewrite-targets-only-the-indices-holding-a-match).
@@ -379,7 +383,8 @@ public class OpenSearchEntityManager implements EntityManagementClient {
   }
 
   @Override
-  public void softDeleteOrRestoreEntity(String indexName, String docId, String scriptTxt)
+  public void softDeleteOrRestoreEntity(
+      String indexName, String docId, String scriptTxt, Map<String, Object> params)
       throws IOException {
     if (!isClientAvailable) {
       LOG.error("OpenSearch client is not available. Cannot soft delete/restore entity.");
@@ -405,7 +410,7 @@ public class OpenSearchEntityManager implements EntityManagementClient {
                                                         os.org.opensearch.client.opensearch._types
                                                             .BuiltinScriptLanguage.Painless))
                                             .source(scriptTxt)
-                                            .params(Map.of()))),
+                                            .params(convertToJsonDataMap(params)))),
                 Map.class));
     LOG.info(
         "Successfully soft deleted/restored entity in OpenSearch for index: {}, docId: {}",
@@ -460,6 +465,16 @@ public class OpenSearchEntityManager implements EntityManagementClient {
   @Override
   public void updateEntity(
       String indexName, String docId, Map<String, Object> doc, String scriptTxt) {
+    updateEntity(indexName, docId, doc, scriptTxt, null);
+  }
+
+  @Override
+  public void updateEntity(
+      String indexName,
+      String docId,
+      Map<String, Object> doc,
+      String scriptTxt,
+      String entityType) {
     if (!isClientAvailable) {
       LOG.error("OpenSearch client is not available. Cannot update entity.");
       return;
@@ -1734,10 +1749,7 @@ public class OpenSearchEntityManager implements EntityManagementClient {
       IndexMapping indexMapping = Entity.getSearchRepository().getIndexMapping(entityRef.getType());
       String indexName = indexMapping.getIndexName(Entity.getSearchRepository().getClusterAlias());
 
-      String doc =
-          JsonUtils.pojoToJson(
-              Objects.requireNonNull(Entity.buildSearchIndex(entityRef.getType(), entity))
-                  .buildSearchIndexDoc());
+      String doc = JsonUtils.pojoToJson(DOCUMENT_BUILDER.build(entityRef.getType(), entity));
 
       operations.add(
           BulkOperation.of(

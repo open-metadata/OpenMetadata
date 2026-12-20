@@ -7,7 +7,6 @@ import static org.openmetadata.search.IndexMapping.INDEX_NAME_SEPARATOR;
 import static org.openmetadata.service.Entity.AGGREGATED_COST_ANALYSIS_REPORT_DATA;
 import static org.openmetadata.service.Entity.ENTITY_REPORT_DATA;
 import static org.openmetadata.service.Entity.FIELD_DATA_PRODUCTS;
-import static org.openmetadata.service.Entity.FIELD_DESCRIPTION;
 import static org.openmetadata.service.Entity.FIELD_DISPLAY_NAME;
 import static org.openmetadata.service.Entity.FIELD_DOMAINS;
 import static org.openmetadata.service.Entity.FIELD_EXPERTS;
@@ -18,7 +17,6 @@ import static org.openmetadata.service.Entity.FIELD_NAME;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
 import static org.openmetadata.service.Entity.FIELD_REVIEWERS;
 import static org.openmetadata.service.Entity.FIELD_STYLE;
-import static org.openmetadata.service.Entity.FIELD_USAGE_SUMMARY;
 import static org.openmetadata.service.Entity.QUERY;
 import static org.openmetadata.service.Entity.RAW_COST_ANALYSIS_REPORT_DATA;
 import static org.openmetadata.service.Entity.WEB_ANALYTIC_ENTITY_VIEW_REPORT_DATA;
@@ -60,12 +58,12 @@ import static org.openmetadata.service.search.SearchConstants.PARENT_ID;
 import static org.openmetadata.service.search.SearchConstants.SEARCH_SOURCE;
 import static org.openmetadata.service.search.SearchConstants.SERVICE_ID;
 import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
-import static org.openmetadata.service.search.SearchConstants.TEST_SUITES;
+import static org.openmetadata.service.search.SearchDocumentUpdates.getChangedFieldNames;
+import static org.openmetadata.service.search.SearchDocumentUpdates.getEffectiveChangeDescription;
 import static org.openmetadata.service.search.SearchUtils.isConnectedVia;
 import static org.openmetadata.service.util.EntityUtil.compareEntityReferenceById;
 import static org.openmetadata.service.util.EntityUtil.isNullOrEmptyChangeDescription;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -158,7 +156,6 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
-import org.openmetadata.schema.type.UsageDetails;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMapping;
 import org.openmetadata.search.IndexMappingLoader;
@@ -184,10 +181,8 @@ import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.EsUtils;
 import org.openmetadata.service.search.indexes.ColumnSearchIndex;
 import org.openmetadata.service.search.indexes.ContextMemoryIndex;
-import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.PipelineExecutionIndex;
 import org.openmetadata.service.search.indexes.QueryCostRecordIndex;
-import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.LineageFilterClassifier;
@@ -317,116 +312,6 @@ public class SearchRepository {
     public void run() {
       esWrite.run();
     }
-  }
-
-  public record ScriptedPartialUpdate(
-      String script, Map<String, Object> parameters, boolean scriptedUpsert) {
-    public ScriptedPartialUpdate(String script, Map<String, Object> parameters) {
-      this(script, parameters, false);
-    }
-
-    /**
-     * Converts null document fields into explicit removals for the relationship-preserving
-     * scripted-upsert contract. Omitting a null parameter leaves the old value untouched in the
-     * existing search document.
-     */
-    public Map<String, Object> parametersForIndexing() {
-      if (!scriptedUpsert || parameters.values().stream().noneMatch(Objects::isNull)) {
-        return parameters;
-      }
-
-      Map<String, Object> normalizedParameters = new LinkedHashMap<>();
-      Set<String> fieldsToRemove = new TreeSet<>();
-      Object configuredRemovals = parameters.get("fieldsToRemove");
-      if (configuredRemovals instanceof Iterable<?> removals) {
-        for (Object field : removals) {
-          if (field != null) {
-            fieldsToRemove.add(field.toString());
-          }
-        }
-      }
-      parameters.forEach(
-          (field, value) -> {
-            if ("fieldsToRemove".equals(field)) {
-              return;
-            }
-            if (value == null) {
-              fieldsToRemove.add(field);
-            } else {
-              normalizedParameters.put(field, value);
-            }
-          });
-      if (!fieldsToRemove.isEmpty()) {
-        normalizedParameters.put("fieldsToRemove", List.copyOf(fieldsToRemove));
-      }
-      return normalizedParameters;
-    }
-  }
-
-  private record RelationshipRevisionSpec(
-      String relationshipField,
-      String revisionField,
-      String replacementScript,
-      String documentUpdateScript) {}
-
-  private static RelationshipRevisionSpec relationshipRevisionSpec(
-      String relationshipField, String revisionField) {
-    String replacementScript =
-        """
-        if (ctx._source.%2$s == null || params.%2$s >= ctx._source.%2$s) {
-          ctx._source.%1$s = params.%1$s;
-          ctx._source.%2$s = params.%2$s;
-        }
-        """
-            .formatted(relationshipField, revisionField);
-    String documentUpdateScript =
-        """
-        def preserveRelationship = ctx._source.containsKey('%1$s') || ctx._source.containsKey('%2$s');
-        for (k in params.keySet()) {
-          if (k != 'fieldsToRemove' && (!preserveRelationship || (k != '%1$s' && k != '%2$s'))) {
-            ctx._source.put(k, params.get(k));
-          }
-        }
-        if (params.containsKey('fieldsToRemove')) {
-          for (field in params.fieldsToRemove) {
-            if (!preserveRelationship || (field != '%1$s' && field != '%2$s')) {
-              ctx._source.remove(field);
-            }
-          }
-        }
-        """
-            .formatted(relationshipField, revisionField);
-    return new RelationshipRevisionSpec(
-        relationshipField, revisionField, replacementScript, documentUpdateScript);
-  }
-
-  private static RelationshipRevisionSpec relationshipRevisionSpec(EntityInterface<?> entity) {
-    if (entity == null || entity.getEntityReference() == null) {
-      return null;
-    }
-    String entityType = entity.getEntityReference().getType();
-    if (Entity.TEST_CASE.equals(entityType)) {
-      return TEST_CASE_RELATIONSHIP_REVISION;
-    }
-    if (Entity.TEST_SUITE.equals(entityType)
-        && entity instanceof TestSuite testSuite
-        && Boolean.FALSE.equals(testSuite.getBasic())) {
-      return TEST_SUITE_RELATIONSHIP_REVISION;
-    }
-    return null;
-  }
-
-  public static void applyRelationshipRevision(
-      EntityInterface<?> entity, Map<String, Object> document, Long relationshipRevision) {
-    if (relationshipRevision == null) {
-      return;
-    }
-    RelationshipRevisionSpec revisionSpec = relationshipRevisionSpec(entity);
-    if (revisionSpec == null) {
-      throw new IllegalArgumentException(
-          "Relationship revisions can only update test cases and logical test suites");
-    }
-    document.put(revisionSpec.revisionField(), relationshipRevision);
   }
 
   /**
@@ -569,6 +454,16 @@ public class SearchRepository {
 
   @Getter @Setter public SearchIndexFactory searchIndexFactory = new SearchIndexFactory();
 
+  @Getter
+  private final SearchDocumentBuilder documentBuilder =
+      new SearchDocumentBuilder(
+          (type, entity) -> searchIndexFactory.buildIndex(type, entity),
+          this::withFieldsLoadedOnWrite);
+
+  @Getter
+  private final SearchProjectionFields projectionFields =
+      new SearchProjectionFields(() -> searchIndexFactory, Entity::getOnlySupportedFields);
+
   // The service types whose children carry a `service.id`, so a service's domain change propagates
   // to them. A type missing here leaves its children searchable with no domain, which search RBAC
   // then shows to everyone — so LLM and MCP services belong here with the rest.
@@ -606,43 +501,6 @@ public class SearchRepository {
           Entity.DATA_PRODUCT, List.of(FIELD_DATA_PRODUCTS));
 
   private final List<String> propagateFields = List.of(Entity.FIELD_TAGS);
-
-  /**
-   * Fields currently supported by {@link #getScriptWithParams(EntityInterface, Map, ChangeDescription)}.
-   *
-   * <p>When a non-versioned update touches any other field, we must fall back to full document
-   * indexing to avoid stale search documents.
-   */
-  private static final Set<String> PARTIAL_SCRIPT_SUPPORTED_FIELDS =
-      Set.of(
-          FIELD_DESCRIPTION,
-          FIELD_FOLLOWERS,
-          FIELD_USAGE_SUMMARY,
-          "extension",
-          "queryUsedIn",
-          "votes",
-          "pipelineStatus");
-
-  /**
-   * A follow or unfollow changes the document's follower set, not its list: a repeated follow adds
-   * nothing, and follows by different users commute, because each write applies only its own
-   * follower to the document as it stands when the write lands. Writing the entity's whole list
-   * instead would let two concurrent follows, each reading only its own uncommitted row, drop one
-   * another's follower.
-   */
-  private static final String FOLLOWERS_UPDATE_SCRIPT =
-      "if (ctx._source.followers == null) { ctx._source.followers = []; }"
-          + "ctx._source.followers.removeAll(params.removedFollowers);"
-          + "for (def follower : params.addedFollowers) {"
-          + " if (!ctx._source.followers.contains(follower)) { ctx._source.followers.add(follower); } }";
-
-  private static final String TESTS = "tests";
-  private static final String TEST_SUITES_REVISION = "testSuitesRevision";
-  private static final String TESTS_REVISION = "testsRevision";
-  private static final RelationshipRevisionSpec TEST_CASE_RELATIONSHIP_REVISION =
-      relationshipRevisionSpec(TEST_SUITES, TEST_SUITES_REVISION);
-  private static final RelationshipRevisionSpec TEST_SUITE_RELATIONSHIP_REVISION =
-      relationshipRevisionSpec(TESTS, TESTS_REVISION);
 
   @Getter private final ElasticSearchConfiguration searchConfiguration;
   @Getter private final int maxDBConnections;
@@ -1591,7 +1449,7 @@ public class SearchRepository {
                     indexMapping.getIndexMappingFile(), language.toLowerCase(Locale.ROOT)))) {
       if (in != null) {
         result =
-            SearchIndexSettings.harden(
+            SearchIndexSettings.forIndexCreation(
                 LifeCycleIndexMapping.withDateTimestamps(new String(in.readAllBytes())),
                 SearchFieldLimits.active());
       }
@@ -1634,13 +1492,9 @@ public class SearchRepository {
       return;
     }
     try {
-      IndexMapping indexMapping = entityIndexMap.get(entityType);
-      SearchIndex index =
-          searchIndexFactory.buildIndex(entityType, withFieldsLoadedOnWrite(entityType, entity));
-      String doc = JsonUtils.pojoToJson(index.buildSearchIndexDoc());
-      for (String writeIndex : getWriteIndexNames(indexMapping)) {
-        searchClient.createEntity(writeIndex, entityId, doc);
-      }
+      // Guarded like an update: a create queued before a newer write of the same entity, applied
+      // after it, must not put the older state back.
+      writeGuarded(entity, entityType, documentBuilder.prepareDocumentUpdate(entity, null));
 
       if (Entity.TABLE.equals(entityType)) {
         indexTableColumns((Table) entity);
@@ -1712,8 +1566,8 @@ public class SearchRepository {
 
     for (Column column : flattenedColumns) {
       try {
-        ColumnSearchIndex columnIndex = new ColumnSearchIndex(column, table, tablePolicyTags);
-        String doc = JsonUtils.pojoToJson(columnIndex.buildSearchIndexDoc());
+        String doc =
+            JsonUtils.pojoToJson(documentBuilder.buildColumn(column, table, tablePolicyTags));
         String columnId = ColumnSearchIndex.generateColumnId(column.getFullyQualifiedName());
         docs.add(Collections.singletonMap(columnId, doc));
       } catch (Exception e) {
@@ -2162,94 +2016,60 @@ public class SearchRepository {
    * This method is used by SearchIndexHandler.
    */
   public void createEntitiesIndex(List<EntityInterface<?>> entities) throws IOException {
-    if (!nullOrEmpty(entities)) {
-      String entityType = null;
-      for (EntityInterface<?> entity : entities) {
-        try {
-          EntityReference entityReference = entity != null ? entity.getEntityReference() : null;
-          if (entityReference != null) {
-            entityType = entityReference.getType();
-            if (!nullOrEmpty(entityType)) {
-              break;
-            }
-          }
-        } catch (Exception ie) {
-          LOG.error("Issue resolving entity type for bulk search index create", ie);
-        }
-      }
-      if (nullOrEmpty(entityType)) {
-        return;
-      }
-      if (OntologyTermSearch.isTerm(entityType)) {
-        refreshOntologyTerms(
-            entities.stream()
-                .filter(Objects::nonNull)
-                .map(EntityInterface::getEntityReference)
-                .distinct()
-                .toList());
-        return;
-      }
-      Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
-      try {
-        if (!getSearchClient().isClientAvailable()) {
-          for (EntityInterface<?> entity : entities) {
-            try {
-              if (Entity.isSearchIndexable(entity)) {
-                SearchIndexRetryQueue.enqueue(
-                    entity.getId() != null ? entity.getId().toString() : null,
-                    entity.getFullyQualifiedName(),
-                    entityType,
-                    "createEntitiesIndex: Search client unavailable");
-              }
-            } catch (Exception ie) {
-              LOG.error(
-                  "Issue checking search indexability for entity [{}] and entityType [{}]",
-                  entity != null ? entity.getId() : null,
-                  entityType,
-                  ie);
-            }
-          }
-          return;
-        }
-        List<EntityInterface<?>> indexed = new ArrayList<>(entities);
-        if (!loadFieldsOnWriteOrRetry(
-            entityType, indexed, "createEntitiesIndex", this::withFieldsLoadedOnWrite)) {
-          return;
-        }
-        IndexMapping indexMapping = entityIndexMap.get(entityType);
-        List<Map<String, String>> docs = new ArrayList<>();
-        for (EntityInterface<?> entity : indexed) {
-          try {
-            if (!Entity.isSearchIndexable(entity)) {
-              continue;
-            }
-            SearchIndex index = searchIndexFactory.buildIndex(entityType, entity);
-            String doc = JsonUtils.pojoToJson(index.buildSearchIndexDoc());
-            docs.add(Collections.singletonMap(entity.getId().toString(), doc));
-          } catch (Exception ie) {
-            LOG.error(
-                "Issue in building search document for entity [{}] and entityType [{}]",
-                entity != null ? entity.getId() : null,
-                entityType,
-                ie);
-          }
-        }
-
-        if (docs.isEmpty()) {
-          return;
-        }
-
-        for (String writeIndex : getWriteIndexNames(indexMapping)) {
-          searchClient.createEntities(writeIndex, docs);
-        }
-
-        if (Entity.TABLE.equals(entityType)) {
-          indexColumnsForTables(entities);
-        }
-      } finally {
-        RequestLatencyContext.endSearchOperation(searchSample);
-      }
+    if (nullOrEmpty(entities)) {
+      return;
     }
+    final List<EntityReference> terms =
+        entities.stream()
+            .filter(SearchRepository::isOntologyTerm)
+            .map(EntityInterface::getEntityReference)
+            .distinct()
+            .toList();
+    if (!terms.isEmpty()) {
+      refreshOntologyTerms(terms);
+    }
+    final List<EntityInterface<?>> indexable =
+        entities.stream().filter(SearchRepository::isIndexableForCreate).toList();
+    if (indexable.isEmpty()) {
+      return;
+    }
+    // Written like a bulk update, guarded by when the entities were read: a create applied after a
+    // newer write of the same entity must not put the older state back.
+    updateEntitiesIndex(indexable);
+    final List<EntityInterface<?>> tables =
+        indexable.stream()
+            .filter(entity -> Entity.TABLE.equals(entity.getEntityReference().getType()))
+            .toList();
+    if (!tables.isEmpty() && getSearchClient().isClientAvailable()) {
+      indexColumnsForTables(tables);
+    }
+  }
+
+  private static boolean isOntologyTerm(EntityInterface<?> entity) {
+    return entity != null
+        && isAcceptedForCreate(
+            entity, e -> OntologyTermSearch.isTerm(e.getEntityReference().getType()));
+  }
+
+  private static boolean isIndexableForCreate(EntityInterface<?> entity) {
+    return entity != null
+        && isAcceptedForCreate(
+            entity,
+            e ->
+                !OntologyTermSearch.isTerm(e.getEntityReference().getType())
+                    && Entity.isSearchIndexable(e));
+  }
+
+  /** One entity whose check fails is left out, so it cannot keep the rest of a batch unindexed. */
+  private static boolean isAcceptedForCreate(
+      EntityInterface<?> entity, Predicate<EntityInterface<?>> check) {
+    boolean accepted = false;
+    try {
+      accepted = check.test(entity);
+    } catch (Exception e) {
+      LOG.error("Issue checking search indexability for entity [{}]", entity.getId(), e);
+    }
+    return accepted;
   }
 
   private static final int COLUMN_BATCH_SIZE = 500;
@@ -2273,8 +2093,8 @@ public class SearchRepository {
       List<String> tablePolicyTags = SearchIndexUtils.policyTagFqns(table);
       for (Column column : flattenedColumns) {
         try {
-          ColumnSearchIndex columnIndex = new ColumnSearchIndex(column, table, tablePolicyTags);
-          String doc = JsonUtils.pojoToJson(columnIndex.buildSearchIndexDoc());
+          String doc =
+              JsonUtils.pojoToJson(documentBuilder.buildColumn(column, table, tablePolicyTags));
           String columnId = ColumnSearchIndex.generateColumnId(column.getFullyQualifiedName());
           allColumnDocs.add(Collections.singletonMap(columnId, doc));
 
@@ -2328,10 +2148,15 @@ public class SearchRepository {
       Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
       try {
         IndexMapping indexMapping = entityIndexMap.get(entityType);
-        SearchIndex index = searchIndexFactory.buildIndex(entityType, entity);
-        String doc = JsonUtils.pojoToJson(index.buildSearchIndexDoc());
+        Map<String, Object> document = documentBuilder.build(entityType, entity);
         for (String writeIndex : getWriteIndexNames(indexMapping)) {
-          searchClient.createTimeSeriesEntity(writeIndex, entityId, doc);
+          if (entity instanceof ReportData) {
+            // Report data indexes are built by the Data Insights app and carry no read time.
+            searchClient.createTimeSeriesEntity(
+                writeIndex, entityId, JsonUtils.pojoToJson(document));
+          } else {
+            writeTimeSeriesDocument(writeIndex, entityId, document, entityType);
+          }
         }
       } catch (Exception ie) {
         SearchIndexRetryQueue.enqueue(
@@ -2352,6 +2177,22 @@ public class SearchRepository {
     }
   }
 
+  /**
+   * Writes a time-series document stamped with when its record was read, unless the stored one
+   * was read later, so a rebuild that read the record earlier cannot put back older content.
+   */
+  private void writeTimeSeriesDocument(
+      String index, String documentId, Map<String, Object> document, String entityType) {
+    Map<String, Object> stamped = new HashMap<>(document);
+    stamped.put(SearchVersionGuard.SOURCE_READ_AT, SearchVersionGuard.readTime());
+    searchClient.updateEntity(
+        index,
+        documentId,
+        stamped,
+        SearchVersionGuard.guardReadTime(DEFAULT_UPDATE_SCRIPT),
+        entityType);
+  }
+
   public void updateTimeSeriesEntity(EntityTimeSeriesInterface entityTimeSeries) {
     if (entityTimeSeries != null) {
       String entityType = entityTimeSeries.getEntityReference().getType();
@@ -2359,11 +2200,9 @@ public class SearchRepository {
       Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
       try {
         IndexMapping indexMapping = entityIndexMap.get(entityType);
-        SearchIndex elasticSearchIndex =
-            searchIndexFactory.buildIndex(entityType, entityTimeSeries);
-        Map<String, Object> doc = elasticSearchIndex.buildSearchIndexDoc();
+        Map<String, Object> document = documentBuilder.build(entityType, entityTimeSeries);
         for (String writeIndex : getWriteIndexNames(indexMapping)) {
-          searchClient.updateEntity(writeIndex, entityId, doc, DEFAULT_UPDATE_SCRIPT);
+          writeTimeSeriesDocument(writeIndex, entityId, document, entityType);
         }
       } catch (RuntimeException e) {
         SearchIndexRetryQueue.enqueue(
@@ -2449,65 +2288,8 @@ public class SearchRepository {
 
     try {
       IndexMapping indexMapping = entityIndexMap.get(entityType);
-      String scriptTxt = DEFAULT_UPDATE_SCRIPT;
-      Map<String, Object> doc = new HashMap<>();
-
       ChangeDescription changeDescription = getEffectiveChangeDescription(entity);
-
-      if (relationshipRevision != null) {
-        RelationshipRevisionSpec revisionSpec = relationshipRevisionSpec(entity);
-        if (revisionSpec == null) {
-          throw new IllegalArgumentException(
-              "Relationship revisions can only update test cases and logical test suites");
-        }
-        SearchIndex searchIndex = searchIndexFactory.buildIndex(entityType, entity);
-        doc =
-            new HashMap<>(
-                searchIndex.buildSearchIndexDoc(
-                    DocBuildContext.withRelationshipRevision(relationshipRevision)));
-        doc =
-            SearchIndexUtils.stripDocMapIfOversized(
-                doc, SearchClusterMetrics.DEFAULT_BULK_PAYLOAD_SIZE_BYTES, entityId, entityType);
-        applyRelationshipRevision(entity, doc, relationshipRevision);
-        scriptTxt = revisionSpec.replacementScript();
-      } else {
-        boolean isNonVersionedUpdate =
-            changeDescription != null
-                && entity.getChangeDescription() != null
-                && Objects.equals(
-                    entity.getVersion(), entity.getChangeDescription().getPreviousVersion());
-        ScriptedPartialUpdate partialUpdate =
-            buildScriptedPartialUpdate(entity, changeDescription, isNonVersionedUpdate);
-        if (partialUpdate != null) {
-          scriptTxt = partialUpdate.script();
-          doc = partialUpdate.parameters();
-        } else {
-          if (isNonVersionedUpdate && changeDescription != null) {
-            LOG.debug(
-                "Falling back to full document indexing for non-versioned update. entityType={}, entityId={}, changedFields={}",
-                entityType,
-                entityId,
-                getChangedFieldNames(changeDescription));
-          }
-          SearchIndex searchIndex =
-              searchIndexFactory.buildIndex(
-                  entityType, withFieldsLoadedOnWrite(entityType, entity));
-          doc = withRetiredFieldsRemoved(searchIndex, searchIndex.buildSearchIndexDoc());
-          doc =
-              SearchIndexUtils.stripDocMapIfOversized(
-                  doc, SearchClusterMetrics.DEFAULT_BULK_PAYLOAD_SIZE_BYTES, entityId, entityType);
-          ScriptedPartialUpdate relationshipDocumentUpdate =
-              buildRelationshipDocumentUpdate(entity, doc);
-          if (relationshipDocumentUpdate != null) {
-            scriptTxt = relationshipDocumentUpdate.script();
-            doc = relationshipDocumentUpdate.parametersForIndexing();
-          }
-        }
-      }
-
-      for (String writeIndex : getWriteIndexNames(indexMapping)) {
-        searchClient.updateEntity(writeIndex, entityId, doc, scriptTxt);
-      }
+      writeGuarded(entity, entityType, prepareLiveUpdate(entity, relationshipRevision));
       if (Entity.CONTEXT_MEMORY.equals(entityType)) {
         invalidateMemoryEmbedding(entity);
       }
@@ -2593,19 +2375,6 @@ public class SearchRepository {
     }
   }
 
-  /**
-   * An update merges into the stored document, so a field the index retired is removed rather than
-   * left as an earlier release wrote it.
-   */
-  private static Map<String, Object> withRetiredFieldsRemoved(
-      SearchIndex searchIndex, Map<String, Object> doc) {
-    Set<String> retired = searchIndex.getRetiredFields();
-    if (!retired.isEmpty()) {
-      doc.put(SearchClient.FIELDS_TO_REMOVE, List.copyOf(retired));
-    }
-    return doc;
-  }
-
   public void bulkIndexPipelineExecutions(
       Pipeline pipeline, List<PipelineStatus> pipelineStatuses) {
     try {
@@ -2615,9 +2384,8 @@ public class SearchRepository {
           PipelineExecutionIndex.withAccessFields(pipeline.getEntityReference());
       List<Map<String, String>> docsAndIds = new ArrayList<>();
       for (PipelineStatus pipelineStatus : pipelineStatuses) {
-        PipelineExecutionIndex pipelineExecutionIndex =
-            new PipelineExecutionIndex(withAccessFields, pipelineStatus);
-        Map<String, Object> doc = pipelineExecutionIndex.buildSearchIndexDoc();
+        Map<String, Object> doc =
+            documentBuilder.buildPipelineExecution(withAccessFields, pipelineStatus);
         String docId = PipelineExecutionIndex.getDocumentId(pipeline, pipelineStatus);
         String docJson = JsonUtils.pojoToJson(doc);
         docsAndIds.add(Map.of(docId, docJson));
@@ -2636,6 +2404,25 @@ public class SearchRepository {
           Entity.PIPELINE,
           SearchIndexRetryQueue.failureReason("bulkIndexPipelineExecutions", e));
       LOG.error("Failed to bulk index pipeline executions in Elasticsearch", e);
+    }
+  }
+
+  private SearchDocumentUpdate prepareLiveUpdate(
+      final EntityInterface<?> entity, final Long relationshipRevision) {
+    return documentBuilder.prepareUpdate(entity, relationshipRevision);
+  }
+
+  /** Writes {@code update} to every index serving or being built for the entity's type. */
+  private void writeGuarded(
+      final EntityInterface<?> entity, final String entityType, final SearchDocumentUpdate update) {
+    final SearchDocumentUpdate guarded = SearchVersionGuard.apply(update, entity);
+    for (final String writeIndex : getWriteIndexNames(entityIndexMap.get(entityType))) {
+      searchClient.updateEntity(
+          writeIndex,
+          entity.getId().toString(),
+          guarded.parametersForIndexing(),
+          guarded.script(),
+          entityType);
     }
   }
 
@@ -2755,7 +2542,7 @@ public class SearchRepository {
     // set is the same one the reindex pipeline uses, so live updates and reindex stay
     // consistent and bounded.
     String fields =
-        String.join(",", searchIndexFactory.getReindexFieldsFor(entityReference.getType()));
+        String.join(",", getProjectionFields().forEntityType(entityReference.getType()));
     EntityInterface<?> entity =
         entityRepository.get(
             null,
@@ -2863,7 +2650,7 @@ public class SearchRepository {
     for (Map.Entry<String, List<UUID>> entry : idsByType.entrySet()) {
       final EntityRepository<?> entityRepository = Entity.getEntityRepository(entry.getKey());
       final String fieldNames =
-          String.join(",", searchIndexFactory.getReindexFieldsFor(entry.getKey()));
+          String.join(",", getProjectionFields().forEntityType(entry.getKey()));
       final EntityUtil.Fields fields = entityRepository.getOnlySupportedFields(fieldNames);
       final List<UUID> ids = entry.getValue();
       for (int start = 0; start < ids.size(); start += REFERENCE_REINDEX_BATCH_SIZE) {
@@ -3025,10 +2812,15 @@ public class SearchRepository {
         Map<String, Object> contextData = new HashMap<>();
         contextData.put(ReindexingUtil.ENTITY_TYPE_KEY, entityType);
         contextData.put(BulkSink.SCRIPTED_PARTIAL_UPDATES_CONTEXT_KEY, true);
+        // Guarded like an in-place rebuild: a live write that read the row later keeps its content.
+        contextData.put(BulkSink.SOURCE_READ_AT_CONTEXT_KEY, SearchVersionGuard.readTime());
         if (!relationshipRevisions.isEmpty()) {
           contextData.put(BulkSink.RELATIONSHIP_REVISIONS_CONTEXT_KEY, relationshipRevisions);
         }
-        ReindexingUtil.populateDocBuildContext(contextData, entityType, typeEntities);
+        contextData.put(
+            BulkSink.DOC_BUILD_CONTEXT_KEY,
+            SearchDocumentContextLoader.forCatalog()
+                .load(entityType, typeEntities, relationshipRevisions));
         bulkWriteAttempted = true;
         bulkSink.write(typeEntities, contextData);
         bulkWriteReturned = true;
@@ -5176,11 +4968,12 @@ public class SearchRepository {
       return;
     }
     IndexMapping indexMapping = entityIndexMap.get(entityType);
-    SoftDeleteScript script = new SoftDeleteScript(delete);
+    SoftDeleteScript script = SoftDeleteScript.forEntity(delete, entity);
     Timer.Sample searchSample = RequestLatencyContext.startSearchOperation();
     try {
       for (String writeIndex : getWriteIndexNames(indexMapping)) {
-        searchClient.softDeleteOrRestoreEntity(writeIndex, entityId, script.painless());
+        searchClient.softDeleteOrRestoreEntity(
+            writeIndex, entityId, script.painless(), script.params());
       }
       softDeleteOrRestoredChildren(entity.getEntityReference(), indexMapping, delete);
       reindexQueriesForDomainSource(entityType, entity.getId(), entity.getFullyQualifiedName());
@@ -5438,165 +5231,9 @@ public class SearchRepository {
         .toList();
   }
 
-  public String getScriptWithParams(
-      EntityInterface<?> entity,
-      Map<String, Object> fieldAddParams,
-      ChangeDescription changeDescription) {
-    List<FieldChange> fieldsAdded = changeDescription.getFieldsAdded();
-    StringBuilder scriptTxt = new StringBuilder();
-    fieldAddParams.put("updatedAt", entity.getUpdatedAt());
-    scriptTxt.append("ctx._source.updatedAt=params.updatedAt;");
-    if (getChangedFieldNames(changeDescription).contains(FIELD_FOLLOWERS)) {
-      fieldAddParams.put(
-          "addedFollowers", changedFollowerIds(fieldsAdded, FieldChange::getNewValue));
-      fieldAddParams.put(
-          "removedFollowers",
-          changedFollowerIds(changeDescription.getFieldsDeleted(), FieldChange::getOldValue));
-      scriptTxt.append(FOLLOWERS_UPDATE_SCRIPT);
-    }
-    for (FieldChange fieldChange : fieldsAdded) {
-      if (fieldChange.getName().equalsIgnoreCase("extension")) {
-        String entityType = entity.getEntityReference().getType();
-        List<Map<String, Object>> customPropertiesTyped =
-            SearchIndexUtils.buildTypedCustomProperties(entity.getExtension(), entityType);
-        fieldAddParams.put("customPropertiesTyped", customPropertiesTyped);
-        fieldAddParams.put("extension", entity.getExtension());
-        scriptTxt.append("ctx._source.customPropertiesTyped = params.customPropertiesTyped;");
-        scriptTxt.append("ctx._source.extension = params.extension;");
-      }
-      if (fieldChange.getName().equalsIgnoreCase(FIELD_DESCRIPTION)) {
-        fieldAddParams.put(FIELD_DESCRIPTION, entity.getDescription());
-        scriptTxt.append("ctx._source.description = params.description;");
-      }
-    }
-
-    for (FieldChange fieldChange : changeDescription.getFieldsDeleted()) {
-      if (fieldChange.getName().equalsIgnoreCase(FIELD_DESCRIPTION)) {
-        scriptTxt.append("ctx._source.description = null;");
-      }
-    }
-
-    for (FieldChange fieldChange : changeDescription.getFieldsUpdated()) {
-      if (fieldChange.getName().equalsIgnoreCase(FIELD_DESCRIPTION)) {
-        fieldAddParams.put(FIELD_DESCRIPTION, entity.getDescription());
-        scriptTxt.append("ctx._source.description = params.description;");
-      }
-      if (fieldChange.getName().equalsIgnoreCase(FIELD_USAGE_SUMMARY)) {
-        UsageDetails usageSummary = (UsageDetails) fieldChange.getNewValue();
-        fieldAddParams.put(fieldChange.getName(), JsonUtils.getMap(usageSummary));
-        scriptTxt.append("ctx._source.usageSummary = params.usageSummary;");
-      }
-      if (entity.getEntityReference().getType().equals(QUERY)
-          && fieldChange.getName().equalsIgnoreCase("queryUsedIn")) {
-        fieldAddParams.put(
-            fieldChange.getName(),
-            JsonUtils.convertValue(
-                fieldChange.getNewValue(),
-                new TypeReference<List<LinkedHashMap<String, String>>>() {}));
-        fieldAddParams.put(FIELD_DOMAINS, buildEntityRefListWithDisplayName(entity.getDomains()));
-        scriptTxt.append("ctx._source.queryUsedIn = params.queryUsedIn;");
-        scriptTxt.append("ctx._source.domains = params.domains;");
-      }
-      if (fieldChange.getName().equalsIgnoreCase("votes")) {
-        // The same shape the index builder writes, with the total that ranks by votes.
-        int upVotes = 0;
-        int downVotes = 0;
-        if (entity.getVotes() != null) {
-          upVotes = Objects.requireNonNullElse(entity.getVotes().getUpVotes(), 0);
-          downVotes = Objects.requireNonNullElse(entity.getVotes().getDownVotes(), 0);
-        }
-        fieldAddParams.put("votes", Map.of("upVotes", upVotes, "downVotes", downVotes));
-        fieldAddParams.put("totalVotes", Math.max(upVotes - downVotes, 0));
-        scriptTxt.append("ctx._source.votes = params.votes;");
-        scriptTxt.append("ctx._source.totalVotes = params.totalVotes;");
-      }
-      if (fieldChange.getName().equalsIgnoreCase("pipelineStatus")) {
-        scriptTxt.append(
-            "if (ctx._source.containsKey('pipelineStatus')) { ctx._source.pipelineStatus = params.newPipelineStatus; } else { ctx._source['pipelineStatus'] = params.newPipelineStatus;}");
-        Map<String, Object> doc = JsonUtils.getMap(entity);
-        fieldAddParams.put("newPipelineStatus", doc.get("pipelineStatus"));
-      }
-      if (fieldChange.getName().equalsIgnoreCase("extension")) {
-        String entityType = entity.getEntityReference().getType();
-        List<Map<String, Object>> customPropertiesTyped =
-            SearchIndexUtils.buildTypedCustomProperties(entity.getExtension(), entityType);
-        fieldAddParams.put("customPropertiesTyped", customPropertiesTyped);
-        fieldAddParams.put("extension", entity.getExtension());
-        scriptTxt.append("ctx._source.customPropertiesTyped = params.customPropertiesTyped;");
-        scriptTxt.append("ctx._source.extension = params.extension;");
-      }
-    }
-    return scriptTxt.toString();
-  }
-
-  private static List<String> changedFollowerIds(
-      List<FieldChange> changes, Function<FieldChange, Object> value) {
-    return listOrEmpty(changes).stream()
-        .filter(change -> FIELD_FOLLOWERS.equals(change.getName()))
-        .flatMap(
-            change ->
-                JsonUtils.readOrConvertValues(value.apply(change), EntityReference.class).stream())
-        .map(follower -> follower.getId().toString())
-        .toList();
-  }
-
-  public ScriptedPartialUpdate buildBulkScriptedPartialUpdate(EntityInterface<?> entity) {
-    return buildBulkScriptedPartialUpdate(entity, null);
-  }
-
-  public ScriptedPartialUpdate buildRelationshipDocumentUpdate(
-      EntityInterface<?> entity, Map<String, Object> document) {
-    RelationshipRevisionSpec revisionSpec = relationshipRevisionSpec(entity);
-    if (revisionSpec == null || document == null) {
-      return null;
-    }
-    return new ScriptedPartialUpdate(
-        revisionSpec.documentUpdateScript(), new HashMap<>(document), true);
-  }
-
-  public ScriptedPartialUpdate buildBulkScriptedPartialUpdate(
-      EntityInterface<?> entity, Long relationshipRevision) {
-    RelationshipRevisionSpec revisionSpec = relationshipRevisionSpec(entity);
-    if (revisionSpec == null || relationshipRevision == null) {
-      return null;
-    }
-    ChangeDescription changeDescription = getEffectiveChangeDescription(entity);
-    if (changeDescription != null) {
-      if (!Set.of(revisionSpec.relationshipField()).equals(getChangedFieldNames(changeDescription))
-          || !hasRelationshipReplacement(changeDescription, revisionSpec.relationshipField())) {
-        return null;
-      }
-      boolean isNonVersionedUpdate =
-          entity.getChangeDescription() != null
-              && Objects.equals(
-                  entity.getVersion(), entity.getChangeDescription().getPreviousVersion());
-      if (!isNonVersionedUpdate) {
-        return null;
-      }
-    }
-    Map<String, Object> parameters = new HashMap<>();
-    Object relationships = JsonUtils.getMap(entity).get(revisionSpec.relationshipField());
-    parameters.put(
-        revisionSpec.relationshipField(), relationships == null ? List.of() : relationships);
-    parameters.put(revisionSpec.revisionField(), relationshipRevision);
-    return new ScriptedPartialUpdate(revisionSpec.replacementScript(), parameters);
-  }
-
-  private ScriptedPartialUpdate buildScriptedPartialUpdate(
-      EntityInterface<?> entity,
-      ChangeDescription changeDescription,
-      boolean isNonVersionedUpdate) {
-    if (!isNonVersionedUpdate || !canUseScriptedPartialUpdate(changeDescription)) {
-      return null;
-    }
-    Map<String, Object> parameters = new HashMap<>();
-    String script = getScriptWithParams(entity, parameters, changeDescription);
-    return new ScriptedPartialUpdate(script, parameters);
-  }
-
   /**
    * Suppresses child propagation for a doc rebuilt from the database. Clearing only {@code
-   * changeDescription} is not enough: {@link #getEffectiveChangeDescription} prefers {@code
+   * changeDescription} is not enough: {@link SearchDocumentUpdates#getEffectiveChangeDescription} prefers {@code
    * incrementalChangeDescription}, and a freshly re-read entity still carries whichever one its last
    * real update wrote. That stale delta gets replayed as a fresh cascade — so a caller re-indexing an
    * asset right after removing a tag would replay the earlier *add* and put the tag back on every
@@ -5605,43 +5242,6 @@ public class SearchRepository {
   private static void clearChangeDescriptions(EntityInterface<?> entity) {
     entity.setChangeDescription(null);
     entity.setIncrementalChangeDescription(null);
-  }
-
-  private ChangeDescription getEffectiveChangeDescription(EntityInterface<?> entity) {
-    ChangeDescription incrementalChangeDescription = entity.getIncrementalChangeDescription();
-    return !isNullOrEmptyChangeDescription(incrementalChangeDescription)
-        ? incrementalChangeDescription
-        : entity.getChangeDescription();
-  }
-
-  private boolean canUseScriptedPartialUpdate(ChangeDescription changeDescription) {
-    Set<String> changedFieldNames = getChangedFieldNames(changeDescription);
-    return !changedFieldNames.isEmpty()
-        && changedFieldNames.stream().allMatch(PARTIAL_SCRIPT_SUPPORTED_FIELDS::contains)
-        && !hasRelationshipReplacement(changeDescription, TEST_SUITES)
-        && !hasRelationshipReplacement(changeDescription, TESTS);
-  }
-
-  private boolean hasRelationshipReplacement(
-      ChangeDescription changeDescription, String relationshipField) {
-    return changeDescription != null
-        && listOrEmpty(changeDescription.getFieldsUpdated()).stream()
-            .anyMatch(fieldChange -> relationshipField.equals(fieldChange.getName()));
-  }
-
-  private Set<String> getChangedFieldNames(ChangeDescription changeDescription) {
-    if (changeDescription == null) {
-      return Collections.emptySet();
-    }
-
-    Set<String> changedFields = new HashSet<>();
-    listOrEmpty(changeDescription.getFieldsAdded())
-        .forEach(fieldChange -> changedFields.add(fieldChange.getName()));
-    listOrEmpty(changeDescription.getFieldsUpdated())
-        .forEach(fieldChange -> changedFields.add(fieldChange.getName()));
-    listOrEmpty(changeDescription.getFieldsDeleted())
-        .forEach(fieldChange -> changedFields.add(fieldChange.getName()));
-    return changedFields;
   }
 
   /**

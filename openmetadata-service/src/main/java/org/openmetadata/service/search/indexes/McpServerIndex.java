@@ -6,7 +6,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.secrets.masker.McpServerMasker;
 
-public class McpServerIndex implements TaggableIndex, LineageIndex {
+public class McpServerIndex implements DataAssetIndex {
   final McpServer mcpServer;
 
   public McpServerIndex(McpServer mcpServer) {

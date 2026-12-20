@@ -7,7 +7,7 @@ import java.util.Set;
 import org.openmetadata.schema.entity.data.Folder;
 import org.openmetadata.service.Entity;
 
-public class FolderIndex implements TaggableIndex {
+public class FolderIndex implements TaggableIndex, LineageIndex {
   private static final String FIELD_CHILDREN_COUNT = "childrenCount";
   final Folder folder;
 

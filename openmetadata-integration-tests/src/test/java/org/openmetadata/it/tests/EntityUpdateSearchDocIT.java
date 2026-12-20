@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.util.SearchDocs.awaitDocAsserted;
 
@@ -26,13 +27,17 @@ import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.search.SearchVersionGuard;
 
 /**
  * A PUT carries only what its sender owns, and a PATCH only what it changes. The entity those
@@ -100,6 +105,49 @@ public class EntityUpdateSearchDocIT {
           assertEquals(CHANGED_DESCRIPTION, doc.path("description").asText());
           assertFollowerAndVote(doc, follower);
         });
+  }
+
+  /**
+   * Two users follow at once and the later follow reaches the index first. The earlier one still
+   * has to land: follows commute, so they are not ordered by when their content was read. An older
+   * description, which does not commute, is dropped.
+   */
+  @Test
+  void aFollowThatLandsAfterANewerWriteIsKept(TestNamespace ns) {
+    Table table = createTable(createSchema(ns, false, null), List.of(), List.of(), List.of());
+    awaitDocAsserted(
+        TABLE_INDEX, table.getId(), doc -> assertTrue(doc.path("sourceReadAt").asLong() > 0));
+    UUID follower = SharedEntities.get().USER2.getId();
+    long beforeTheTableWasIndexed = table.getUpdatedAt() - 1_000;
+
+    indexAsReadAt(
+        beforeTheTableWasIndexed,
+        table.withDescription("stale"),
+        new ChangeDescription().withFieldsUpdated(List.of(changed("description", "stale"))));
+    indexAsReadAt(
+        beforeTheTableWasIndexed,
+        table,
+        new ChangeDescription()
+            .withFieldsAdded(
+                List.of(changed("followers", List.of(new EntityReference().withId(follower))))));
+
+    awaitDocAsserted(
+        TABLE_INDEX,
+        table.getId(),
+        doc -> {
+          assertEquals(follower.toString(), doc.path("followers").path(0).asText());
+          assertNotEquals("stale", doc.path("description").asText());
+        });
+  }
+
+  private static FieldChange changed(String field, Object newValue) {
+    return new FieldChange().withName(field).withNewValue(newValue);
+  }
+
+  private static void indexAsReadAt(long readAt, Table table, ChangeDescription change) {
+    table.setChangeDescription(change.withPreviousVersion(table.getVersion()));
+    SearchVersionGuard.readAt(readAt, () -> Entity.getSearchRepository().updateEntityIndex(table))
+        .run();
   }
 
   @Test
