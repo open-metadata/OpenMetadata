@@ -57,6 +57,43 @@ public interface SearchReindexDAOs {
   @CreateSqlObject
   SearchIndexServerStatsDAO searchIndexServerStatsDAO();
 
+  @CreateSqlObject
+  ProjectionRepairStateDAO projectionRepairStateDAO();
+
+  /** Where each scheduled repair left off; one row per repair. */
+  interface ProjectionRepairStateDAO {
+    record RepairState(long changedSince, long sweptAt) {}
+
+    @SqlQuery("SELECT changedSince, sweptAt FROM projection_repair_state WHERE name = :name")
+    @RegisterRowMapper(RepairStateMapper.class)
+    RepairState find(@Bind("name") String name);
+
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO projection_repair_state (name, changedSince, sweptAt) "
+                + "VALUES (:name, :changedSince, :sweptAt) "
+                + "ON DUPLICATE KEY UPDATE changedSince = :changedSince, sweptAt = :sweptAt",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO projection_repair_state (name, changedSince, sweptAt) "
+                + "VALUES (:name, :changedSince, :sweptAt) "
+                + "ON CONFLICT (name) DO UPDATE SET changedSince = EXCLUDED.changedSince, "
+                + "sweptAt = EXCLUDED.sweptAt",
+        connectionType = POSTGRES)
+    void upsert(
+        @Bind("name") String name,
+        @Bind("changedSince") long changedSince,
+        @Bind("sweptAt") long sweptAt);
+
+    class RepairStateMapper implements RowMapper<RepairState> {
+      @Override
+      public RepairState map(ResultSet rs, StatementContext ctx) throws SQLException {
+        return new RepairState(rs.getLong("changedSince"), rs.getLong("sweptAt"));
+      }
+    }
+  }
+
   /** DAO for distributed search index jobs */
   interface SearchIndexJobDAO {
 
@@ -1311,6 +1348,24 @@ public interface SearchReindexDAOs {
         @Bind("entityFqn") String entityFqn,
         @Bind("claimToken") String claimToken);
 
+    /** Puts a claimed row back as new, unless a later failure already did. */
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET status = 'PENDING', retryCount = 0, "
+            + "claimedAt = NULL, claimToken = NULL, nextAttemptAt = 0 "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn "
+            + "AND status = 'IN_PROGRESS' AND claimToken = :claimToken")
+    int releaseClaimed(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("claimToken") String claimToken);
+
+    @SqlQuery(
+        "SELECT entityId, entityFqn, failureReason, status, entityType, retryCount, claimedAt, claimToken "
+            + "FROM search_index_retry_queue WHERE status = 'IN_PROGRESS' "
+            + "AND claimToken = :claimToken")
+    @RegisterRowMapper(SearchIndexRetryRecordMapper.class)
+    List<SearchIndexRetryRecord> findClaimed(@Bind("claimToken") String claimToken);
+
     @SqlUpdate("DELETE FROM search_index_retry_queue WHERE status IN (<statuses>)")
     int deleteByStatuses(@BindList("statuses") List<String> statuses);
 
@@ -1350,39 +1405,31 @@ public interface SearchReindexDAOs {
       return claimPending(batchSize, System.currentTimeMillis());
     }
 
+    /**
+     * Claims up to {@code batchSize} rows and returns them as they were when claimed. A failure
+     * recorded between listing a row and claiming it changes what has to be repaired, so the
+     * listed copy is not used.
+     */
     default List<SearchIndexRetryRecord> claimPending(int batchSize, long now) {
-      int fetchSize = Math.max(batchSize * 5, batchSize);
       List<SearchIndexRetryRecord> candidates =
-          new ArrayList<>(findRetryCandidates(now, fetchSize));
+          new ArrayList<>(findRetryCandidates(now, batchSize * 5));
       // Shuffle so concurrent worker threads attempt different rows first,
       // reducing wasted optimistic-lock failures on the same candidates.
       Collections.shuffle(candidates);
-      List<SearchIndexRetryRecord> claimed = new ArrayList<>();
+      String claimToken = UUID.randomUUID().toString();
+      int claimed = 0;
       for (SearchIndexRetryRecord candidate : candidates) {
-        if (claimed.size() >= batchSize) {
+        if (claimed >= batchSize) {
           break;
         }
-        String claimToken = UUID.randomUUID().toString();
-        int updated =
+        claimed +=
             claimRecord(
                 candidate.getEntityId(),
                 candidate.getEntityFqn(),
                 candidate.getStatus(),
                 claimToken);
-        if (updated == 1) {
-          claimed.add(
-              new SearchIndexRetryRecord(
-                  candidate.getEntityId(),
-                  candidate.getEntityFqn(),
-                  candidate.getFailureReason(),
-                  "IN_PROGRESS",
-                  candidate.getEntityType(),
-                  candidate.getRetryCount(),
-                  new java.sql.Timestamp(System.currentTimeMillis()),
-                  claimToken));
-        }
       }
-      return claimed;
+      return claimed == 0 ? List.of() : findClaimed(claimToken);
     }
 
     @SqlQuery(

@@ -5,7 +5,7 @@
 - **Deciders:** Sriharsha Chintalapani
 - **Guard:** `AsyncSearchIndexConsistencyIT`, `SearchIndexRetryQueueIT`, `LiveSearchWritesTest`,
   `DeferredSearchWritesTest`, `OrderedLaneExecutorTest`, `SearchIndexRetryWorkerTest`,
-  `ByQueryPolicyTest`, `SearchScopeRepairTest`
+  `ByQueryPolicyTest`, `SearchScopeRepairTest`, `TimeSeriesSearchRetryIT`
 - **Related:** `docs/plans/2026-10-06-database-search-indexing-design.md`,
   `docs/plans/2026-10-06-database-projection-implementation.md` (steps 1 to 3),
   ADR:2026-10-07-repository-writes-commit-once-and-publish-effects-after-the-commit,
@@ -30,6 +30,8 @@ nor recorded what they missed.
 - A failed or shed write becomes a row in `search_index_retry_queue` naming its entity, retried from
   the current database state with a doubling wait from 10 seconds up to an hour, for 32 attempts
   (about a day), before it is marked `FAILED`; an abandoned claim is reclaimed after 10 minutes.
+  A row of a time-series type is rebuilt from its record, never looked up as an entity, and a
+  document is deleted only when its row is known to be gone, not when a lookup failed.
 - Writes do not force a refresh. Writes by query refresh their targets first, wait for their task
   and retry up to three attempts what version conflicts, or an index a rebuild had just replaced,
   made them miss; a rename whose lookup of the tagged indexes fails is sent to the whole alias

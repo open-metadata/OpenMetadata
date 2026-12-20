@@ -200,60 +200,74 @@ public class SearchIndexRetryWorker implements Managed {
   // Record processing
   // ---------------------------------------------------------------------------
 
-  private void processRecord(SearchIndexRetryRecord record) {
+  void processRecord(SearchIndexRetryRecord record) {
     try {
-      final var type = normalize(record.getEntityType());
-      final var id = normalize(record.getEntityId());
+      final String type = normalize(record.getEntityType());
+      final String id = normalize(record.getEntityId());
       if (SearchRepairScope.ENTITY_TYPE.equals(type)) {
         repairScope(record);
-        return;
-      }
-      if (OntologyTermSearch.isTerm(type) && !id.isEmpty()) {
+      } else if (OntologyTermSearch.isTerm(type) && !id.isEmpty()) {
         searchRepository.reindexOntologyTerm(
             new EntityReference().withType(type).withId(UUID.fromString(id)));
         completeClaim(record);
-        return;
+      } else if (Entity.isTimeSeriesEntity(type) && SearchIndexRetryQueue.isUuid(id)) {
+        retryTimeSeriesRecord(record, type, UUID.fromString(id));
+      } else {
+        retryEntity(record, id);
       }
-      EntityReference root = resolveEntityReference(record);
-      if (root != null) {
-        EntityInterface<?> rootEntity = reindexEntityCascade(root);
-        propagateAfterRetry(rootEntity, record.getFailureReason());
-        removeChunksUnlessEmbedded(normalize(record.getEntityId()), root.getType(), rootEntity);
-        refreshChunkAccess(rootEntity);
-        completeClaim(record);
-        return;
-      }
-
-      String entityId = normalize(record.getEntityId());
-      if (!entityId.isEmpty()) {
-        rebuilder.removeDocument(entityId, record.getEntityType());
-        completeClaim(record);
-        return;
-      }
-
-      recordRetryFailure(
-          record,
-          "Unable to resolve entity for retry from entityId/entityFqn",
-          nextRetryStatus(record.getRetryCount()));
     } catch (Exception e) {
       handleProcessingError(record, e);
     }
   }
 
   /**
-   * Rebuilds the documents a recorded repair still matches. A scope too large for one pass is
-   * queued again; the next pass skips what this one rewrote.
+   * A time-series record is not an entity: looked up as one it seems gone, and its live document
+   * would be deleted.
+   */
+  private void retryTimeSeriesRecord(
+      final SearchIndexRetryRecord record, final String type, final UUID id) throws Exception {
+    if (rebuilder.rebuildRecord(type, id)) {
+      completeClaim(record);
+    } else {
+      recordRetryFailure(record, "No records of type " + type + " to rebuild from", STATUS_FAILED);
+    }
+  }
+
+  private void retryEntity(final SearchIndexRetryRecord record, final String entityId)
+      throws Exception {
+    final EntityReference root = resolveEntityReference(record);
+    if (root != null) {
+      final EntityInterface<?> rootEntity = reindexEntityCascade(root);
+      propagateAfterRetry(rootEntity, record.getFailureReason());
+      removeChunksUnlessEmbedded(entityId, root.getType(), rootEntity);
+      refreshChunkAccess(rootEntity);
+      completeClaim(record);
+    } else if (!entityId.isEmpty()) {
+      rebuilder.removeDocument(entityId, record.getEntityType());
+      completeClaim(record);
+    } else {
+      recordRetryFailure(
+          record,
+          "Unable to resolve entity for retry from entityId/entityFqn",
+          nextRetryStatus(record.getRetryCount()));
+    }
+  }
+
+  /**
+   * Rebuilds the documents a recorded repair still matches. A scope too large for one pass goes
+   * back to the queue in one step, so a crash between passes cannot lose the rest of it; the next
+   * pass skips what this one rewrote.
    */
   private void repairScope(SearchIndexRetryRecord record) throws Exception {
-    SearchRepairScope scope = SearchIndexRetryQueue.getRepairScope(record.getFailureReason());
+    final SearchRepairScope scope = SearchIndexRetryQueue.getRepairScope(record.getFailureReason());
     if (scope == null) {
       recordRetryFailure(record, "Search repair row carries no scope", STATUS_FAILED);
-      return;
-    }
-    boolean settled = scopeRepair.repair(scope);
-    if (completeClaim(record) && !settled) {
-      SearchIndexRetryQueue.enqueueRepair(
-          scope, "Continuing a search repair that matched more documents than one pass rebuilds");
+    } else if (scopeRepair.repair(scope)) {
+      completeClaim(record);
+    } else {
+      collectionDAO
+          .searchIndexRetryQueueDAO()
+          .releaseClaimed(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
     }
   }
 
@@ -345,19 +359,14 @@ public class SearchIndexRetryWorker implements Managed {
     String entityFqn = normalize(record.getEntityFqn());
     String entityType = normalize(record.getEntityType());
 
-    if (!entityId.isEmpty()) {
-      try {
-        UUID uuid = UUID.fromString(entityId);
-        EntityReference byHint = resolveByIdWithHint(uuid, entityType);
-        if (byHint != null) {
-          return byHint;
-        }
-        EntityReference byId = resolveById(uuid);
-        if (byId != null) {
-          return byId;
-        }
-      } catch (IllegalArgumentException ignored) {
-        LOG.debug("Invalid entityId {} in retry queue", entityId);
+    // Only an unparsable id may fall through. A lookup that fails any other way is retried: taken
+    // for a missing row, it would delete a live document.
+    if (SearchIndexRetryQueue.isUuid(entityId)) {
+      UUID uuid = UUID.fromString(entityId);
+      EntityReference byHint = resolveByIdWithHint(uuid, entityType);
+      EntityReference byId = byHint != null ? byHint : resolveById(uuid);
+      if (byId != null) {
+        return byId;
       }
     }
 

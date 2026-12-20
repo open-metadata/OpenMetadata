@@ -14,7 +14,6 @@ package org.openmetadata.service.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Answers.CALLS_REAL_METHODS;
@@ -195,27 +194,30 @@ class SearchIndexRetryWorkerTest {
   }
 
   @Test
-  void claimPendingReturnsTheClaimTokenThatOwnsTheRow() {
+  void claimPendingReturnsTheRowAsItWasWhenClaimedNotAsItWasListed() {
     SearchIndexRetryQueueDAO retryQueueDAO =
         mock(SearchIndexRetryQueueDAO.class, CALLS_REAL_METHODS);
     String entityId = UUID.randomUUID().toString();
     String entityFqn = "service.database.table";
-    SearchIndexRetryRecord candidate =
+    SearchIndexRetryRecord listed =
         new SearchIndexRetryRecord(
             entityId, entityFqn, "bulk failure", STATUS_PENDING, "table", 0, null);
-    when(retryQueueDAO.findRetryCandidates(NOW, 5)).thenReturn(List.of(candidate));
-    when(retryQueueDAO.claimRecord(eq(entityId), eq(entityFqn), eq(STATUS_PENDING), anyString()))
-        .thenReturn(1);
+    SearchIndexRetryRecord replaced =
+        new SearchIndexRetryRecord(
+            entityId, entityFqn, "a newer failure", STATUS_IN_PROGRESS, "table", 0, null, "token");
+    doReturn(List.of(listed)).when(retryQueueDAO).findRetryCandidates(NOW, 5);
+    doReturn(1)
+        .when(retryQueueDAO)
+        .claimRecord(eq(entityId), eq(entityFqn), eq(STATUS_PENDING), anyString());
+    doReturn(List.of(replaced)).when(retryQueueDAO).findClaimed(anyString());
 
     List<SearchIndexRetryRecord> claimed = retryQueueDAO.claimPending(1, NOW);
 
-    assertEquals(1, claimed.size());
-    SearchIndexRetryRecord claimedRecord = claimed.getFirst();
-    assertEquals(STATUS_IN_PROGRESS, claimedRecord.getStatus());
-    assertNotNull(claimedRecord.getClaimToken());
-    assertFalse(claimedRecord.getClaimToken().isBlank());
+    assertEquals("a newer failure", claimed.getFirst().getFailureReason());
+    ArgumentCaptor<String> token = ArgumentCaptor.forClass(String.class);
     verify(retryQueueDAO)
-        .claimRecord(entityId, entityFqn, STATUS_PENDING, claimedRecord.getClaimToken());
+        .claimRecord(eq(entityId), eq(entityFqn), eq(STATUS_PENDING), token.capture());
+    verify(retryQueueDAO).findClaimed(token.getValue());
   }
 
   @Test
@@ -385,6 +387,37 @@ class SearchIndexRetryWorkerTest {
     verify(vectorService).deleteEntityChunks(softDeleted.getId().toString());
     verify(vectorService, never()).deleteEntityChunks(embedded.getId().toString());
     verify(queue, times(2)).deleteClaimed(anyString(), anyString(), eq("claim"));
+  }
+
+  /** A lookup that fails says nothing about the row; taken for a missing one, it lost the document. */
+  @Test
+  void aLookupFailureIsRetriedAndNeverDeletesTheDocument() throws Exception {
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    final SearchClient searchClient = mock(SearchClient.class);
+    final SearchRepository searchRepository = mock(SearchRepository.class);
+    when(searchRepository.getSearchClient()).thenReturn(searchClient);
+    final EntityInterface<?> table = entity(false);
+
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class)) {
+      entities
+          .when(() -> Entity.getEntityReferenceById(Entity.TABLE, table.getId(), Include.ALL))
+          .thenThrow(new IllegalArgumentException("unreadable row"));
+      new SearchIndexRetryWorker(collectionDAO, searchRepository)
+          .processRecord(retryRecordOf(table));
+    }
+
+    verify(queue)
+        .updateFailureAndRetryCount(
+            anyString(),
+            anyString(),
+            anyString(),
+            eq(STATUS_PENDING_RETRY_1),
+            eq("claim"),
+            anyLong());
+    verify(queue, never()).deleteClaimed(anyString(), anyString(), anyString());
+    verify(searchClient, never()).deleteEntity(any(), any());
   }
 
   private static SearchIndexRetryRecord retryRecordOf(EntityInterface<?> entity) {

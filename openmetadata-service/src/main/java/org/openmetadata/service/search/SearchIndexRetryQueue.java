@@ -25,6 +25,7 @@ public final class SearchIndexRetryQueue {
   public static final String STATUS_FAILED = "FAILED";
 
   private static final int MAX_REASON_LENGTH = 8192;
+  private static final int MAX_FQN_LENGTH = 700;
   private static final Set<Integer> TRANSIENT_CLIENT_ERRORS = Set.of(404, 408, 409, 429);
 
   // The retry table is already deployed without a payload column. Keep the durable context in its
@@ -89,7 +90,7 @@ public final class SearchIndexRetryQueue {
   public static void enqueue(
       String entityId, String entityFqn, String entityType, String failureReason) {
     String normalizedEntityId = normalize(entityId);
-    String normalizedEntityFqn = normalize(entityFqn);
+    String normalizedEntityFqn = storableFqn(normalizedEntityId, normalize(entityFqn));
     String normalizedEntityType = normalize(entityType);
 
     if (normalizedEntityId.isEmpty() && normalizedEntityFqn.isEmpty()) {
@@ -119,6 +120,17 @@ public final class SearchIndexRetryQueue {
           normalizedEntityFqn,
           e.getMessage());
     }
+  }
+
+  /**
+   * The name to store beside {@code entityId}. On databases created before 2.0 the MySQL column
+   * holds ASCII only, and on later ones 700 characters, so MySQL refuses a row with any other name
+   * and the retry would be lost. An id finds its entity without a name.
+   */
+  static String storableFqn(String entityId, String entityFqn) {
+    boolean storable =
+        entityFqn.length() <= MAX_FQN_LENGTH && entityFqn.chars().allMatch(c -> c < 128);
+    return storable || entityId.isEmpty() ? entityFqn : "";
   }
 
   public static String failureReason(String operation, Throwable failure) {

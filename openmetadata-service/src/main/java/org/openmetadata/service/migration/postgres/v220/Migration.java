@@ -23,6 +23,7 @@ import org.openmetadata.service.migration.utils.v220.McpServerConnectionMaskMigr
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
+import org.openmetadata.service.migration.utils.v220.ReindexScheduleMigration;
 
 public class Migration extends MigrationProcessImpl {
 
@@ -59,5 +60,9 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         McpServerConnectionMaskMigration.STEP_NAME,
         () -> McpServerConnectionMaskMigration.migrate(handle, POSTGRES));
+    // Live writes and the scheduled search and RDF repairs keep both projections current; installs
+    // still on a shipped weekly full reindex move to on-demand runs. A schedule an operator chose,
+    // including the old weekly one chosen again after the upgrade, is kept.
+    ReindexScheduleMigration.retireOnce(migrationDAO, getVersion(), handle, POSTGRES);
   }
 }

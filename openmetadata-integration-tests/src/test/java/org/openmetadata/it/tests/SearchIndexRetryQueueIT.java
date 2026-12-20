@@ -724,6 +724,26 @@ class SearchIndexRetryQueueIT {
     retryQueueDAO.deleteByEntity(entityId, entityFqn);
   }
 
+  @Test
+  void aContinuedRepairKeepsItsRowUnlessANewerFailureReplacedIt(TestNamespace ns) {
+    String entityId = UUID.randomUUID().toString();
+    String entityFqn = ns.prefix("release_test");
+    retryQueueDAO.upsert(
+        entityId, entityFqn, "initial", SearchIndexRetryQueue.STATUS_PENDING, "searchDocuments");
+    retryQueueDAO.claimRecord(
+        entityId, entityFqn, SearchIndexRetryQueue.STATUS_PENDING, "first-claim");
+
+    assertEquals(1, retryQueueDAO.releaseClaimed(entityId, entityFqn, "first-claim"));
+    assertEquals(List.of(entityId), claimedIds(System.currentTimeMillis()));
+
+    retryQueueDAO.upsert(
+        entityId, entityFqn, "newer", SearchIndexRetryQueue.STATUS_PENDING, "searchDocuments");
+    assertEquals(0, retryQueueDAO.releaseClaimed(entityId, entityFqn, "first-claim"));
+    assertEquals("newer", retryQueueDAO.claimPending(1000).getFirst().getFailureReason());
+
+    retryQueueDAO.deleteByEntity(entityId, entityFqn);
+  }
+
   private static List<String> claimedIds(long now) {
     return retryQueueDAO.claimPending(1000, now).stream()
         .map(SearchIndexRetryRecord::getEntityId)

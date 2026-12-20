@@ -556,6 +556,9 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
             new SearchIndexRetryWorker(
                 jdbi.onDemand(CollectionDAO.class), Entity.getSearchRepository()));
 
+    // One server at a time repairs what live writes missed and rebuilds indexes that went missing.
+    environment.lifecycle().manage(Entity.getSearchRepository().getRepairJob());
+
     environment.lifecycle().manage(new ChangeRequestRecoveryScheduler());
     environment.lifecycle().manage(new GlossaryTermPendingLabels());
 

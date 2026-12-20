@@ -101,7 +101,11 @@ class SearchClientAccessBoundaryTest {
           Map.entry("org.openmetadata.service.resources.testsupport.TestSupportSearchResource", 2),
           // getHighLevelClient, and the refresh awaitQueuedWritesSearchable runs (no read).
           Map.entry("org.openmetadata.service.search.SearchRepository", 2),
+          // Reads the read times of a page of documents by id, to find the stale ones.
+          Map.entry("org.openmetadata.service.search.ChangedDocumentsRepair", 1),
           // Scrolls the ids of documents a failed by-query matched, to rebuild them.
+          // Reads the aliases of OpenMetadata's own indexes, to find the missing ones.
+          Map.entry("org.openmetadata.service.search.SearchIndexCheck", 1),
           Map.entry("org.openmetadata.service.search.SearchScopeRepair", 1),
           Map.entry("org.openmetadata.service.search.fitness.SearchRestProbe", 1),
           Map.entry("org.openmetadata.service.util.OpenMetadataOperations", 1));
