@@ -710,6 +710,7 @@
         "openmetadata-spec/src/main/resources/json/schema/api/data/loadGlossary.json",
         "openmetadata-spec/src/main/resources/json/schema/api/data/updateTermRelation.json",
         "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/Glossary*IT.java",
+        "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/GlossaryTermITSupport.java",
         "openmetadata-service/src/test/java/org/openmetadata/service/glossary/**"
       ],
       "tests": [
