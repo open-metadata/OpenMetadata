@@ -1,5 +1,6 @@
 package org.openmetadata.it.util;
 
+import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Predicate;
@@ -10,10 +11,14 @@ import org.openmetadata.service.security.policyevaluator.SubjectCache;
 
 /** Counts matching SQL statements via a thread-safe multiplexed {@link SqlLogger}. */
 public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
+  record Frame(String className, String methodName) {}
+
   private static final StackWalker STACK_WALKER = StackWalker.getInstance();
+  private static final ThreadLocal<List<Frame>> TEST_STACK_FRAMES = new ThreadLocal<>();
   private static final String SUBJECT_CACHE_CLASS_PREFIX = SubjectCache.class.getName();
+  private static final String SHARED_OWNER_POLICIES_SCOPE_METHOD = "withOwnerTeamPoliciesShared";
   private static final Predicate<StatementContext> EXCLUDING_SUBJECT_CACHE_RELOADS =
-      excludingClassPrefix(SUBJECT_CACHE_CLASS_PREFIX);
+      excludingFrames(SqlQueryCounter::isSubjectCacheReloadFrame);
 
   private final JdbiSqlLoggerRegistry.Registration registration;
   private final TestRequestScope.Scope requestScope;
@@ -119,9 +124,48 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
 
   static Predicate<StatementContext> excludingClassPrefix(final String classPrefix) {
     Objects.requireNonNull(classPrefix, "classPrefix");
-    return ignored ->
-        !STACK_WALKER.walk(
-            frames -> frames.anyMatch(frame -> frame.getClassName().startsWith(classPrefix)));
+    return excludingFrames(frame -> frame.className().startsWith(classPrefix));
+  }
+
+  private static Predicate<StatementContext> excludingFrames(final Predicate<Frame> excludedFrame) {
+    return ignored -> !hasStackFrame(excludedFrame);
+  }
+
+  private static boolean hasStackFrame(final Predicate<Frame> predicate) {
+    final List<Frame> override = TEST_STACK_FRAMES.get();
+    final boolean matched;
+    if (override != null) {
+      matched = override.stream().anyMatch(predicate);
+    } else {
+      matched =
+          STACK_WALKER.walk(
+              frames ->
+                  frames.anyMatch(
+                      frame ->
+                          predicate.test(new Frame(frame.getClassName(), frame.getMethodName()))));
+    }
+    return matched;
+  }
+
+  // ViewPermissionFilter wraps row-level authorization in SubjectCache.withOwnerTeamPoliciesShared,
+  // so that scope helper itself is not a cache reload and must not hide endpoint SQL inside it.
+  private static boolean isSubjectCacheReloadFrame(final Frame frame) {
+    return frame.className().startsWith(SUBJECT_CACHE_CLASS_PREFIX)
+        && !SHARED_OWNER_POLICIES_SCOPE_METHOD.equals(frame.methodName());
+  }
+
+  static void withStackFramesForTest(final List<Frame> frames, final Runnable work) {
+    final List<Frame> previous = TEST_STACK_FRAMES.get();
+    TEST_STACK_FRAMES.set(frames);
+    try {
+      work.run();
+    } finally {
+      if (previous == null) {
+        TEST_STACK_FRAMES.remove();
+      } else {
+        TEST_STACK_FRAMES.set(previous);
+      }
+    }
   }
 
   private static Predicate<StatementContext> callingThread() {

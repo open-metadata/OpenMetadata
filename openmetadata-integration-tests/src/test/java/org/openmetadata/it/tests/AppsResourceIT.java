@@ -154,7 +154,7 @@ public class AppsResourceIT {
 
   @AfterAll
   static void waitForTriggeredAppsToFinish() {
-    waitForAppJobCompletion("SearchIndexingApplication");
+    awaitAppIdle("SearchIndexingApplication");
   }
 
   @Test
@@ -263,25 +263,29 @@ public class AppsResourceIT {
   }
 
   private static void waitForAppJobCompletion(String appName) {
-    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
     try {
-      // AppRunRecord.status is a lowercase enum (see appRunRecord.json: started, running,
-      // completed, failed, success, activeError, stopped, ...). Comparing with case-insensitive
-      // matchers — using uppercase here matches none of the real values and silently makes the
-      // wait a no-op. 5-minute ceiling covers an in-flight reindex from another test class
-      // (e.g. SearchIndexingFieldsParityIT triggers an "all entities" reindex that can take
-      // minutes); a 30s ceiling fell through to the catch and let the trigger Awaitility below
-      // hit its own 2-minute "already running" wall.
-      Awaitility.await("Wait for app job completion: " + appName)
-          .atMost(Duration.ofMinutes(5))
-          .pollDelay(Duration.ZERO)
-          .pollInterval(Duration.ofSeconds(1))
-          .ignoreExceptions()
-          .until(() -> isAppIdle(httpClient, appName));
+      awaitAppIdle(appName);
     } catch (org.awaitility.core.ConditionTimeoutException e) {
-      // Best-effort wait — the app may be continuously running under parallel test load.
-      // The subsequent trigger call handles "already running" with its own retry.
+      // Best-effort wait before triggering — the app may still be finishing work from another test,
+      // and the subsequent trigger loop handles "already running" (409) with its own retry.
     }
+  }
+
+  private static void awaitAppIdle(String appName) {
+    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
+    // AppRunRecord.status is a lowercase enum (see appRunRecord.json: started, running,
+    // completed, failed, success, activeError, stopped, ...). Comparing with case-insensitive
+    // matchers — using uppercase here matches none of the real values and silently makes the
+    // wait a no-op. 5-minute ceiling covers an in-flight reindex from another test class
+    // (e.g. SearchIndexingFieldsParityIT triggers an "all entities" reindex that can take
+    // minutes); a 30s ceiling fell through and let the trigger Awaitility below hit its own
+    // 2-minute "already running" wall.
+    Awaitility.await("Wait for app job completion: " + appName)
+        .atMost(Duration.ofMinutes(5))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> isAppIdle(httpClient, appName));
   }
 
   private static Long readLatestRunStartTime(HttpClient httpClient, String appName) {
@@ -636,7 +640,7 @@ public class AppsResourceIT {
                     "On-demand run must record the principal that triggered it");
               });
     } finally {
-      waitForAppJobCompletion(appName);
+      awaitAppIdle(appName);
     }
   }
 
@@ -681,7 +685,7 @@ public class AppsResourceIT {
                 assertEquals(1234, run.getConfig().get("batchSize"));
               });
     } finally {
-      waitForAppJobCompletion(appName);
+      awaitAppIdle(appName);
     }
   }
 
