@@ -23,6 +23,8 @@ import org.openmetadata.it.search.SearchAssertions;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.app.AppRunRecord;
@@ -38,10 +40,10 @@ import org.openmetadata.service.Entity;
  * picks it up explicitly. CI can compare the JSON to a checked-in baseline to
  * catch regressions.
  */
-@Tag("scale")
+@Tag(TestLane.SCALE)
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.SAME_THREAD)
-@ResourceLock(value = "SEARCH_INDEX_APP", mode = ResourceAccessMode.READ_WRITE)
+@ResourceLock(value = SharedResourceLocks.SEARCH_INDEX_APP, mode = ResourceAccessMode.READ_WRITE)
 class ReindexBenchmarkIT {
 
   private static final int SEED_TABLES = SizeFactor.scale(10_000);

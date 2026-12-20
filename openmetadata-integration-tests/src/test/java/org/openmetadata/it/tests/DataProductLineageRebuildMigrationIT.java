@@ -3,13 +3,11 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -33,16 +31,13 @@ import org.openmetadata.service.migration.utils.v212.DataProductLineageRebuild;
 /**
  * Released versions left data product lineage rollups wrong: edges from a product to itself, counts
  * lost on consolidated edits, and rollups CSV imports never followed. The 2.1.2 step recounts them
- * from the asset edges and keeps every edge an admin drew. Isolated, because the full walk rewrites
- * the rollups of every data product in the database.
+ * from the asset edges and keeps every edge an admin drew.
  */
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class DataProductLineageRebuildMigrationIT {
 
   private static final int UPSTREAM = Relationship.UPSTREAM.ordinal();
-  private static final String ROLLUP =
-      "{\"source\":\"ChildAssets\",\"createdAt\":42,\"assetEdges\":%d}";
+  static final String ROLLUP = "{\"source\":\"ChildAssets\",\"createdAt\":42,\"assetEdges\":%d}";
   private static final String DRAWN = "{\"source\":\"Manual\",\"description\":\"drawn\"%s}";
 
   @Test
@@ -95,22 +90,6 @@ public class DataProductLineageRebuildMigrationIT {
     assertEquals(0, rebuild(ids), "a rebuilt product needs nothing on a second run");
   }
 
-  @Test
-  void theStepReachesEveryDataProduct(TestNamespace ns) {
-    DataProduct looped = dataProduct(ns, "looped", domain(ns));
-    store(looped, looped, String.format(ROLLUP, 1));
-
-    int changed =
-        TestSuiteBootstrap.getJdbi()
-            .withHandle(
-                handle ->
-                    DataProductLineageRebuild.rebuildAll(
-                        handle, TestSuiteBootstrap.getConnectionType()));
-
-    assertTrue(changed >= 1, "the seeded self edge is one of the rows changed");
-    assertNull(stored(looped, looped));
-  }
-
   private static int rebuild(List<String> dataProductIds) {
     return TestSuiteBootstrap.getJdbi()
         .withHandle(
@@ -119,7 +98,7 @@ public class DataProductLineageRebuildMigrationIT {
                     handle, TestSuiteBootstrap.getConnectionType(), dataProductIds));
   }
 
-  private static Domain domain(TestNamespace ns) {
+  static Domain domain(TestNamespace ns) {
     return ns.trackRoot(
         Entity.DOMAIN,
         SdkClients.adminClient()
@@ -131,7 +110,7 @@ public class DataProductLineageRebuildMigrationIT {
                     .withDomainType(CreateDomain.DomainType.AGGREGATE)));
   }
 
-  private static DataProduct dataProduct(TestNamespace ns, String name, Domain domain) {
+  static DataProduct dataProduct(TestNamespace ns, String name, Domain domain) {
     return SdkClients.adminClient()
         .dataProducts()
         .create(
@@ -166,7 +145,7 @@ public class DataProductLineageRebuildMigrationIT {
                         .withLineageDetails(new LineageDetails())));
   }
 
-  private static void store(DataProduct from, DataProduct to, String lineageJson) {
+  static void store(DataProduct from, DataProduct to, String lineageJson) {
     dao()
         .relationshipDAO()
         .insert(
@@ -178,7 +157,7 @@ public class DataProductLineageRebuildMigrationIT {
             lineageJson);
   }
 
-  private static CollectionDAO.EntityRelationshipObject stored(DataProduct from, DataProduct to) {
+  static CollectionDAO.EntityRelationshipObject stored(DataProduct from, DataProduct to) {
     return dao().relationshipDAO().getRecord(from.getId(), to.getId(), UPSTREAM);
   }
 

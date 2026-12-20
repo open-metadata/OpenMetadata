@@ -6,12 +6,15 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.List;
 import java.util.UUID;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateDatabase;
@@ -41,10 +44,17 @@ import org.openmetadata.service.migration.utils.v210.DataQualityDimensionMigrati
  * thing that will ever give them one — migration statements are checksummed as applied, so a
  * backfill that does nothing does nothing permanently.
  *
- * <p>Isolated rather than concurrent: proving the migration stands on its own means taking away
- * the seeded dimension it has to join against, which is state the whole suite shares.
+ * <p>Proving the migration stands on its own means taking away the seeded dimension it has to join
+ * against. The one it takes away is named only by a seeded test definition no other test uses, and
+ * the backfill only adds the inherited relationship a test case created today already has.
+ *
+ * <p>It deletes a seeded dimension and runs the backfill over every test case on the server, so
+ * it runs alone: seeded defaults are read-only to concurrent tests, and the backfill is a migration
+ * over a whole table.
  */
-@Isolated
+// The methods take turns: every backfill re-seeds the dimension the first test removes.
+@Tag(TestLane.SERIAL)
+@Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 public class DataQualityDimensionMigrationIT {
 

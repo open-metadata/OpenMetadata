@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests.alerts;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.util.ApiAssertions.assertBadRequest;
 import static org.openmetadata.it.util.ApiAssertions.assertNotFound;
@@ -12,7 +13,6 @@ import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -21,8 +21,10 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 
-/** Alert event listings answer a bounded number of rows, and never the entity each event holds. */
-@Isolated
+/**
+ * Alert event listings answer a bounded number of rows, and never the entity each event holds.
+ * Each alert matches only the table of the test's own event.
+ */
 @ExtendWith(TestNamespaceExtension.class)
 class AlertListingLimitsIT {
 
@@ -46,12 +48,12 @@ class AlertListingLimitsIT {
       receiver.answer("/failing", 500);
       EventSubscription delivered = webhookAlert(ns, "listing_delivered", receiver);
       EventSubscription failed = webhookAlert(ns, "listing_failed", receiver, "/failing");
-      QuietAlert.settle(delivered);
-      QuietAlert.settle(failed);
+      QuietAlert.awaitScheduledTickIsOver(delivered);
+      QuietAlert.awaitScheduledTickIsOver(failed);
 
-      FixtureEvents.insert(FixtureEvents.tableEvents().subList(1, 2));
-      DirectTick.run(delivered);
-      DirectTick.run(failed);
+      long inserted = FixtureEvents.insert(List.of(ownEvent(ns)));
+      DirectTick.runUntilPast(delivered, inserted);
+      DirectTick.runUntilPast(failed, inserted);
 
       assertChangeEventsHaveNoEntity(
           rows(BASE + "/id/" + delivered.getId() + "/listSuccessfullySentChangeEvents"));
@@ -66,15 +68,18 @@ class AlertListingLimitsIT {
       throws Exception {
     try (RecordingReceiver receiver = new RecordingReceiver()) {
       EventSubscription alert = webhookAlert(ns, "listing_unread", receiver);
-      QuietAlert.settle(alert);
+      QuietAlert.awaitScheduledTickIsOver(alert);
+      // Unread events are listed newest first, a page at a time, from where the alert stands.
+      DirectTick.catchUp(alert);
 
-      FixtureEvents.insert(FixtureEvents.tableEvents().subList(1, 2));
+      String event = ownEvent(ns);
+      FixtureEvents.insert(List.of(event));
 
+      String id = FixtureEvents.idOf(event);
       for (String path : diagnosticsOf(alert)) {
-        JsonNode answer = JsonUtils.readTree(get(path, "50"));
-        assertChangeEventsHaveNoEntity(elements(answer.get("totalUnprocessedEventsList")).toList());
-        assertChangeEventsHaveNoEntity(
-            elements(answer.get("relevantUnprocessedEventsList")).toList());
+        JsonNode answer = pageHolding(path, id);
+        assertChangeEventsHaveNoEntity(withId(answer.get("totalUnprocessedEventsList"), id));
+        assertChangeEventsHaveNoEntity(withId(answer.get("relevantUnprocessedEventsList"), id));
       }
     }
   }
@@ -95,6 +100,20 @@ class AlertListingLimitsIT {
       assertTrue(event.has("changeDescription"), "the alert page shows the change: " + event);
       assertTrue(event.has("entityType") && event.has("eventType") && event.has("timestamp"));
     }
+  }
+
+  // Every other test's change events are unread by this alert too.
+  private static List<JsonNode> withId(JsonNode events, String id) {
+    return elements(events).filter(event -> id.equals(event.path("id").asText())).toList();
+  }
+
+  // A description change: the alert page shows what changed.
+  private static String ownEvent(TestNamespace ns) {
+    return FixtureEvents.ownEvent(FixtureEvents.tableEvents().get(1), table(ns));
+  }
+
+  private static String table(TestNamespace ns) {
+    return ns.prefix("orders");
   }
 
   private static List<JsonNode> failedChangeEvents(EventSubscription alert) throws Exception {
@@ -145,13 +164,39 @@ class AlertListingLimitsIT {
   }
 
   private static String get(String path, String limit) throws Exception {
+    return get(path, limit, 0);
+  }
+
+  private static String get(String path, String limit, int offset) throws Exception {
     return SdkClients.adminClient()
         .getHttpClient()
         .executeForString(
             HttpMethod.GET,
             path,
             null,
-            RequestOptions.builder().queryParam("limit", limit).build());
+            RequestOptions.builder()
+                .queryParam("limit", limit)
+                .queryParam("paginationOffset", String.valueOf(offset))
+                .build());
+  }
+
+  /**
+   * The diagnostics page that lists the event. Unread events are listed newest first, so events
+   * other tests write after this one push it to a later page: follow the pages until it appears.
+   */
+  private static JsonNode pageHolding(String path, String id) throws Exception {
+    JsonNode found = null;
+    int offset = 0;
+    boolean morePages = true;
+    while (found == null && morePages) {
+      JsonNode page = JsonUtils.readTree(get(path, "50", offset));
+      JsonNode events = page.get("totalUnprocessedEventsList");
+      found = withId(events, id).isEmpty() ? null : page;
+      offset += events.size();
+      morePages = !events.isEmpty();
+    }
+    assertNotNull(found, "no diagnostics page lists event " + id);
+    return found;
   }
 
   private static EventSubscription webhookAlert(
@@ -162,6 +207,6 @@ class AlertListingLimitsIT {
   private static EventSubscription webhookAlert(
       TestNamespace ns, String name, RecordingReceiver receiver, String path) {
     return AlertFixtures.tableAlert(
-        ns, name, null, List.of(AlertFixtures.external(WEBHOOK, receiver.url(path))));
+        ns, name, null, List.of(AlertFixtures.external(WEBHOOK, receiver.url(path))), table(ns));
   }
 }

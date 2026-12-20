@@ -31,9 +31,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -42,6 +42,7 @@ import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
@@ -67,10 +68,11 @@ import org.openmetadata.sdk.fluent.builders.ColumnBuilder;
  * The class runs only under the RDF test profile and initializes the in-process Fuseki-backed
  * repository, mirroring {@code RdfResourceIT}.
  *
- * <p>Test isolation: {@link TestNamespace} for unique entity naming; {@link Isolated} because the
- * class toggles the process-wide RDF repository singleton via {@link RdfUpdater}.
+ * <p>Test isolation: {@link TestNamespace} for unique entity naming. The rdf lane starts the server
+ * with RDF on, so {@code @BeforeAll} finds it enabled and changes no server state. Assertions are
+ * limits, score order and seed exclusion, never totals.
  */
-@Isolated
+@Tag(TestLane.RDF)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfSemanticSearchIT {
 

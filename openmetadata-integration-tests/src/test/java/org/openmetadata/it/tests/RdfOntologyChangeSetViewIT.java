@@ -29,11 +29,13 @@ import static org.openmetadata.it.tests.OntologyMappingFixtures.table;
 
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.RdfTestUtils;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -57,6 +59,7 @@ import org.openmetadata.service.Entity;
  * concurrent bulk RDF imports can otherwise lag {@code rdf_live_write_queue} past {@code
  * MAX_HEALTHY_LAG_MILLIS} mid-loop and flip the projection to {@code DEGRADED}.
  */
+@Tag(TestLane.RDF)
 @Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class RdfOntologyChangeSetViewIT extends BaseOntologyApprovalIT {

@@ -13,11 +13,13 @@ import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
@@ -48,10 +50,11 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 /**
  * A task has no owners of its own: Owners on a task alert reaches the task's creator and the owners
  * of the entity it is about, as on a conversation alert. Each user is reached through the webhook
- * on their profile. Isolated because it drives a tick over a source every task event matches.
+ * on their profile. The server names a task when it is created, so the alert cannot be narrowed to
+ * this test's task in advance: it reads every task event, and the test reads only its own task's.
  */
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
+@ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
 class TaskOwnersNotificationIT {
 
   private static final int ONE_DAY_SECONDS = 86400;
@@ -64,7 +67,7 @@ class TaskOwnersNotificationIT {
       User steward = userReachedAt(ns, "steward", receiver.url("/steward"));
       Table table = tableOwnedBy(ns, steward);
       EventSubscription alert = taskOwnersAlert(ns);
-      QuietAlert.settle(alert);
+      QuietAlert.awaitScheduledTickIsOver(alert);
 
       Task task = clientOf(creator).tasks().create(descriptionUpdate(ns, table));
       awaitWorkflowBound(task.getId());
@@ -75,9 +78,17 @@ class TaskOwnersNotificationIT {
               new ResolveTask()
                   .withResolutionType(TaskResolutionType.Approved)
                   .withNewValue("approved description"));
-      DirectTick.run(alert);
 
       Set<EventType> filedAndResolved = Set.of(EventType.ENTITY_CREATED, EventType.ENTITY_UPDATED);
+      // Task events are recorded off the request thread, behind any number of other tests' events.
+      DirectTick.runUntil(
+          alert,
+          "to reach the creator and the steward",
+          () ->
+              eventTypesOf(receiver, "/creator", task.getId()).containsAll(filedAndResolved)
+                  && eventTypesOf(receiver, "/steward", task.getId())
+                      .containsAll(filedAndResolved));
+
       assertEquals(filedAndResolved, eventTypesOf(receiver, "/creator", task.getId()));
       assertEquals(filedAndResolved, eventTypesOf(receiver, "/steward", task.getId()));
     }

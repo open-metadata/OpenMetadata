@@ -31,18 +31,18 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
-import org.awaitility.Awaitility;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
@@ -74,14 +74,14 @@ import org.slf4j.LoggerFactory;
  * RDF test profile via {@code assumeTrue(RdfTestUtils.isRdfEnabled(), ...)} and skip cleanly when
  * RDF is disabled.
  *
- * <p>Test isolation: Uses {@link TestNamespace} for unique entity naming. The class is
- * {@code @Isolated} because it mutates global RDF state in {@code @BeforeAll}.
+ * <p>Test isolation: Uses {@link TestNamespace} for unique entity naming. The rdf lane starts the
+ * server with RDF on, so {@code @BeforeAll} finds it enabled and changes no server state.
  *
  * <p>Authenticated REST calls reuse the harness raw-REST mechanism — {@code java.net.http.HttpClient}
  * with a Bearer token from {@link SdkClients#getAdminToken()} against {@link SdkClients#getServerUrl()}
  * — the same pattern used by {@link RdfRelationExclusionsIT}. The endpoint is admin-only.
  */
-@Isolated
+@Tag(TestLane.RDF)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfGraphExploreIT {
 
@@ -346,7 +346,7 @@ public class RdfGraphExploreIT {
 
   // NOTE: A per-method "503 when RDF disabled" assertion is intentionally omitted here. The
   // class-level @BeforeAll enables RDF for the whole class, and toggling it off per-method would
-  // fight the harness (and race other @Isolated RDF state). The 503 disabled-path branch of
+  // fight the harness and every RDF class running alongside. The 503 disabled-path branch of
   // RdfResource.exploreEntityGraph / exportEntityGraph is covered by the RdfResourceTest unit
   // layer.
 
@@ -569,11 +569,9 @@ public class RdfGraphExploreIT {
     return response.headers().firstValue("Content-Type").orElse("");
   }
 
+  // verifyEntityInRdf polls for the projection itself; an outer await would cut that wait short.
   private void awaitTableInRdf(Table table) {
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(20))
-        .pollInterval(Duration.ofMillis(500))
-        .untilAsserted(() -> RdfTestUtils.verifyEntityInRdf(table, TABLE_RDF_TYPE));
+    RdfTestUtils.verifyEntityInRdf(table, TABLE_RDF_TYPE);
   }
 
   private JsonNode explore(UUID entityId, String entityType, int depth) throws Exception {

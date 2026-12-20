@@ -7,8 +7,10 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.events.EventSubscription;
@@ -21,10 +23,11 @@ import org.openmetadata.service.migration.utils.v210.ConsumerIdMigration;
 /**
  * The upgrade to the release where an alert names its consumer by id. An alert stored under its
  * consumer's class names that consumer's id afterwards; one naming a consumer nothing answers to
- * is left as it is.
+ * is left as it is. The step reads every alert row but rewrites only those naming a consumer by an
+ * alias, which only this test stores.
  */
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
+@ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
 class ConsumerIdMigrationIT {
   private static final String STORED_BEFORE_IDS =
       "org.openmetadata.service.apps.bundles.changeEvent.AlertPublisher";
@@ -61,7 +64,7 @@ class ConsumerIdMigrationIT {
     EventSubscription alert =
         AlertFixtures.tableAlert(
             ns, name, null, List.of(AlertFixtures.external(WEBHOOK, "http://localhost:9/unused")));
-    QuietAlert.settle(alert);
+    QuietAlert.awaitScheduledTickIsOver(alert);
     return AlertFixtures.writeBehindTheServer(alert.withClassName(className).withEnabled(false));
   }
 }

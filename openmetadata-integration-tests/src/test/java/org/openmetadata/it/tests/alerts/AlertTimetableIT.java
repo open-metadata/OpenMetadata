@@ -8,7 +8,9 @@ import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.events.EventSubscription;
@@ -19,8 +21,10 @@ import org.quartz.TriggerKey;
 /**
  * Quartz counts a repeating trigger's next slot from the slot before it. A tick that ends past its
  * alert's next slot restarts the timetable from its own end, so the trigger never stays behind.
+ * The test leaves its trigger paused and behind its slot on purpose, the kind of state reconcile
+ * rounds look for, so it does not run beside them.
  */
-@Isolated
+@ResourceLock(value = SharedResourceLocks.ALERT_RECONCILER, mode = ResourceAccessMode.READ)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertTimetableIT {
 
@@ -33,7 +37,7 @@ class AlertTimetableIT {
               "timetable",
               Consumers.DEFAULT,
               List.of(AlertFixtures.external(WEBHOOK, receiver.url("/hook"))));
-      QuietAlert.settle(alert);
+      QuietAlert.awaitScheduledTickIsOver(alert);
       TriggerKey key = AlertFixtures.triggerKey(alert.getId());
       // Paused, so the scheduler cannot fire the trigger this test puts behind its slot.
       AlertFixtures.scheduler().pauseTrigger(key);

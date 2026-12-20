@@ -16,8 +16,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreatePage;
@@ -40,11 +42,13 @@ import org.openmetadata.service.Entity;
 
 /**
  * An active governance workflow owns the lifecycle stage of the entities it applies to, so their
- * stage changes only through the workflow. Isolated because the workflow each test deploys applies
- * to every entity of its type that passes the workflow's filter.
+ * stage changes only through the workflow. The workflow each test deploys excludes every entity
+ * whose name lacks a marker only this class uses, so other classes' entities keep their stage.
  */
-@Isolated
 @Execution(ExecutionMode.SAME_THREAD)
+@ResourceLock(
+    value = SharedResourceLocks.GOVERNANCE_HOOK_WORKFLOWS,
+    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 public class EntityStatusWorkflowOwnershipIT {
   private static final String WORKFLOWS_PATH = "/v1/governance/workflowDefinitions";
