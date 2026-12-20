@@ -311,4 +311,37 @@ class SqlQueryCounterTest {
       assertEquals(0, counter.count());
     }
   }
+
+  @Test
+  void excludingClassPrefixFiltersStatementsExecutedInsideThatClass() {
+    final Jdbi jdbi = unconnectedJdbi();
+    try (var counter =
+        SqlQueryCounter.forRequests(
+            jdbi,
+            ENTITY_RELATIONSHIP,
+            SqlQueryCounter.excludingClassPrefix(FakeSubjectCacheLoader.class.getName()))) {
+      final String scopeId = TestRequestScope.currentId();
+      FakeSubjectCacheLoader.load(
+          () ->
+              runWithRequestCorrelation(
+                  scopeId,
+                  () ->
+                      assertFalse(
+                          counter.record(null, SELECT_ENTITY_RELATIONSHIP),
+                          "statements executed inside an excluded class prefix must not count")));
+      runWithRequestCorrelation(
+          scopeId,
+          () ->
+              assertTrue(
+                  counter.record(null, SELECT_ENTITY_RELATIONSHIP),
+                  "statements outside the excluded class prefix must still count"));
+      assertEquals(1, counter.count());
+    }
+  }
+
+  private static final class FakeSubjectCacheLoader {
+    private static void load(final Runnable work) {
+      work.run();
+    }
+  }
 }

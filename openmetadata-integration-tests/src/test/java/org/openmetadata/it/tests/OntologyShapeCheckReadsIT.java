@@ -95,7 +95,6 @@ import org.openmetadata.service.ontology.OntologyMappingShapes.TableSpec;
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
   private static final String SELECT = "select";
-  private static final String CONCEPT = "from ontology_concept_entity";
   private static final String SHAPES = "from ontology_shape_entity";
   private static final String PROPERTIES = "from ontology_property_entity";
   private static final String BINDING_ROWS = "from ontology_concept_binding";
@@ -284,10 +283,13 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             SELECT,
-            statement ->
-                issued.add(
-                    new Issued(
-                        RequestLatencyContext.getContext(), plain(statement.getRenderedSql()))))) {
+            SqlQueryCounter.excludingSubjectCacheReloads()
+                .and(
+                    statement ->
+                        issued.add(
+                            new Issued(
+                                RequestLatencyContext.getContext(),
+                                plain(statement.getRenderedSql())))))) {
       final OntologyShapeChecks answer = checks(admin(), fixture.type("Order"), version);
       return new Reads(answer, ofTheRequestThatReadTheBindings(List.copyOf(issued)));
     }
@@ -332,7 +334,6 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         .filter(read -> read.request() == answering)
         .map(Issued::statement)
         .filter(statement -> statement.startsWith(SELECT) && !statement.contains(SETTINGS))
-        .dropWhile(statement -> !statement.contains(CONCEPT))
         .toList();
   }
 
@@ -354,10 +355,13 @@ class OntologyShapeCheckReadsIT extends BaseOntologyApprovalIT {
         SqlQueryCounter.forRequests(
             Entity.getJdbi(),
             SELECT,
-            statement ->
-                issued.add(
-                    new Issued(
-                        RequestLatencyContext.getContext(), plain(statement.getRenderedSql()))))) {
+            SqlQueryCounter.excludingSubjectCacheReloads()
+                .and(
+                    statement ->
+                        issued.add(
+                            new Issued(
+                                RequestLatencyContext.getContext(),
+                                plain(statement.getRenderedSql())))))) {
       checks(admin(), account, RELEASE);
     }
     return (int)

@@ -9,6 +9,10 @@ import org.jdbi.v3.core.statement.StatementContext;
 
 /** Counts matching SQL statements via a thread-safe multiplexed {@link SqlLogger}. */
 public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
+  private static final StackWalker STACK_WALKER = StackWalker.getInstance();
+  private static final String SUBJECT_CACHE_CLASS_PREFIX =
+      "org.openmetadata.service.security.policyevaluator.SubjectCache";
+
   private final JdbiSqlLoggerRegistry.Registration registration;
   private final TestRequestScope.Scope requestScope;
   private final String fragment;
@@ -84,6 +88,23 @@ public final class SqlQueryCounter implements SqlLogger, AutoCloseable {
       count.incrementAndGet();
     }
     return matched;
+  }
+
+  /**
+   * Matches statements not executed inside a {@code SubjectCache} reload. Concurrent tests that
+   * mutate domains, teams, roles, personas, or policies call {@code SubjectCache.invalidateAll()},
+   * forcing unrelated requests to reload the caller's subject context mid-request; query-budget ITs
+   * measuring endpoint SQL compose this predicate so those cache-miss reloads do not skew counts.
+   */
+  public static Predicate<StatementContext> excludingSubjectCacheReloads() {
+    return excludingClassPrefix(SUBJECT_CACHE_CLASS_PREFIX);
+  }
+
+  static Predicate<StatementContext> excludingClassPrefix(final String classPrefix) {
+    Objects.requireNonNull(classPrefix, "classPrefix");
+    return ignored ->
+        !STACK_WALKER.walk(
+            frames -> frames.anyMatch(frame -> frame.getClassName().startsWith(classPrefix)));
   }
 
   private static Predicate<StatementContext> callingThread() {
