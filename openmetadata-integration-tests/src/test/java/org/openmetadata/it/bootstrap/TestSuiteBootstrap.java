@@ -382,24 +382,38 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
       mysql.withDatabaseName("openmetadata");
       mysql.withUsername("test");
       mysql.withPassword("test");
-      mysql.withCommand(
-          "mysqld",
-          "--max_allowed_packet=" + mysqlMaxAllowedPacket,
-          // The tag list query (TagDAO.listAfter) joins three tables and sorts by tag.name,
-          // tag.id; under the parallel-tests fork the tag table grows large and the default
-          // 256KB sort_buffer_size overflows with "Out of sort memory" (#27649). 8MB is plenty
-          // for an integration-test workload and well under the 4GB overall limit.
-          "--sort_buffer_size=8M",
-          // MySQL 8 turns the binary log on by default, in ROW format with FULL row images and a
-          // 30-day expiry, and keeps it in the datadir — the tmpfs below. That is a second,
-          // append-only copy of every write, kept for replication and point-in-time recovery that
-          // a throwaway single-node test database never uses.
-          "--skip-log-bin",
-          // A deadlock error only names the statement that lost. InnoDB can log both
-          // transactions and their locks, but writes the report as a Note, which the default
-          // error-log verbosity of 2 drops.
-          "--innodb_print_all_deadlocks=ON",
-          "--log_error_verbosity=3");
+      boolean mysqlDurable = Boolean.parseBoolean(System.getProperty("dbDurable", "false"));
+      LOG.info(
+          "MySQL durability (innodb_flush_log_at_trx_commit/innodb_doublewrite)={}",
+          mysqlDurable ? "on" : "off");
+      List<String> mysqlCmd = new ArrayList<>();
+      mysqlCmd.add("mysqld");
+      mysqlCmd.add("--max_allowed_packet=" + mysqlMaxAllowedPacket);
+      // The tag list query (TagDAO.listAfter) joins three tables and sorts by tag.name,
+      // tag.id; under the parallel-tests fork the tag table grows large and the default
+      // 256KB sort_buffer_size overflows with "Out of sort memory" (#27649). 8MB is plenty
+      // for an integration-test workload and well under the 4GB overall limit.
+      mysqlCmd.add("--sort_buffer_size=8M");
+      // Default 128MB buffer pool spills hot entity/relationship/Flowable pages on parallel IT
+      // runs; 512MB keeps working-set pages resident inside the 16GB CI runner budget.
+      mysqlCmd.add("--innodb_buffer_pool_size=512M");
+      // MySQL 8 turns the binary log on by default, in ROW format with FULL row images and a
+      // 30-day expiry, and keeps it in the datadir — the tmpfs below. That is a second,
+      // append-only copy of every write, kept for replication and point-in-time recovery that
+      // a throwaway single-node test database never uses.
+      mysqlCmd.add("--skip-log-bin");
+      if (!mysqlDurable) {
+        // Mirror PostgreSQL's dbDurable=false test-container setting: skip per-commit fsync and
+        // doublewrite buffer writes on throwaway tmpfs test data to remove artificial commit I/O.
+        mysqlCmd.add("--innodb_flush_log_at_trx_commit=0");
+        mysqlCmd.add("--innodb_doublewrite=OFF");
+      }
+      // A deadlock error only names the statement that lost. InnoDB can log both
+      // transactions and their locks, but writes the report as a Note, which the default
+      // error-log verbosity of 2 drops.
+      mysqlCmd.add("--innodb_print_all_deadlocks=ON");
+      mysqlCmd.add("--log_error_verbosity=3");
+      mysql.withCommand(mysqlCmd.toArray(String[]::new));
       mysql.withLogConsumer(
           new InnoDbDeadlockReportLogger(
               report -> LOG.warn("InnoDB deadlock report:{}{}", System.lineSeparator(), report)));

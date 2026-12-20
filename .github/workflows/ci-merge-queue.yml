@@ -304,7 +304,7 @@ jobs:
       profile_label: mysql-elasticsearch
       maven_profile: mysql-elasticsearch
       artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel-1","parallel-2","parallel-3","parallel-4","isolated-1","isolated-2","isolated-3","isolated-4","isolated-5","rdf-1","rdf-2","multi-node"]'
+      lanes_json: '["parallel-1","parallel-2","parallel-3","parallel-4","parallel-5","parallel-6","isolated-1","isolated-2","isolated-3","isolated-4","rdf-1","rdf-2","multi-node"]'
       store_database_version: ${{ inputs.store-database-version || 'shipped' }}
 
   it-postgres-opensearch-redis:
@@ -323,7 +323,7 @@ jobs:
       profile_label: postgres-opensearch-redis
       maven_profile: postgres-os-redis
       artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel-1","parallel-2","parallel-3","parallel-4","isolated-1","isolated-2","isolated-3","isolated-4","isolated-5","rdf-1","rdf-2","multi-node"]'
+      lanes_json: '["parallel-1","parallel-2","parallel-3","parallel-4","parallel-5","parallel-6","isolated-1","isolated-2","isolated-3","isolated-4","rdf-1","rdf-2","multi-node"]'
 
   # JSON/YAML syntax, the CI rules and the quickstart compose file, each a step
   # that runs only when the planner selects it, and each failing on its own. No

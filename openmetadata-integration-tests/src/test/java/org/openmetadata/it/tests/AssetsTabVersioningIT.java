@@ -155,8 +155,8 @@ public class AssetsTabVersioningIT {
   private static final Duration ASYNC_TIMEOUT = Duration.ofSeconds(60);
   private static final Duration QUIET_WINDOW = Duration.ofSeconds(8);
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("AssetsTabVersioningIT");
-  private static Database sharedDatabase;
-  private static DatabaseSchema sharedSchema;
+  private static volatile Database sharedDatabase;
+  private static volatile DatabaseSchema sharedSchema;
 
   @BeforeAll
   static void createSharedSchema() {
@@ -173,6 +173,8 @@ public class AssetsTabVersioningIT {
 
   @AfterAll
   static void deleteSharedSchema() {
+    sharedSchema = null;
+    sharedDatabase = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
   }
 

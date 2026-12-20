@@ -87,4 +87,22 @@ class NamespaceCleanupTest {
     verify(http).execute(HttpMethod.DELETE, deletePath, null, Object.class);
     verify(http).execute(HttpMethod.GET, getPath, null, Object.class);
   }
+
+  @Test
+  @DisplayName("Context files always await 404 because hard delete runs asynchronously on /{id}")
+  void contextFileHardDeleteAwaitsGoneInSyncMode() {
+    final HttpClient http = mock(HttpClient.class);
+    final UUID id = UUID.randomUUID();
+    final String deletePath =
+        "/v1/contextCenter/drive/files/" + id + "?hardDelete=true&recursive=true";
+    final String getPath = "/v1/contextCenter/drive/files/" + id + "?include=all";
+    when(http.execute(HttpMethod.GET, getPath, null, Object.class))
+        .thenThrow(new OpenMetadataException("Not found", 404));
+
+    NamespaceCleanup.deleteNonEmptyRoots(
+        List.of(new EntityRoot(Entity.CONTEXT_FILE, id)), http, false);
+
+    verify(http).execute(HttpMethod.DELETE, deletePath, null, Object.class);
+    verify(http).execute(HttpMethod.GET, getPath, null, Object.class);
+  }
 }
