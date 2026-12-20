@@ -206,6 +206,30 @@ class RdfGlossaryTermRelationTest {
     assertTrue(graph.isEmpty());
   }
 
+  /** A type deleted between the removal and its delivery used to block the whole queue. */
+  @Test
+  void removesAnEdgeWhoseTypeWasDeletedBeforeTheRemovalWasApplied() {
+    final String predicate = "urn:custom:deleted-type";
+    graph.add(
+        graph.createResource(termUri(from)),
+        graph.createProperty(predicate),
+        graph.createResource(termUri(to)));
+
+    replay(
+        new RdfLiveWrite.GlossaryRelationChange(from, to, "deletedType", true, Set.of(predicate)));
+
+    assertTrue(graph.isEmpty());
+  }
+
+  @Test
+  void aRemovalThatNamesNoPredicateAndNoExistingTypeDoesNotFail() {
+    repository.addGlossaryTermRelation(from, to, "relatedTo");
+
+    replay(new RdfLiveWrite.GlossaryRelationChange(from, to, "deletedType", true));
+
+    assertEquals(1, graph.size(), "an edge of another type is left alone");
+  }
+
   private RdfLiveWrite removal(final RelationshipType type, final boolean removeFromTarget) {
     return removeFromTarget
         ? new RdfLiveWrite.GlossaryRelationChange(to, from, inverseName(type), true)

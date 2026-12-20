@@ -677,6 +677,51 @@ class RdfLiveWriteTest {
     assertTrue(dataset.getNamedModel(GRAPH).isEmpty());
   }
 
+  @Test
+  void aReplayedEdgeAdditionIsSkippedOnceTheEdgeIsGone() {
+    deliver(RdfLiveWrite.RelationshipChange.capture(containsEdge(), false));
+
+    assertTrue(dataset.getNamedModel(GRAPH).isEmpty(), "a removed edge must not come back");
+  }
+
+  @Test
+  void aReplayedEdgeRemovalIsSkippedOnceTheEdgeIsBack() {
+    final EntityRelationship edge = containsEdge();
+    storeRelationship(edge);
+    deliver(RdfLiveWrite.RelationshipChange.capture(edge, false));
+
+    deliver(RdfLiveWrite.RelationshipChange.capture(edge, true));
+
+    assertFalse(dataset.getNamedModel(GRAPH).isEmpty(), "a re-added edge must stay");
+  }
+
+  @Test
+  void aReplayedEdgeRemovalTheDatabaseAgreesWithIsApplied() {
+    final EntityRelationship edge = containsEdge();
+    storeRelationship(edge);
+    deliver(RdfLiveWrite.RelationshipChange.capture(edge, false));
+    assertFalse(dataset.getNamedModel(GRAPH).isEmpty());
+    storedRelationships.clear();
+
+    deliver(RdfLiveWrite.RelationshipChange.capture(edge, true));
+
+    assertTrue(dataset.getNamedModel(GRAPH).isEmpty());
+  }
+
+  private static EntityRelationship containsEdge() {
+    return new EntityRelationship()
+        .withFromId(UUID.randomUUID())
+        .withToId(UUID.randomUUID())
+        .withFromEntity(Entity.TABLE)
+        .withToEntity(Entity.TABLE)
+        .withRelationshipType(Relationship.CONTAINS);
+  }
+
+  /** Delivers {@code command} as the queue does, against the database's current state. */
+  private void deliver(final RdfLiveWrite command) {
+    JsonUtils.readValue(JsonUtils.pojoToJson(command), RdfLiveWrite.class).replay(repository);
+  }
+
   private void replay(final RdfLiveWrite command) {
     final RdfLiveWrite restored =
         JsonUtils.readValue(JsonUtils.pojoToJson(command), RdfLiveWrite.class);

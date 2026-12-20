@@ -79,7 +79,7 @@ public final class RdfUpdater {
       writer =
           new RdfLiveWriter(
               store,
-              command -> command.apply(repository),
+              RdfLiveWriter.Target.of(repository),
               AsyncService.getInstance().getExecutorService());
       writeQueue = writer::enqueueAll;
       liveWriteStore = store;
@@ -368,7 +368,12 @@ public final class RdfUpdater {
 
   public static void removeGlossaryTermRelation(
       final UUID fromId, final UUID toId, final String relationType) {
-    submit(new RdfLiveWrite.GlossaryRelationChange(fromId, toId, relationType, true));
+    final RdfRepository repository = RdfRepository.getInstanceOrNull();
+    final Set<String> predicates =
+        repository == null || !repository.isEnabled()
+            ? Set.of()
+            : repository.glossaryTermRelationPredicates(relationType);
+    submit(new RdfLiveWrite.GlossaryRelationChange(fromId, toId, relationType, true, predicates));
   }
 
   /**
