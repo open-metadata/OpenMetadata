@@ -77,7 +77,7 @@ public class TestCaseExportFilterIT {
   private static final String TEST_CASES_PATH = "/v1/dataQuality/testCases";
   private static final Duration SEARCH_CONVERGENCE_TIMEOUT = Duration.ofSeconds(90);
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("TestCaseExportFilterIT");
-  private static DatabaseSchema sharedSchema;
+  private static volatile DatabaseSchema sharedSchema;
 
   @BeforeAll
   static void createSharedSchema() {
@@ -90,6 +90,7 @@ public class TestCaseExportFilterIT {
 
   @AfterAll
   static void deleteSharedSchema() {
+    sharedSchema = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
   }
 

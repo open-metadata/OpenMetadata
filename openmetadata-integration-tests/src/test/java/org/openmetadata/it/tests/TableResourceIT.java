@@ -193,7 +193,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
   }
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("TableResourceIT");
-  private static DatabaseSchema sharedSchema;
+  private static volatile DatabaseSchema sharedSchema;
 
   @BeforeAll
   static void createSharedSchema() {
@@ -203,7 +203,15 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
   @AfterAll
   static void deleteSharedSchema() {
+    sharedSchema = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseSchema resolveSchema(TestNamespace ns) {
+    DatabaseSchema schema = sharedSchema;
+    return schema != null && ns.belongsTo(TableResourceIT.class)
+        ? schema
+        : DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
   }
 
   private DatabaseSchema lastCreatedSchema;
@@ -251,7 +259,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
   @Override
   protected CreateTable createMinimalRequest(TestNamespace ns) {
-    DatabaseSchema schema = lastCreatedSchema != null ? lastCreatedSchema : sharedSchema;
+    DatabaseSchema schema = lastCreatedSchema != null ? lastCreatedSchema : resolveSchema(ns);
 
     CreateTable request = new CreateTable();
     request.setName(ns.prefix("table"));
@@ -291,7 +299,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
   @Override
   protected CreateTable createRequest(String name, TestNamespace ns) {
-    DatabaseSchema schema = lastCreatedSchema != null ? lastCreatedSchema : sharedSchema;
+    DatabaseSchema schema = lastCreatedSchema != null ? lastCreatedSchema : resolveSchema(ns);
 
     CreateTable request = new CreateTable();
     request.setName(name);

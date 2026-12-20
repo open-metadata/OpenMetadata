@@ -73,7 +73,7 @@ public class TopicResourceIT extends BaseEntityIT<Topic, CreateTopic> {
   }
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("TopicResourceIT");
-  private static MessagingService sharedService;
+  private static volatile MessagingService sharedService;
 
   @BeforeAll
   static void createSharedService() {
@@ -82,7 +82,15 @@ public class TopicResourceIT extends BaseEntityIT<Topic, CreateTopic> {
 
   @AfterAll
   static void deleteSharedService() {
+    sharedService = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private MessagingService resolveService(TestNamespace ns) {
+    MessagingService service = sharedService;
+    return service != null && ns.belongsTo(TopicResourceIT.class)
+        ? service
+        : MessagingServiceTestFactory.createKafka(ns);
   }
 
   // ===================================================================
@@ -93,7 +101,7 @@ public class TopicResourceIT extends BaseEntityIT<Topic, CreateTopic> {
   protected CreateTopic createMinimalRequest(TestNamespace ns) {
     CreateTopic request = new CreateTopic();
     request.setName(ns.prefix("topic"));
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setPartitions(1);
     request.setDescription("Test topic created by integration test");
 
@@ -104,7 +112,7 @@ public class TopicResourceIT extends BaseEntityIT<Topic, CreateTopic> {
   protected CreateTopic createRequest(String name, TestNamespace ns) {
     CreateTopic request = new CreateTopic();
     request.setName(name);
-    request.setService(sharedService.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setPartitions(1);
 
     return request;

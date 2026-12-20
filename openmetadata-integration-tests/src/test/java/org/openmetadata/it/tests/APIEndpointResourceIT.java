@@ -63,7 +63,7 @@ public class APIEndpointResourceIT extends BaseEntityIT<APIEndpoint, CreateAPIEn
   }
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("APIEndpointResourceIT");
-  private static APICollection sharedCollection;
+  private static volatile APICollection sharedCollection;
 
   @BeforeAll
   static void createSharedCollection() {
@@ -79,7 +79,15 @@ public class APIEndpointResourceIT extends BaseEntityIT<APIEndpoint, CreateAPIEn
 
   @AfterAll
   static void deleteSharedCollection() {
+    sharedCollection = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private APICollection resolveCollection(TestNamespace ns) {
+    APICollection collection = sharedCollection;
+    return collection != null && ns.belongsTo(APIEndpointResourceIT.class)
+        ? collection
+        : getOrCreateAPICollection(ns);
   }
 
   // ===================================================================
@@ -91,7 +99,7 @@ public class APIEndpointResourceIT extends BaseEntityIT<APIEndpoint, CreateAPIEn
     return new CreateAPIEndpoint()
         .withName(ns.prefix("apiendpoint"))
         .withDescription("Test API endpoint created by integration test")
-        .withApiCollection(sharedCollection.getFullyQualifiedName())
+        .withApiCollection(resolveCollection(ns).getFullyQualifiedName())
         .withEndpointURL(URI.create("https://localhost:8585/api/v1/users"))
         .withRequestMethod(APIRequestMethod.GET);
   }
@@ -103,7 +111,7 @@ public class APIEndpointResourceIT extends BaseEntityIT<APIEndpoint, CreateAPIEn
     return new CreateAPIEndpoint()
         .withName(name)
         .withDescription("Test API endpoint")
-        .withApiCollection(sharedCollection.getFullyQualifiedName())
+        .withApiCollection(resolveCollection(ns).getFullyQualifiedName())
         .withEndpointURL(URI.create("https://localhost:8585/api/v1/endpoint-" + safeId))
         .withRequestMethod(APIRequestMethod.GET);
   }
