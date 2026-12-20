@@ -27,6 +27,7 @@ from metadata.generated.schema.entity.services.connections.testConnectionDefinit
 from metadata.generated.schema.metadataIngestion.workflow import OpenMetadataWorkflowConfig
 from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.models.barrier import Barrier
+from metadata.ingestion.source.database.saps4hanaapplication.activity import collect, publish
 from metadata.ingestion.source.database.saps4hanaapplication.client import RejectedService, SapClient, Service
 from metadata.ingestion.source.database.saps4hanaapplication.metadata import SapS4HanaApplicationSource
 from metadata.ingestion.source.database.saps4hanaapplication.parser import Reference, parse_metadata
@@ -572,3 +573,182 @@ def test_duplicate_navigation_constraints_yield_one_foreign_key():
     )
     _, item = parse_metadata(document)
     assert item.references == [Reference(["OrderID"], "Header", ["OrderID"])]
+
+
+def activity_row(**fields):
+    return {"Day": "2026-12-17", "Service": "API_ORDER", "EntitySet": "Items", "RequestId": "r1", **fields}
+
+
+def activity_page(rows, link=None):
+    page = {"results": rows}
+    if link:
+        page["__next"] = link
+    return 200, json.dumps({"d": page}).encode()
+
+
+def test_activity_gateway_counts_and_lineage(http):
+
+    replies, transport = http
+    path = "/sap/opu/odata/sap/Z_ACTIVITY_SRV/ActivitySet"
+    mapping = {
+        "SourceService": "API_ORDER",
+        "SourceEntitySet": "Orders",
+        "SourceColumn": "ID",
+        "TargetColumn": "OrderID",
+    }
+    replies.extend(
+        [
+            activity_page([activity_row(), activity_row(**mapping)], HOST + path + "?$skiptoken=2"),
+            activity_page([activity_row(**mapping), activity_row(RequestId="r2")]),
+        ]
+    )
+    report = collect(SapClient(config(services=["API_ORDER"])), "Z_ACTIVITY_SRV", "2026-12-17")
+    assert report.reads == {("API_ORDER", "Items"): {"r1", "r2"}}
+    assert report.edges == {(("API_ORDER", "Orders"), ("API_ORDER", "Items")): {"OrderID": {"ID"}}}
+    assert all(call.args[0].url.startswith(HOST + path + "?") for call in transport.call_args_list)
+    assert "%24skiptoken=2" in transport.call_args_list[1].args[0].url
+
+
+@pytest.mark.parametrize("link", ["https://other.example/ActivitySet", "/sap/opu/odata/sap/Z_ACTIVITY_SRV/Orders"])
+def test_activity_rejects_redirected_pages(http, link):
+
+    replies, transport = http
+    replies.append(activity_page([activity_row()], link))
+    with pytest.raises(ValueError, match="pagination"):
+        collect(SapClient(config(services=["API_ORDER"])), "Z_ACTIVITY_SRV", "2026-12-17")
+    assert transport.call_count == 1
+
+
+@pytest.mark.parametrize("apply,existing", [(False, 0), (True, 0), (True, 1), (True, 2)])
+def test_activity_sdk_payloads(http, apply, existing):
+    from metadata.generated.schema.entity.services.connections.metadata.openMetadataConnection import (
+        OpenMetadataConnection,
+    )
+    from metadata.ingestion.ometa.ometa_api import OpenMetadata
+
+    replies, _ = http
+    config_api = OpenMetadataConnection.model_validate(
+        {
+            "hostPort": "https://metadata.example.com/api",
+            "authProvider": "openmetadata",
+            "securityConfig": {"jwtToken": "test"},
+            "enableVersionValidation": False,
+        }
+    )
+    metadata = OpenMetadata(config_api)
+    replies.append(
+        activity_page(
+            [
+                activity_row(
+                    SourceService="API_ORDER", SourceEntitySet="Orders", SourceColumn="ID", TargetColumn="OrderID"
+                )
+            ]
+        )
+    )
+    client = SapClient(config(services=["API_ORDER"]))
+    report = collect(client, "Z_ACTIVITY_SRV", "2026-12-17")
+    prefix = "S4.Client_100.API_ORDER."
+
+    def get(path, **kwargs):
+        if path.startswith("/usage/"):
+            return {"usage": [{"date": report.day, "dailyStats": {"count": existing}}] if existing else []}
+        if path.startswith("/lineage/"):
+            return None
+        name = path.split("?")[0].split(".")[-1]
+        col = "ID" if name == "Orders" else "OrderID"
+        return {
+            "id": "11111111-1111-1111-1111-111111111111",
+            "name": name,
+            "fullyQualifiedName": prefix + name,
+            "columns": [{"name": col, "dataType": "INT", "fullyQualifiedName": prefix + name + "." + col}],
+        }
+
+    metadata.client = Mock()
+    metadata.client.get.side_effect = get
+    if existing == 2:
+        with pytest.raises(ValueError, match="Conflicting usage"):
+            publish(metadata, "S4", "100", report, apply=apply)
+        assert not metadata.client.put.called and not metadata.client.post.called
+        return
+    publish(metadata, "S4", "100", report, apply=apply)
+    if not apply:
+        assert not metadata.client.put.called and not metadata.client.post.called
+        return
+    request = metadata.client.put.call_args
+    assert request.args[0].endswith("/table/name/" + prefix + "Orders/table/name/" + prefix + "Items")
+    (mapping,) = json.loads(request.kwargs["data"])["columnsLineage"]
+    assert mapping["fromColumns"] == [prefix + "Orders.ID"]
+    assert mapping["toColumn"] == prefix + "Items.OrderID"
+    if existing:
+        assert not metadata.client.post.called
+    else:
+        assert json.loads(metadata.client.post.call_args.kwargs["data"]) == {"date": report.day, "count": 1}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"Service": "PRIVATE"},
+        {"Day": "2026-12-18"},
+        {"SourceService": "PRIVATE", "SourceEntitySet": "Orders"},
+        {"SourceService": "API_ORDER", "SourceEntitySet": "Orders", "TargetColumn": "ID"},
+        {"SourceService": "API_ORDER", "SourceEntitySet": "Items"},
+        {"RequestId": ""},
+    ],
+)
+def test_activity_rejects_invalid_evidence(http, fields):
+    replies, _ = http
+    replies.append(activity_page([activity_row(**fields)]))
+    with pytest.raises(ValueError):
+        collect(SapClient(config(services=["API_ORDER"])), "Z_ACTIVITY_SRV", "2026-12-17")
+
+
+def test_activity_requires_unambiguous_services(http):
+    _, transport = http
+    for services in (None, ["/sap/opu/odata/sap/API_ORDER", "/sap/opu/odata/other/API_ORDER"]):
+        with pytest.raises(ValueError):
+            collect(SapClient(config(services=services)), "Z_ACTIVITY_SRV", "2026-12-17")
+    assert not transport.called
+
+
+def test_activity_separates_usage_and_table_only_dependencies(http):
+    replies, _ = http
+    replies.append(
+        activity_page(
+            [activity_row(), activity_row(RequestId=None, SourceService="API_ORDER", SourceEntitySet="Orders")]
+        )
+    )
+    report = collect(SapClient(config(services=["API_ORDER"])), "Z_ACTIVITY_SRV", "2026-12-17")
+    assert report.reads == {("API_ORDER", "Items"): {"r1"}}
+    assert report.edges == {(("API_ORDER", "Orders"), ("API_ORDER", "Items")): {}}
+
+
+def test_activity_cli_dry_run(http, monkeypatch, tmp_path):
+    import sys
+
+    from metadata.ingestion.source.database.saps4hanaapplication.activity import main
+
+    replies, transport = http
+    template = Path(__file__).resolve().parents[4] / "src/metadata/examples/workflows/saps4hanaapplication.yaml"
+    workflow = yaml.safe_load(template.read_text())
+    workflow["workflowConfig"]["openMetadataServerConfig"].update(
+        hostPort="https://metadata.example.com/api", enableVersionValidation=False
+    )
+    path = tmp_path / "sap.yaml"
+    path.write_text(yaml.safe_dump(workflow))
+    monkeypatch.setattr(sys, "argv", ["activity", str(path), "--feed", "Z_ACTIVITY_SRV", "--day", "2026-12-17"])
+    name = "SAP_S4HANA.Client_100.API_SALES_ORDER_SRV.Items"
+    table = {"id": "11111111-1111-1111-1111-111111111111", "name": "Items", "fullyQualifiedName": name, "columns": []}
+    replies.extend(
+        [
+            activity_page([activity_row(Service="API_SALES_ORDER_SRV")]),
+            (200, json.dumps(table).encode()),
+            (200, b'{"usage":[]}'),
+        ]
+    )
+    main()
+    calls = [call.args[0] for call in transport.call_args_list]
+    assert [req.method for req in calls] == ["GET", "GET", "GET"]
+    assert "/Z_ACTIVITY_SRV/ActivitySet?" in calls[0].url
+    assert name in calls[1].url
+    assert "/usage/table/" in calls[2].url
