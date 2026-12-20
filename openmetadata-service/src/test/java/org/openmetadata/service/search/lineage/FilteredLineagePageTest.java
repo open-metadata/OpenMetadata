@@ -44,6 +44,22 @@ class FilteredLineagePageTest {
   }
 
   @Test
+  void nodeCountsIncludeOnlyVisibleChildrenKeptByTheGraphFilter() {
+    Walk walk =
+        new Walk()
+            .downstream(ROOT, "visible", 1)
+            .downstream(ROOT, "hidden", 1)
+            .downstream(ROOT, "unmatched", 1)
+            .upstream("hiddenUp", ROOT, -1);
+    FilteredLineagePage page =
+        FilteredLineagePage.of(walk.result, ROOT, Set.of("visible", "hidden", "hiddenUp"));
+    Set<String> visible = Set.of(ROOT, "visible", "unmatched");
+
+    assertEquals(1, page.downstreamCount(ROOT, visible));
+    assertEquals(0, page.upstreamCount(ROOT, visible));
+  }
+
+  @Test
   void upstreamMatchKeepsTheNodesBetweenItAndTheRoot() {
     Walk walk = new Walk().upstream("near", ROOT, -1).upstream("far", "near", -2);
     walk.upstream("unrelated", ROOT, -1);
@@ -66,6 +82,20 @@ class FilteredLineagePageTest {
     assertEquals(children.subList(0, 50), shownChildren(page.select(ROOT, 0, 50).shown()));
     assertEquals(children.subList(50, 60), shownChildren(page.select(ROOT, 50, 50).shown()));
     assertEquals(60, page.downstreamCount(ROOT));
+  }
+
+  @Test
+  void childrenArePagedByEntityNameNotByFqnLikeTheUnfilteredPage() {
+    String zeta = "svc.db.a_schema.zeta";
+    String alpha = "svc.db.b_schema.alpha";
+    String mid = "svc.db.c_schema.Mid";
+    Walk walk = new Walk();
+    List.of(zeta, alpha, mid).forEach(child -> walk.downstream(ROOT, child, 1));
+
+    FilteredLineagePage page = FilteredLineagePage.of(walk.result, ROOT, Set.of(zeta, alpha, mid));
+
+    assertEquals(List.of(alpha, mid), shownChildren(page.select(ROOT, 0, 2).shown()));
+    assertEquals(List.of(zeta), shownChildren(page.select(ROOT, 2, 2).shown()));
   }
 
   @Test

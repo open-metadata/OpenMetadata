@@ -110,9 +110,7 @@ const StaticSampleConfig = ({
               onFieldChange('profileSampleType', value as ProfileSampleType)
             }>
             {(item) => (
-              <Select.Item id={item.id} key={item.id}>
-                <Typography size="text-sm">{item.label}</Typography>
-              </Select.Item>
+              <Select.Item id={item.id} key={item.id} label={item.label} />
             )}
           </Select>
         </div>
@@ -132,9 +130,7 @@ const StaticSampleConfig = ({
               onFieldChange('samplingMethodType', value as SamplingMethodType)
             }>
             {(item) => (
-              <Select.Item id={item.id} key={item.id}>
-                <Typography size="text-sm">{item.label}</Typography>
-              </Select.Item>
+              <Select.Item id={item.id} key={item.id} label={item.label} />
             )}
           </Select>
         </div>
@@ -285,9 +281,11 @@ const DynamicSampleConfig = ({
                           )
                         }>
                         {(item) => (
-                          <Select.Item id={item.id} key={item.id}>
-                            <Typography size="text-sm">{item.label}</Typography>
-                          </Select.Item>
+                          <Select.Item
+                            id={item.id}
+                            key={item.id}
+                            label={item.label}
+                          />
                         )}
                       </Select>
                     </div>
@@ -311,9 +309,11 @@ const DynamicSampleConfig = ({
                           )
                         }>
                         {(item) => (
-                          <Select.Item id={item.id} key={item.id}>
-                            <Typography size="text-sm">{item.label}</Typography>
-                          </Select.Item>
+                          <Select.Item
+                            id={item.id}
+                            key={item.id}
+                            label={item.label}
+                          />
                         )}
                       </Select>
                     </div>
@@ -427,9 +427,7 @@ const ProfileSampleConfigField = (props: FieldProps<ProfileSampleConfig>) => {
           value={sampleConfigType}
           onChange={handleConfigTypeChange}>
           {(item) => (
-            <Select.Item id={item.id} key={item.id}>
-              <Typography size="text-sm">{item.label}</Typography>
-            </Select.Item>
+            <Select.Item id={item.id} key={item.id} label={item.label} />
           )}
         </Select>
       </div>

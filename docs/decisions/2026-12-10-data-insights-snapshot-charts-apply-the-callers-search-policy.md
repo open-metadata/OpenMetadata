@@ -3,14 +3,15 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-10 (initial); v2 2026-12-11 (indexes whose owners are not nested;
   report charts; defaults 6 and 7 decided); v3 2026-12-11 (incomplete owners lookups fail;
-  indexes added by an operator; report chart filters)
+  indexes added by an operator; report chart filters); v4 2026-12-14 (an incomplete filtered read
+  answers 503)
 - **Deciders:** Search and access control maintainers
 - **Guard:** `DataInsightSnapshotFieldsTest`, `DataInsightSnapshotPolicyTest`,
   `DataInsightCopyIndexesTest`, `SearchPolicyPushdownSnapshotTest`, `ReadPolicyFactorySnapshotTest`,
   `SearchGatewayTest`, `ElasticSearchDataInsightChartPolicyTest`,
   `OpenSearchDataInsightChartPolicyTest`, `NonNestedOwnerIndexesTest`, `DataInsightReportAccessTest`,
   `DataInsightChartQueryTest`, `KpiRepositoryTest`, `DataInsightSnapshotAccessIT`,
-  `DataInsightCopySearchAccessIT`
+  `DataInsightCopySearchAccessIT`, `SearchPolicyRendererIncompleteReadTest`
 - **Related:** open-metadata/openmetadata-collate#9310;
   ADR:2026-11-03-search-applies-the-same-access-rules-as-entity-reads (v5 withdraws its "empty when
   scoped" rule); ADR:2026-11-03-tag-conditions-see-the-tags-of-inline-children
@@ -45,8 +46,8 @@ indexes.
 - An unknown leaf excludes the rows it reaches and marks the policy inexact. A Data Insights chart
   needs exact rows, live or snapshot, so a policy that reaches an unknown leaf, or that was
   approximated when compiled, gets 403 instead of a count. A filtered chart read whose response
-  reports failed shards or a time-out gets 403 too, and a chart request must go to the one index
-  its policy was chosen for (`DataInsightChartQuery.requireRequestIndex`).
+  reports failed shards or a time-out gets 503 and no count (v4), and a chart request must go to
+  the one index its policy was chosen for (`DataInsightChartQuery.requireRequestIndex`).
 - Snapshot indexes written before 1.13 map `owners` as a plain object, where an owner condition
   cannot be rendered: Elasticsearch answers a nested query on such a path with no match and no
   error, and OpenSearch fails the shard. When a filtered caller's snapshot policy reads owners, the
@@ -146,3 +147,14 @@ Each is one place in the code, so it can be changed on its own:
   name fields the copy does not map); callers pass `include_aggregations=false`. Not changed here.
 - Scope: the live mappings of `llmModel`, `mcpServer` and `aiApplication` have no `reviewers`
   field and the live `mcpServer` mapping has no `service` field; adding them is not changed here.
+
+## Amendment
+
+**v4, 2026-12-14: an incomplete filtered read answers 503.** A filtered chart read whose response
+reports failed shards or a time-out was refused with 403. It is still refused, with no partial
+count, but the status is now 503 (`SearchPolicyRenderer.refuseIncompleteRestrictedRead`). A time-out
+or a failed shard is a passing state of the cluster, not a decision about the caller: clients treat
+a 403 as final and stop, and a later attempt at the same read can succeed. A policy that reaches an
+unknown leaf or was approximated when compiled still gets 403, because no retry changes it. Guard:
+`SearchPolicyRendererIncompleteReadTest`, `ElasticSearchDataInsightChartPolicyTest`,
+`OpenSearchDataInsightChartPolicyTest`.

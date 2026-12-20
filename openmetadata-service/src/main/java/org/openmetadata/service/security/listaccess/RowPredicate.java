@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
+import org.openmetadata.service.security.listaccess.TeamTree.TeamMembers;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /**
@@ -108,17 +109,23 @@ public sealed interface RowPredicate {
   /**
    * A team owner of the row is one of {@code teams}, or a user owner is a member of one. That is the
    * row half of {@code matchTeam()}, which counts both. Non-SQL pushdown engines also receive the
-   * bounded set of live member user ids when {@code membersComplete} is true.
+   * bounded set of live member user ids when {@code membersComplete} is true, and Fuseki the digest
+   * of every live member ({@code memberDigest}, null when there are too many to load).
    */
-  record OwnerUnderTeams(Set<UUID> teams, Set<UUID> members, boolean membersComplete)
+  record OwnerUnderTeams(
+      Set<UUID> teams, Set<UUID> members, boolean membersComplete, String memberDigest)
       implements OwnerMatch {
     public OwnerUnderTeams {
       teams = nonEmpty(teams, "teams");
       members = Set.copyOf(members);
     }
 
+    public OwnerUnderTeams(Set<UUID> teams, Set<UUID> members, boolean membersComplete) {
+      this(teams, members, membersComplete, null);
+    }
+
     public OwnerUnderTeams(Set<UUID> teams) {
-      this(teams, Set.of(), false);
+      this(teams, Set.of(), false, null);
     }
   }
 
@@ -315,11 +322,13 @@ public sealed interface RowPredicate {
   }
 
   static RowPredicate ownerUnderTeams(Set<UUID> teams) {
-    return ownerUnderTeams(teams, Set.of(), false);
+    return ownerUnderTeams(teams, TeamMembers.unexpanded());
   }
 
-  static RowPredicate ownerUnderTeams(Set<UUID> teams, Set<UUID> members, boolean membersComplete) {
-    return teams.isEmpty() ? FALSE : new OwnerUnderTeams(teams, members, membersComplete);
+  static RowPredicate ownerUnderTeams(Set<UUID> teams, TeamMembers members) {
+    return teams.isEmpty()
+        ? FALSE
+        : new OwnerUnderTeams(teams, members.users(), members.complete(), members.digest());
   }
 
   static RowPredicate inDomains(Set<String> domainFqns) {

@@ -33,6 +33,7 @@ import {
   FieldBucket,
   isResultsSearch,
   openExplore,
+  openQuickFilter,
   queryFilterOf,
   serveExplore,
 } from '../advanced-search/queryBuilder';
@@ -222,7 +223,7 @@ const pick = async (
   key: string,
   search?: string
 ) => {
-  await userEvent.click(page.getByTestId(`search-dropdown-${label}`));
+  await openQuickFilter(label);
   if (search) {
     await userEvent.fill(menu().getByTestId('search-input'), search);
 

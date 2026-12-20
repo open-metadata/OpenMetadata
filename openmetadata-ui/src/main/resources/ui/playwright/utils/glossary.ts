@@ -460,14 +460,18 @@ export const verifyWorkflowInstanceExists = async (
             glossaryTermFqn
           );
 
-          return snapshot.instances.length;
+          // The history card fetches once on mount, so an instance without stage rows yet renders
+          // "No Workflow History Found" and never recovers; wait for a stage row, not just the instance.
+          return snapshot.instances.some(
+            (instance) => instance.stages.length > 0
+          );
         },
         {
-          message: `a ${GLOSSARY_TERM_APPROVAL_WORKFLOW} instance to exist for ${glossaryTermFqn}`,
+          message: `a ${GLOSSARY_TERM_APPROVAL_WORKFLOW} instance with recorded stages to exist for ${glossaryTermFqn}`,
           ...WORKFLOW_POLL,
         }
       )
-      .toBeGreaterThan(0);
+      .toBe(true);
   } catch (error) {
     throw new Error(
       `No ${GLOSSARY_TERM_APPROVAL_WORKFLOW} instance for ${glossaryTermFqn}. ${

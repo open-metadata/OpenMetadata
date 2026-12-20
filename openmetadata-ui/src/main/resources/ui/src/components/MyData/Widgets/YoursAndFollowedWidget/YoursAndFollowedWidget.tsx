@@ -19,11 +19,11 @@ import React, { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
-import { useIsAiMode } from '../../../../hooks/useAppMode';
 import { useOwnedAndFollowed } from '../../../../hooks/useOwnedAndFollowed';
 import { usePersonalSpaceStore } from '../../../../hooks/usePersonalSpaceStore';
 import { WidgetCommonProps } from '../../../../interface/customization.interface';
 import { getUserPath } from '../../../../utils/RouterUtils';
+import { isAiShell } from '../../../../utils/SettingsModalLinkUtils';
 import TopicCard from '../Common/TopicWidget/TopicCard';
 import TopicFilterChips from '../Common/TopicWidget/TopicFilterChips';
 import { TOPIC_FILTERED_BODY_CLASSES } from '../Common/TopicWidget/topicRowStyles';
@@ -54,7 +54,7 @@ const YoursAndFollowedWidget: React.FC<YoursAndFollowedWidgetProps> = ({
   const { t } = useTranslation();
   const navigate = useNavigate();
   const currentUser = useApplicationStore((state) => state.currentUser);
-  const isAiMode = useIsAiMode();
+  const isAiMode = isAiShell();
   const openPersonalSpace = usePersonalSpaceStore((state) => state.open);
   const [pickedFilter, setPickedFilter] = useState<TrackedFilter>();
   const {

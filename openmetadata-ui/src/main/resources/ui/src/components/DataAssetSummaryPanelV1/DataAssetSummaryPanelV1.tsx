@@ -12,15 +12,15 @@
  */
 import { Owner, Typography } from '@openmetadata/ui-core-components';
 import { AxiosError } from 'axios';
-import classNames from 'classnames';
 import { Operation } from 'fast-json-patch';
 import { isEmpty } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ENTITY_PATH } from '../../constants/constants';
 import {
-  SUMMARY_SECTION_CLASS_NAME,
-  SUMMARY_SECTION_HEADER_CLASS_NAME,
+  OWNERS_CONTENT_CLASS_NAME,
+  OWNERS_HEADER_CLASS_NAME,
+  OWNERS_SECTION_CLASS_NAME,
 } from '../../constants/EntitySummaryPanelUtils.constant';
 import { PROFILER_FILTER_RANGE } from '../../constants/profiler.constant';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
@@ -68,16 +68,6 @@ import {
   TestCaseStatusCounts,
 } from '../DataAssetSummaryPanelV1/DataAssetSummaryPanelV1.interface';
 
-const OWNERS_SECTION_CLASS = classNames(
-  'owners-section',
-  SUMMARY_SECTION_CLASS_NAME
-);
-const OWNERS_HEADER_CLASS = classNames(
-  'owners-header',
-  SUMMARY_SECTION_HEADER_CLASS_NAME
-);
-const OWNERS_CONTENT_CLASS = 'owners-content tw:px-3.5';
-
 // Entity types that share the "common" summary layout (description, overview,
 // data quality, lineage, owners, domains, tier, glossary terms, tags, data products).
 const COMMON_LAYOUT_ENTITY_TYPES = new Set<EntityType>([
@@ -124,6 +114,8 @@ const COMMON_LAYOUT_ENTITY_TYPES = new Set<EntityType>([
   EntityType.WORKFLOW_DEFINITION,
   EntityType.DATA_CONTRACT,
   EntityType.QUERY,
+  EntityType.AI_SKILL,
+  EntityType.PROMPT_TEMPLATE,
   EntityType.AI_APPLICATION,
   EntityType.LLM_MODEL,
   EntityType.MCP_SERVER,
@@ -646,11 +638,11 @@ export const DataAssetSummaryPanelV1 = ({
           />
         )}
         <div
-          className={OWNERS_SECTION_CLASS}
+          className={OWNERS_SECTION_CLASS_NAME}
           key={`owners-${dataAsset.id}-${
             (dataAsset.owners as EntityReference[])?.length || 0
           }`}>
-          <div className={OWNERS_HEADER_CLASS}>
+          <div className={OWNERS_HEADER_CLASS_NAME}>
             <Typography size="text-xs" weight="semibold">
               {t('label.owner-plural')}
             </Typography>
@@ -667,7 +659,7 @@ export const DataAssetSummaryPanelV1 = ({
               />
             )}
           </div>
-          <div className={OWNERS_CONTENT_CLASS}>
+          <div className={OWNERS_CONTENT_CLASS_NAME}>
             <Owner
               hasPermission={editOwnerPermission}
               isCompactView={false}
@@ -754,11 +746,11 @@ export const DataAssetSummaryPanelV1 = ({
         onDescriptionUpdate={handleDescriptionUpdate}
       />
       <div
-        className={OWNERS_SECTION_CLASS}
+        className={OWNERS_SECTION_CLASS_NAME}
         key={`owners-${dataAsset.id}-${
           (dataAsset.owners as EntityReference[])?.length || 0
         }`}>
-        <div className={OWNERS_HEADER_CLASS}>
+        <div className={OWNERS_HEADER_CLASS_NAME}>
           <Typography size="text-xs" weight="semibold">
             {t('label.owner-plural')}
           </Typography>
@@ -775,7 +767,7 @@ export const DataAssetSummaryPanelV1 = ({
             />
           )}
         </div>
-        <div className={OWNERS_CONTENT_CLASS}>
+        <div className={OWNERS_CONTENT_CLASS_NAME}>
           <Owner
             hasPermission={editOwnerPermission}
             isCompactView={false}
@@ -821,11 +813,11 @@ export const DataAssetSummaryPanelV1 = ({
         onDescriptionUpdate={handleDescriptionUpdate}
       />
       <div
-        className={OWNERS_SECTION_CLASS}
+        className={OWNERS_SECTION_CLASS_NAME}
         key={`owners-${dataAsset.id}-${
           (dataAsset.owners as EntityReference[])?.length || 0
         }`}>
-        <div className={OWNERS_HEADER_CLASS}>
+        <div className={OWNERS_HEADER_CLASS_NAME}>
           <Typography size="text-xs" weight="semibold">
             {t('label.owner-plural')}
           </Typography>
@@ -842,7 +834,7 @@ export const DataAssetSummaryPanelV1 = ({
             />
           )}
         </div>
-        <div className={OWNERS_CONTENT_CLASS}>
+        <div className={OWNERS_CONTENT_CLASS_NAME}>
           <Owner
             hasPermission={editOwnerPermission}
             isCompactView={false}
@@ -908,11 +900,11 @@ export const DataAssetSummaryPanelV1 = ({
       />
       {dataAsset.owners && (
         <div
-          className={OWNERS_SECTION_CLASS}
+          className={OWNERS_SECTION_CLASS_NAME}
           key={`owners-${dataAsset.id}-${
             (dataAsset.owners as EntityReference[])?.length || 0
           }`}>
-          <div className={OWNERS_HEADER_CLASS}>
+          <div className={OWNERS_HEADER_CLASS_NAME}>
             <Typography size="text-xs" weight="semibold">
               {t('label.owner-plural')}
             </Typography>
@@ -929,7 +921,7 @@ export const DataAssetSummaryPanelV1 = ({
               />
             )}
           </div>
-          <div className={OWNERS_CONTENT_CLASS}>
+          <div className={OWNERS_CONTENT_CLASS_NAME}>
             <Owner
               hasPermission={editOwnerPermission}
               isCompactView={false}

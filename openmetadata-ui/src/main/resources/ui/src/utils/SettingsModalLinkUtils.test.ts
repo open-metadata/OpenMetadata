@@ -684,6 +684,16 @@ describe('user page links', () => {
     expect(getSettingsLink(getUserPath('alice', tab))).toBe(`?a=1#${hash}`);
   });
 
+  it('opens a task-about-user link (activity feed › tasks) on the Tasks tab', () => {
+    useAppModeStore.getState().setMode(AI_APP_MODE);
+
+    expect(
+      getSettingsLink(
+        getUserPath('alice', EntityTabs.ACTIVITY_FEED, EntityTabs.TASKS)
+      )
+    ).toBe('#members/user/alice/tasks');
+  });
+
   it.each(['john.doe', 'a b', '100%', 'x/y', 'why?', 'u#1'])(
     'opens the Members user detail for %s',
     (name) => {

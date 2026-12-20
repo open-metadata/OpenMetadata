@@ -227,6 +227,12 @@ def test_every_gate_passes_when_nothing_is_selected(workflow, gate):
     [
         pytest.param({"static": "true"}, {"static": "success"}, None, id="lint-only"),
         pytest.param(
+            {"static": "true", "airflow-apis": "true"},
+            {"static": "success", "airflow": "failure"},
+            "airflow-apis: expected success, got failure",
+            id="stale-airflow-lock",
+        ),
+        pytest.param(
             {"static": "true", "python": "true"},
             {"static": "failure", "unit": "success"},
             "python-static-checks: expected success, got failure",
@@ -343,12 +349,11 @@ def test_a_step_gate_checks_out_the_repository_whenever_a_suite_runs(workflow, g
             assert plan[selector] == any(plan[suite] for suite in suites), matched
 
 
-INTEGRATION = {"java-it": "true", "java-it-redis": "true"}
+INTEGRATION = {"java-it": "true"}
 INTEGRATION_PASSED = {
     "integration-test-build": "success",
     "it-mysql-elasticsearch": "success",
-    "it-postgres-opensearch": "success",
-    "it-postgres-elasticsearch-redis": "success",
+    "it-postgres-opensearch-redis": "success",
 }
 
 
@@ -389,21 +394,15 @@ INTEGRATION_PASSED = {
         ),
         pytest.param(
             INTEGRATION,
-            {**INTEGRATION_PASSED, "it-postgres-opensearch": "cancelled"},
-            "it-postgres-opensearch: expected success, got cancelled",
-            id="opensearch-cancelled",
+            {**INTEGRATION_PASSED, "it-postgres-opensearch-redis": "cancelled"},
+            "it-postgres-opensearch-redis: expected success, got cancelled",
+            id="opensearch-redis-cancelled",
         ),
         pytest.param(
             INTEGRATION,
-            {**INTEGRATION_PASSED, "it-postgres-elasticsearch-redis": "failure"},
-            "it-postgres-elasticsearch-redis: expected success, got failure",
-            id="redis-failure",
-        ),
-        pytest.param(
-            {"java-it": "true"},
-            {**INTEGRATION_PASSED, "it-postgres-elasticsearch-redis": "skipped"},
-            None,
-            id="redis-not-selected",
+            {**INTEGRATION_PASSED, "it-postgres-opensearch-redis": "failure"},
+            "it-postgres-opensearch-redis: expected success, got failure",
+            id="opensearch-redis-failure",
         ),
     ],
 )
