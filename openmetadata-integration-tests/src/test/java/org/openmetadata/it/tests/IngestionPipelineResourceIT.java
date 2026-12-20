@@ -139,7 +139,7 @@ public class IngestionPipelineResourceIT
   private static final Date START_DATE = new DateTime("2022-06-10T15:06:47+00:00").toDate();
   private static final String INGESTION_PIPELINES_PATH = "/v1/services/ingestionPipelines";
   private static final String PUT_BACK_DESCRIPTION = "Edited through a PUT of the masked body";
-  private static DatabaseService sharedService;
+  private static volatile DatabaseService sharedService;
 
   // IngestionPipeline only supports owners,followers fields - no tags, no domain
   {
@@ -164,7 +164,15 @@ public class IngestionPipelineResourceIT
 
   @AfterAll
   void deleteSharedService() {
+    sharedService = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseService resolveService(final TestNamespace ns) {
+    final DatabaseService service = sharedService;
+    return service != null && ns.belongsTo(IngestionPipelineResourceIT.class)
+        ? service
+        : DatabaseServiceTestFactory.createPostgres(ns);
   }
 
   // ===================================================================
@@ -182,7 +190,7 @@ public class IngestionPipelineResourceIT
         .withName(ns.prefix("ingestion"))
         .withDescription("Test ingestion pipeline created by integration test")
         .withPipelineType(PipelineType.METADATA)
-        .withService(sharedService.getEntityReference())
+        .withService(resolveService(ns).getEntityReference())
         .withSourceConfig(sourceConfig)
         .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
   }
@@ -198,7 +206,7 @@ public class IngestionPipelineResourceIT
         .withName(name)
         .withDescription("Test ingestion pipeline")
         .withPipelineType(PipelineType.METADATA)
-        .withService(sharedService.getEntityReference())
+        .withService(resolveService(ns).getEntityReference())
         .withSourceConfig(sourceConfig)
         .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
   }
