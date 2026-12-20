@@ -244,7 +244,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
   }
 
   private Table createTable(TestNamespace ns, List<TagLabel> tags) {
-    return createTableInSchema(ns, sharedSchema, tags);
+    return createTableInSchema(ns, resolveSchema(ns), tags);
   }
 
   /** For a test that filters by service: a table in a chain of its own. */
@@ -254,7 +254,7 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
   // Tables only read their schema, so one service, database and schema per class run is enough.
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("TestCaseResourceIT");
-  private static DatabaseSchema sharedSchema;
+  private static volatile DatabaseSchema sharedSchema;
 
   @BeforeAll
   static void createSharedSchema() {
@@ -263,7 +263,15 @@ public class TestCaseResourceIT extends BaseEntityIT<TestCase, CreateTestCase> {
 
   @AfterAll
   static void deleteSharedSchema() {
+    sharedSchema = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private static DatabaseSchema resolveSchema(TestNamespace ns) {
+    DatabaseSchema schema = sharedSchema;
+    return schema != null && ns.belongsTo(TestCaseResourceIT.class)
+        ? schema
+        : createSchemaInOwnService(ns);
   }
 
   private static DatabaseSchema createSchemaInOwnService(TestNamespace ns) {

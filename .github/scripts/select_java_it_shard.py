@@ -37,8 +37,8 @@ DEFAULT_POM_PATH = REPO_ROOT / "openmetadata-integration-tests/pom.xml"
 DEFAULT_TIMINGS_PATH = REPO_ROOT / ".github/java-tests/it-timings.json"
 
 SHARD_COUNTS: dict[str, int] = {
-    "parallel": 4,
-    "isolated": 5,
+    "parallel": 6,
+    "isolated": 4,
     "rdf": 2,
     "multi-node": 1,
 }
