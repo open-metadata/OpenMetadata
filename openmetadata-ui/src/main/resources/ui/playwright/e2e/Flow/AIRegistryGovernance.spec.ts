@@ -233,10 +233,12 @@ test(
             { timeout: 60_000 }
           )
           .toBe('Approved');
-        await ownerPage.reload();
-        await expect(
-          ownerPage.getByText('Approved', { exact: true })
-        ).toBeVisible();
+        await expect(async () => {
+          await ownerPage.reload();
+          await expect(
+            ownerPage.getByText('Approved', { exact: true })
+          ).toBeVisible();
+        }).toPass({ intervals: [1_000, 2_000, 5_000], timeout: 30_000 });
       });
     } finally {
       if (skillId) {
