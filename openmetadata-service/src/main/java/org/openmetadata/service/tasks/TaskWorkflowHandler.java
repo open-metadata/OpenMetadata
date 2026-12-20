@@ -245,37 +245,34 @@ public class TaskWorkflowHandler {
       String comment,
       String user,
       ChangeRequestReview review) {
+    final ResolutionRequest request =
+        new ResolutionRequest(
+            transitionId,
+            requestedResolutionType,
+            newValue,
+            resolvedPayload,
+            comment,
+            user,
+            review);
     final Task resolved;
     if (OntologyApprovalWorkflow.isReview(task)) {
       resolved =
           serializeOntologyReview(
-              task.getId(),
-              () -> {
-                final Task current = refreshOntologyReviewTask(task);
-                return resolveTaskInScope(
-                    current,
-                    transitionId,
-                    requestedResolutionType,
-                    newValue,
-                    resolvedPayload,
-                    comment,
-                    user,
-                    review);
-              });
+              task.getId(), () -> resolveTaskInScope(refreshOntologyReviewTask(task), request));
     } else {
-      resolved =
-          resolveTaskInScope(
-              task,
-              transitionId,
-              requestedResolutionType,
-              newValue,
-              resolvedPayload,
-              comment,
-              user,
-              review);
+      resolved = resolveTaskInScope(task, request);
     }
     return resolved;
   }
+
+  private record ResolutionRequest(
+      String transitionId,
+      TaskResolutionType requestedResolutionType,
+      String newValue,
+      Object resolvedPayload,
+      String comment,
+      String user,
+      ChangeRequestReview review) {}
 
   private Task refreshOntologyReviewTask(final Task task) {
     final TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
@@ -284,28 +281,20 @@ public class TaskWorkflowHandler {
     return current == null ? task : current;
   }
 
-  private Task resolveTaskInScope(
-      Task task,
-      String transitionId,
-      TaskResolutionType requestedResolutionType,
-      String newValue,
-      Object resolvedPayload,
-      String comment,
-      String user,
-      ChangeRequestReview review) {
+  private Task resolveTaskInScope(final Task task, final ResolutionRequest request) {
     Task resolved;
     try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
       requireNotCancelled(task);
       resolved =
           resolveInScope(
               task,
-              transitionId,
-              requestedResolutionType,
-              newValue,
-              resolvedPayload,
-              comment,
-              user,
-              review);
+              request.transitionId(),
+              request.requestedResolutionType(),
+              request.newValue(),
+              request.resolvedPayload(),
+              request.comment(),
+              request.user(),
+              request.review());
     }
     return resolved;
   }

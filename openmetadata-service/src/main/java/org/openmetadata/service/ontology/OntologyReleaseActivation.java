@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import org.openmetadata.schema.OntologyDefinition;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.entity.data.OntologyRelease;
@@ -19,6 +20,7 @@ import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.OntologyReleaseRepository;
 import org.openmetadata.service.jdbi3.OntologyRepository;
@@ -36,13 +38,21 @@ public final class OntologyReleaseActivation {
   private final CollectionDAO dao;
   private final Clock clock;
   private final Consumer<UUID> enqueue;
+  private final Function<UUID, Task> taskLookup;
 
-  public record Access(String user, Consumer<List<? extends OntologyDefinition>> authorize) {}
+  public record Access(
+      String user,
+      Consumer<List<? extends OntologyDefinition>> authorize,
+      Runnable requireEditAll) {
+    public Access(final String user, final Consumer<List<? extends OntologyDefinition>> authorize) {
+      this(user, authorize, () -> {});
+    }
+  }
 
   /**
    * Whether {@code user} cast the deciding approval on this never-yet-activated reviewed release.
    * Lets the deciding reviewer publish via {@code PUT /v1/ontologies/{id}/activation} without
-   * holding {@code EditAll} on the ontology.
+   * holding {@code EditAll} on the ontology. Never throws on missing or malformed entities.
    */
   public boolean isDecidingReviewer(
       final UUID ontologyId, final UUID releaseId, final String user) {
@@ -58,12 +68,13 @@ public final class OntologyReleaseActivation {
           json == null ? null : JsonUtils.readValue(json, OntologyRelease.class);
       allowed =
           release != null
+              && release.getOntology() != null
               && ontologyId.equals(release.getOntology().getId())
               && release.getSealedAt() != null
               && release.getEntityStatus() == EntityStatus.APPROVED
               && release.getReviewTask() != null
               && releaseDao.findActivation(release.getId()) == null
-              && isTaskDecidingReviewer(loadReviewTask(release.getReviewTask()), user);
+              && isTaskDecidingReviewer(findReviewTask(release.getReviewTask()), user);
     }
     return allowed;
   }
@@ -73,11 +84,21 @@ public final class OntologyReleaseActivation {
       final OntologyReleaseRepository releases,
       final Clock clock,
       final Consumer<UUID> enqueue) {
+    this(ontologies, releases, clock, enqueue, OntologyReleaseActivation::defaultTaskLookup);
+  }
+
+  public OntologyReleaseActivation(
+      final OntologyRepository ontologies,
+      final OntologyReleaseRepository releases,
+      final Clock clock,
+      final Consumer<UUID> enqueue,
+      final Function<UUID, Task> taskLookup) {
     this.ontologies = ontologies;
     this.releases = releases;
     this.dao = ontologies.getDaoCollection();
     this.clock = clock;
     this.enqueue = enqueue;
+    this.taskLookup = taskLookup;
   }
 
   public OntologyState activate(
@@ -118,27 +139,46 @@ public final class OntologyReleaseActivation {
     final boolean previouslyActivated =
         dao.ontologyReleaseDAO().findActivation(release.getId()) != null;
     if (release.getEntityStatus() == EntityStatus.DRAFT) {
+      access.requireEditAll().run();
       release = publishWithoutReview(ontologyId, release, access.user());
     }
     requireApprovedOwner(ontologyId, release);
-    if (!previouslyActivated && release.getReviewTask() != null) {
-      requirePublisher(release, access.user());
+    if (previouslyActivated || release.getReviewTask() == null) {
+      access.requireEditAll().run();
+    } else {
+      requirePublisher(release, access);
       requireCurrentCandidate(ontologyId, previous, release);
     }
     return commit(previous, release, access.user());
   }
 
-  private void requirePublisher(final OntologyRelease release, final String user) {
-    final Task task = loadReviewTask(release.getReviewTask());
-    final boolean isRequester =
-        task.getCreatedBy() != null && Objects.equals(user, task.getCreatedBy().getName());
-    if (!isRequester && !isTaskDecidingReviewer(task, user)) {
-      throw new AuthorizationException(
-          "Only the requester or deciding reviewer can publish this ontology release");
+  private void requirePublisher(final OntologyRelease release, final Access access) {
+    final Task task = findReviewTask(release.getReviewTask());
+    final boolean isDecider = isTaskDecidingReviewer(task, access.user());
+    if (!isDecider) {
+      access.requireEditAll().run();
+      final boolean isRequester =
+          task == null
+              || task.getCreatedBy() == null
+              || Objects.equals(access.user(), task.getCreatedBy().getName());
+      if (!isRequester) {
+        throw new AuthorizationException(
+            "Only the requester or deciding reviewer can publish this ontology release");
+      }
     }
   }
 
-  private static Task loadReviewTask(final UUID taskId) {
+  private Task findReviewTask(final UUID taskId) {
+    Task task;
+    try {
+      task = taskLookup.apply(taskId);
+    } catch (EntityNotFoundException ignored) {
+      task = null;
+    }
+    return task;
+  }
+
+  private static Task defaultTaskLookup(final UUID taskId) {
     final TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     return tasks.get(null, taskId, tasks.getFields("createdBy"), Include.ALL, false);
   }
