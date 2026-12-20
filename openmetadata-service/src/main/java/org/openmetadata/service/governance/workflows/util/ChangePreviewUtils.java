@@ -32,6 +32,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.flowable.common.engine.api.FlowableException;
 import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.ai.McpServer;
 import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.type.ChangeDescription;
@@ -41,6 +42,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.resources.ai.AISkillVisibility;
 import org.openmetadata.service.secrets.masker.McpServerMasker;
 
 /**
@@ -384,6 +386,10 @@ public final class ChangePreviewUtils {
 
   private static Map<String, Object> withPreview(
       EntityInterface<?> entity, Object existingPayload, Map<String, FieldDiff> preview) {
+    // A stored task has its own readers. Package values are available on the authorized revision.
+    if (entity instanceof AISkill) {
+      preview.keySet().removeIf(AISkillVisibility::isPackageField);
+    }
     Map<String, Object> updated = cloneAsMutableMap(existingPayload);
     if (preview.isEmpty()) {
       updated.remove(PROPOSED_CHANGES_KEY);

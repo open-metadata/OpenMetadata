@@ -1,6 +1,6 @@
 # Search lineage returns only the assets the caller can view
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR:2026-12-17-lineage-counts-cover-only-the-assets-the-caller-can-view
 - **Revisions:** v1 2026-10-30 (initial); v2 2026-10-30 (cached graphs, entity-count pages, async exports); v3 2026-11-03 (the cache hands out copies); v4 2026-12-17 (migrated to RedisLineageGraphCache)
 - **Deciders:** Mohit Yadav
 - **Guard:** `SubResourceAuthorizationIT` (`lineageSearch_leavesOutNeighboursTheCallerCannotView`,
