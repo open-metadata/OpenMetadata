@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
@@ -13,7 +14,9 @@ import com.fasterxml.jackson.databind.node.TextNode;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import org.junit.jupiter.api.parallel.Isolated;
+import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
@@ -33,13 +36,14 @@ import org.openmetadata.service.migration.utils.MigrationFile;
  * copies too: {@code values}, and {@code meta.previousStored}, which is written back when the
  * setting leaves ENV mode.
  *
- * <p>Isolated: the test parks the stored setting in its pre-upgrade shape. The running server may notice the change and reload its MCP settings in between; each case
- * restores the original row, which it then reloads.
+ * <p>Each case copies the server's stored MCP setting into a settings table of its own and runs the
+ * shipped statement against that copy, with only the table name changed, so the server's row is
+ * never in its pre-upgrade shape and the cases run concurrently with every other class.
  */
-@Isolated
 public class McpTimeoutFieldsMigrationIT {
 
   private static final String CONFIG_TYPE = "mcpConfiguration";
+  private static final String SETTINGS_TABLE = "openmetadata_settings";
   private static final String CONNECT_TIMEOUT = "connectTimeout";
   private static final String READ_TIMEOUT = "readTimeout";
   private static final int LEGACY_TIMEOUT = 30000;
@@ -48,6 +52,9 @@ public class McpTimeoutFieldsMigrationIT {
   private static final String PREVIOUS_STORED = "previousStored";
   private static final String APPLIED_JSON_HASH = "appliedJsonHash";
   private static final String STALE_HASH_VALUE = "hash-of-an-earlier-value";
+
+  private final String copy =
+      "it_" + SETTINGS_TABLE + "_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
 
   /**
    * The snapshot shapes a stored MCP setting can carry. Most rows hold the seed shape: the
@@ -64,25 +71,49 @@ public class McpTimeoutFieldsMigrationIT {
     NONE
   }
 
+  @BeforeEach
+  void copyTheStoredSetting() {
+    assumeFalse(OssTestServer.isExternalMode(), "Reads the embedded server's settings rows");
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(
+            handle -> {
+              handle.execute(
+                  isPostgres()
+                      ? "CREATE TABLE " + copy + " (LIKE " + SETTINGS_TABLE + " INCLUDING ALL)"
+                      : "CREATE TABLE " + copy + " LIKE " + SETTINGS_TABLE);
+              handle
+                  .createUpdate(
+                      "INSERT INTO "
+                          + copy
+                          + " (configType, json, deployment_snapshot) SELECT configType, json,"
+                          + " deployment_snapshot FROM "
+                          + SETTINGS_TABLE
+                          + " WHERE configType = :configType")
+                  .bind("configType", CONFIG_TYPE)
+                  .execute();
+            });
+  }
+
+  @AfterEach
+  void dropTheCopy() {
+    TestSuiteBootstrap.getJdbi()
+        .useHandle(handle -> handle.execute("DROP TABLE IF EXISTS " + copy));
+  }
+
   @ParameterizedTest
   @EnumSource(Snapshot.class)
   void migrationStripsTheTimeoutsFromTheSettingAndItsSnapshot(final Snapshot shape) {
-    assumeFalse(OssTestServer.isExternalMode(), "Rewrites the embedded server's settings rows");
     final StoredRow original = readRow();
     assertNotNull(original, "precondition: the server stored an MCP setting");
     final ObjectNode legacy = withTimeouts(JsonUtils.readTree(original.json()));
-    try {
-      writeLegacyRow(legacy, shape);
-      assertEquals(legacy, JsonUtils.readTree(readRow().json()), "precondition: legacy row stored");
+    writeLegacyRow(legacy, shape);
+    assertEquals(legacy, JsonUtils.readTree(readRow().json()), "precondition: legacy row stored");
 
-      runMigration();
-      assertRepaired(original, shape);
+    runMigration();
+    assertRepaired(original, shape);
 
-      runMigration();
-      assertRepaired(original, shape);
-    } finally {
-      restore(original);
-    }
+    runMigration();
+    assertRepaired(original, shape);
   }
 
   /** The timeouts are gone from the setting and its snapshot, and nothing else is. */
@@ -108,7 +139,7 @@ public class McpTimeoutFieldsMigrationIT {
   }
 
   /** Only a hash that marked the old stored value follows it to the new one. */
-  private static JsonNode expectedHash(final Snapshot shape) {
+  private JsonNode expectedHash(final Snapshot shape) {
     return switch (shape) {
       case RECONCILED -> TextNode.valueOf(storedJsonHash());
       case STALE_HASH -> TextNode.valueOf(STALE_HASH_VALUE);
@@ -148,7 +179,7 @@ public class McpTimeoutFieldsMigrationIT {
    * Written as a row, because the API would refuse the removed fields: that is how these rows came
    * to exist, written before the schema lost them.
    */
-  private static void writeLegacyRow(final ObjectNode legacy, final Snapshot shape) {
+  private void writeLegacyRow(final ObjectNode legacy, final Snapshot shape) {
     final String json = isPostgres() ? "CAST(:json AS JSONB)" : ":json";
     final String snapshot = isPostgres() ? "CAST(:snapshot AS JSONB)" : "CAST(:snapshot AS JSON)";
     TestSuiteBootstrap.getJdbi()
@@ -156,7 +187,9 @@ public class McpTimeoutFieldsMigrationIT {
             handle -> {
               handle
                   .createUpdate(
-                      "UPDATE openmetadata_settings SET json = "
+                      "UPDATE "
+                          + copy
+                          + " SET json = "
                           + json
                           + ", deployment_snapshot = "
                           + snapshot
@@ -172,50 +205,36 @@ public class McpTimeoutFieldsMigrationIT {
   }
 
   /** Sets appliedJsonHash to the stored value's hash, as the reconciliation's write does. */
-  private static String markReconciledSql() {
+  private String markReconciledSql() {
     return isPostgres()
-        ? "UPDATE openmetadata_settings SET deployment_snapshot = jsonb_set(deployment_snapshot, "
+        ? "UPDATE "
+            + copy
+            + " SET deployment_snapshot = jsonb_set(deployment_snapshot, "
             + "'{meta,appliedJsonHash}', to_jsonb(md5(CAST(json AS TEXT)))) "
             + "WHERE configType = :configType"
-        : "UPDATE openmetadata_settings SET deployment_snapshot = JSON_SET(deployment_snapshot, "
+        : "UPDATE "
+            + copy
+            + " SET deployment_snapshot = JSON_SET(deployment_snapshot, "
             + "'$.meta.appliedJsonHash', SHA2(CAST(json AS CHAR), 256)) "
             + "WHERE configType = :configType";
   }
 
-  private static void restore(final StoredRow original) {
-    final String json = isPostgres() ? "CAST(:json AS JSONB)" : ":json";
-    final String snapshot = isPostgres() ? "CAST(:snapshot AS JSONB)" : ":snapshot";
-    TestSuiteBootstrap.getJdbi()
-        .useHandle(
-            handle ->
-                handle
-                    .createUpdate(
-                        "UPDATE openmetadata_settings SET json = "
-                            + json
-                            + ", deployment_snapshot = "
-                            + snapshot
-                            + " WHERE configType = :configType")
-                    .bind("json", original.json())
-                    .bind("snapshot", original.snapshot())
-                    .bind("configType", CONFIG_TYPE)
-                    .execute());
-  }
-
-  private static StoredRow readRow() {
+  private StoredRow readRow() {
     return TestSuiteBootstrap.getJdbi()
         .withHandle(
             handle ->
                 handle
                     .createQuery(
-                        "SELECT json, deployment_snapshot FROM openmetadata_settings "
-                            + "WHERE configType = :configType")
+                        "SELECT json, deployment_snapshot FROM "
+                            + copy
+                            + " WHERE configType = :configType")
                     .bind("configType", CONFIG_TYPE)
                     .map((rs, ctx) -> new StoredRow(rs.getString(1), rs.getString(2)))
                     .findOne()
                     .orElse(null));
   }
 
-  private static String storedJsonHash() {
+  private String storedJsonHash() {
     return TestSuiteBootstrap.getJdbi()
         .withHandle(
             handle ->
@@ -223,13 +242,15 @@ public class McpTimeoutFieldsMigrationIT {
                     .createQuery(
                         "SELECT "
                             + hashOfStoredJson()
-                            + " FROM openmetadata_settings WHERE configType = :configType")
+                            + " FROM "
+                            + copy
+                            + " WHERE configType = :configType")
                     .bind("configType", CONFIG_TYPE)
                     .mapTo(String.class)
                     .one());
   }
 
-  private static void runMigration() {
+  private void runMigration() {
     final List<String> statements =
         MigrationFile.parseSQLFile(
                 migrationFile(isPostgres() ? "postgres" : "mysql").toFile(),
@@ -238,7 +259,10 @@ public class McpTimeoutFieldsMigrationIT {
             .filter(sql -> sql.contains(CONNECT_TIMEOUT))
             .toList();
     assertEquals(1, statements.size(), "one statement repairs the setting and its snapshot");
-    TestSuiteBootstrap.getJdbi().useHandle(handle -> statements.forEach(handle::execute));
+    final String onCopy =
+        statements.getFirst().replaceAll("\\bUPDATE " + SETTINGS_TABLE + "\\b", "UPDATE " + copy);
+    assertNotEquals(statements.getFirst(), onCopy, "the statement runs against the copy");
+    TestSuiteBootstrap.getJdbi().useHandle(handle -> handle.execute(onCopy));
   }
 
   private static Path migrationFile(final String dialect) {

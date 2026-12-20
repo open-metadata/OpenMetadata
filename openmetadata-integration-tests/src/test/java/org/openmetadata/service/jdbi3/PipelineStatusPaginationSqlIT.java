@@ -25,9 +25,10 @@ import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlStatements;
 import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.jdbi.v3.sqlobject.SqlObjects;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
 import org.openmetadata.schema.type.PipelineRuntimeTrend;
@@ -41,7 +42,16 @@ import org.openmetadata.service.jdbi3.locator.ConnectionAwareAnnotationSqlLocato
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.util.RestUtil;
 
-@Isolated("replaces the static Entity collection DAO and pipeline repository")
+/**
+ * Pipeline status pages, filters, runtimes and bulk lookups, and how many stored JSON rows each one
+ * reads.
+ *
+ * <p>The JSON rows are counted through a proxy around the JDBC connection, which reaches the
+ * repository only by swapping the static entity collection DAO to the proxied database and
+ * constructing a pipeline repository, which registers itself as the server's pipeline repository.
+ * Both are process-wide, so the class runs alone.
+ */
+@Tag(TestLane.SERIAL)
 class PipelineStatusPaginationSqlIT {
   private static final String FQN = "pipeline_service.demo_pipeline";
   private static final String OTHER_FQN = "other_pipeline";

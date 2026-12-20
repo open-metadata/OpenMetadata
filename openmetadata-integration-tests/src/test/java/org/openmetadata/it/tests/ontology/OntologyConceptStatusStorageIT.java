@@ -13,9 +13,10 @@ import jakarta.json.JsonPatch;
 import java.net.URI;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.tests.ontology.OntologyCaptureFixture.Fixture;
-import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.OntologyConcept;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.OntologyConceptType;
@@ -24,16 +25,14 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
-import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.util.EntityUtil;
 
-@Isolated("swaps the static Entity collection DAO and repository registry to a scratch database")
+@ExtendWith(TestNamespaceExtension.class)
 class OntologyConceptStatusStorageIT {
   @Test
-  void lifecycleStatusNeverReachesTheRowOrTheVersionHistory() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void lifecycleStatusNeverReachesTheRowOrTheVersionHistory(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final OntologyConcept created =
               fixture.concepts.create(
@@ -71,10 +70,9 @@ class OntologyConceptStatusStorageIT {
   }
 
   @Test
-  void patchesThatSetLifecycleStatusAreRejectedAsServerDerived() {
-    ConnectionType dialect = ScratchDatabase.dialect();
+  void patchesThatSetLifecycleStatusAreRejectedAsServerDerived(TestNamespace ns) {
     withCapture(
-        dialect,
+        ns,
         fixture -> {
           final UUID conceptId = fixture.concepts.create(null, concept(fixture)).getId();
 
