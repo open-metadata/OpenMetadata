@@ -537,6 +537,25 @@ def test_server_stored_empty_service_list_means_discovery(http):
     assert transport.call_args.args[0].url.startswith(CATALOG + "?")
 
 
+def test_discovery_fails_when_all_service_names_collide(http):
+    replies, _ = http
+    source = discovery_source(replies)
+    try:
+        replies.append(
+            catalog(
+                {"ServiceUrl": HOST + "/sap/opu/odata/sap/ZFOO/"},
+                {"ServiceUrl": HOST + "/sap/opu/odata/MYNS/ZFOO/"},
+            )
+        )
+        with pytest.raises(ValueError, match="No SAP services discovered"):
+            list(source.get_database_schema_names())
+        assert not list(source.get_raw_database_schema_names())
+        (failure,) = source.status.failures
+        assert failure.name == "ZFOO"
+    finally:
+        source.close()
+
+
 def test_colliding_services_block_schema_deletion(http, monkeypatch):
     replies, _ = http
     deletions = []

@@ -119,7 +119,7 @@ class SapS4HanaApplicationSource(DatabaseServiceSource):
                 paths = ", ".join(sorted(service.path for service in services))
                 self.status.failed(StackTraceError(name=name, error=f"SAP services share the schema name: {paths}"))
         self.services = {name: next(iter(found)) for name, found in candidates.items() if len(found) == 1}
-        if not candidates:
+        if not self.services:
             raise ValueError("No SAP services discovered")
         yield from self._get_filtered_schema_names()
 
