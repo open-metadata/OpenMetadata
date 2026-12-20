@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { TERM_ADMIN } from '../constants/constants';
-import { getUserRoleRefs } from './UserRoleUtils';
+import { getUserEffectiveRoleRefs, getUserRoleRefs } from './UserRoleUtils';
 
 describe('getUserRoleRefs', () => {
   const role = { id: 'r1', type: 'role', name: 'DataSteward' };
@@ -34,5 +34,31 @@ describe('getUserRoleRefs', () => {
       admin,
       role,
     ]);
+  });
+});
+
+describe('getUserEffectiveRoleRefs', () => {
+  const own = { id: 'r1', type: 'role', name: 'DataSteward' };
+  const inherited = { id: 'r2', type: 'role', name: 'DataConsumer' };
+
+  it('lists the roles inherited from teams after the own roles', () => {
+    expect(
+      getUserEffectiveRoleRefs(
+        { roles: [own], inheritedRoles: [inherited] },
+        'Admin'
+      )
+    ).toEqual([own, inherited]);
+    expect(
+      getUserEffectiveRoleRefs({ inheritedRoles: [inherited] }, 'Admin')
+    ).toEqual([inherited]);
+  });
+
+  it('lists a role held both ways once', () => {
+    expect(
+      getUserEffectiveRoleRefs(
+        { roles: [own], inheritedRoles: [{ ...own, inherited: true }] },
+        'Admin'
+      )
+    ).toEqual([own]);
   });
 });

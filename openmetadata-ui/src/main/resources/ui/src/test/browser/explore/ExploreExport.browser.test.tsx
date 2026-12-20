@@ -392,7 +392,7 @@ describe('Explore export', suiteTimeout(180_000), () => {
       const job: CsvAsyncJob = {
         jobId: JOB_ID,
         operation: 'EXPORT',
-        entityType: 'search',
+        entityType: 'table',
         createdBy: 'admin',
         status: 'RUNNING',
         progress: 2,
@@ -463,7 +463,7 @@ describe('Explore export', suiteTimeout(180_000), () => {
           timeout: scaled(30_000),
         })
         .toBeVisible();
-      await expect.element(row).toHaveTextContent('Exported search');
+      await expect.element(row).toHaveTextContent('Exported Tables');
       await expect
         .element(row)
         .toHaveTextContent(`Completed · ${job.total} processed`);
@@ -475,7 +475,7 @@ describe('Explore export', suiteTimeout(180_000), () => {
       const [file] = downloads?.files ?? [];
       const bytes = new Uint8Array(await file.blob.arrayBuffer());
 
-      expect(file.name).toBe(`search-${JOB_ID}.csv`);
+      expect(file.name).toBe(`table-${JOB_ID}.csv`);
       expect([...bytes.subarray(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
       expect(results).toEqual([JOB_ID]);
     },

@@ -3,18 +3,98 @@ package org.openmetadata.mcp.tools;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
+import static org.mockito.Mockito.when;
 
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.AISkillRepository;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /** Contracts a caller relies on to know what it did and did not receive. */
 class SearchMetadataCleanTest {
 
   private static Map<String, Object> hit(Map<String, Object> source) {
     return SearchMetadataTool.cleanSearchResult(new HashMap<>(source), List.of());
+  }
+
+  @Test
+  void skillSearchDocumentsCannotAdvertiseAddressesOrReturnPackageBodies() {
+    Map<String, Object> fields =
+        Map.of(
+            "entityType",
+            "aiSkill",
+            "fullyQualifiedName",
+            "catalog/check %",
+            "instructions",
+            "# Private",
+            "files",
+            List.of(Map.of("content", "private file")),
+            "instructionsUri",
+            "stale instructions address",
+            "manifestUri",
+            "stale manifest address");
+    Map<String, Object> summary =
+        SearchMetadataTool.cleanSearchResult(
+            fields, List.of("instructions", "files", "instructionsUri", "manifestUri"));
+
+    assertNull(summary.get("instructionsUri"));
+    assertNull(summary.get("manifestUri"));
+    assertNull(summary.get("files"));
+    assertNull(summary.get("instructions"));
+    assertNull(
+        hit(Map.of("entityType", "table", "fullyQualifiedName", "t")).get("instructionsUri"));
+  }
+
+  @Test
+  void aMixedPageUsesOnePublicationLookupAndDropsStaleAddresses() {
+    var hits =
+        List.of(
+            skillHit("live", "catalog/check %", false),
+            skillHit("draft", "draft", false),
+            skillHit("renamed", "old", false),
+            skillHit("deleted", "deleted", true));
+    var ids = List.of("live", "draft", "renamed");
+    var repository = mock(AISkillRepository.class);
+    when(repository.getPublishedSkillNameHashes(ids))
+        .thenReturn(
+            Map.of(
+                "live",
+                FullyQualifiedName.buildHash("catalog/check %"),
+                "renamed",
+                FullyQualifiedName.buildHash("new")));
+    try (var entities = mockStatic(Entity.class)) {
+      entities.when(() -> Entity.getEntityRepository(Entity.AI_SKILL)).thenReturn(repository);
+      var response =
+          SearchMetadataTool.buildEnhancedSearchResponse(
+              Map.of("hits", Map.of("hits", hits)), "*", 10, List.of(), false, 0);
+      var results = (List<?>) response.get("results");
+      var published = (Map<?, ?>) results.getFirst();
+      assertEquals(
+          "openmetadata://ai-skill-instructions/catalog%2Fcheck%20%25",
+          published.get("instructionsUri"));
+      assertEquals(
+          "openmetadata://ai-skill-manifest/catalog%2Fcheck%20%25/0", published.get("manifestUri"));
+      for (Object result : results.subList(1, results.size())) {
+        assertNull(((Map<?, ?>) result).get("instructionsUri"));
+        assertNull(((Map<?, ?>) result).get("manifestUri"));
+      }
+      verify(repository).getPublishedSkillNameHashes(ids);
+      verifyNoMoreInteractions(repository);
+    }
+  }
+
+  private static Map<String, Object> skillHit(String id, String fqn, boolean deleted) {
+    return Map.of(
+        "_source",
+        Map.of("entityType", "aiSkill", "id", id, "fullyQualifiedName", fqn, "deleted", deleted));
   }
 
   @Test
