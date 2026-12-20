@@ -20,6 +20,7 @@ import {
 import { XClose } from '@openmetadata/ui-core-components/icons';
 import { useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
+import { VERSION_PANEL_CLASS } from '../../../constants/entity.constants';
 import { useLimitStore } from '../../../context/LimitsProvider/useLimitsStore';
 import { EntityHistory } from '../../../generated/type/entityHistory';
 import { renderVersionButton } from '../../../utils/EntityVersionUtils';
@@ -100,14 +101,13 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
   ]);
 
   return (
-    // Fixed to the viewport edge (LESS `versions-list-container`); the page reserves room with `version-data`.
     <section
       aria-label={t('label.version-plural-history')}
-      className="versions-list-container"
+      className={VERSION_PANEL_CLASS}
       data-testid="versions-list-container"
       role="dialog">
-      {/* versions-list-header is a hook Collate's AskCollate spec still
-          targets; drop it with the LESS file (collate issue 9695). */}
+      {/* versions-list-header has no styles: it is the hook Collate's
+          AskCollateContextCenter spec targets until it moves to version-history-close. */}
       <header className="versions-list-header tw:border-b tw:border-secondary tw:px-4 tw:py-3">
         <Box align="center" justify="between">
           <Typography size="text-md" weight="semibold">
@@ -122,7 +122,7 @@ const EntityVersionTimeLine: React.FC<EntityVersionTimelineProps> = ({
           />
         </Box>
       </header>
-      <div className="versions-list-body tw:min-h-0 tw:flex-1 tw:overflow-auto tw:p-4">
+      <div className="tw:min-h-0 tw:flex-1 tw:overflow-auto tw:p-4">
         {versions}
       </div>
     </section>

@@ -14,9 +14,11 @@
 import { Task as TaskIcon } from '@openmetadata/ui-core-components/icons';
 import { isEmpty } from 'lodash';
 import { ReactNode, useEffect, useMemo } from 'react';
+import { useLinkedTaskSelection } from '../../../hooks/useLinkedTaskSelection';
 import { Task } from '../../../rest/tasksAPI';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../common/Loader/Loader';
+import { useLinkedTaskId } from '../../discovery/personal-space/InboxPage/useLinkedTaskId';
 import TaskFeedCardFromTask from '../TaskFeedCard/TaskFeedCardFromTask.component';
 
 interface TaskListV1Props {
@@ -44,13 +46,14 @@ const TaskListV1 = ({
   onAfterClose,
   handlePanelResize,
 }: TaskListV1Props) => {
-  useEffect(() => {
-    const task = taskList.find((t) => t.id === selectedTask?.id);
-
-    if (onTaskClick && (!selectedTask || !task) && taskList.length > 0) {
-      onTaskClick(taskList[0]);
-    }
-  }, [taskList, selectedTask, onTaskClick]);
+  const linkedTaskId = useLinkedTaskId();
+  const { pickTask, isLinkedTaskShown } = useLinkedTaskSelection({
+    linkedTaskId,
+    taskList,
+    selectedTask,
+    isLoading,
+    onTaskClick,
+  });
 
   useEffect(() => {
     // While a fetch is in flight the list is intentionally empty; collapsing the
@@ -58,12 +61,12 @@ const TaskListV1 = ({
     if (isLoading) {
       return;
     }
-    if (isEmpty(taskList) && handlePanelResize) {
+    if (isEmpty(taskList) && handlePanelResize && !isLinkedTaskShown()) {
       handlePanelResize?.(true);
     } else {
       handlePanelResize?.(false);
     }
-  }, [taskList, isLoading, handlePanelResize]);
+  }, [taskList, isLoading, handlePanelResize, isLinkedTaskShown]);
 
   const tasks = useMemo(
     () =>
@@ -73,10 +76,10 @@ const TaskListV1 = ({
           key={task.id}
           task={task}
           onAfterClose={onAfterClose}
-          onTaskClick={onTaskClick}
+          onTaskClick={pickTask}
         />
       )),
-    [taskList, activeFeedId, onAfterClose, onTaskClick]
+    [taskList, activeFeedId, onAfterClose, pickTask]
   );
 
   if (isLoading) {

@@ -932,6 +932,47 @@ describe('FilterSelect', () => {
     expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 
+  it.each<[string, Partial<FilterSelectProps>]>([
+    ['chips', { triggerDisplay: 'chips', triggerVariant: 'input' }],
+    ['default', {}],
+  ])(
+    'keeps an open %s filter open when a late scroll event left its field in place',
+    (_, triggerProps) => {
+      renderFilter({
+        isOpen: undefined,
+        'data-testid': 'filter-trigger',
+        ...triggerProps,
+      });
+      fireEvent.click(screen.getByTestId('filter-trigger'));
+
+      fireEvent.scroll(document.body);
+
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+    }
+  );
+
+  it('closes an open chips filter when a scroll moves its field', () => {
+    const onOpenChange = vi.fn();
+    renderFilter({
+      isOpen: undefined,
+      'data-testid': 'chips-trigger',
+      triggerDisplay: 'chips',
+      triggerVariant: 'input',
+      onOpenChange,
+    });
+    const trigger = screen.getByTestId('chips-trigger');
+    fireEvent.click(trigger);
+    vi.spyOn(
+      trigger.parentElement as HTMLElement,
+      'getBoundingClientRect'
+    ).mockReturnValue(new DOMRect(0, -120, 256, 40));
+
+    fireEvent.scroll(document.body);
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  });
+
   it('consumes Escape so a host drawer does not also dismiss', () => {
     const hostKeyDown = vi.fn();
     const onOpenChange = vi.fn();
