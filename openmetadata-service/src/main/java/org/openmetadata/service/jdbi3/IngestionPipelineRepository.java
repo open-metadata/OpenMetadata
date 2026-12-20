@@ -1130,6 +1130,8 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   private void finishDelete(IngestionPipeline entity, boolean hardDelete) {
     if (hardDelete) {
       scheduleSecretDeletion(entity);
+      // After the rows go: the survivor's deploy refuses a runner name the deleted row still holds.
+      findDeployedNamesake(entity).ifPresent(namesake -> redeployNamesakeOf(entity, namesake));
     }
     super.postDelete(entity, hardDelete);
   }
@@ -1146,6 +1148,10 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   protected void preDelete(IngestionPipeline entity, String deletedBy, boolean hardDelete) {
     super.preDelete(entity, deletedBy, hardDelete);
     if (hardDelete && !EntityRepository.isInHardDeleteCascade()) {
+      // The delete hands over the stored entity, which has no service; some runners route by it.
+      if (entity.getService() == null) {
+        entity.setService(getContainer(entity.getId()));
+      }
       ForcedRunnerCleanup forced = FORCED_RUNNER_CLEANUP.get();
       boolean wasRunnerCleanupSkipped = deleteDeployedPipeline(entity, forced != null);
       if (forced != null) {
@@ -1199,7 +1205,6 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
           "Not deleting '{}' from the ingestion runner: it is known there by the same name as the deployed pipeline '{}'",
           entity.getFullyQualifiedName(),
           deployedNamesake.get().getFullyQualifiedName());
-      redeployNamesakeOf(entity, deployedNamesake.get());
     } else if (pipelineServiceClient != null) {
       try {
         pipelineServiceClient.deletePipeline(entity);
@@ -1224,6 +1229,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * Two pipelines deployed under one runner name before the namesake guard overwrote each other's
    * runner object, so it may still hold the deleted pipeline's config. Redeploying the survivor gives
    * it back its own; a failure leaves it as it was, since the delete itself has already happened.
+   * {@code finishDelete} runs it on every hard delete path, after the rows go.
    */
   private void redeployNamesakeOf(IngestionPipeline deleted, EntityReference namesake) {
     IngestionPipeline survivor =

@@ -415,8 +415,14 @@ class IngestionPipelineRepositoryTest {
         .findByNameOrNull(DEPLOYED_PIPELINE_FQN, Include.NON_DELETED);
     doNothing().when(namesakeRepository).deployPipelineBeforeUpdate(survivor);
 
-    namesakeRepository.deleteDeployedPipeline(
-        namesakeOfTheDeployedPipeline().withDeployed(true), false);
+    IngestionPipeline deleted =
+        namesakeOfTheDeployedPipeline()
+            .withDeployed(true)
+            .withService(new EntityReference().withName("shop"));
+
+    namesakeRepository.preDelete(deleted, "admin", true);
+    verify(namesakeRepository, never()).deployPipelineBeforeUpdate(survivor);
+    namesakeRepository.postDelete(deleted, true);
 
     verify(namesakeRepository).deployPipelineBeforeUpdate(survivor);
     verify(airflow, never()).deletePipeline(any());
@@ -435,10 +441,23 @@ class IngestionPipelineRepositoryTest {
         .when(namesakeRepository)
         .deployPipelineBeforeUpdate(survivor);
 
-    assertDoesNotThrow(
-        () ->
-            namesakeRepository.deleteDeployedPipeline(
-                namesakeOfTheDeployedPipeline().withDeployed(true), false));
+    IngestionPipeline deleted = namesakeOfTheDeployedPipeline().withDeployed(true);
+
+    assertDoesNotThrow(() -> namesakeRepository.postDelete(deleted, true));
+  }
+
+  @Test
+  void aDirectHardDeleteGivesTheRunnerThePipelineWithItsService() {
+    IngestionPipeline pipeline = createBasicPipeline().withId(UUID.randomUUID()).withService(null);
+    EntityReference service = new EntityReference().withId(UUID.randomUUID()).withName("svc");
+    PipelineServiceClientInterface pipelineServiceClient =
+        mock(PipelineServiceClientInterface.class);
+    IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
+    doReturn(service).when(cleanupRepository).getContainer(pipeline.getId());
+
+    cleanupRepository.preDelete(pipeline, "admin", true);
+
+    verify(pipelineServiceClient).deletePipeline(argThat(p -> service.equals(p.getService())));
   }
 
   @Test
