@@ -86,7 +86,10 @@ public final class PageCursor {
     Object value = map.get(VALUE_KEY);
     if (OFFSET_TAG.equals(type) && value instanceof Number number) {
       try {
-        int offset = new BigDecimal(number.toString()).intValueExact();
+        final int offset = new BigDecimal(number.toString()).intValueExact();
+        if (offset < 0) {
+          throw new ArithmeticException("Negative cursor offset");
+        }
         result = Optional.of(new Cursor(Kind.OFFSET, offset, null));
       } catch (ArithmeticException | NumberFormatException ex) {
         throw new IllegalArgumentException(

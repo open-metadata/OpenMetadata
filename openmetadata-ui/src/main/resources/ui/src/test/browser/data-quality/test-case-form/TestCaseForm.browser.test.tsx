@@ -931,6 +931,43 @@ describe(
       }
     });
 
+    test('a min above a max of 0 is refused inline and never sent', async () => {
+      const { server, tableSearches } = await openDataQualityPageForm();
+      await selectTable(tableSearches);
+      await userEvent.fill(
+        byTestId('test-case-name').getByRole('textbox'),
+        'tableRowCountToBeBetween_test_case'
+      );
+      await userEvent.fill(
+        byId('root/testType'),
+        'Table Row Count To Be Between'
+      );
+      await userEvent.click(option('Table Row Count To Be Between'));
+      await fillParams({ minValue: '10', maxValue: '0' });
+      await userEvent.click(byTestId('create-btn'));
+
+      const form = byTestId('test-case-form-v1');
+
+      await expect
+        .element(
+          form.getByText(
+            'The minimum value should be smaller than the maximum value.'
+          )
+        )
+        .toBeVisible();
+      await expect
+        .element(
+          form.getByText(
+            'The maximum value should be greater than the minimum value.'
+          )
+        )
+        .toBeVisible();
+
+      await networkIdle();
+
+      expect(server.created).toEqual([]);
+    });
+
     test('a table test with the pipeline switched off creates no pipeline', async () => {
       const name = 'tableRowCountToEqual_test_case';
       const { server, pipelines, tableSearches } =

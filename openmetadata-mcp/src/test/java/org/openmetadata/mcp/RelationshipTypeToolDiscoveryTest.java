@@ -34,7 +34,13 @@ class RelationshipTypeToolDiscoveryTest {
 
       assertThat(search.annotations().readOnlyHint()).isTrue();
       assertThat(search.description())
-          .contains("relationshipType", "get_entity_details", "RDF", "nextCursor");
+          .contains(
+              "relationshipType",
+              "get_entity_details",
+              "RDF",
+              "nextCursor",
+              "query='owns'",
+              "only to list all types");
       assertThat(
               JsonUtils.valueToTree(search)
                   .at("/inputSchema/properties/entityType/description")

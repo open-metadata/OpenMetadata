@@ -33,6 +33,7 @@ import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.jena.query.Query;
 import org.apache.jena.query.QueryExecution;
+import org.apache.jena.rdf.model.Literal;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.ModelFactory;
 import org.apache.jena.rdf.model.Property;
@@ -572,6 +573,10 @@ public class RdfRepository {
 
   public boolean isEnabled() {
     return config.getEnabled() != null && config.getEnabled() && storageService != null;
+  }
+
+  public boolean refreshPolicyAstSupport() {
+    return isEnabled() && storageService.refreshPolicyAstSupport();
   }
 
   public String getBaseUri() {
@@ -1527,33 +1532,31 @@ public class RdfRepository {
         }
       }
 
+      // dct:created and dct:modified carry the same xsd:dateTime as the PROV-O times, as the
+      // entity projection writes them, so each predicate has one datatype.
       if (lineageDetails.getCreatedAt() != null) {
-        detailsResource.addProperty(
-            model.createProperty("http://purl.org/dc/terms/", "created"),
+        final Literal createdAt =
             model.createTypedLiteral(
-                lineageDetails.getCreatedAt().toString(),
-                org.apache.jena.datatypes.xsd.XSDDatatype.XSDlong));
+                java.time.Instant.ofEpochMilli(lineageDetails.getCreatedAt()).toString(),
+                org.apache.jena.datatypes.xsd.XSDDatatype.XSDdateTime);
+        detailsResource.addProperty(
+            model.createProperty("http://purl.org/dc/terms/", "created"), createdAt);
         // PROV-O timing: detailsResource represents the Activity instance, so its
         // createdAt is when the Activity started.
         detailsResource.addProperty(
-            model.createProperty("http://www.w3.org/ns/prov#", "startedAtTime"),
-            model.createTypedLiteral(
-                java.time.Instant.ofEpochMilli(lineageDetails.getCreatedAt()).toString(),
-                org.apache.jena.datatypes.xsd.XSDDatatype.XSDdateTime));
+            model.createProperty("http://www.w3.org/ns/prov#", "startedAtTime"), createdAt);
       }
       if (lineageDetails.getUpdatedAt() != null) {
-        detailsResource.addProperty(
-            model.createProperty("http://purl.org/dc/terms/", "modified"),
+        final Literal updatedAt =
             model.createTypedLiteral(
-                lineageDetails.getUpdatedAt().toString(),
-                org.apache.jena.datatypes.xsd.XSDDatatype.XSDlong));
+                java.time.Instant.ofEpochMilli(lineageDetails.getUpdatedAt()).toString(),
+                org.apache.jena.datatypes.xsd.XSDDatatype.XSDdateTime);
+        detailsResource.addProperty(
+            model.createProperty("http://purl.org/dc/terms/", "modified"), updatedAt);
         // PROV-O timing: updatedAt is when the Activity last completed (or was
         // last observed). For instantaneous activities it equals startedAtTime.
         detailsResource.addProperty(
-            model.createProperty("http://www.w3.org/ns/prov#", "endedAtTime"),
-            model.createTypedLiteral(
-                java.time.Instant.ofEpochMilli(lineageDetails.getUpdatedAt()).toString(),
-                org.apache.jena.datatypes.xsd.XSDDatatype.XSDdateTime));
+            model.createProperty("http://www.w3.org/ns/prov#", "endedAtTime"), updatedAt);
       }
 
       if (lineageDetails.getCreatedBy() != null) {

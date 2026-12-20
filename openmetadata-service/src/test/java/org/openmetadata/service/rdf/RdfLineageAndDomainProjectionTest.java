@@ -22,6 +22,8 @@ import java.net.URI;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.apache.jena.datatypes.xsd.XSDDatatype;
+import org.apache.jena.rdf.model.Literal;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.Property;
 import org.apache.jena.rdf.model.RDFNode;
@@ -43,6 +45,8 @@ import org.openmetadata.service.rdf.translator.JsonLdTranslator;
 class RdfLineageAndDomainProjectionTest {
   private static final String BASE = "https://open-metadata.org/";
   private static final String OM = BASE + "ontology/";
+  private static final String DCT = "http://purl.org/dc/terms/";
+  private static final String PROV = "http://www.w3.org/ns/prov#";
   private static final String SOURCE_TABLE = "service.db.schema.customers";
   private static final String TARGET_TABLE = "service.db.schema.contacts";
   private static final String SOURCE_COLUMN = SOURCE_TABLE + ".email";
@@ -86,6 +90,30 @@ class RdfLineageAndDomainProjectionTest {
     catalog.add(columnLineage, property(catalog, "fromColumn"), SOURCE_COLUMN);
 
     assertFalse(columnLineageViolations(catalog).isEmpty());
+  }
+
+  @Test
+  void lineageTimesAreDateTimesLikeTheirProvenanceTimes() {
+    final LineageDetails details =
+        new LineageDetails().withCreatedAt(1704880800000L).withUpdatedAt(1704967200000L);
+    final Model model =
+        repository().buildLineageModel(Entity.TABLE, sourceId, Entity.TABLE, targetId, details);
+    final Resource activity =
+        model
+            .createResource(BASE + "entity/table/" + sourceId)
+            .getRequiredProperty(property(model, "hasLineageDetails"))
+            .getResource();
+    final Literal created =
+        activity.getRequiredProperty(model.createProperty(DCT, "created")).getLiteral();
+    final Literal modified =
+        activity.getRequiredProperty(model.createProperty(DCT, "modified")).getLiteral();
+
+    assertEquals(XSDDatatype.XSDdateTime, created.getDatatype());
+    assertEquals("2024-01-10T10:00:00Z", created.getLexicalForm());
+    assertEquals("2024-01-11T10:00:00Z", modified.getLexicalForm());
+    assertEquals(
+        created,
+        activity.getRequiredProperty(model.createProperty(PROV, "startedAtTime")).getLiteral());
   }
 
   @Test

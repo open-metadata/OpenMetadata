@@ -1,7 +1,10 @@
 package org.openmetadata.service.search;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import org.openmetadata.search.IndexMapping;
 
@@ -151,6 +154,19 @@ public interface IndexManagementClient {
   Set<String> listIndicesByPrefix(String prefix);
 
   /**
+   * Waits until every primary shard of {@code indexName} is allocated, i.e. the index is at least
+   * yellow. Writes sent to an index whose primaries are not yet assigned fail with "primary shard
+   * is not active" after a minute each, and a node past the low disk watermark is given no new
+   * shards at all.
+   *
+   * @return why the primaries are not allocated within {@code timeout} (timed out, red, or the
+   *     cluster could not be asked); empty once they are
+   */
+  default Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    return Optional.empty();
+  }
+
+  /**
    * Update mutable index settings on an existing index. Used to flip refresh_interval,
    * number_of_replicas, and translog durability between bulk-build and live-serving values
    * during a reindex. number_of_shards cannot be changed and must be set at creation time.
@@ -163,6 +179,8 @@ public interface IndexManagementClient {
    *     a nested object (NOT dot notation) — the typed {@code IndexSettings._DESERIALIZER}
    *     does not parse {@code "translog.durability"} keys. Implementations bind this to the
    *     search client's {@code IndexSettings} type and submit via {@code PutIndicesSettings}.
+   * @throws IllegalStateException if the settings could not be applied, so a caller that must not
+   *     go on without them (restoring live settings before promotion) can retry or stop
    */
   default void updateIndexSettings(String indexName, String settingsJson) {
     throw new UnsupportedOperationException(
@@ -211,6 +229,31 @@ public interface IndexManagementClient {
       return -1;
     }
     return 0;
+  }
+
+  /**
+   * The searchable documents served under any of {@code names}, by an index of that name or through
+   * an alias, leaving out {@code excludedIndex}; empty when the stats cannot be read. One stats read
+   * answers both what is behind a name and how much it holds, so a lookup that failed is never taken
+   * for a name nothing serves under. "Unknown" is never reported as zero.
+   */
+  default OptionalLong servedDocumentCount(Set<String> names, String excludedIndex) {
+    OptionalLong served;
+    try {
+      served =
+          OptionalLong.of(
+              getAllIndexStats().stream()
+                  .filter(stats -> !stats.name().equals(excludedIndex))
+                  .filter(
+                      stats ->
+                          names.contains(stats.name())
+                              || stats.aliases().stream().anyMatch(names::contains))
+                  .mapToLong(IndexStats::documents)
+                  .sum());
+    } catch (IOException | RuntimeException e) {
+      served = OptionalLong.empty();
+    }
+    return served;
   }
 
   /**

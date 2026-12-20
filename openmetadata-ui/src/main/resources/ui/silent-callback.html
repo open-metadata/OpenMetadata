@@ -14,7 +14,7 @@
   Dedicated HTML entry for the oidc-client silent-refresh iframe route.
 
   Kept a separate Vite entry (not the SPA index.html) so its dependency
-  graph is exactly `oidc-client` + this bootstrap — no React, no antd, no
+  graph is exactly `oidc-client` + this bootstrap — no React, no UI library, no
   application vendor chunks. Rollup's `experimentalMinChunkSize` merger
   will not fold shared app-utils into it because those helpers reach the
   main entry chunk instead, keeping this entry a pure oidc-client shim.
