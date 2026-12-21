@@ -52,7 +52,7 @@ the widths if the forms are redesigned to fit 560px.
 subtitle. `useDrawerHeader`'s title, an `h4`, also took the app's legacy heading margin (0.5em), which
 grew its header to about 84px. `SlideoutMenu.Header` now takes `title`, `subtitle` and `icon` and
 renders the business process drawer's type: a 16/500 title and a 14/400 secondary subtitle, each on
-one line, with the heading margin cleared, so a header with a subtitle is 76px. The title names the
+one line, with the heading margin cleared, so a header with a subtitle is 76px plus its border. The title names the
 dialog. `useDrawerHeader`, and so every `useFormDrawer` drawer, passes its header through them. A
 drawer that composes its own header moves onto the props rather than restating the sizes. Guard:
 `slideout-menu.test.tsx` (`header title and subtitle`).
