@@ -187,6 +187,27 @@ describe('SelectableList Component Test', () => {
     });
   });
 
+  it('renders RemoveIcon as a sibling of the option button, not inside it', async () => {
+    mockFetchOptions.mockResolvedValueOnce({
+      data: [{ displayName: 'test', id: '1', name: 'test' }],
+      paging: { total: 1 },
+    });
+
+    render(
+      <SelectableList
+        fetchOptions={mockFetchOptions}
+        selectedItems={[{ displayName: 'test', id: '1', type: 'user' }]}
+        onCancel={mockOnCancel}
+        onUpdate={mockOnUpdate}
+      />
+    );
+
+    const removeIcon = await screen.findByTestId('remove-owner');
+
+    expect(removeIcon.parentElement?.closest('button')).toBeNull();
+    expect(screen.getByTestId('owner-option')).toBeInTheDocument();
+  });
+
   it('should not render RemoveIcon for other options', async () => {
     mockFetchOptions.mockResolvedValueOnce({
       data: [

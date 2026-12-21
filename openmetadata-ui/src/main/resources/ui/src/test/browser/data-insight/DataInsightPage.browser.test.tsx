@@ -252,6 +252,45 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
       .toBeVisible();
   });
 
+  test('App analytics: Most Active User shows -- once the picked range has no activity', async () => {
+    serveDataInsight();
+    await openDataInsight('app-analytics');
+    const mostActiveUser = page
+      .getByTestId('summary-item-MostActiveUsers')
+      .getByTestId('summary-card-description');
+
+    await expect.element(mostActiveUser).toHaveTextContent(MOST_ACTIVE_USER);
+
+    const emptyRange: URL[] = [];
+    worker.use(
+      http.get(
+        '/api/v1/analytics/dataInsights/charts/aggregate',
+        ({ request }) => {
+          const url = new URL(request.url);
+          emptyRange.push(url);
+
+          return HttpResponse.json({
+            chartType: url.searchParams.get('dataInsightChartName'),
+            data: [],
+          });
+        }
+      )
+    );
+    await pickLast60Days();
+
+    await expect
+      .poll(() =>
+        emptyRange.some(
+          (url) =>
+            url.searchParams.get('dataInsightChartName') ===
+              'MostActiveUsers' &&
+            Math.round(windowDays(url, 'startTs', 'endTs')) === 60
+        )
+      )
+      .toBe(true);
+    await expect.element(mostActiveUser).toHaveTextContent(/^\s*--\s*$/);
+  });
+
   test('KPIs tab lists one row per KPI', async () => {
     serveDataInsight();
     await openDataInsight();

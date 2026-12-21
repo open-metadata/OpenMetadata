@@ -308,7 +308,11 @@ class InheritedFieldPropagationCheckTest {
             1.0),
         Map.of(
             "incomplete",
-                meters.get(InheritedFieldPropagationCheck.INCOMPLETE_METRIC).counter().count(),
+                meters
+                    .get(InheritedFieldPropagationCheck.INCOMPLETE_METRIC)
+                    .tag("origin", Origin.REPLAY.name())
+                    .counter()
+                    .count(),
             "capped", meters.get(InheritedFieldPropagationCheck.CAPPED_METRIC).counter().count()));
   }
 
