@@ -22,6 +22,7 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
 import org.junit.jupiter.api.parallel.Execution;
@@ -29,6 +30,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
@@ -47,9 +49,10 @@ import org.slf4j.LoggerFactory;
  * <p>These tests verify that typed semantic relationships between glossary terms (e.g.,
  * calculatedFrom, synonym, broader) are correctly stored and returned by the API.
  *
- * <p>It skips unless the suite runs with Fuseki, and such a suite starts the server with RDF on, so
- * {@code @BeforeAll} finds it enabled and changes no server state.
+ * <p>Tagged {@code rdf} so it runs in the rdf lane, which starts the server with RDF on, so {@code
+ * @BeforeAll} finds it enabled and changes no server state. Elsewhere it skips.
  */
+@Tag(TestLane.RDF)
 @Execution(ExecutionMode.SAME_THREAD)
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 public class GlossaryTermRelationIT {
