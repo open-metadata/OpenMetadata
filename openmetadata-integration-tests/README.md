@@ -212,19 +212,20 @@ server forked by a multi-node test logs everything to its own `target/forked-nod
 
 ## Running in CI
 
-These tests run in the merge queue (`.github/workflows/ci-merge-queue.yml`) when
-Java paths change, and every night (`.github/workflows/ci-nightly.yml`), not on
-PRs. Each setup is a job that runs its lanes. In the merge queue the required
-`backend-checks-status` check fails when a selected setup does not succeed:
+For now these tests run every night and on a `java` dispatch of
+`.github/workflows/ci-nightly.yml`, not on PRs and not in the merge queue, until they fit their
+time limit (ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit).
+Back in the merge queue they run when Java paths change, and the required `backend-checks-status`
+check fails when a selected setup does not succeed. Each setup is a job that runs its lanes:
 
 - `it-mysql-elasticsearch` - MySQL + Elasticsearch
 - `it-postgres-opensearch-redis` - PostgreSQL + OpenSearch + Redis cache
 
-The merge queue runs every integration test. One temporary exception: the `search-it` suite
+Every integration test runs in these setups. One temporary exception: the `search-it` suite
 (classes tagged `@Tag(TestLane.SEARCH_CLUSTER)`) runs in its nightly workflow until those tests can share a server. Benchmark,
 scale and load tests are measurements, not integration tests: they run on demand and never gate a
 merge. They move to their own module; until then they carry `TestLane.BENCHMARK`, `SCALE` or
-`LOAD`, and no merge-queue lane runs them. Lanes select classes by the class-level tags in
+`LOAD`, and no CI lane runs them. Lanes select classes by the class-level tags in
 `org.openmetadata.it.util.TestLane`, never by a method tag. A class that needs the server to itself is tagged
 `@Tag(TestLane.SERIAL)` and runs one class at a time: in CI in the `serial-N` shards, locally in
 the `global-state` lane. Most tests need no tag. CI splits each lane into shards balanced by

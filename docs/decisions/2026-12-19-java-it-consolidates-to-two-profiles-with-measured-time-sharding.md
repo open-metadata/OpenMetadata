@@ -1,7 +1,7 @@
 # Java integration tests consolidate to two profiles with measured-time sharding
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-19 (initial); v2 2026-12-19 (rebalanced from 12 to 13 shards/profile: 6 parallel + 4 isolated using run 50542138443 timings); v3 2026-12-20 (classes join the isolated and rdf pools by their `TestTags` tag); v4 2026-12-20 (shard counts and timings follow ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings)
+- **Revisions:** v1 2026-12-19 (initial); v2 2026-12-19 (rebalanced from 12 to 13 shards/profile: 6 parallel + 4 isolated using run 50542138443 timings); v3 2026-12-20 (classes join the isolated and rdf pools by their `TestTags` tag); v4 2026-12-20 (shard counts and timings follow ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings); v5 2026-12-21 (no time budget; a class that runs alone is tagged `SERIAL`)
 - **Deciders:** Platform
 - **Guard:** `.github/scripts/tests/test_select_java_it_shard.py`,
   `.github/scripts/tests/test_ci_speed_java_and_cache.py`,
@@ -32,7 +32,7 @@ its 65-minute timeout on nightly runs, `global-state` took 35–42 minutes seria
   - `isolated-1`..`isolated-4`: classes tagged `@Tag(TestTags.SERIAL)`, plus any that still
     carry `@Isolated`, `Resources.GLOBAL`, a `globalStateTests` entry or a `retryQueueTests`
     entry, executed serially via `-DintegrationTests.lane=isolated`.
-  - `rdf-1`..`rdf-2`: classes tagged `@Tag(TestTags.RDF)` (or listed in `rdfTests`) with
+  - `rdf-1`..`rdf-2`: classes tagged `@Tag(TestTags.RDF)` (the `rdfTests` list is gone) with
     `enableRdf=true` (Fuseki), balancing `@Isolated` RDF classes before concurrent ones.
   - Classes tagged `SCALE`, `BENCHMARK` or `LOAD` are in no shard, and `SEARCH_CLUSTER` classes
     stay in the nightly `search-it` suite unless they are also `SERIAL`.
@@ -56,6 +56,11 @@ its 65-minute timeout on nightly runs, `global-state` took 35–42 minutes seria
 ## Amendment
 v4 2026-12-20: the fixed shard counts, the single shared timings table and the shard names above
 are replaced by ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings:
-each pool gets the fewest shards that fit a time budget, per-profile timings are refreshed every
-night, and lanes are always numbered (`multi-node-1`). The two profiles, the pools and the
-64 KiB limit stand.
+shard counts follow measured load within the run's runner cap, with no time budget,
+per-profile timings are refreshed every night, and lanes are always numbered (`multi-node-1`).
+The two profiles, the pools and the 64 KiB limit stand.
+
+v5 2026-12-21: a class that runs alone carries `@Tag(TestLane.SERIAL)` instead of `@Isolated`
+and runs in the `serial-N` shards; an RDF class that runs alone carries both tags and runs first
+in its `rdf` shard. No IT class carries `@Isolated` any more, though the planner still sends one
+that does, or that locks `Resources.GLOBAL`, to a serial shard.
