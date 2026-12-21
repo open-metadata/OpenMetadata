@@ -494,9 +494,53 @@ describe('Profile › Members › paging', suiteTimeout(240_000), () => {
   const pageLoads = (calls: URL[]) =>
     calls.filter((url) => url.searchParams.has('fields'));
 
+  /**
+   * Cursors keyed by row, as EntityRepository builds them: `after` from the
+   * last row shown, `before` from the first. They never coincide, so a pager
+   * that sends the wrong one lands on the wrong page.
+   */
+  const serveRowCursors = (users: User[]) => {
+    const responses: {
+      url: URL;
+      paging: { before?: string; after?: string };
+    }[] = [];
+    const at = (cursor: string | null, kind: string) =>
+      cursor && atob(cursor).startsWith(`${kind}:`)
+        ? users.findIndex((u) => `${kind}:${u.name}` === atob(cursor))
+        : -1;
+    worker.use(
+      http.get('/api/v1/users', ({ request }) => {
+        const url = new URL(request.url);
+        const limit = Number(url.searchParams.get('limit') ?? 10);
+        const afterRow = at(url.searchParams.get('after'), 'after');
+        const beforeRow = at(url.searchParams.get('before'), 'before');
+        const start =
+          afterRow >= 0 ? afterRow + 1 : Math.max(0, beforeRow - limit);
+        const data = users.slice(start, start + limit);
+        const paging = {
+          ...(start > 0 ? { before: btoa(`before:${data[0].name}`) } : {}),
+          ...(start + limit < users.length
+            ? { after: btoa(`after:${data[data.length - 1].name}`) }
+            : {}),
+        };
+        responses.push({ url, paging });
+
+        return HttpResponse.json({
+          data,
+          paging: { total: users.length, ...paging },
+        });
+      })
+    );
+
+    return responses;
+  };
+
   test('Users go forward by the after cursor and back by the before cursor of the page shown', async () => {
     const users = Array.from({ length: 40 }, (_, i) => person(i + 10));
-    const server = serveUsers(users);
+    serveUsers(users);
+    const responses = serveRowCursors(users);
+    const loadsOf = () =>
+      responses.filter(({ url }) => url.searchParams.has('fields'));
     await openMembers('members/users');
 
     await expect.element(pager()).toHaveTextContent('Page 1 of 3');
@@ -512,7 +556,8 @@ describe('Profile › Members › paging', suiteTimeout(240_000), () => {
     await expect.element(row(users[2 * PAGE_SIZE])).toBeVisible();
 
     await networkIdle();
-    const loadsBeforeBack = pageLoads(server.listCalls).length;
+    const loadsBeforeBack = loadsOf().length;
+    const pageThreeBefore = loadsOf().at(-1)?.paging.before;
 
     await userEvent.click(usersList().getByTestId('previous'));
 
@@ -521,13 +566,14 @@ describe('Profile › Members › paging', suiteTimeout(240_000), () => {
 
     await networkIdle();
 
-    const loads = pageLoads(server.listCalls);
+    const loads = loadsOf();
+    const back = loads.at(-1)?.url;
 
     expect(loads.length - loadsBeforeBack, 'requests per page change').toBe(1);
-    expect(loads.at(-1)?.searchParams.get('before')).toBe(
-      loads.at(-2)?.searchParams.get('after')
-    );
-    expect(loads.at(-1)?.searchParams.get('limit')).toBe(String(PAGE_SIZE));
+    expect(pageThreeBefore).toBe(btoa(`before:${users[2 * PAGE_SIZE].name}`));
+    expect(back?.searchParams.get('before')).toBe(pageThreeBefore);
+    expect(back?.searchParams.has('after')).toBe(false);
+    expect(back?.searchParams.get('limit')).toBe(String(PAGE_SIZE));
   });
 
   test('Admins page with Next and Previous and keep asking for admins only', async () => {
