@@ -1,7 +1,7 @@
 # Paged UI lists step 15/25/50 and paged card grids step 12/24/48
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-13 (initial)
+- **Revisions:** v1 2026-10-13 (initial) · v2 2026-12-21 (application lists start at 48)
 - **Deciders:** Sweta Agarwalla
 - **Guard:** `PaginationUtils.test.ts` (`view page sizes` describe block)
 - **Related:** —
@@ -53,3 +53,14 @@ A new paged view picks one of the two scales instead of inventing a size. The tw
 value, so switching a page between list and grid changes its size to the one last picked on the
 new scale (its first step until the user picks one). Playwright specs that wait on a list request's `limit`/`size` must use the scale of the page
 they open. Adding a third scale, or a page size outside these, means amending this record.
+
+## Amendment (v2, 2026-12-21)
+
+The application lists are the one exception to "no page sets a fixed starting size of its own":
+installed apps and the marketplace, both in the AI-mode settings modal (`ApplicationsList`,
+`MarketplaceList`) and on the classic Settings pages (`ApplicationPage`, `MarketPlacePage`), start
+at 48 (`APPLICATIONS_PAGE_SIZE`). An install has a few dozen apps at most, so a 12-card page left
+an empty band above the pinned pager on tall screens and split a short list over pages. They stay
+on the grid scale: the picker still offers 12/24/48, a size the user picks is still saved to
+`globalGridPageSize`, and on the classic pages a size in the URL still wins, but the next visit
+starts at 48 again.
