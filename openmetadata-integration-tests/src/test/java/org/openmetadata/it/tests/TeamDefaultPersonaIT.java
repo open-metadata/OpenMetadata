@@ -1123,6 +1123,33 @@ public class TeamDefaultPersonaIT {
   }
 
   @Test
+  void test_removingTheUserFromThePersonaFallsBackToTheTeam(TestNamespace ns) {
+    Persona teamPersona = createPersona(ns, "unassignFromPersonaTeamPersona");
+    Persona ownPersona = createPersona(ns, "unassignFromPersonaOwnPersona");
+    Team team = createGroupTeam(ns, "unassignFromPersonaTeam", teamPersona.getId());
+    User user = createUserHoldingDefault(ns, "unassignFromPersonaUser", team, ownPersona);
+
+    removeAllUsersFromPersona(ownPersona);
+    EntityReference afterRead = defaultPersonaOf(user);
+
+    assertEquals(teamPersona.getId(), afterRead.getId());
+    assertEquals(Boolean.TRUE, afterRead.getInherited());
+  }
+
+  @Test
+  void test_removingTheUserFromAPersonaTheTeamStillGivesKeepsTheDefault(TestNamespace ns) {
+    Persona sharedPersona = createPersona(ns, "unassignFromSharedPersona");
+    Team team = createGroupTeam(ns, "unassignFromSharedTeam", sharedPersona.getId());
+    User user = createUserHoldingDefault(ns, "unassignFromSharedUser", team, sharedPersona);
+
+    removeAllUsersFromPersona(sharedPersona);
+    EntityReference afterRead = defaultPersonaOf(user);
+
+    assertEquals(sharedPersona.getId(), afterRead.getId());
+    assertNotEquals(Boolean.TRUE, afterRead.getInherited());
+  }
+
+  @Test
   void test_unassigningTheOwnDefaultPersonaStaysDroppedAcrossSessionEdits(TestNamespace ns) {
     Persona teamPersona = createPersona(ns, "unassignSessionTeamPersona");
     Persona ownPersona = createPersona(ns, "unassignSessionOwnPersona");
@@ -1201,6 +1228,14 @@ public class TeamDefaultPersonaIT {
     return JsonUtils.readValue(
         patchAndReturn(SdkClients.adminClient(), "/v1/users/" + user.getId(), jsonPatch),
         User.class);
+  }
+
+  /** The users change the persona's Users tab makes when its last user is removed. */
+  private static void removeAllUsersFromPersona(Persona persona) {
+    patchAndReturn(
+        SdkClients.adminClient(),
+        "/v1/personas/" + persona.getId(),
+        "[{\"op\":\"replace\",\"path\":\"/users\",\"value\":[]}]");
   }
 
   private static boolean recordsDeletedField(User user, String field) {

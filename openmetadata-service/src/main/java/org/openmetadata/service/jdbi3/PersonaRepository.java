@@ -367,6 +367,13 @@ public class PersonaRepository extends EntityRepository<Persona> {
     return originalUserIds.equals(updatedUserIds);
   }
 
+  private static List<EntityReference> unassignedUsers(
+      final List<EntityReference> originalUsers, final List<EntityReference> updatedUsers) {
+    final Set<UUID> keptUserIds = new HashSet<>();
+    updatedUsers.forEach(user -> keptUserIds.add(user.getId()));
+    return originalUsers.stream().filter(user -> !keptUserIds.contains(user.getId())).toList();
+  }
+
   private void invalidateUserContexts(
       List<EntityReference> originalUsers, List<EntityReference> updatedUsers) {
     List<EntityReference> affectedUsers = new ArrayList<>(listOrEmpty(originalUsers));
@@ -408,6 +415,9 @@ public class PersonaRepository extends EntityRepository<Persona> {
           origUsers,
           updatedUsers,
           false);
+      ((UserRepository) Entity.getEntityRepository(USER))
+          .dropUnassignedDefaultPersona(
+              origPersona.getId(), unassignedUsers(origUsers, updatedUsers));
       if (assignmentsChanged) {
         deferReactOperation(() -> invalidateUserContexts(origUsers, updatedUsers));
       }
