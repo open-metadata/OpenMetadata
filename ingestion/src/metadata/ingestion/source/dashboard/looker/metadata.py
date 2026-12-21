@@ -1315,7 +1315,7 @@ class LookerSource(DashboardServiceSource):
             return []
 
     @staticmethod
-    def _get_data_model_column_fqn(data_model_entity: DashboardDataModel, column: str) -> str | None:
+    def _get_data_model_column_fqn(data_model_entity: DashboardDataModel | None, column: str) -> str | None:
         # LookML lineage always names fields, never labels. Matching labels as the shared helper
         # does lets a dimension labelled `created_date` take the generated `created_date`'s edges.
         column_key = truncate_column_name(column).lower()
@@ -1328,7 +1328,7 @@ class LookerSource(DashboardServiceSource):
             None,
         )
 
-    def _get_explore_column_lineage(self, explore_model: LookmlModelExplore) -> list[ColumnLineage] | None:
+    def _get_explore_column_lineage(self, explore_model: DashboardDataModel) -> list[ColumnLineage] | None:
         """
         Build the lineage between the view and the explore
         """
