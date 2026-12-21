@@ -20,7 +20,6 @@ import {
   BrowserRouter,
   Route,
   Routes,
-  useHref,
   useLocation,
   useNavigate,
 } from 'react-router-dom';
@@ -38,6 +37,7 @@ import { User } from '../../generated/entity/teams/user';
 import { usePersistentStorage } from '../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useAppModeStore } from '../../hooks/useAppMode';
+import { useRouterHref } from '../../hooks/useRouterHref';
 import { ADMIN_USER } from './fixtures/user';
 import { worker } from './msw';
 
@@ -46,7 +46,7 @@ const AriaRouterBridge = ({ children }: { children: ReactNode }) => {
   const navigate = useNavigate();
 
   return (
-    <RouterProvider navigate={navigate} useHref={useHref}>
+    <RouterProvider navigate={navigate} useHref={useRouterHref}>
       {children}
     </RouterProvider>
   );
@@ -120,6 +120,9 @@ export const renderWithApp = (
     <AppProviders>
       <Routes>
         <Route element={ui} path={path} />
+        {/* A link the test follows off the page lands here instead of
+            warning "No routes matched location"; currentUrl() asserts it. */}
+        <Route element={null} path="*" />
       </Routes>
     </AppProviders>
   );

@@ -107,8 +107,8 @@ describe('ServiceDetailsPage workflowStatesData cross-service leak', () => {
       // "AutoPilot already running" gate that the stale-state leak wrongly
       // keeps active on a no-run service.
       await expect
-        .element(autoPilotButton())
-        .toBeDisabled({ timeout: scaled(20_000) });
+        .element(autoPilotButton(), { timeout: scaled(20_000) })
+        .toBeDisabled();
 
       // Client-side navigation to SERVICE_B: same route element, no remount —
       // the only thing that changes is the :fqn param, exactly as in the app.
@@ -123,14 +123,16 @@ describe('ServiceDetailsPage workflowStatesData cross-service leak', () => {
       // SERVICE_B's header is now visible — confirms the page re-rendered on
       // the new FQN without remounting.
       await expect
-        .element(page.getByRole('heading', { name: /Service B/i }))
-        .toBeVisible({ timeout: scaled(20_000) });
+        .element(page.getByRole('heading', { name: /Service B/i }), {
+          timeout: scaled(20_000),
+        })
+        .toBeVisible();
 
       // SERVICE_B has no run: stale SERVICE_A state must not leak, so the
       // trigger is enabled (no "AutoPilot already running").
       await expect
-        .element(autoPilotButton())
-        .toBeEnabled({ timeout: scaled(20_000) });
+        .element(autoPilotButton(), { timeout: scaled(20_000) })
+        .toBeEnabled();
 
       await screen.unmount();
     },

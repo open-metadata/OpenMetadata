@@ -354,7 +354,7 @@ export const PersonaDetailsPage = () => {
         style={getLayoutGutter(0, 16)}>
         <Grid.Item className="layout-column" span={24}>
           <div className="d-flex justify-between items-start">
-            <div className="persona-details-title-container tw:w-[95%]">
+            <div className="tw:w-19/20">
               <TitleBreadcrumb titleLinks={breadcrumb} />
               <EntityHeaderTitle
                 className="m-t-xs"

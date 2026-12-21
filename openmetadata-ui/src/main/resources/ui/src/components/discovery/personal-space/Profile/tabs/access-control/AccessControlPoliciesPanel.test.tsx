@@ -50,6 +50,10 @@ jest.mock(
 );
 
 jest.mock('../../../../../../hooks/useSettingsHash', () => ({
+  useSettingsHash: () => ({
+    state: { tab: 'access-control', subPath: '', params: {} },
+    updateParams: jest.fn(),
+  }),
   useHashPagingParams: () => ({
     page: 1,
     pageSize: 10,

@@ -22,14 +22,15 @@ public final class RdfIndexingFields {
   private RdfIndexingFields() {}
 
   public static List<String> forEntityType(String entityType) {
-    return forSupportedFields(Entity.getEntityRepository(entityType).getAllowedFieldsCopy());
+    return forSupportedFields(
+        entityType, Entity.getEntityRepository(entityType).getAllowedFieldsCopy());
   }
 
-  static List<String> forSupportedFields(Set<String> supportedFields) {
+  static List<String> forSupportedFields(String entityType, Set<String> supportedFields) {
     // The RDF mapper emits even fields absent from its JSON-LD contexts, so a search-index field
     // subset can silently remove triples. Start from the repository's complete field contract.
     return supportedFields.stream()
-        .filter(RdfPropertyMapper::isIndexableEntityField)
+        .filter(field -> RdfPropertyMapper.isIndexableEntityField(entityType, field))
         .sorted()
         .toList();
   }

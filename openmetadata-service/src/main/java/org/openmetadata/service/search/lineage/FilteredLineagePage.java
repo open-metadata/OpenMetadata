@@ -2,6 +2,7 @@ package org.openmetadata.service.search.lineage;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -62,15 +63,16 @@ public final class FilteredLineagePage {
   public static FilteredLineagePage of(
       SearchLineageResult walk, String rootFqn, Set<String> matchingFqns) {
     Map<String, Integer> depthByFqn = depths(walk, rootFqn);
+    Comparator<String> childOrder = childOrder();
     Map<String, SortedSet<String>> downstream = new HashMap<>();
     Map<String, SortedSet<String>> upstream = new HashMap<>();
     for (EsLineageData edge : edges(walk.getDownstreamEdges())) {
-      link(downstream, depthByFqn, fromFqn(edge), toFqn(edge), 1);
+      link(downstream, depthByFqn, fromFqn(edge), toFqn(edge), 1, childOrder);
     }
     for (EsLineageData edge : edges(walk.getUpstreamEdges())) {
-      link(upstream, depthByFqn, toFqn(edge), fromFqn(edge), -1);
+      link(upstream, depthByFqn, toFqn(edge), fromFqn(edge), -1, childOrder);
     }
-    adoptOrphans(rootFqn, depthByFqn, downstream, upstream);
+    adoptOrphans(rootFqn, depthByFqn, downstream, upstream, childOrder);
     Map<String, Set<String>> carried = endsOfEdgesTheRootCarries(walk, rootFqn);
     Map<String, Set<String>> closerToRoot = closerToRoot(walk, depthByFqn, downstream, upstream);
     Set<String> kept = kept(rootFqn, matchingFqns, closerToRoot, carried);
@@ -146,11 +148,30 @@ public final class FilteredLineagePage {
   }
 
   public int downstreamCount(String fqn) {
-    return downstreamChildren.getOrDefault(fqn, new TreeSet<>()).size();
+    return downstreamCount(fqn, null);
   }
 
   public int upstreamCount(String fqn) {
-    return upstreamChildren.getOrDefault(fqn, new TreeSet<>()).size();
+    return upstreamCount(fqn, null);
+  }
+
+  int downstreamCount(String fqn, Set<String> visible) {
+    return countChildren(downstreamChildren.get(fqn), visible);
+  }
+
+  int upstreamCount(String fqn, Set<String> visible) {
+    return countChildren(upstreamChildren.get(fqn), visible);
+  }
+
+  private static int countChildren(Set<String> children, Set<String> visible) {
+    int count = 0;
+    if (children != null) {
+      count =
+          visible == null
+              ? children.size()
+              : (int) children.stream().filter(visible::contains).count();
+    }
+    return count;
   }
 
   private void addLevels(
@@ -202,6 +223,20 @@ public final class FilteredLineagePage {
     return childrenByParent.getOrDefault(parent, new TreeSet<>());
   }
 
+  /**
+   * Children in the order every unfiltered page uses
+   * (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order). Each key is
+   * computed once per page, as it parses and hashes the FQN; the map lives only as long as the
+   * walk, whose size the search caps.
+   */
+  private static Comparator<String> childOrder() {
+    Map<String, String> keyByFqn = new HashMap<>();
+    return Comparator.comparing(
+        (String fqn) ->
+            keyByFqn.computeIfAbsent(
+                fqn, key -> AbstractLineageGraphBuilder.childSortKey(key, null)));
+  }
+
   private static Map<String, Integer> depths(SearchLineageResult walk, String rootFqn) {
     Map<String, Integer> depthByFqn = new HashMap<>();
     if (walk.getNodes() != null) {
@@ -219,7 +254,8 @@ public final class FilteredLineagePage {
       Map<String, Integer> depthByFqn,
       String parent,
       String child,
-      int step) {
+      int step,
+      Comparator<String> childOrder) {
     Integer parentDepth = depthByFqn.get(parent);
     Integer childDepth = depthByFqn.get(child);
     boolean awayFromRoot =
@@ -228,7 +264,7 @@ public final class FilteredLineagePage {
             && childDepth == parentDepth + step
             && Integer.signum(childDepth) == step;
     if (awayFromRoot) {
-      childrenByParent.computeIfAbsent(parent, k -> new TreeSet<>()).add(child);
+      childrenByParent.computeIfAbsent(parent, k -> new TreeSet<>(childOrder)).add(child);
     }
   }
 
@@ -241,7 +277,8 @@ public final class FilteredLineagePage {
       String rootFqn,
       Map<String, Integer> depthByFqn,
       Map<String, SortedSet<String>> downstream,
-      Map<String, SortedSet<String>> upstream) {
+      Map<String, SortedSet<String>> upstream,
+      Comparator<String> childOrder) {
     Set<String> withDownstreamParent = new HashSet<>();
     Set<String> withUpstreamParent = new HashSet<>();
     downstream.values().forEach(withDownstreamParent::addAll);
@@ -251,10 +288,10 @@ public final class FilteredLineagePage {
           boolean upstreamOrphan = (depth == 0 || depth == -1) && !withUpstreamParent.contains(fqn);
           boolean downstreamOrphan = depth == 1 && !withDownstreamParent.contains(fqn);
           if (!fqn.equals(rootFqn) && upstreamOrphan) {
-            upstream.computeIfAbsent(rootFqn, k -> new TreeSet<>()).add(fqn);
+            upstream.computeIfAbsent(rootFqn, k -> new TreeSet<>(childOrder)).add(fqn);
           }
           if (downstreamOrphan) {
-            downstream.computeIfAbsent(rootFqn, k -> new TreeSet<>()).add(fqn);
+            downstream.computeIfAbsent(rootFqn, k -> new TreeSet<>(childOrder)).add(fqn);
           }
         });
   }

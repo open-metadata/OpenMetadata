@@ -183,9 +183,9 @@ class VectorSearchResourceTest {
     SubjectContext alice =
         new SubjectContext(new User().withId(aliceId).withName("alice").withIsAdmin(false), null);
 
-    // Live table now inherits owner Bob after schema owner changed Alice -> Bob, even though its
-    // v9 chunk still matched ALLOW isOwner() for Alice because propagateToEntityChildren did not
-    // restamp the chunk index.
+    // Live table now inherits owner Bob after schema owner changed Alice -> Bob, while its chunk
+    // still matches ALLOW isOwner() for Alice: the chunk rewrite that follows the schema change
+    // runs in the background, so a query can arrive before it.
     Table liveTableOwnedByBob =
         new Table()
             .withId(tableId)

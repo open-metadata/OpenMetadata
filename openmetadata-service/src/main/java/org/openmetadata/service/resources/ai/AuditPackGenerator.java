@@ -37,6 +37,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.distributed.ServerIdentityResolver;
 import org.openmetadata.service.jdbi3.AuditReportRepository;
+import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.AsyncService.DatabaseOperation;
@@ -57,6 +58,13 @@ import org.openmetadata.service.util.EntityUtil;
  * concurrent recovery across pods generates the pack exactly once. Re-submitting a duplicate
  * request returns the in-flight report via an indexed {@code requestSignature} lookup
  * ({@link #findActiveDuplicate(AuditReport)}) instead of generating the same pack twice.
+ *
+ * <p><b>Cache invariant:</b> Every direct write to {@code audit_report_entity} through {@code
+ * CollectionDAO.auditReportDAO()} bypasses {@link EntityRepository}, so every state transition
+ * ({@code claimQueued}, {@code requeueStaleRunning}, {@code completeRunning}, {@code failRunning})
+ * must call {@link EntityRepository#invalidateCacheForEntity(String, UUID, String)} with {@link
+ * Entity#AUDIT_REPORT} afterwards so L1 and Redis caches never serve stale {@code Queued} or {@code
+ * Running} payloads to polling callers.
  *
  * <p>Storage strategy is deliberately simple in v1: the artifact bytes are
  * embedded directly in the artifacts[] entry's downloadUrl. The requested
@@ -112,26 +120,41 @@ public final class AuditPackGenerator {
         Entity.getCollectionDAO()
             .auditReportDAO()
             .claimQueued(reportId.toString(), currentServerId(), started);
-    if (claimed == 0) {
-      // No longer Queued, or another pod atomically won the claim — nothing to do.
-      return;
+    if (claimed != 0) {
+      EntityRepository.invalidateCacheForEntity(Entity.AUDIT_REPORT, reportId, null);
+      AuditReport report = fetchClaimedReport(reportId);
+      if (report != null) {
+        EntityRepository.invalidateCacheForEntity(
+            Entity.AUDIT_REPORT, reportId, report.getFullyQualifiedName());
+        generateAndComplete(reportId, report);
+      }
     }
+  }
+
+  private static AuditReport fetchClaimedReport(UUID reportId) {
     AuditReportRepository repository = auditReportRepository();
-    AuditReport report;
+    AuditReport report = null;
     try {
       report = repository.get(null, reportId, repository.getFields("id,name,scope,format"));
     } catch (Exception e) {
       LOG.warn(
           "Audit pack generator could not fetch claimed report {}: {}", reportId, e.getMessage());
-      return;
     }
+    return report;
+  }
+
+  private static void generateAndComplete(UUID reportId, AuditReport report) {
     try {
       AuditPackPayload payload = assemble(report);
       AuditReportManifest manifest = manifestOf(payload);
-      completeRunning(reportId, buildArtifacts(report, payload.body, manifest), manifest);
+      completeRunning(
+          reportId,
+          report.getFullyQualifiedName(),
+          buildArtifacts(report, payload.body, manifest),
+          manifest);
     } catch (Exception failure) {
       LOG.warn("Audit pack generation failed for {}", reportId, failure);
-      failRunning(reportId, failureMessage(failure));
+      failRunning(reportId, report.getFullyQualifiedName(), failureMessage(failure));
     }
   }
 
@@ -295,17 +318,22 @@ public final class AuditPackGenerator {
   }
 
   private static void requeueAndSubmit(AuditReport report, long now) {
+    boolean shouldSubmit = true;
     if (report.getStatus() == AuditReportStatus.Running) {
       int requeued =
           Entity.getCollectionDAO()
               .auditReportDAO()
               .requeueStaleRunning(
                   report.getId().toString(), now - STALE_RUNNING_MILLIS, now, ADMIN_USER);
-      if (requeued == 0) {
-        return;
+      shouldSubmit = requeued != 0;
+      if (shouldSubmit) {
+        EntityRepository.invalidateCacheForEntity(
+            Entity.AUDIT_REPORT, report.getId(), report.getFullyQualifiedName());
       }
     }
-    submit(report.getId());
+    if (shouldSubmit) {
+      submit(report.getId());
+    }
   }
 
   static String signatureOf(AuditReport report) {
@@ -337,7 +365,10 @@ public final class AuditPackGenerator {
   }
 
   private static void completeRunning(
-      UUID reportId, List<AuditReportArtifact> artifacts, AuditReportManifest manifest) {
+      UUID reportId,
+      String fqn,
+      List<AuditReportArtifact> artifacts,
+      AuditReportManifest manifest) {
     Entity.getCollectionDAO()
         .auditReportDAO()
         .completeRunning(
@@ -347,9 +378,10 @@ public final class AuditPackGenerator {
             JsonUtils.pojoToJson(artifacts),
             JsonUtils.pojoToJson(manifest),
             ADMIN_USER);
+    EntityRepository.invalidateCacheForEntity(Entity.AUDIT_REPORT, reportId, fqn);
   }
 
-  private static void failRunning(UUID reportId, String failureReason) {
+  private static void failRunning(UUID reportId, String fqn, String failureReason) {
     Entity.getCollectionDAO()
         .auditReportDAO()
         .failRunning(
@@ -358,6 +390,7 @@ public final class AuditPackGenerator {
             System.currentTimeMillis(),
             failureReason,
             ADMIN_USER);
+    EntityRepository.invalidateCacheForEntity(Entity.AUDIT_REPORT, reportId, fqn);
   }
 
   private static String failureMessage(Exception failure) {

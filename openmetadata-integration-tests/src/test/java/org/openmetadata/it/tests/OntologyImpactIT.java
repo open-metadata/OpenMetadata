@@ -25,7 +25,6 @@ import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -58,7 +57,6 @@ import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.service.Entity;
 
-@Isolated("Counts SQL statements issued by ontology impact requests")
 @ExtendWith(TestNamespaceExtension.class)
 public class OntologyImpactIT {
   private static final String PROTECTED_TAG = "PII.Sensitive";
@@ -320,7 +318,9 @@ public class OntologyImpactIT {
     assertThrows(
         ForbiddenException.class,
         () -> caller.ontologyImpacts().deleteGlossaryTerm(parent.getId(), request));
-    try (var queries = SqlQueryCounter.forRequests(Entity.getJdbi(), "select")) {
+    try (var queries =
+        SqlQueryCounter.forRequests(
+            Entity.getJdbi(), "select", SqlQueryCounter.excludingSubjectCacheReloads())) {
       assertThrows(
           ForbiddenException.class,
           () -> caller.ontologyImpacts().deleteGlossaryTerm(parent.getId(), request));

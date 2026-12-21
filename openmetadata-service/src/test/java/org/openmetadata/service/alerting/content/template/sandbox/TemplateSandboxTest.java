@@ -68,7 +68,24 @@ class TemplateSandboxTest {
                     + "{{^entity.tags}}none{{/entity.tags}}"
                     + "{{#if (eq a \"b\")}}x{{else if c}}y{{else}}z{{/if}}"
                     + "{{#each items as |item|}}{{item}}{{/each}}"
-                    + "{{! {{> commented}} }}\\{{escaped}}"));
+                    + "{{! {{> commented}} }}\\{{escaped}}"
+                    + "{{entity.name~}} {{~{entity.description}~}} {{&entity.name}}"
+                    + "{{~#if a~}}x{{~else~}}y{{~/if~}}"));
+  }
+
+  @Test
+  void scannerNamesPartialBlocksApartFromPartials() {
+    TemplateRefusedException partial =
+        assertThrows(TemplateRefusedException.class, () -> scanner.requireSupported("{{~> p}}"));
+    TemplateRefusedException partialBlock =
+        assertThrows(
+            TemplateRefusedException.class, () -> scanner.requireSupported("{{~#> p}}x{{/p}}"));
+
+    assertEquals(
+        "Partials are not supported in notification templates (line 1)", partial.getMessage());
+    assertEquals(
+        "Partial blocks are not supported in notification templates (line 1)",
+        partialBlock.getMessage());
   }
 
   @Test

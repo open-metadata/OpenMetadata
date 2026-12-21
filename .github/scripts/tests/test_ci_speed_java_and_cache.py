@@ -579,7 +579,7 @@ def test_merge_queue_smoke_uses_the_workflow_backend_image() -> None:
 def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests() -> None:
     jobs = load(WORKFLOWS / "ci-merge-queue.yml")["jobs"]
 
-    # Integration-test build runs once and shares its artifact across all 3 profiles.
+    # Integration-test build runs once and shares its artifact across both profiles.
     build_steps = java_steps("ci-merge-queue.yml", "integration-test-build")
     assert any(
         s.get("uses") == "./.github/actions/hydrate-maven-cache" for s in build_steps
@@ -622,8 +622,7 @@ def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests
     assert "integration-test-build" in rollup_needs
     for profile_job in (
         "it-mysql-elasticsearch",
-        "it-postgres-opensearch",
-        "it-postgres-elasticsearch-redis",
+        "it-postgres-opensearch-redis",
     ):
         assert profile_job in rollup_needs
         job = jobs[profile_job]
@@ -770,8 +769,8 @@ def test_service_unit_tests_use_pom_forks_without_jacoco() -> None:
     assert not any(
         arg.startswith("-P") and "static-code-analysis" in arg for arg in command
     )
-    # Same suite as before: the whole service module, tests not skipped.
-    assert {"package", "-pl", "openmetadata-service", "-am"} <= set(command)
+    # The whole service and MCP modules, tests not skipped.
+    assert {"package", "-pl", "openmetadata-service,openmetadata-mcp", "-am"} <= set(command)
     assert not any(
         arg.startswith(("-DskipTests", "-Dmaven.test.skip")) for arg in command
     )
@@ -827,6 +826,13 @@ def test_java_checkstyle_is_unified_fail_fast_in_backend_job(workflow: str, job:
         s for s in report_steps if s.get("uses", "").startswith("actions/upload-artifact@")
     )
     assert "inputs.unit-tests-outcome == 'failure'" in reports["if"]
+    # Every module the unit job tests is summarized and uploaded.
+    command = mvn_command(stages[unit_tests])
+    summary = next(s["run"] for s in report_steps if "summarize_surefire.py" in s.get("run", ""))
+    for module in command[command.index("-pl") + 1].split(","):
+        reports_glob = f"{module}/target/surefire-reports/"
+        assert f'--report-glob "{reports_glob}TEST-*.xml"' in summary, module
+        assert reports_glob in reports["with"]["path"], module
 
 
 def test_ghcr_cache_pulls_authenticate_with_github_token() -> None:

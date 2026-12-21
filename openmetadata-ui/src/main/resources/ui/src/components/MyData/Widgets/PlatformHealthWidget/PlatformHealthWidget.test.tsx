@@ -349,7 +349,29 @@ describe('PlatformHealthWidget', () => {
       'message.all-services-healthy {"count":25}'
     );
     expect(screen.queryByTestId('status')).toBeNull();
+    // A red "0 of 25 failing" chip reads as an alarm, so it is not shown.
+    expect(screen.queryByTestId('topic-stat-failing')).toBeNull();
     // With nothing failing, the card opens on the healthy services instead.
+    expect(screen.getByTestId('topic-stat-healthy')).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    expect(screen.getByTestId('bucket-service-healthy-a')).toBeInTheDocument();
+  });
+
+  it('leaves the failing bucket once its last failure clears', () => {
+    const { rerender } = renderWidget();
+
+    fireEvent.click(screen.getByTestId('topic-stat-failing'));
+    mockStats.mockReturnValue({
+      ...STATS,
+      failedServices: 0,
+      failingServices: [],
+      warningServices: 0,
+    });
+    rerender(<PlatformHealthWidget widgetKey="KnowledgePanel.Health-1" />);
+
+    expect(screen.queryByTestId('topic-stat-failing')).toBeNull();
     expect(screen.getByTestId('topic-stat-healthy')).toHaveAttribute(
       'aria-pressed',
       'true'

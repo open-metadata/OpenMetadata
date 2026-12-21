@@ -22,6 +22,7 @@ import {
   HookForm,
   Typography,
 } from '@openmetadata/ui-core-components';
+import IconAuth0 from '@openmetadata/ui-core-components/svg/icons-custom/auth0.svg';
 import {
   useCallback,
   useEffect,
@@ -33,7 +34,6 @@ import {
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import IconAuth0 from '../../assets/img/icon-auth0.svg';
 import IconCognito from '../../assets/img/icon-aws-cognito.png';
 import IconAzure from '../../assets/img/icon-azure.png';
 import IconGoogle from '../../assets/img/icon-google.png';

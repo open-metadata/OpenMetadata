@@ -49,6 +49,7 @@ import org.openmetadata.schema.auth.RefreshToken;
 import org.openmetadata.schema.auth.TokenType;
 import org.openmetadata.schema.auth.collate.SupportToken;
 import org.openmetadata.schema.configuration.AssetCertificationSettings;
+import org.openmetadata.schema.configuration.ContextHealthSettings;
 import org.openmetadata.schema.configuration.EntityRulesSettings;
 import org.openmetadata.schema.configuration.GlossarySettings;
 import org.openmetadata.schema.configuration.GlossaryTermRelationSettings;
@@ -207,8 +208,8 @@ public interface SystemTokenDAOs {
     ServicesCount getAggregatedServicesCount(@Define("cond") String cond) throws StatementException;
 
     @SqlQuery("SELECT configType,json FROM openmetadata_settings")
-    @RegisterRowMapper(SettingsRowMapper.class)
-    List<Settings> getAllConfig() throws StatementException;
+    @RegisterRowMapper(StoredSettingJsonRowMapper.class)
+    List<StoredSettingJson> getAllConfigJson() throws StatementException;
 
     @SqlQuery("SELECT configType, json FROM openmetadata_settings WHERE configType = :configType")
     @RegisterRowMapper(SettingsRowMapper.class)
@@ -466,10 +467,21 @@ public interface SystemTokenDAOs {
             case APP_CONFIGURATION -> JsonUtils.readValue(json, AppConfiguration.class);
             case STARTUP_CHECKSUMS -> JsonUtils.readValue(json, StartupChecksums.class);
             case RBAC_PREFERENCES -> JsonUtils.readValue(json, RbacPreferences.class);
+            case CONTEXT_HEALTH_SETTINGS -> JsonUtils.readValue(json, ContextHealthSettings.class);
             default -> throw new IllegalArgumentException("Invalid Settings Type " + configType);
           };
       settings.setConfigValue(value);
       return settings;
+    }
+  }
+
+  /** A stored setting not yet mapped to its type, so a row that no longer maps can be skipped. */
+  record StoredSettingJson(String configType, String json) {}
+
+  class StoredSettingJsonRowMapper implements RowMapper<StoredSettingJson> {
+    @Override
+    public StoredSettingJson map(ResultSet rs, StatementContext ctx) throws SQLException {
+      return new StoredSettingJson(rs.getString("configType"), rs.getString("json"));
     }
   }
 

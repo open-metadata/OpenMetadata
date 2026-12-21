@@ -48,6 +48,9 @@ from metadata.utils.timeout import timeout
 
 logger = cli_logger()
 
+# ADR:2026-12-16-test-connection-exception-carries-the-step-error
+MAX_TEST_CONNECTION_ERROR_LENGTH = 1000
+
 
 class SourceConnectionException(Exception):  # noqa: N818
     """
@@ -231,7 +234,11 @@ def raise_test_connection_exception(result: TestConnectionResult) -> None:
     """Raise if needed an exception for the test connection"""
     for step in result.steps:
         if not step.passed and step.mandatory:
-            raise SourceConnectionException(f"Failed to run the test connection step: {step.name}")
+            # The step's error goes in the message so a failed run records why, not only
+            # which step. Collate's pipeline failure classifier reads this text.
+            # ADR:2026-12-16-test-connection-exception-carries-the-step-error
+            cause = f": {step.errorLog[:MAX_TEST_CONNECTION_ERROR_LENGTH]}" if step.errorLog else ""
+            raise SourceConnectionException(f"Failed to run the test connection step: {step.name}{cause}")
         if not step.passed:
             logger.warning(f"You might be missing metadata in: {step.name} due to {step.message}")
 

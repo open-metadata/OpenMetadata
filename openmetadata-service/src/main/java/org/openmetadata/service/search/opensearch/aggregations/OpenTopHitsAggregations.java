@@ -7,6 +7,7 @@ import lombok.Getter;
 import lombok.Setter;
 import org.openmetadata.service.search.SearchAggregationNode;
 import org.openmetadata.service.search.SearchSourceBuilderFactory;
+import org.openmetadata.service.search.opensearch.OpenSearchRequestBuilder;
 import org.openmetadata.service.search.security.FieldVisibility;
 import os.org.opensearch.client.opensearch._types.SortOrder;
 import os.org.opensearch.client.opensearch._types.aggregations.Aggregation;
@@ -43,35 +44,13 @@ public class OpenTopHitsAggregations implements OpenAggregations {
     List<String> excludes =
         FieldVisibility.mergeExcludes(
             params.get(FieldVisibility.TOP_HITS_SOURCE_EXCLUDES_PARAM), defaultSourceExcludes);
-    this.aggregation =
-        Aggregation.of(
-            a ->
-                a.topHits(
-                    TopHitsAggregation.of(
-                        th ->
-                            addSourceFilter(
-                                th.size(size)
-                                    .sort(s -> s.field(f -> f.field(sortField).order(sortOrder))),
-                                includes,
-                                excludes))));
-  }
-
-  private static TopHitsAggregation.Builder addSourceFilter(
-      TopHitsAggregation.Builder builder, List<String> includes, List<String> excludes) {
+    final var topHits =
+        new TopHitsAggregation.Builder()
+            .size(size)
+            .sort(s -> s.field(f -> f.field(sortField).order(sortOrder)));
     if (!includes.isEmpty() || !excludes.isEmpty()) {
-      builder.source(
-          source ->
-              source.filter(
-                  filter -> {
-                    if (!includes.isEmpty()) {
-                      filter.includes(includes);
-                    }
-                    if (!excludes.isEmpty()) {
-                      filter.excludes(excludes);
-                    }
-                    return filter;
-                  }));
+      topHits.source(OpenSearchRequestBuilder.sourceFilter(includes, excludes));
     }
-    return builder;
+    this.aggregation = Aggregation.of(a -> a.topHits(topHits.build()));
   }
 }

@@ -17,14 +17,15 @@
  * A "reload" is the app mounted again over the same localStorage.
  */
 import { http, HttpResponse } from 'msw';
-import { beforeEach, describe, expect, test } from 'vitest';
+import { beforeEach, describe, expect, onTestFinished, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { SIDEBAR_COLLAPSED_STORAGE_KEY } from '../../../components/platform/ai-shell/Sidebar/appModeSidebar.constants';
 import { useActiveModuleStore } from '../../../components/platform/ai-shell/state/useActiveModule';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
+import { DATA_CONSUMER, servePersona } from '../fixtures/personas';
 import { ADMIN_USER } from '../fixtures/user';
 import { EMPTY_LIST, worker } from '../msw';
-import { currentUrl } from '../renderWithApp';
+import { currentUrl, renderAiApp } from '../renderWithApp';
 import { scaled, suiteTimeout } from '../timeouts';
 import { mountApp, serveObservability, serveShellChrome } from './appMode';
 
@@ -155,6 +156,40 @@ describe('AI sidebar › top level', suiteTimeout(120_000), () => {
 });
 
 describe('AI sidebar › inside a module', suiteTimeout(120_000), () => {
+  test.each([320, 390])(
+    'an ordinary reader can navigate Observability at %ipx and resize back to desktop',
+    async (width) => {
+      onTestFinished(() => page.viewport(1440, 900));
+      await page.viewport(width, 844);
+      servePersona(DATA_CONSUMER);
+      await renderAiApp(OBSERVABILITY, DATA_CONSUMER.user);
+
+      const menu = page.getByRole('button', { name: 'Expand navigation menu' });
+
+      await expect.element(menu).toBeVisible();
+
+      const content = page.getByTestId('app-shell-content');
+
+      expect(content.element().getBoundingClientRect().width).toBeGreaterThan(
+        width * 0.9
+      );
+
+      await menu.click();
+      const drawer = page.getByRole('dialog');
+      await drawer
+        .getByRole('link', { name: 'Incidents', exact: true })
+        .click();
+
+      await expect.poll(currentUrl).toBe('/observability/incident-manager');
+      await expect.element(drawer).not.toBeInTheDocument();
+
+      await page.viewport(1440, 900);
+
+      await expect.element(page.getByTestId('app-shell-sidebar')).toBeVisible();
+      await expect.element(menu).not.toBeInTheDocument();
+    }
+  );
+
   test('entering a module rails the main nav and opens the submenu', async () => {
     await mount(ARTICLES);
 
