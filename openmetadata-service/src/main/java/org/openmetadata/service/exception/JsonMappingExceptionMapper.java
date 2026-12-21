@@ -19,6 +19,7 @@ import jakarta.annotation.Priority;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.ext.ExceptionMapper;
 import jakarta.ws.rs.ext.Provider;
+import org.openmetadata.schema.utils.JsonUtils;
 
 /**
  * Dropwizard by default maps the JSON payload format issues (invalid URI etc.) violations to 400 Response with no error
@@ -33,7 +34,10 @@ public class JsonMappingExceptionMapper implements ExceptionMapper<JsonMappingEx
     final jakarta.ws.rs.core.Response response = BadRequestException.of().getResponse();
     return jakarta.ws.rs.core.Response.status(response.getStatus())
         .type(MediaType.APPLICATION_JSON_TYPE)
-        .entity(new ErrorMessage(response.getStatus(), "Invalid request format"))
+        .entity(
+            new ErrorMessage(
+                response.getStatus(),
+                JsonUtils.describeBindingFailure(exception).orElse("Invalid request format")))
         .build();
   }
 }

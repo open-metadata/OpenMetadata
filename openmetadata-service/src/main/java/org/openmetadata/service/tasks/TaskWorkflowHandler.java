@@ -37,9 +37,15 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.jsoup.Jsoup;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.tasks.Task;
@@ -73,9 +79,12 @@ import org.openmetadata.service.governance.approval.ApprovalDecisionService;
 import org.openmetadata.service.governance.approval.ApprovalDecisionService.ReviewOutcome;
 import org.openmetadata.service.governance.approval.ChangeRequestReview;
 import org.openmetadata.service.governance.approval.ChangeRequestTasks;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
+import org.openmetadata.service.governance.workflows.LifecycleRestart;
 import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.OntologyWorkflowDecision;
+import org.openmetadata.service.governance.workflows.StatusUpdateTasks;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.TaskResolutionOutcome;
@@ -121,17 +130,76 @@ public class TaskWorkflowHandler {
   /** Suggestion payload {@code source} marking a suggestion an agent produced. */
   private static final String AGENT_SUGGESTION_SOURCE = "Agent";
 
+  private static final ConcurrentHashMap<UUID, RefCountedLock> ONTOLOGY_REVIEW_LOCKS =
+      new ConcurrentHashMap<>();
+
+  private static final class RefCountedLock {
+    private final ReentrantLock lock = new ReentrantLock();
+    private final AtomicInteger users = new AtomicInteger();
+  }
+
+  /**
+   * Serializes same-process votes and approve-and-publish calls on one ontology review task so
+   * concurrent reviewers on the same server do not collide on the workflow runtime row.
+   */
+  public static <T> T serializeOntologyReview(final UUID taskId, final Supplier<T> action) {
+    final RefCountedLock entry =
+        ONTOLOGY_REVIEW_LOCKS.compute(
+            taskId,
+            (ignored, existing) -> {
+              final RefCountedLock target = existing == null ? new RefCountedLock() : existing;
+              target.users.incrementAndGet();
+              return target;
+            });
+    entry.lock.lock();
+    try {
+      return action.get();
+    } finally {
+      entry.lock.unlock();
+      ONTOLOGY_REVIEW_LOCKS.computeIfPresent(
+          taskId, (ignored, existing) -> existing.users.decrementAndGet() == 0 ? null : existing);
+    }
+  }
+
+  static boolean isBlankReviewComment(final String comment) {
+    final boolean blank;
+    if (nullOrEmpty(comment)) {
+      blank = true;
+    } else {
+      final String plain = Jsoup.parse(comment).text().replace('\u00A0', ' ');
+      blank = plain.isBlank();
+    }
+    return blank;
+  }
+
   private static TaskWorkflowHandler instance;
   private final int runtimeTaskReadinessAttempts;
   private final long runtimeTaskReadinessDelayMillis;
+  private final Function<UUID, Task> taskRefresher;
 
   private TaskWorkflowHandler() {
     this(DEFAULT_RUNTIME_TASK_READINESS_ATTEMPTS, DEFAULT_RUNTIME_TASK_READINESS_DELAY_MILLIS);
   }
 
   TaskWorkflowHandler(int runtimeTaskReadinessAttempts, long runtimeTaskReadinessDelayMillis) {
+    this(
+        runtimeTaskReadinessAttempts,
+        runtimeTaskReadinessDelayMillis,
+        TaskWorkflowHandler::defaultTaskRefresh);
+  }
+
+  TaskWorkflowHandler(
+      int runtimeTaskReadinessAttempts,
+      long runtimeTaskReadinessDelayMillis,
+      Function<UUID, Task> taskRefresher) {
     this.runtimeTaskReadinessAttempts = Math.max(1, runtimeTaskReadinessAttempts);
     this.runtimeTaskReadinessDelayMillis = Math.max(0L, runtimeTaskReadinessDelayMillis);
+    this.taskRefresher = taskRefresher;
+  }
+
+  private static Task defaultTaskRefresh(final UUID taskId) {
+    final TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    return taskRepository.get(null, taskId, taskRepository.getFields("*"), Include.ALL, false);
   }
 
   public static synchronized TaskWorkflowHandler getInstance() {
@@ -195,19 +263,54 @@ public class TaskWorkflowHandler {
       String comment,
       String user,
       ChangeRequestReview review) {
+    final ResolutionRequest request =
+        new ResolutionRequest(
+            transitionId,
+            requestedResolutionType,
+            newValue,
+            resolvedPayload,
+            comment,
+            user,
+            review);
+    final Task resolved;
+    if (OntologyApprovalWorkflow.isReview(task)) {
+      resolved =
+          serializeOntologyReview(
+              task.getId(), () -> resolveTaskInScope(refreshOntologyReviewTask(task), request));
+    } else {
+      resolved = resolveTaskInScope(task, request);
+    }
+    return resolved;
+  }
+
+  private record ResolutionRequest(
+      String transitionId,
+      TaskResolutionType requestedResolutionType,
+      String newValue,
+      Object resolvedPayload,
+      String comment,
+      String user,
+      ChangeRequestReview review) {}
+
+  private Task refreshOntologyReviewTask(final Task task) {
+    final Task current = taskRefresher.apply(task.getId());
+    return current == null ? task : current;
+  }
+
+  private Task resolveTaskInScope(final Task task, final ResolutionRequest request) {
     Task resolved;
     try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
       requireNotCancelled(task);
       resolved =
           resolveInScope(
               task,
-              transitionId,
-              requestedResolutionType,
-              newValue,
-              resolvedPayload,
-              comment,
-              user,
-              review);
+              request.transitionId(),
+              request.requestedResolutionType(),
+              request.newValue(),
+              request.resolvedPayload(),
+              request.comment(),
+              request.user(),
+              request.review());
     }
     return resolved;
   }
@@ -353,11 +456,12 @@ public class TaskWorkflowHandler {
       OntologyApprovalWorkflow.validateRuntime(task);
     }
 
+    Map<String, Object> variables = new HashMap<>();
+    AIAssetApprovalWorkflow.recordSkillReview(task, user, variables);
     if (payloadAssignees != null && !payloadAssignees.isEmpty()) {
       task = persistWorkflowAssignees(taskRepository, task, payloadAssignees, user);
     }
 
-    Map<String, Object> variables = new HashMap<>();
     variables.put(RESULT_VARIABLE, resolveWorkflowResult(task, transitionId, resolutionType));
     variables.put(UPDATED_BY_VARIABLE, user);
     if (transitionId != null) {
@@ -399,7 +503,7 @@ public class TaskWorkflowHandler {
                     .getComments())
             : comment;
     if (rejection) {
-      if (ontologyReview && nullOrEmpty(resolvedComment == null ? null : resolvedComment.strip())) {
+      if (ontologyReview && isBlankReviewComment(resolvedComment)) {
         throw new BadRequestException("A rejection requires a reason");
       }
       recordRejection(workflowHandler, taskId, resolvedComment, user);
@@ -938,6 +1042,10 @@ public class TaskWorkflowHandler {
       }
 
       executeConfiguredActions(actions, task, entity, repository, user, effectivePayload, newValue);
+      if (approved && taskType == TaskEntityType.StatusUpdate) {
+        LifecycleRestart.afterApprovedRequest(
+            aboutRef, StatusUpdateTasks.requestedStage(task), user);
+      }
     } catch (Exception e) {
       LOG.error(
           "[TaskWorkflowHandler] Failed to apply entity changes for task '{}'", task.getId(), e);

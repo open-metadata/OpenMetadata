@@ -2118,10 +2118,18 @@ public interface CoreRelationshipDAOs {
       deleteAllTo(id, entity);
     }
 
-    @SqlUpdate("DELETE FROM entity_relationship WHERE fromId = :id AND fromEntity = :entity")
+    // Pin MySQL to the id-leading indexes (same rationale as EntityDAO.deleteByIds): when stats
+    // are stale or an IN-list covers a large share of the table, MySQL falls back to a full scan
+    // on PRIMARY or idx_er_fromEntity_toEntity and locks unrelated entities' rows, causing AB/BA
+    // deadlocks during concurrent bulk hard deletes. PostgreSQL treats /*+ ... */ as a comment.
+    @SqlUpdate(
+        "DELETE /*+ INDEX(entity_relationship PRIMARY) */ FROM entity_relationship "
+            + "WHERE fromId = :id AND fromEntity = :entity")
     void deleteAllFrom(@BindUUID("id") UUID id, @Bind("entity") String entity);
 
-    @SqlUpdate("DELETE FROM entity_relationship WHERE toId = :id AND toEntity = :entity")
+    @SqlUpdate(
+        "DELETE /*+ INDEX(entity_relationship to_entity_type_index) */ FROM entity_relationship "
+            + "WHERE toId = :id AND toEntity = :entity")
     void deleteAllTo(@BindUUID("id") UUID id, @Bind("entity") String entity);
 
     // Batch deletion methods for improved performance
@@ -2146,10 +2154,13 @@ public interface CoreRelationshipDAOs {
     }
 
     @SqlUpdate(
-        "DELETE FROM entity_relationship WHERE fromId IN (<ids>) AND fromEntity = :entityType")
+        "DELETE /*+ INDEX(entity_relationship PRIMARY) */ FROM entity_relationship "
+            + "WHERE fromId IN (<ids>) AND fromEntity = :entityType")
     void batchDeleteFrom(@BindList("ids") List<String> ids, @Bind("entityType") String entityType);
 
-    @SqlUpdate("DELETE FROM entity_relationship WHERE toId IN (<ids>) AND toEntity = :entityType")
+    @SqlUpdate(
+        "DELETE /*+ INDEX(entity_relationship to_entity_type_index) */ FROM entity_relationship "
+            + "WHERE toId IN (<ids>) AND toEntity = :entityType")
     void batchDeleteTo(@BindList("ids") List<String> ids, @Bind("entityType") String entityType);
 
     @SqlUpdate(
