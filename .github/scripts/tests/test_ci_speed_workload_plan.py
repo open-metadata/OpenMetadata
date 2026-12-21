@@ -77,7 +77,6 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "java",
                 "java-unit",
                 # "java-it",
-                # "java-it-redis",
                 "python",
                 "static",
                 "ui",
@@ -147,7 +146,6 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "java-operator",
                 "docker-smoke",
                 "java-it",
-                "java-it-redis",
                 "python",
                 "airflow-apis",
                 "static",
@@ -183,7 +181,6 @@ def selected_workloads(tmp_path, entrypoint, event, payload, matches):
                 "java-operator",
                 "docker-smoke",
                 "java-it",
-                "java-it-redis",
             },
         ),
     ],
@@ -304,7 +301,6 @@ def path_filters():
                 "java-unit",
                 "docker-smoke",
                 # "java-it",
-                # "java-it-redis",
                 "python",
                 "static",
             },
@@ -318,7 +314,6 @@ def path_filters():
                 "java-unit",
                 "docker-smoke",
                 # "java-it",
-                # "java-it-redis",
                 "python",
                 "static",
             },
@@ -359,7 +354,7 @@ def path_filters():
         (
             "openmetadata-integration-tests/src/test/java/org/openmetadata/it/bootstrap/FusekiTestImage.java",
             {"checkstyle", "java"},
-            # {"checkstyle", "java", "java-it", "java-it-redis"},
+            # {"checkstyle", "java", "java-it"},
             {"checkstyle", "java"},
         ),
         (
@@ -370,7 +365,6 @@ def path_filters():
                 "java",
                 "java-unit",
                 # "java-it",
-                # "java-it-redis",
                 "python",
                 "static",
                 "json-yaml",
@@ -381,7 +375,7 @@ def path_filters():
         (
             ".github/scripts/configure_docker_storage.sh",
             {"ci-rules"},
-            # {"java-it", "java-it-redis", "python", "static", "ci-rules"},
+            # {"java-it", "python", "static", "ci-rules"},
             {"python", "static", "ci-rules"},
         ),
         (
@@ -414,7 +408,6 @@ def path_filters():
                 "java-unit",
                 "docker-smoke",
                 # "java-it",
-                # "java-it-redis",
                 "python",
                 "static",
                 "json-yaml",
@@ -535,9 +528,9 @@ def test_one_nightly_schedule_runs_java_without_waiting_for_python():
     assert jobs["it-mysql-elasticsearch"]["with"]["store_database_version"] == "oldest"
 
     # Pushes to main no longer run integration tests, so the nightly runs the
-    # PostgreSQL profiles exactly as the merge queue does.
+    # PostgreSQL + OpenSearch + Redis profile exactly as the merge queue does.
     queue = yaml.load((WORKFLOWS / "ci-merge-queue.yml").read_text(), Loader=yaml.BaseLoader)["jobs"]
-    for name in ("it-postgres-opensearch", "it-postgres-elasticsearch-redis"):
+    for name in ("it-postgres-opensearch-redis",):
         assert jobs[name]["needs"] == "integration-test-build"
         assert jobs[name]["uses"] == queue[name]["uses"]
         assert jobs[name]["with"] == queue[name]["with"]

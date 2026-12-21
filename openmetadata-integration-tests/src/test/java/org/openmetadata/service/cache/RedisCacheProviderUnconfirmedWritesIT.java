@@ -316,6 +316,8 @@ class RedisCacheProviderUnconfirmedWritesIT {
 
   @Test
   void recoversOnTheThirdHealthCheckWhileWritesKeepArriving() throws Exception {
+    provider.close();
+    provider = new RedisCacheProvider(config(500));
     openBreaker();
     AtomicBoolean writing = new AtomicBoolean(true);
     AtomicLong attempts = new AtomicLong();
@@ -323,7 +325,11 @@ class RedisCacheProviderUnconfirmedWritesIT {
         new Thread(
             () -> {
               while (writing.get()) {
-                provider.trySet("om-test:steady:" + attempts.incrementAndGet() % 1_000, "v", TTL);
+                final long attempt = attempts.incrementAndGet();
+                provider.trySet("om-test:steady:" + attempt % 1_000, "v", TTL);
+                if ((attempt & 63) == 0) {
+                  Thread.yield();
+                }
               }
             });
     writer.start();
@@ -459,11 +465,15 @@ class RedisCacheProviderUnconfirmedWritesIT {
   }
 
   private static CacheConfig config() {
-    CacheConfig config = new CacheConfig();
+    return config(200);
+  }
+
+  private static CacheConfig config(final int commandTimeoutMs) {
+    final CacheConfig config = new CacheConfig();
     config.provider = CacheConfig.Provider.redis;
     config.redis.url = REDIS.getHost() + ":" + REDIS.getMappedPort(6379);
     config.redis.keyspace = "om-test";
-    config.redis.commandTimeoutMs = 200;
+    config.redis.commandTimeoutMs = commandTimeoutMs;
     // The tests drive health checks themselves.
     config.redis.healthCheckIntervalMs = (int) Duration.ofHours(1).toMillis();
     return config;

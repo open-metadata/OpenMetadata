@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { BreadcrumbItemType } from '@openmetadata/ui-core-components';
+import { mapValues } from 'lodash';
 import type { ComponentType } from 'react';
 import type { DataAssetSummaryPanelProps } from '../components/DataAssetSummaryPanelV1/DataAssetSummaryPanelV1.interface';
 import { ExploreTreeNode } from '../components/Explore/ExploreTree/ExploreTree.interface';
@@ -33,6 +34,10 @@ import {
   TAG_DROPDOWN_ITEMS,
   TOPIC_DROPDOWN_ITEMS,
 } from '../constants/AdvancedSearch.constants';
+import {
+  AI_REGISTRY_ASSETS,
+  AI_REGISTRY_ASSETS_BY_INDEX,
+} from '../constants/aiRegistry.constants';
 import { ENTITY_ICON_MAPPER } from '../constants/Assets.constants';
 import {
   columnSortingFields,
@@ -137,6 +142,12 @@ const ENTITY_LINK_HANDLERS: Partial<
 class SearchClassBase {
   public getEntityTypeSearchIndexMapping(): Record<string, SearchIndex> {
     return {
+      ...Object.fromEntries(
+        AI_REGISTRY_ASSETS.map(({ entityType, searchIndex }) => [
+          entityType,
+          searchIndex,
+        ])
+      ),
       [EntityType.ALL]: SearchIndex.ALL,
       [EntityType.TABLE]: SearchIndex.TABLE,
       [EntityType.CHART]: SearchIndex.CHART,
@@ -185,6 +196,7 @@ class SearchClassBase {
     Record<SearchIndex, EntityType>
   > {
     return {
+      ...mapValues(AI_REGISTRY_ASSETS_BY_INDEX, ({ entityType }) => entityType),
       [SearchIndex.ALL]: EntityType.ALL,
       [SearchIndex.TABLE]: EntityType.TABLE,
       [SearchIndex.CHART]: EntityType.CHART,
@@ -232,6 +244,10 @@ class SearchClassBase {
   public getGlobalSearchOptions() {
     return [
       { value: '', label: t('label.all') },
+      ...AI_REGISTRY_ASSETS.map(({ searchIndex, labelKey }) => ({
+        value: searchIndex,
+        label: t(labelKey),
+      })),
       { value: SearchIndex.DATABASE, label: t('label.database') },
       {
         value: SearchIndex.DATABASE_SCHEMA,
@@ -442,6 +458,22 @@ class SearchClassBase {
         ],
       },
       {
+        title: t('label.ai-registry'),
+        key: 'aiRegistry',
+        data: {
+          isRoot: true,
+          childEntities: AI_REGISTRY_ASSETS.map(({ entityType }) => entityType),
+        },
+        icon: getEntityIcon(EntityType.AI_APPLICATION, SERVICE_ICON_CLASS),
+        children: AI_REGISTRY_ASSETS.map(({ entityType, labelKey }) => ({
+          title: t(labelKey),
+          key: entityType,
+          isLeaf: true,
+          icon: getEntityIcon(entityType, SERVICE_ICON_CLASS),
+          data: { entityType, isStatic: true },
+        })),
+      },
+      {
         title: t('label.context-center'),
         key: 'KnowledgeCenter',
         data: {
@@ -483,6 +515,17 @@ class SearchClassBase {
 
   public getTabsInfo(): Record<ExploreSearchIndex, TabsInfoData> {
     return {
+      ...mapValues(
+        AI_REGISTRY_ASSETS_BY_INDEX,
+        ({ labelKey, entityType, tab }) => ({
+          label: t(labelKey),
+          sortingFields: entitySortingFields,
+          sortField: INITIAL_SORT_FIELD,
+          path: tab,
+          icon: ENTITY_ICON_MAPPER[entityType].icon,
+          iconClassName: TEXT_QUATERNARY_CLASS,
+        })
+      ),
       [SearchIndex.TABLE]: {
         label: t('label.table-plural'),
         sortingFields: tableSortingFields,
@@ -686,6 +729,7 @@ class SearchClassBase {
       labelKeyOptions?: Record<string, string>;
     };
     const commonOnlyIndexes: string[] = [
+      ...AI_REGISTRY_ASSETS.map(({ searchIndex }) => searchIndex),
       SearchIndex.STORED_PROCEDURE,
       SearchIndex.DATABASE,
       SearchIndex.DATABASE_SCHEMA,

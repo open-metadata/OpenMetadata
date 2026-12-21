@@ -83,15 +83,17 @@ const AI_TYPES = [
 describe('AI hover-card configs', () => {
   beforeEach(() => jest.clearAllMocks());
 
-  it('registers five types in the AI family, none with a View more', () => {
+  it('routes the AI family to its registered detail pages', () => {
     for (const type of AI_TYPES) {
       const config = HOVER_CARD_CONFIGS[type];
 
       expect(config).toBeDefined();
       expect(HOVER_CARD_FAMILY_BY_TYPE[type]).toBe('ai');
-      expect(
-        getHoverCardViewMoreHref(type, 'svc.thing', config, {})
-      ).toBeUndefined();
+      expect(getHoverCardViewMoreHref(type, 'svc.thing', config, {})).toBe(
+        type === EntityType.CONTEXT_MEMORY
+          ? undefined
+          : `/ai-registry/${type}/svc.thing`
+      );
     }
   });
 
@@ -133,14 +135,14 @@ describe('AI hover-card configs', () => {
       LLM_MODEL_HOVER_CARD_CONFIG,
       getLlmModelByName,
       'ai_llm.claude',
-      '',
+      'usedByAgents',
     ],
     [
       'an MCP server',
       MCP_SERVER_HOVER_CARD_CONFIG,
       getMcpServerByName,
       'reg.mcp',
-      'tools,resources',
+      'tools,resources,usedByApplications',
     ],
     [
       'an AI application',
@@ -154,7 +156,7 @@ describe('AI hover-card configs', () => {
       PROMPT_TEMPLATE_HOVER_CARD_CONFIG,
       getPromptTemplateByName,
       'summarise',
-      '',
+      'usedByAgents',
     ],
   ])(
     'reads %s even when deleted, so its card can say Deleted',
@@ -184,6 +186,7 @@ describe('AI hover-card configs', () => {
         ref('a2', 'aiAgent'),
         ref('a3', 'aiAgent'),
         ref('a4', 'aiAgent'),
+        { ...ref('former', 'aiApplication'), deleted: true },
       ],
     };
 
