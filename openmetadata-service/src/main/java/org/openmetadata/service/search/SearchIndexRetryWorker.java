@@ -200,6 +200,11 @@ public class SearchIndexRetryWorker implements Managed {
         completeClaim(record);
         return;
       }
+      if (SearchRepository.isQueuedChunkRefresh(record.getEntityFqn())) {
+        replayQueuedChunkRefresh(record);
+        completeClaim(record);
+        return;
+      }
       EntityReference root = resolveEntityReference(record);
       if (root != null) {
         EntityInterface<?> rootEntity = reindexEntityCascade(root);
@@ -213,7 +218,6 @@ public class SearchIndexRetryWorker implements Managed {
       String entityId = normalize(record.getEntityId());
       if (!entityId.isEmpty()) {
         removeStaleEntityById(entityId, record.getEntityType());
-        replayChunkAccessAfterDelete(record, entityId);
         completeClaim(record);
         return;
       }
@@ -747,19 +751,21 @@ public class SearchIndexRetryWorker implements Managed {
   }
 
   /**
-   * A hard-deleted entity no longer resolves, but a delete whose chunk refresh could not run was
-   * queued under it with the values it took off the chunks; those chunks are refreshed again.
+   * A rename or delete whose chunk refresh could not run is queued under a row of its own, which
+   * names no entity. The refresh is replayed from the queued change alone, without resolving the
+   * row: the entity may have been deleted since, or its name taken by another entity.
    */
-  void replayChunkAccessAfterDelete(SearchIndexRetryRecord record, String entityId) {
-    final ChangeDescription removed =
+  void replayQueuedChunkRefresh(SearchIndexRetryRecord record) {
+    final String entityId = normalize(record.getEntityId());
+    final ChangeDescription queued =
         SearchIndexRetryQueue.getPropagationContext(record.getFailureReason());
-    if (removed != null && SearchIndexRetryQueue.isUuid(entityId)) {
-      searchRepository.replayChunkAccessAfterDelete(
-          new SearchRepository.QueuedUnder(
+    if (queued != null && SearchIndexRetryQueue.isUuid(entityId)) {
+      searchRepository.replayQueuedChunkRefresh(
+          SearchRepository.QueuedUnder.ofQueuedRow(
               normalize(record.getEntityType()),
               UUID.fromString(entityId),
               normalize(record.getEntityFqn())),
-          removed);
+          queued);
     }
   }
 

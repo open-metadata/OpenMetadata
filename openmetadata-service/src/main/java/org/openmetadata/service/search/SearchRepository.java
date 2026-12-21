@@ -3196,7 +3196,7 @@ public class SearchRepository {
       EntityInterface<?> entity, ChangeDescription propagationChangeDescription)
       throws IOException {
     if (entity != null && entity.getEntityReference() != null) {
-      replayChunkAccess(
+      refreshDependentChunkAccess(
           entity.getEntityReference().getType(), entity, propagationChangeDescription);
     }
     if (isReplayable(entity, propagationChangeDescription)) {
@@ -3941,18 +3941,17 @@ public class SearchRepository {
   }
 
   /**
-   * The chunk refreshes a queued change asks for that the inherited-field replay does not schedule:
-   * those of the entity's dependents outside the propagation, and those of a rename or a delete.
+   * The chunk refresh a queued rename or delete asks for, from what its queued change names: the
+   * old and the new name, or each deleted value with the type of the entity it named. Neither needs
+   * the entity, which may have been deleted since, or its name taken by another entity.
    */
-  void replayChunkAccess(String entityType, EntityInterface<?> entity, ChangeDescription change) {
-    refreshDependentChunkAccess(entityType, entity, change);
+  void replayQueuedChunkRefresh(QueuedUnder queued, ChangeDescription change) {
     renamedFrom(change)
         .ifPresent(
             rename ->
                 refreshChunkAccessAfterRename(
-                    entityType, entity.getId(), rename.getKey(), rename.getValue()));
-    replayChunkAccessAfterDelete(
-        new QueuedUnder(entityType, entity.getId(), entity.getFullyQualifiedName()), change);
+                    queued.entityType(), queued.id(), rename.getKey(), rename.getValue()));
+    replayChunkAccessAfterDelete(queued, change);
   }
 
   // The field changes of {@code change} that {@code test} selects, one change at a time, so a
@@ -3979,8 +3978,19 @@ public class SearchRepository {
   private static final Set<String> LABELS_REMOVED_BY_SOFT_DELETE =
       Set.of(Entity.TAG, Entity.GLOSSARY_TERM);
 
-  /** A queued delete names each value its entity's deletion took off the chunks, by this name. */
+  /**
+   * A queued delete names each value its entity's deletion took off the chunks, by this name, with
+   * the type of that entity as the new value.
+   */
   static final String DELETED_CHUNK_VALUE = "chunkAccessValueDeleted";
+
+  // A rename or delete refresh that cannot run is queued under the entity's id and its name with
+  // one of these suffixes. An entity name never contains "::", so no other row of the entity
+  // replaces the queued change, and the retry never resolves the row to an entity by that name.
+  static final String QUEUED_RENAME_SUFFIX = "::chunkAccessRenamed";
+  static final String QUEUED_DELETE_SUFFIX = "::chunkAccessDeleted";
+
+  private static final int RENAMED_CHUNK_PAGE = 500;
 
   /**
    * After a domain, classification, tag, glossary or glossary-term rename (or a move, which renames
@@ -4002,9 +4012,8 @@ public class SearchRepository {
     return !nullOrEmpty(oldFqn) && !nullOrEmpty(newFqn) && !oldFqn.equals(newFqn);
   }
 
-  // Queued under the entity's id, which a later rename keeps, and its old name: the entity's own
-  // rows carry its current name, and a later rename's row the name it leaves, so neither replaces
-  // the old name this row still has to clear from the chunks.
+  // Queued under the entity's id and its old name: a later rename's row carries the name it leaves,
+  // so it does not replace the old name this row still has to clear from the chunks.
   private void scheduleAfterRename(QueuedUnder renamed, String newFqn, List<String> fields) {
     final ChangeDescription renaming =
         new ChangeDescription()
@@ -4017,7 +4026,7 @@ public class SearchRepository {
     final ChildChunkAccessRefresh.Refresh refresh =
         ChildChunkAccessRefresh.Refresh.ofHeldNames(
             List.of(new ChildChunkAccessRefresh.HeldName(fields, renamed.fqn())),
-            () -> renamed.requeue(renaming));
+            () -> renamed.requeue(QUEUED_RENAME_SUFFIX, renaming));
     deferIfFlushScopeActive(
         () -> childChunkAccess.schedule(refresh),
         "refreshChunkAccessAfterRename",
@@ -4031,18 +4040,38 @@ public class SearchRepository {
    * name the chunks still hold. After a hard delete the id no longer resolves.
    */
   record QueuedUnder(String entityType, UUID id, String fqn) {
+    /** The entity a retry row of a rename or delete refresh was queued under. */
+    static QueuedUnder ofQueuedRow(String entityType, UUID id, String queuedFqn) {
+      return new QueuedUnder(
+          entityType,
+          id,
+          queuedFqn.substring(0, queuedFqn.length() - queuedSuffixOf(queuedFqn).length()));
+    }
+
     String idOrNull() {
       return id == null ? null : id.toString();
     }
 
-    void requeue(ChangeDescription change) {
+    void requeue(String suffix, ChangeDescription change) {
       SearchIndexRetryQueue.enqueue(
           idOrNull(),
-          fqn,
+          fqn + suffix,
           entityType,
           SearchIndexRetryQueue.withPropagationContext(
               ChildChunkAccessRefresh.REQUEUE_REASON, change));
     }
+  }
+
+  /** Whether a retry row was queued by a rename or delete refresh, from the name it is under. */
+  static boolean isQueuedChunkRefresh(String queuedFqn) {
+    return !queuedSuffixOf(queuedFqn).isEmpty();
+  }
+
+  private static String queuedSuffixOf(String queuedFqn) {
+    return Stream.of(QUEUED_RENAME_SUFFIX, QUEUED_DELETE_SUFFIX)
+        .filter(suffix -> queuedFqn != null && queuedFqn.endsWith(suffix))
+        .findFirst()
+        .orElse("");
   }
 
   /**
@@ -4056,14 +4085,19 @@ public class SearchRepository {
    * One that cannot run is queued under the deleted entity, and replayed even once it is gone.
    */
   public void refreshChunkAccessAfterDelete(EntityInterface<?> entity) {
-    final List<String> values = valuesRemovedByDelete(entity);
-    if (!values.isEmpty() && vectorServiceForChunkRefresh() != null) {
+    final String entityType = entity.getEntityReference().getType();
+    final List<FieldChange> removed =
+        valuesRemovedByDelete(entity).stream()
+            .map(
+                value ->
+                    new FieldChange()
+                        .withName(DELETED_CHUNK_VALUE)
+                        .withOldValue(value)
+                        .withNewValue(entityType))
+            .toList();
+    if (!removed.isEmpty() && vectorServiceForChunkRefresh() != null) {
       scheduleAfterDelete(
-          new QueuedUnder(
-              entity.getEntityReference().getType(),
-              entity.getId(),
-              entity.getFullyQualifiedName()),
-          values);
+          new QueuedUnder(entityType, entity.getId(), entity.getFullyQualifiedName()), removed);
     }
   }
 
@@ -4095,35 +4129,27 @@ public class SearchRepository {
   }
 
   /**
-   * The refresh a queued delete asks for, from the values it names: replayed whether the deleted
-   * entity can still be read (a soft delete) or not.
+   * The refresh a queued delete asks for, from the values it names and the type of the entity each
+   * named: replayed whether the deleted entity can still be read (a soft delete) or not.
    */
   void replayChunkAccessAfterDelete(QueuedUnder deleted, ChangeDescription change) {
-    final List<String> values =
+    final List<FieldChange> removed =
         listOrEmpty(change == null ? null : change.getFieldsDeleted()).stream()
             .filter(field -> DELETED_CHUNK_VALUE.equals(field.getName()))
-            .map(FieldChange::getOldValue)
-            .filter(String.class::isInstance)
-            .map(String.class::cast)
+            .filter(field -> field.getOldValue() instanceof String)
             .toList();
-    if (!values.isEmpty() && vectorServiceForChunkRefresh() != null) {
-      scheduleAfterDelete(deleted, values);
+    if (!removed.isEmpty() && vectorServiceForChunkRefresh() != null) {
+      scheduleAfterDelete(deleted, removed);
     }
   }
 
-  private void scheduleAfterDelete(QueuedUnder deleted, List<String> values) {
-    final ChangeDescription removed =
-        new ChangeDescription()
-            .withFieldsDeleted(
-                values.stream()
-                    .map(
-                        value ->
-                            new FieldChange().withName(DELETED_CHUNK_VALUE).withOldValue(value))
-                    .toList());
+  private void scheduleAfterDelete(QueuedUnder deleted, List<FieldChange> removed) {
     final ChildChunkAccessRefresh.Refresh refresh =
         ChildChunkAccessRefresh.Refresh.ofHeldNames(
-            values.stream().map(value -> heldAfterDelete(deleted.entityType(), value)).toList(),
-            () -> deleted.requeue(removed));
+            removed.stream().map(SearchRepository::heldAfterDelete).toList(),
+            () ->
+                deleted.requeue(
+                    QUEUED_DELETE_SUFFIX, new ChangeDescription().withFieldsDeleted(removed)));
     deferIfFlushScopeActive(
         () -> childChunkAccess.schedule(refresh),
         "refreshChunkAccessAfterDelete",
@@ -4132,7 +4158,10 @@ public class SearchRepository {
         deleted.entityType());
   }
 
-  private static ChildChunkAccessRefresh.HeldName heldAfterDelete(String entityType, String value) {
+  // The fields a deleted value is held in come from the type of the entity that named it.
+  private static ChildChunkAccessRefresh.HeldName heldAfterDelete(FieldChange removed) {
+    final String value = (String) removed.getOldValue();
+    final String entityType = removed.getNewValue() instanceof String type ? type : null;
     return Entity.TEST_SUITE.equals(entityType)
         ? ChildChunkAccessRefresh.HeldName.exactly(
             List.of(VectorDocBuilder.REVIEWER_ID_FIELD), value, List.of(Entity.TEST_CASE))
@@ -4199,8 +4228,6 @@ public class SearchRepository {
                       .forEach(handler::updateEmbedding));
     }
   }
-
-  private static final int RENAMED_CHUNK_PAGE = 500;
 
   private ChildChunkAccessRefresh.Children domainDataProducts(String domainId) {
     return new ChildChunkAccessRefresh.Children(

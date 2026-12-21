@@ -1379,8 +1379,9 @@ class SearchRepositoryBehaviorTest {
   }
 
   /**
-   * A rename whose refresh cannot run is queued under the entity's id and the name it left: a later
-   * rename of the same entity queues its own row instead of replacing this one.
+   * A rename whose refresh cannot run is queued under the entity's id and the name it left, in a
+   * row of its own: a later rename of the same entity, or another change of it, queues its own row
+   * instead of replacing this one.
    */
   @Test
   void aRenameThatCannotRunIsQueuedUnderTheIdAndTheOldName() throws Exception {
@@ -1403,7 +1404,10 @@ class SearchRepositoryBehaviorTest {
       queue.verify(
           () ->
               SearchIndexRetryQueue.enqueue(
-                  eq(SALES_ID.toString()), eq("Sales"), eq(Entity.DOMAIN), reason.capture()));
+                  eq(SALES_ID.toString()),
+                  eq("Sales" + SearchRepository.QUEUED_RENAME_SUFFIX),
+                  eq(Entity.DOMAIN),
+                  reason.capture()));
       assertEquals(
           "Revenue",
           SearchIndexRetryQueue.getPropagationContext(reason.getValue())
@@ -1546,7 +1550,10 @@ class SearchRepositoryBehaviorTest {
       queue.verify(
           () ->
               SearchIndexRetryQueue.enqueue(
-                  eq(termId.toString()), eq(termFqn), eq(Entity.GLOSSARY_TERM), reason.capture()));
+                  eq(termId.toString()),
+                  eq(termFqn + SearchRepository.QUEUED_DELETE_SUFFIX),
+                  eq(Entity.GLOSSARY_TERM),
+                  reason.capture()));
     }
 
     repository.replayChunkAccessAfterDelete(
@@ -1878,9 +1885,8 @@ class SearchRepositoryBehaviorTest {
     vectorSearchOn(repository);
     EntityInterface<?> tag = mockEntity(Entity.TAG, UUID.randomUUID(), "Cls.new");
 
-    repository.replayChunkAccess(
-        Entity.TAG,
-        tag,
+    repository.replayQueuedChunkRefresh(
+        new SearchRepository.QueuedUnder(Entity.TAG, tag.getId(), "Cls.old"),
         changeDescription(
             List.of(),
             List.of(

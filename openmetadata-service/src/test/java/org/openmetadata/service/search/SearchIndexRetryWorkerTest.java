@@ -252,11 +252,11 @@ class SearchIndexRetryWorkerTest {
   }
 
   /**
-   * A delete whose chunk refresh could not run is queued under the deleted entity, which no longer
-   * resolves; the retry still replays the refresh from the values the queued change names.
+   * A delete whose chunk refresh could not run is queued in a row of its own under the deleted
+   * entity; the retry replays the refresh from that row's queued change, under the entity's name.
    */
   @Test
-  void aRetryOfADeletedEntityReplaysTheChunkRefreshItQueued() {
+  void aRetryOfAQueuedDeleteReplaysTheChunkRefreshItQueued() {
     final SearchRepository searchRepository = mock(SearchRepository.class);
     final SearchIndexRetryWorker retryWorker =
         new SearchIndexRetryWorker(mock(CollectionDAO.class), searchRepository);
@@ -267,28 +267,34 @@ class SearchIndexRetryWorkerTest {
                 List.of(
                     new FieldChange()
                         .withName(SearchRepository.DELETED_CHUNK_VALUE)
-                        .withOldValue("Sales")));
-    final SearchIndexRetryRecord queued =
+                        .withOldValue("Sales")
+                        .withNewValue(Entity.DOMAIN)));
+    final String queuedUnder = "Sales" + SearchRepository.QUEUED_DELETE_SUFFIX;
+
+    retryWorker.replayQueuedChunkRefresh(
         new SearchIndexRetryRecord(
             domainId.toString(),
-            "Sales",
+            queuedUnder,
             SearchIndexRetryQueue.withPropagationContext(
                 ChildChunkAccessRefresh.REQUEUE_REASON, removed),
             STATUS_PENDING,
             Entity.DOMAIN,
             0,
-            null);
-
-    retryWorker.replayChunkAccessAfterDelete(queued, domainId.toString());
-    retryWorker.replayChunkAccessAfterDelete(
+            null));
+    retryWorker.replayQueuedChunkRefresh(
         new SearchIndexRetryRecord(
-            domainId.toString(), "Sales", "bulk failure", STATUS_PENDING, Entity.DOMAIN, 0, null),
-        domainId.toString());
+            domainId.toString(),
+            queuedUnder,
+            "bulk failure",
+            STATUS_PENDING,
+            Entity.DOMAIN,
+            0,
+            null));
 
     final ArgumentCaptor<ChangeDescription> replayed =
         ArgumentCaptor.forClass(ChangeDescription.class);
     verify(searchRepository)
-        .replayChunkAccessAfterDelete(
+        .replayQueuedChunkRefresh(
             eq(new SearchRepository.QueuedUnder(Entity.DOMAIN, domainId, "Sales")),
             replayed.capture());
     assertEquals("Sales", replayed.getValue().getFieldsDeleted().getFirst().getOldValue());

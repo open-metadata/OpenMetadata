@@ -155,8 +155,9 @@ chunks of a table with an owner of its own.
     exactly, in the same fields as a rename, and rewrites them from the database, which no longer
     gives the name. A name below the deleted one is not matched: a recursive delete deletes each
     sub-domain, child tag and child term on its own, and each lists its own name. The exact match
-    keeps a domain or tag created again under the deleted name, or under a name below it, from
-    being matched by an older delete's refresh. A soft-deleted tag or glossary term has its labels
+    leaves the names below the deleted one to their own deletes; the holders of a domain or tag
+    created again under the deleted name are matched too, and the database read gives them the
+    value they hold now. A soft-deleted tag or glossary term has its labels
     removed from the assets in the database as a hard delete does, so it lists its holders the
     same way, and the tagged assets' cached tags are evicted on a soft delete as on a hard one, so
     neither a read nor this refresh is served the removed label from the cache; a soft-deleted
@@ -168,10 +169,12 @@ chunks of a table with an owner of its own.
     write carries the reviewers it gains or loses.
   A change of these that cannot run is queued with its field changes and the retry worker's replay
   schedules the same refresh again. A rename is queued as a `fullyQualifiedName` change from the
-  old name to the new, under the renamed entity's id and the name it left, so a later rename of
-  the same entity, or the entity's own queued write, does not replace the row. A delete is queued
-  under the deleted entity's id and name with the values it removed as deleted fields; the worker
-  replays it even when the entity no longer resolves.
+  old name to the new; a delete with each value it removed as a deleted field that also names the
+  deleted entity's type. Each is queued in a row of its own: the entity's id, and the name it left
+  or had with a suffix no entity name can carry (names never contain `::`). No later rename, and
+  no other queued change or write of the entity, replaces that row, and the worker replays it from
+  the queued change alone without resolving it, so the refresh runs the same whether the entity
+  was deleted since or another entity now has its name.
 - A table's owner, domain or tag change refreshes its test suites and test cases through the same
   queue as a schema's or a service's change. They stay in one queue: a change that does not fit
   goes to the retry queue, so a burst of table edits delays a parent's refresh but does not lose
@@ -196,10 +199,11 @@ chunks of a table with an owner of its own.
   loses them, as it loses anything in memory, and those children's chunks
   keep the old values until their next update or a reindex.
 - Soft-deleted children are not read (`NON_DELETED`), so their chunks keep the old access fields
-  while deleted.
+  while deleted. `deleted` is part of the access fingerprint, so a restore rewrites them through
+  the ordinary write path.
 - A soft-deleted tag or glossary term is removed from the assets' labels in the database, but the
-  soft-delete search path leaves it on their entity documents: only the chunks are rewritten here. `deleted` is part of the access fingerprint, so a restore rewrites them through the
-  ordinary write path.
+  soft-delete search path leaves it on their entity documents: only the chunks are rewritten
+  here.
 - A child update whose request read the parent's old value before the parent's change committed,
   and whose lane task is queued after the refresh, writes the old value back; the entity-document
   propagation has the same window. The rewrite reads headers before entities, so its own older
