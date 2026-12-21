@@ -1805,6 +1805,49 @@ class K8sPipelineClientTest {
   }
 
   @Test
+  void testToggleIngestionWithOMJobOperatorKeepsAPausedCronOMJobPausedOnARepeatedPause()
+      throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    pipeline.setEnabled(true);
+
+    when(customObjectsApi.getNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline")))
+        .thenReturn(getCustomObjectRequest);
+    when(getCustomObjectRequest.execute())
+        .thenReturn(Map.of("metadata", Map.of("name", "omjob"), "spec", Map.of("suspend", true)));
+    when(customObjectsApi.replaceNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline"),
+            any()))
+        .thenReturn(replaceCustomObjectRequest);
+    when(replaceCustomObjectRequest.execute()).thenReturn(Map.of("status", "updated"));
+
+    clientWithOMJob.toggleIngestion(pipeline);
+
+    ArgumentCaptor<Object> cronOMJobCaptor = ArgumentCaptor.forClass(Object.class);
+    verify(customObjectsApi)
+        .replaceNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"),
+            eq("v1"),
+            eq(NAMESPACE),
+            eq("cronomjobs"),
+            eq("om-cronomjob-test-pipeline"),
+            cronOMJobCaptor.capture());
+    @SuppressWarnings("unchecked")
+    Map<String, Object> replacedSpec =
+        (Map<String, Object>) ((Map<String, Object>) cronOMJobCaptor.getValue()).get("spec");
+    assertEquals(true, replacedSpec.get("suspend"), "a repeated pause must not resume it");
+  }
+
+  @Test
   void testToggleIngestionWithOMJobOperatorUpdatesSuspendFlagWithoutMutatingSource()
       throws Exception {
     K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);

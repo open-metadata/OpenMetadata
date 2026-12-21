@@ -1139,7 +1139,8 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   /**
    * A soft-deleted pipeline keeps its DAG so a restore can bring it back, but its schedule is
    * paused: its service is often deleted with it, so every run would fail. Both the direct soft
-   * delete and a service's cascade reach this hook; the call to the runner waits for the commit.
+   * delete and a service's cascade reach this hook, after the pipeline's delete is written; the
+   * call to the runner waits for the commit when the delete runs in a transaction.
    * ADR:2026-12-18-a-soft-deleted-pipeline-pauses-its-schedule
    */
   @Override
@@ -1156,10 +1157,11 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   }
 
   /**
-   * Loads the pipeline after the commit, so a restore that also disables it sees the committed
-   * flag, and with its service, which runners like Argo name the schedule after. A pause that
-   * lands after a later restore, or a resume after a later delete, finds the other state and does
-   * nothing. A load that fails is logged and never fails the delete or the restore.
+   * Loads the pipeline as written, so a restore that also disables it sees the new flag, and with
+   * its service, which runners like Argo name the schedule after. A pause that starts after a later
+   * restore, or a resume after a later delete, finds the other state and does nothing; one already
+   * at the runner can still land last. A load that fails is logged and never fails the delete or
+   * the restore.
    * ADR:2026-12-18-a-soft-deleted-pipeline-pauses-its-schedule
    */
   void syncSchedule(UUID id, boolean running) {
@@ -1171,6 +1173,8 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
           setScheduleRunning(pipeline, running);
         }
       } catch (RuntimeException e) {
+        // Broad on purpose: any failure here, even a bug in a runner client, must not fail the
+        // delete or the restore.
         LOG.warn(
             "Could not {} the schedule of ingestion pipeline {}: {}",
             verb(running),

@@ -20,7 +20,8 @@ existing pause (`toggleIngestion`), handed a copy of the pipeline so the stored 
 saying whether the user wants it running. Only a deployed, enabled pipeline is touched, and never
 one whose runner name belongs to another deployed pipeline. Both the direct soft delete and a
 service's cascade reach `softDeleteAdditionalChildren`; restores reach `postRestore`. The runner
-call waits for the commit and is best effort: a runner that is down leaves the schedule as it was
+call runs once the change is written (after the commit when it runs in a transaction, as a
+restore does) and is best effort: a runner that is down leaves the schedule as it was
 and never fails the delete or the restore.
 
 A cascade runs the hooks again for pipelines already deleted or restored, so every runner must set
@@ -28,7 +29,7 @@ the schedule from the flag it is given. Airflow and Argo already did; the Kubern
 the CronJob's current state, so it now sets `suspend` from the flag too. The pipeline is loaded
 after the commit, so a restore that also disables it keeps it paused. A pause only applies to a
 pipeline that is still deleted when it is loaded, and a resume to one that is not, so a late call
-from an earlier request cannot undo a later one.
+from an earlier request rarely undoes a later one; one already at the runner can still land last.
 
 ## Consequences
 
@@ -38,4 +39,6 @@ paused, which changes nothing. On Kubernetes, a toggle whose CronJob had drifted
 flag now follows the flag instead of flipping the CronJob. Deleting a service makes one runner call
 per pipeline on the request, as a hard delete already does; running them in the background would let
 a quick restore race the pause. A hybrid runner older than this change may still flip the schedule
-on a repeated call. A hard delete still removes the DAG.
+on a repeated call. A resume that fails on restore leaves the schedule paused while the pipeline
+shows as enabled; redeploying the pipeline fixes it. Pipelines soft-deleted before this change are
+not paused until they are restored or deleted again. A hard delete still removes the DAG.
