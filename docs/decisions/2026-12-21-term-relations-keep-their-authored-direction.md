@@ -54,5 +54,5 @@ term, and approving or editing status/provenance from either side cannot flip th
 stored row can be identified, with or without the relation id in the request. Relations stored
 before this record still follow the current inverse configuration, and relations from before
 2.1.0 cannot be recovered, since their authoring side was never stored. The term page still
-lists an incoming relation of a type without an inverse under the authored label; showing it as incoming needs a direction on `TermRelation`
-and is left to a follow-up.
+lists an incoming relation of a type without an inverse under the authored label; showing it
+as incoming needs a direction on `TermRelation` and is left to a follow-up.
