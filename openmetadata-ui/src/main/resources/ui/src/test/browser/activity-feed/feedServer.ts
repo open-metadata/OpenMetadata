@@ -425,3 +425,51 @@ export const serveFeed = (
 
   return server;
 };
+
+/** One read of an activity view: its path under `/activity` and its query. */
+export interface ActivityViewRead {
+  view: string;
+  query: URLSearchParams;
+}
+
+/**
+ * The activity views the AI-mode feeds read, as ActivityResource answers
+ * them: `/activity` (All), `/activity/my-feed`, `/activity/following`,
+ * `/activity/about` (an entity and its fields, by `entityLink`) from `events`;
+ * `/activity/mentions` from `mentions`, by `entityLink` when one is sent.
+ * Returns every read, in order. Opt-in beside `serveFeed`, whose tests read
+ * these views empty.
+ */
+export const serveActivityViews = (
+  events: ActivityEvent[],
+  mentions: ActivityEvent[] = []
+): ActivityViewRead[] => {
+  const reads: ActivityViewRead[] = [];
+  const isAbout = (e: ActivityEvent, link: string | null) =>
+    !link ||
+    e.about === link ||
+    Boolean(e.about?.startsWith(link.replace(/>$/, '::')));
+  const view =
+    (name: string, from: ActivityEvent[]) =>
+    ({ request }: { request: Request }) => {
+      const query = new URL(request.url).searchParams;
+      reads.push({ view: name, query });
+
+      return page(
+        from
+          .filter((e) => isAbout(e, query.get('entityLink')))
+          .sort(newestFirst),
+        query.get('limit')
+      );
+    };
+
+  worker.use(
+    http.get('/api/v1/activity', view('', events)),
+    http.get('/api/v1/activity/about', view('about', events)),
+    http.get('/api/v1/activity/my-feed', view('my-feed', events)),
+    http.get('/api/v1/activity/following', view('following', events)),
+    http.get('/api/v1/activity/mentions', view('mentions', mentions))
+  );
+
+  return reads;
+};
