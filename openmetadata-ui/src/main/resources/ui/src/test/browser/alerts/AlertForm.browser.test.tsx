@@ -210,6 +210,98 @@ const fillBasics = async (displayName: string, description: string) => {
   await userEvent.keyboard(description);
 };
 
+/**
+ * The text box of a destination field by its wrapper test id. The classic form
+ * puts `-input-field-` on the box itself; the AI form only tests the wrapper.
+ */
+type DestinationInput = (wrapperTestId: string) => Locator;
+
+const CLASSIC_INPUT: DestinationInput = (id) =>
+  byTestId(id.replace('-input-', '-input-field-'));
+const AI_INPUT: DestinationInput = (id) => byTestId(id).getByRole('textbox');
+
+/**
+ * Adds an internal and two external destinations: Test stays disabled for the
+ * internal one, then sends only the external ones with their advanced settings
+ * and shows each status. Nothing is saved.
+ */
+const expectOnlyExternalDestinationsTested = async (
+  server: AlertsServer,
+  input: DestinationInput
+) => {
+  await addDestination(0, { category: 'Owners', type: 'G Chat' });
+  const testButton = byTestId('test-destination-button');
+
+  await expect.element(testButton).toBeDisabled();
+
+  await pick(
+    byTestId('destination-category-select-0').getByRole('combobox'),
+    'G Chat'
+  );
+  await userEvent.fill(
+    input('endpoint-input-0'),
+    'https://gchat.example.com/hook'
+  );
+  await addDestination(1, { category: 'Slack' });
+  await userEvent.fill(
+    input('endpoint-input-1'),
+    'https://slack.example.com/hook'
+  );
+  const advanced = byTestId('destination-1').getByRole('button', {
+    name: 'Advanced Configuration',
+    exact: true,
+  });
+
+  // The classic form opens it collapsed; the AI form may already show it.
+  await expect.element(advanced).toBeVisible();
+
+  if (advanced.element().getAttribute('aria-expanded') !== 'true') {
+    await userEvent.click(advanced);
+  }
+  await userEvent.click(byTestId('add-header-button-1'));
+  await userEvent.fill(input('header-key-input-1-0'), 'header1');
+  await userEvent.fill(input('header-value-input-1-0'), 'value1');
+  await userEvent.click(byTestId('add-query-param-button-1'));
+  await userEvent.fill(input('query-param-key-input-1-0'), 'param1');
+  await userEvent.fill(input('query-param-value-input-1-0'), 'value1');
+  // A row left empty is not tested.
+  await userEvent.click(byTestId('add-destination-button'));
+
+  await expect.element(testButton).toBeEnabled();
+
+  await userEvent.click(testButton);
+
+  await expect.poll(() => server.destinationTests).toHaveLength(1);
+  expect(server.destinationTests[0].destinations).toEqual([
+    expect.objectContaining({
+      type: 'GChat',
+      config: expect.objectContaining({
+        endpoint: 'https://gchat.example.com/hook',
+      }),
+    }),
+    expect.objectContaining({
+      type: 'Slack',
+      config: expect.objectContaining({
+        endpoint: 'https://slack.example.com/hook',
+        headers: { header1: 'value1' },
+        queryParams: { param1: 'value1' },
+      }),
+    }),
+  ]);
+
+  for (const index of [0, 1]) {
+    await expect
+      .element(
+        byTestId(`destination-${index}`)
+          .getByRole('alert')
+          .getByText('Status: 200 Success OK', { exact: true })
+      )
+      .toBeVisible();
+  }
+
+  expect(server.created).toEqual([]);
+};
+
 /** Saves the form; the real router then opens the saved alert's configuration. */
 const saveAndOpenDetails = async (server: AlertsServer, path: string) => {
   const saved = server.created.length + server.patches.length;
@@ -1162,72 +1254,21 @@ describe('Notification alert form', suiteTimeout(180_000), () => {
 
     await fillBasics('pw-destinations', 'Destinations alert');
     await chooseSource('all');
-    await addDestination(0, { category: 'Owners', type: 'G Chat' });
-    const testButton = byTestId('test-destination-button');
+    await expectOnlyExternalDestinationsTested(server, CLASSIC_INPUT);
+  });
 
-    await expect.element(testButton).toBeDisabled();
+  test('the AI shell settings test only external destinations the same way', async () => {
+    serveNoSettingsSource();
+    const server = serveAlerts();
+    serveCorpus();
+    await renderSettings('notification/alerts/add');
 
-    await pick(
-      byTestId('destination-category-select-0').getByRole('combobox'),
-      'G Chat'
-    );
     await userEvent.fill(
-      byTestId('endpoint-input-field-0'),
-      'https://gchat.example.com/hook'
+      byTestId('alert-name-input').getByRole('textbox'),
+      'pw-destinations'
     );
-    await addDestination(1, {
-      category: 'Slack',
-      endpoint: 'https://slack.example.com/hook',
-    });
-    await userEvent.click(
-      byTestId('destination-1').getByRole('button', {
-        name: 'Advanced Configuration',
-        exact: true,
-      })
-    );
-    await userEvent.click(byTestId('add-header-button-1'));
-    await userEvent.fill(byTestId('header-key-input-field-1-0'), 'header1');
-    await userEvent.fill(byTestId('header-value-input-field-1-0'), 'value1');
-    await userEvent.click(byTestId('add-query-param-button-1'));
-    await userEvent.fill(byTestId('query-param-key-input-field-1-0'), 'param1');
-    await userEvent.fill(
-      byTestId('query-param-value-input-field-1-0'),
-      'value1'
-    );
-    // A row left empty is not tested.
-    await userEvent.click(byTestId('add-destination-button'));
-
-    await expect.element(testButton).toBeEnabled();
-
-    await userEvent.click(testButton);
-
-    await expect.poll(() => server.destinationTests).toHaveLength(1);
-    expect(server.destinationTests[0].destinations).toEqual([
-      expect.objectContaining({
-        type: 'GChat',
-        config: expect.objectContaining({
-          endpoint: 'https://gchat.example.com/hook',
-        }),
-      }),
-      expect.objectContaining({
-        type: 'Slack',
-        config: expect.objectContaining({
-          endpoint: 'https://slack.example.com/hook',
-          headers: { header1: 'value1' },
-          queryParams: { param1: 'value1' },
-        }),
-      }),
-    ]);
-
-    for (const index of [0, 1]) {
-      await expect
-        .element(
-          byTestId(`destination-${index}`)
-            .getByRole('alert')
-            .getByText('Status: 200 Success OK', { exact: true })
-        )
-        .toBeVisible();
-    }
+    await chooseSource('all');
+    await expectOnlyExternalDestinationsTested(server, AI_INPUT);
   });
 
   test('a saved recipient the sources no longer reach still shows and is kept on save', async () => {
