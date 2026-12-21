@@ -83,6 +83,10 @@ export interface CreateMCPServer {
      */
     resources?: MCPResource[];
     /**
+     * Users or teams responsible for reviewing this asset.
+     */
+    reviewers?: EntityReference[];
+    /**
      * Security metrics and settings
      */
     securityMetrics?: SecurityMetrics;

@@ -346,10 +346,9 @@ class OntologyReleaseCaptureIT {
                         }
                       },
                       working -> working.entries().size());
-          // The pool runs on the driver's default isolation. MySQL's REPEATABLE READ keeps every
-          // page on the snapshot the state read opened, so the read stays whole at 131; Postgres'
-          // READ COMMITTED lets later statements see the committed write, the revision check
-          // fires, and the second attempt reads all 132.
+          // OntologyEntityRepository runs at READ COMMITTED on both MySQL and PostgreSQL, so later
+          // statements see the committed write, the revision check fires, and the second attempt
+          // reads all 132.
           final int whole = readWhileAWriterCommits.get();
           assertTrue(whole == 131 || whole == 132, "torn read of " + whole);
           assertEquals(
@@ -366,11 +365,7 @@ class OntologyReleaseCaptureIT {
                                   () -> fixture.addConcept("Landed" + UUID.randomUUID()))
                               .join(),
                       working -> working.entries().size());
-          if (dialect == ConnectionType.POSTGRES) {
-            assertThrows(PreconditionFailedException.class, readWhileWritersKeepCommitting::get);
-          } else {
-            assertEquals(132, readWhileWritersKeepCommitting.get());
-          }
+          assertThrows(PreconditionFailedException.class, readWhileWritersKeepCommitting::get);
         });
   }
 

@@ -86,6 +86,7 @@ import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.tasks.TestCaseSuggestion;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.FreshReadScope;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Brings the tests of shape checks, and the suggestions that propose them, in line with the active
@@ -202,24 +203,36 @@ public final class OntologyCheckReconciler {
 
   record Found(Compiled decision, Map<String, Planned> byIdentity) {}
 
+  private record Existing(
+      Map<UUID, Held> tests, Map<UUID, Proposed> tasks, Map<UUID, String> classFqns) {}
+
   Outcome run(final UUID ontologyId, final Scope scope, final String user) {
+    Outcome result = Outcome.NONE;
     try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
       final Optional<Release> active = activeRelease(ontologyId);
-      if (active.isEmpty()) {
-        return Outcome.NONE;
+      if (active.isPresent()) {
+        final Existing existing = loadExisting();
+        final Set<UUID> classes = classesOf(ontologyId, active.get(), scope, existing);
+        final Map<UUID, Found> found = new LinkedHashMap<>();
+        classes.forEach(id -> found.put(id, compile(ontologyId, active.get(), id)));
+        final Map<UUID, Compiled> decisions = new LinkedHashMap<>();
+        found.forEach((id, one) -> decisions.put(id, one.decision()));
+        final List<Write> writes =
+            OntologyCheckReconciliation.decide(
+                decisions,
+                List.copyOf(existing.tests().values()),
+                List.copyOf(existing.tasks().values()));
+        result = execute(ontologyId, user, writes, found, existing.tests(), existing.tasks());
       }
-      final Map<UUID, Held> tests = generatedTests();
-      final Map<UUID, Proposed> tasks = suggestions();
-      final Set<UUID> classes = classesOf(ontologyId, active.get(), scope, tests, tasks);
-      final Map<UUID, Found> found = new LinkedHashMap<>();
-      classes.forEach(id -> found.put(id, compile(ontologyId, active.get(), id)));
-      final Map<UUID, Compiled> decisions = new LinkedHashMap<>();
-      found.forEach((id, one) -> decisions.put(id, one.decision()));
-      final List<Write> writes =
-          OntologyCheckReconciliation.decide(
-              decisions, List.copyOf(tests.values()), List.copyOf(tasks.values()));
-      return execute(ontologyId, user, writes, found, tests, tasks);
     }
+    return result;
+  }
+
+  private Existing loadExisting() {
+    final Map<UUID, String> classFqns = new LinkedHashMap<>();
+    final Map<UUID, Held> tests = generatedTests(classFqns);
+    final Map<UUID, Proposed> tasks = suggestions(classFqns);
+    return new Existing(tests, tasks, classFqns);
   }
 
   private Optional<Release> activeRelease(final UUID ontologyId) {
@@ -236,7 +249,7 @@ public final class OntologyCheckReconciler {
 
   // ---- what exists -------------------------------------------------------------------------
 
-  private Map<UUID, Held> generatedTests() {
+  private Map<UUID, Held> generatedTests(final Map<UUID, String> classFqns) {
     final TestCaseRepository repository =
         (TestCaseRepository) Entity.getEntityRepository(Entity.TEST_CASE);
     final List<UUID> ids =
@@ -245,6 +258,7 @@ public final class OntologyCheckReconciler {
     for (final List<UUID> chunk : chunks(ids)) {
       for (final TestCase test : repository.get(null, chunk, Fields.EMPTY_FIELDS, Include.ALL)) {
         final TestCaseGeneratedBy by = test.getGeneratedBy();
+        recordClassFqn(classFqns, by);
         held.put(
             test.getId(),
             new Held(
@@ -270,7 +284,7 @@ public final class OntologyCheckReconciler {
         : TestState.DELETED_BY_PERSON;
   }
 
-  private Map<UUID, Proposed> suggestions() {
+  private Map<UUID, Proposed> suggestions(final Map<UUID, String> classFqns) {
     final TaskRepository repository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     final List<UUID> ids =
         dao.taskDAO().findTestCaseSuggestionIds().stream().map(UUID::fromString).toList();
@@ -281,6 +295,7 @@ public final class OntologyCheckReconciler {
             .ifPresent(
                 proposal -> {
                   final TestCaseGeneratedBy by = proposal.getGeneratedBy();
+                  recordClassFqn(classFqns, by);
                   proposed.put(
                       task.getId(),
                       new Proposed(
@@ -295,6 +310,19 @@ public final class OntologyCheckReconciler {
       }
     }
     return proposed;
+  }
+
+  private static void recordClassFqn(
+      final Map<UUID, String> classFqns, final TestCaseGeneratedBy by) {
+    if (by != null && by.getClass_() != null && by.getClass_().getId() != null) {
+      final String fqn =
+          !nullOrEmpty(by.getClass_().getFullyQualifiedName())
+              ? by.getClass_().getFullyQualifiedName()
+              : (by.getShape() == null ? null : by.getShape().getFullyQualifiedName());
+      if (!nullOrEmpty(fqn)) {
+        classFqns.putIfAbsent(by.getClass_().getId(), fqn);
+      }
+    }
   }
 
   private static Optional<TestCaseProposal> proposalOf(final Task task) {
@@ -332,26 +360,22 @@ public final class OntologyCheckReconciler {
   // ---- which classes -----------------------------------------------------------------------
 
   private Set<UUID> classesOf(
-      final UUID ontologyId,
-      final Release active,
-      final Scope scope,
-      final Map<UUID, Held> tests,
-      final Map<UUID, Proposed> tasks) {
+      final UUID ontologyId, final Release active, final Scope scope, final Existing existing) {
     final Set<UUID> classes = new LinkedHashSet<>();
     if (scope.all()) {
       classes.addAll(shapeTargets(ontologyId, active));
-      tests.values().forEach(test -> classes.add(test.classId()));
-      tasks.values().forEach(task -> classes.add(task.classId()));
-      return inOntology(ontologyId, classes);
+      existing.tests().values().forEach(test -> classes.add(test.classId()));
+      existing.tasks().values().forEach(task -> classes.add(task.classId()));
+    } else {
+      classes.addAll(scope.classes());
+      existing.tests().values().stream()
+          .filter(test -> mentions(test.readBindings(), scope.classes()))
+          .forEach(test -> classes.add(test.classId()));
+      existing.tasks().values().stream()
+          .filter(task -> mentions(task.readBindings(), scope.classes()))
+          .forEach(task -> classes.add(task.classId()));
     }
-    classes.addAll(scope.classes());
-    tests.values().stream()
-        .filter(test -> mentions(test.readBindings(), scope.classes()))
-        .forEach(test -> classes.add(test.classId()));
-    tasks.values().stream()
-        .filter(task -> mentions(task.readBindings(), scope.classes()))
-        .forEach(task -> classes.add(task.classId()));
-    return inOntology(ontologyId, classes);
+    return inOntology(ontologyId, active.ontologyName(), classes, existing.classFqns());
   }
 
   private static boolean mentions(final List<Binding> bindings, final Set<UUID> classes) {
@@ -387,19 +411,63 @@ public final class OntologyCheckReconciler {
             .collect(Collectors.toCollection(LinkedHashSet::new));
   }
 
-  /** A class of another ontology is not this run's to reconcile. A class that is gone stays in. */
-  private Set<UUID> inOntology(final UUID ontologyId, final Set<UUID> classes) {
-    final Set<UUID> kept = new LinkedHashSet<>(classes);
-    final List<UUID> ids = List.copyOf(classes);
-    for (final List<UUID> chunk : chunks(ids)) {
-      for (final OntologyConcept row :
-          dao.ontologyConceptDAO().findEntitiesByIds(chunk, Include.ALL)) {
-        if (!ontologyId.equals(row.getOntology().getId())) {
-          kept.remove(row.getId());
-        }
+  /**
+   * Keeps only classes belonging to {@code ontologyId}: persisted concepts are matched by ontology
+   * id, while hard-deleted concepts (absent from the table) are kept only when their recorded FQN
+   * belongs to {@code ontologyFqn}, so one ontology's reconcile never deletes orphaned tests of
+   * another hard-deleted ontology
+   * (ADR:2026-12-01-a-shape-check-reaches-its-table-as-a-proposed-test).
+   */
+  private Set<UUID> inOntology(
+      final UUID ontologyId,
+      final String ontologyFqn,
+      final Set<UUID> classes,
+      final Map<UUID, String> classFqns) {
+    final List<OntologyConcept> persisted = new ArrayList<>();
+    for (final List<UUID> chunk : chunks(List.copyOf(classes))) {
+      persisted.addAll(dao.ontologyConceptDAO().findEntitiesByIds(chunk, Include.ALL));
+    }
+    return filterClassesInOntology(ontologyId, ontologyFqn, classes, persisted, classFqns);
+  }
+
+  static Set<UUID> filterClassesInOntology(
+      final UUID ontologyId,
+      final String ontologyFqn,
+      final Set<UUID> classes,
+      final List<OntologyConcept> persisted,
+      final Map<UUID, String> classFqns) {
+    final Map<UUID, UUID> persistedOntologyByClass = new LinkedHashMap<>();
+    for (final OntologyConcept row : persisted) {
+      if (row.getId() != null && row.getOntology() != null) {
+        persistedOntologyByClass.put(row.getId(), row.getOntology().getId());
+      }
+    }
+    final String expectedOntologyName =
+        nullOrEmpty(ontologyFqn) ? null : FullyQualifiedName.unquoteName(ontologyFqn);
+    final Set<UUID> kept = new LinkedHashSet<>();
+    for (final UUID classId : classes) {
+      final UUID persistedOntology = persistedOntologyByClass.get(classId);
+      final boolean belongs =
+          persistedOntology != null
+              ? ontologyId.equals(persistedOntology)
+              : fqnBelongsToOntology(classFqns.get(classId), expectedOntologyName);
+      if (belongs) {
+        kept.add(classId);
       }
     }
     return kept;
+  }
+
+  private static boolean fqnBelongsToOntology(
+      final String classFqn, final String expectedOntologyName) {
+    boolean belongs = false;
+    if (!nullOrEmpty(classFqn) && !nullOrEmpty(expectedOntologyName)) {
+      final String[] parts = FullyQualifiedName.split(classFqn);
+      belongs =
+          parts.length >= 2
+              && expectedOntologyName.equals(FullyQualifiedName.unquoteName(parts[0]));
+    }
+    return belongs;
   }
 
   // ---- the compile -------------------------------------------------------------------------

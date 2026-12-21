@@ -26,10 +26,13 @@ import java.util.stream.IntStream;
 import java.util.stream.StreamSupport;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.AddTagToAssetsRequest;
@@ -75,6 +78,44 @@ import org.openmetadata.service.resources.settings.SettingsCache;
 @Execution(ExecutionMode.CONCURRENT)
 public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("TagResourceIT");
+  private static volatile Classification sharedClassification;
+
+  @BeforeAll
+  static void createSharedClassification() {
+    final CreateClassification classificationRequest =
+        new CreateClassification()
+            .withName(CLASS_NAMESPACE.shortPrefix("shared_classification"))
+            .withDescription("Shared test classification for TagResourceIT");
+    sharedClassification =
+        CLASS_NAMESPACE.trackRoot(
+            Entity.CLASSIFICATION,
+            SdkClients.adminClient().classifications().create(classificationRequest));
+  }
+
+  @AfterAll
+  static void deleteSharedClassification() {
+    sharedClassification = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private Classification resolveClassification(final TestNamespace ns) {
+    final Classification classification = sharedClassification;
+    return classification != null && ns.belongsTo(TagResourceIT.class)
+        ? classification
+        : createClassificationInNamespace(ns);
+  }
+
+  private static Classification createClassificationInNamespace(final TestNamespace ns) {
+    final CreateClassification classificationRequest =
+        new CreateClassification()
+            .withName("cls_" + ns.uniqueShortId())
+            .withDescription("Test classification for TagResourceIT");
+    return ns.trackRoot(
+        Entity.CLASSIFICATION,
+        SdkClients.adminClient().classifications().create(classificationRequest));
+  }
+
   // Disable tests that don't apply to Tags
   {
     supportsFollowers = false; // Tags don't support followers
@@ -94,26 +135,20 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
   // ===================================================================
 
   @Override
-  protected CreateTag createMinimalRequest(TestNamespace ns) {
-    // Create classification first
-    Classification classification = createClassification(ns);
-
-    CreateTag request = new CreateTag();
+  protected CreateTag createMinimalRequest(final TestNamespace ns) {
+    final CreateTag request = new CreateTag();
     request.setName(ns.shortPrefix("tag"));
-    request.setClassification(classification.getFullyQualifiedName());
+    request.setClassification(resolveClassification(ns).getFullyQualifiedName());
     request.setDescription("Test tag created by integration test");
 
     return request;
   }
 
   @Override
-  protected CreateTag createRequest(String name, TestNamespace ns) {
-    // Create classification first
-    Classification classification = createClassification(ns);
-
-    CreateTag request = new CreateTag();
+  protected CreateTag createRequest(final String name, final TestNamespace ns) {
+    final CreateTag request = new CreateTag();
     request.setName(name);
-    request.setClassification(classification.getFullyQualifiedName());
+    request.setClassification(resolveClassification(ns).getFullyQualifiedName());
     request.setDescription("Test tag");
 
     return request;
@@ -2566,7 +2601,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
             originalTagFqn);
     Awaitility.await("Schema should be searchable by original tag FQN")
         .atMost(30, TimeUnit.SECONDS)
-        .pollInterval(1, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
               String resp =
@@ -2605,7 +2640,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     // (name/FQN change must propagate to all referencing entities' certification field)
     Awaitility.await("Schema certification tagFQN should update after tag rename")
         .atMost(30, TimeUnit.SECONDS)
-        .pollInterval(1, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
               DatabaseSchema fetched =
@@ -2631,7 +2666,7 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
             newTagFqn);
     Awaitility.await("Schema should be searchable by new tag FQN after rename")
         .atMost(30, TimeUnit.SECONDS)
-        .pollInterval(1, TimeUnit.SECONDS)
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
               String resp =
@@ -2692,9 +2727,9 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
 
     UUID tagId = tag.getId();
     Awaitility.await("Tag search index should reflect inherited owner from classification")
-        .atMost(java.time.Duration.ofSeconds(30))
-        .pollDelay(java.time.Duration.ofMillis(500))
-        .pollInterval(java.time.Duration.ofSeconds(1))
+        .atMost(Duration.ofSeconds(30))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {
@@ -2776,8 +2811,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     UUID tableId = table.getId();
     String tagFqn = tag.getFullyQualifiedName();
     Awaitility.await("Tag should be removed from asset when dryRun=false")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(45))
         .untilAsserted(() -> assertFalse(tableHasTag(client, tableId, tagFqn)));
   }
@@ -2828,8 +2863,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
         .execute(HttpMethod.PUT, "/v1/tags/" + tag.getId() + "/assets/add", request, Void.class);
 
     Awaitility.await("Tag should be applied to asset when dryRun=false")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(45))
         .untilAsserted(
             () -> assertTrue(tableHasTag(client, table.getId(), tag.getFullyQualifiedName())));
@@ -2905,8 +2940,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
     UUID passTableId = passTable.getId();
     String addingTagFqn = addingTag.getFullyQualifiedName();
     Awaitility.await("lone passing asset must receive the adding tag (1 validation pass)")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(60))
         .untilAsserted(() -> assertTrue(tableHasTag(client, passTableId, addingTagFqn)));
     // The failing assets already carry the mutually-exclusive sibling, so they
@@ -3054,8 +3089,8 @@ public class TagResourceIT extends BaseEntityIT<Tag, CreateTag> {
       OpenMetadataClient client, ObjectMapper mapper, String tableId, String expectedTagFqn) {
     Awaitility.await("table search doc carries tag " + expectedTagFqn)
         .atMost(Duration.ofSeconds(60))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(1))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .ignoreExceptions()
         .untilAsserted(
             () -> {

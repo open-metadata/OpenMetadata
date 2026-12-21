@@ -93,15 +93,10 @@ const expectNoStatus = () =>
     .element(page.getByTestId('context-card-status'))
     .not.toBeInTheDocument();
 
-// None of these types has a page, so even a clamped description offers no link.
-const expectNoViewMore = async () => {
-  await expect
-    .element(page.getByTestId('context-card-description'))
-    .toBeVisible();
-  await expect
-    .element(page.getByTestId('context-card-view-more'))
-    .not.toBeInTheDocument();
-};
+const expectViewMoreHref = (href: string) =>
+  expect
+    .element(page.getByRole('link', { name: 'View more' }))
+    .toHaveAttribute('href', href);
 
 describe('AI hover cards', () => {
   test('an LLM model pending review: amber, base model, version and the agents that use it', async () => {
@@ -129,7 +124,7 @@ describe('AI hover cards', () => {
       'Version:2024-08-06',
       'Used by:3 agents',
     ]);
-    await expectNoViewMore();
+    await expectViewMoreHref('/ai-registry/llmModel/openai.gpt_4o');
 
     expect(requests).toHaveLength(1);
     expect(requests[0].get('include')).toBe('all');
@@ -164,9 +159,11 @@ describe('AI hover cards', () => {
 
     await expectStatus('Production', 'success');
     await expectPills(['Tools:2', 'Resources:1', 'Used by:1 app']);
-    await expectNoViewMore();
+    await expectViewMoreHref('/ai-registry/mcpServer/mcp.github_mcp');
 
-    expect(requests[0].get('fields')).toBe('tools,resources');
+    expect(requests[0].get('fields')).toBe(
+      'tools,resources,usedByApplications'
+    );
     expect(requests[0].get('include')).toBe('all');
   });
 
@@ -201,7 +198,7 @@ describe('AI hover cards', () => {
 
     await expectStatus('Staging', 'brand');
     await expectPills(['Model:GPT-4o', 'Framework:LangChain', 'Tools:3']);
-    await expectNoViewMore();
+    await expectViewMoreHref('/ai-registry/aiApplication/agents.support_bot');
 
     expect(requests[0].get('include')).toBe('all');
   });
@@ -237,7 +234,7 @@ describe('AI hover cards', () => {
     await expectTitle('Summarise ticket');
     await expectNoStatus();
     await expectPills(['Variables:2', 'Used by:2 agents']);
-    await expectNoViewMore();
+    await expectViewMoreHref('/ai-registry/promptTemplate/summarise_ticket');
 
     expect(requests[0].get('include')).toBe('all');
   });
@@ -281,7 +278,12 @@ describe('AI hover cards', () => {
       .element(page.getByTestId('context-card-row-source'))
       .toHaveTextContent('Revenue glossary');
 
-    await expectNoViewMore();
+    await expect
+      .element(page.getByTestId('context-card-description'))
+      .toBeVisible();
+    await expect
+      .element(page.getByTestId('context-card-view-more'))
+      .not.toBeInTheDocument();
 
     expect(requests).toHaveLength(1);
     expect(requests[0].get('fields')).toBe('sourceEntity,sourceFile');

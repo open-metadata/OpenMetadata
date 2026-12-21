@@ -14,17 +14,21 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.csv.EntityCsv.ENTITY_CREATED;
 import static org.openmetadata.csv.EntityCsv.ENTITY_UPDATED;
+import static org.openmetadata.it.util.SearchDocs.awaitDoc;
+import static org.openmetadata.it.util.SearchDocs.awaitDocAsserted;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
 import java.io.StringReader;
 import java.io.StringWriter;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -32,6 +36,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.apache.commons.csv.CSVFormat;
@@ -42,6 +47,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
@@ -64,13 +71,16 @@ import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.DailyCount;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityUsage;
 import org.openmetadata.schema.type.TableType;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.services.EntityServiceBase;
 
 /**
@@ -130,6 +140,10 @@ public class DatabaseHierarchyCsvImportIT {
           "sourceUrl",
           "domains");
   private static final int NOT_FOUND = 404;
+  private static final int DAILY_USAGE = 7;
+  private static final String TABLE_INDEX = "table_search_index";
+  private static final String ORDERS = "orders";
+  private static final String DESCRIPTION_COLUMN = "description";
 
   @Test
   void test_serviceImportCreatesHierarchyWithEveryField(final TestNamespace ns) throws IOException {
@@ -157,6 +171,236 @@ public class DatabaseHierarchyCsvImportIT {
       properties.forEach(
           name -> CustomPropertyTestSupport.removeProperty(client, "database", name));
     }
+  }
+
+  @Test
+  void test_reimportSavesEveryEditToATableCustomProperty(final TestNamespace ns)
+      throws IOException {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final String id = ns.uniqueShortId();
+    final String keyed = "keyedTable" + id;
+    final String tagged = "taggedTable" + id;
+    try {
+      CustomPropertyTestSupport.registerProperty(
+          client, "database", keyed, "table-cp", Map.of("columns", List.of("id", "type", "value")));
+      CustomPropertyTestSupport.registerProperty(
+          client, "database", tagged, "table-cp", Map.of("columns", List.of("tagFQN", "value")));
+      final DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+      final String name = ns.prefix("custom_property_db");
+      final String fqn = service.getFullyQualifiedName() + "." + name;
+      final String extension = "\"" + keyed + ":1,x,%1$s\";\"" + tagged + ":a.b,%1$s\"";
+
+      for (final String value : List.of("old", "new")) {
+        final Map<String, String> cells =
+            Map.of(
+                NAME,
+                name,
+                ENTITY_TYPE,
+                "database",
+                FQN,
+                fqn,
+                "extension",
+                extension.formatted(value));
+        final String csv = csvOf(RECURSIVE_HEADER, List.of(rowOf(RECURSIVE_HEADER, cells)));
+        final CsvImportResult result =
+            importInto(client.databaseServices(), service.getFullyQualifiedName(), csv, false);
+
+        assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+        final Object stored = client.databases().getByName(fqn, "extension").getExtension();
+        assertEquals(
+            Map.of(
+                "columns",
+                List.of("id", "type", "value"),
+                "rows",
+                List.of(Map.of("id", "1", "type", "x", "value", value))),
+            CustomPropertyTestSupport.extensionValue(stored, keyed));
+        assertEquals(
+            Map.of(
+                "columns",
+                List.of("tagFQN", "value"),
+                "rows",
+                List.of(Map.of("tagFQN", "a.b", "value", value))),
+            CustomPropertyTestSupport.extensionValue(stored, tagged));
+      }
+    } finally {
+      CustomPropertyTestSupport.removeProperty(client, "database", keyed);
+      CustomPropertyTestSupport.removeProperty(client, "database", tagged);
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void test_importKeepsADomainSetToTheInheritedOne(final boolean recursive, final TestNamespace ns)
+      throws IOException {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Domain domain = createDomain(client, ns);
+    final DatabaseSchema schema = createSchema(client, createDatabase(client, ns), ns);
+    schema.setDomains(List.of(domain.getEntityReference()));
+    client.databaseSchemas().update(schema.getId(), schema);
+    final Table table = createTable(client, schema.getFullyQualifiedName(), ORDERS);
+
+    importEdited(
+        client.databaseSchemas(),
+        schema.getFullyQualifiedName(),
+        recursive,
+        ORDERS,
+        Map.of("domains", List.of(domain.getFullyQualifiedName())));
+
+    final List<EntityReference> stored =
+        client.tables().getByName(table.getFullyQualifiedName(), "domains").getDomains();
+    assertEquals(List.of(domain.getId()), stored.stream().map(EntityReference::getId).toList());
+    assertFalse(Boolean.TRUE.equals(stored.getFirst().getInherited()));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void test_lastRowOfARepeatedTableWins(final boolean recursive, final TestNamespace ns)
+      throws IOException {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final DatabaseSchema schema = createSchema(client, createDatabase(client, ns), ns);
+    final String fqn = schema.getFullyQualifiedName();
+    final Table table = createTable(client, fqn, ORDERS);
+
+    for (final List<String> rows : List.of(List.of("first"), List.of("second", "first"))) {
+      importEdited(
+          client.databaseSchemas(), fqn, recursive, ORDERS, Map.of(DESCRIPTION_COLUMN, rows));
+    }
+
+    final Table stored = client.tables().getByName(table.getFullyQualifiedName());
+    assertEquals("first", stored.getDescription());
+  }
+
+  /** A column row between two rows of its table is kept by the second table row. */
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void test_repeatedTableRowKeepsTheColumnRowBetween(
+      final boolean fromDatabase, final TestNamespace ns) throws IOException {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Database database = createDatabase(client, ns);
+    final DatabaseSchema schema = createSchema(client, database, ns);
+    final Table table = createTable(client, schema.getFullyQualifiedName(), ORDERS);
+    final EntityServiceBase<?> importer =
+        fromDatabase ? client.databases() : client.databaseSchemas();
+    final String fqn =
+        fromDatabase ? database.getFullyQualifiedName() : schema.getFullyQualifiedName();
+
+    final String exported = importer.exportCsv(fqn, true);
+    final List<String> header = headerOf(exported);
+    final List<List<String>> records = recordsOf(exported);
+    final int type = header.indexOf(ENTITY_TYPE);
+    final int description = header.indexOf(DESCRIPTION_COLUMN);
+    final List<String> tableRow =
+        records.stream().filter(row -> "table".equals(row.get(type))).findFirst().orElseThrow();
+    final List<String> columnRow =
+        records.stream()
+            .filter(row -> "column".equals(row.get(type)))
+            .filter(row -> row.get(header.indexOf(FQN)).endsWith(".status"))
+            .findFirst()
+            .orElseThrow();
+    final List<String> first = new ArrayList<>(tableRow);
+    first.set(description, "first");
+    final List<String> column = new ArrayList<>(columnRow);
+    column.set(description, "column edit");
+    final List<String> second = new ArrayList<>(tableRow);
+    second.set(description, "second");
+    final CsvImportResult result =
+        JsonUtils.readValue(
+            importer.importCsv(fqn, csvOf(header, List.of(first, column, second)), false, true),
+            CsvImportResult.class);
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+
+    final Table stored = client.tables().getByName(table.getFullyQualifiedName(), "columns");
+    assertEquals("second", stored.getDescription());
+    assertEquals(
+        "column edit",
+        stored.getColumns().stream()
+            .filter(c -> "status".equals(c.getName()))
+            .findFirst()
+            .orElseThrow()
+            .getDescription());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void test_importKeepsUsageInSearch(final boolean recursive, final TestNamespace ns)
+      throws IOException {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Database database = createDatabase(client, ns);
+    final DatabaseSchema schema = createSchema(client, database, ns);
+    final Table table = createTable(client, schema.getFullyQualifiedName(), ORDERS);
+    final Map<String, List<String>> edit = Map.of(DESCRIPTION_COLUMN, List.of("edited"));
+
+    awaitDoc(TABLE_INDEX, table.getId(), doc -> true);
+    reportUsage(client, table.getEntityReference());
+    awaitUsage(TABLE_INDEX, table.getId(), "");
+    importEdited(client.databaseSchemas(), schema.getFullyQualifiedName(), recursive, ORDERS, edit);
+    awaitUsage(TABLE_INDEX, table.getId(), "edited");
+
+    importEdited(
+        client.databases(), database.getFullyQualifiedName(), recursive, schema.getName(), edit);
+    awaitUsage("database_schema_search_index", schema.getId(), "edited");
+  }
+
+  private static void reportUsage(final OpenMetadataClient client, final EntityReference entity) {
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.POST,
+            "/v1/usage/" + entity.getType() + "/" + entity.getId(),
+            new DailyCount().withDate(LocalDate.now().toString()).withCount(DAILY_USAGE),
+            EntityUsage.class);
+  }
+
+  private static void awaitUsage(
+      final String index, final UUID entityId, final String description) {
+    awaitDocAsserted(
+        index,
+        entityId,
+        doc -> {
+          assertEquals(description, doc.path(DESCRIPTION_COLUMN).asText(""));
+          assertEquals(
+              DAILY_USAGE, doc.path("usageSummary").path("dailyStats").path("count").asInt());
+        });
+  }
+
+  /** Imports only the exported row called {@code name}, once per value of each edited column. */
+  private static void importEdited(
+      final EntityServiceBase<?> api,
+      final String parent,
+      final boolean recursive,
+      final String name,
+      final Map<String, List<String>> edits)
+      throws IOException {
+    final String exported = api.exportCsv(parent, recursive);
+    final List<String> header = headerOf(exported);
+    final List<String> row =
+        recordsOf(exported).stream()
+            .filter(cells -> name.equals(cells.getFirst()))
+            .findFirst()
+            .orElseThrow();
+    final List<List<String>> rows = new ArrayList<>();
+    edits.forEach(
+        (column, values) ->
+            values.forEach(
+                value -> {
+                  final List<String> edited = new ArrayList<>(row);
+                  edited.set(header.indexOf(column), value);
+                  rows.add(edited);
+                }));
+    final CsvImportResult result =
+        JsonUtils.readValue(
+            api.importCsv(parent, csvOf(header, rows), false, recursive), CsvImportResult.class);
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+  }
+
+  private static Domain createDomain(final OpenMetadataClient client, final TestNamespace ns) {
+    return client
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(ns.shortPrefix("csv_dom"))
+                .withDomainType(DomainType.AGGREGATE)
+                .withDescription("CSV import keeps data products"));
   }
 
   @Test
@@ -671,14 +915,7 @@ public class DatabaseHierarchyCsvImportIT {
       throws IOException {
     final OpenMetadataClient client = SdkClients.adminClient();
     final DatabaseSchema schema = createSchema(client, createDatabase(client, ns), ns);
-    final Domain domain =
-        client
-            .domains()
-            .create(
-                new CreateDomain()
-                    .withName(ns.shortPrefix("csv_dom"))
-                    .withDomainType(DomainType.AGGREGATE)
-                    .withDescription("CSV import keeps data products"));
+    final Domain domain = createDomain(client, ns);
     final DataProduct product =
         client
             .dataProducts()
