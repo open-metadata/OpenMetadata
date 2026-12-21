@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { expect } from '@playwright/test';
-import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import {
   createNewPage,
@@ -44,52 +43,48 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe('BlockEditor math equations', { tag: ['@Discovery'] }, () => {
-  test(
-    'math equation inserted with $$ syntax persists after save and reload',
-    migratedTo.browser(
-      'src/test/browser/entity-matrix/DescriptionBlockEditor.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      await page.getByTestId('edit-description').click();
+  test('math equation inserted with $$ syntax persists after save and reload', async ({
+    page,
+  }) => {
+    await page.getByTestId('edit-description').click();
 
-      // Scope editor to the modal — the editor opens in [role="dialog"].description-markdown-editor,
-      // NOT inside asset-description-container (that's the view-only container)
-      const editor = page
-        .locator('[role="dialog"].description-markdown-editor')
-        .locator(descriptionBox);
+    // Scope editor to the modal — the editor opens in [role="dialog"].description-markdown-editor,
+    // NOT inside asset-description-container (that's the view-only container)
+    const editor = page
+      .locator('[role="dialog"].description-markdown-editor')
+      .locator(descriptionBox);
 
-      await expect(editor).toBeVisible();
-      await editor.click();
+    await expect(editor).toBeVisible();
+    await editor.click();
 
-      // Type the equation — keyboard input is required to trigger the $$ input rule
-      await page.keyboard.type('$$x^2 + y^2 = z^2$$');
+    // Type the equation — keyboard input is required to trigger the $$ input rule
+    await page.keyboard.type('$$x^2 + y^2 = z^2$$');
 
-      // The input rule should have converted the typed text to a MathEquation node
-      await expect(editor.locator('.block-math-equation')).toBeVisible();
+    // The input rule should have converted the typed text to a MathEquation node
+    await expect(editor.locator('.block-math-equation')).toBeVisible();
 
-      // Hoist waitForResponse above the click that triggers it (Playwright lint rule)
-      const patchRequest = waitForResponseWithStatus(
-        page,
-        (response) => response.request().method() === 'PATCH',
-        200
-      );
-      await page.getByTestId('save').click();
-      await patchRequest;
+    // Hoist waitForResponse above the click that triggers it (Playwright lint rule)
+    const patchRequest = waitForResponseWithStatus(
+      page,
+      (response) => response.request().method() === 'PATCH',
+      200
+    );
+    await page.getByTestId('save').click();
+    await patchRequest;
 
-      // After save the description container should contain the rendered equation
-      await expect(
-        page
-          .getByTestId('asset-description-container')
-          .locator('.block-math-equation')
-      ).toBeVisible();
+    // After save the description container should contain the rendered equation
+    await expect(
+      page
+        .getByTestId('asset-description-container')
+        .locator('.block-math-equation')
+    ).toBeVisible();
 
-      // Reload to verify persistence through the full save→backend→reload round-trip
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await expect(
-        page
-          .getByTestId('asset-description-container')
-          .locator('.block-math-equation .katex')
-      ).toBeVisible();
-    }
-  );
+    // Reload to verify persistence through the full save→backend→reload round-trip
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await expect(
+      page
+        .getByTestId('asset-description-container')
+        .locator('.block-math-equation .katex')
+    ).toBeVisible();
+  });
 });
