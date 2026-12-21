@@ -2,7 +2,7 @@ ARG BASE_IMAGE=python:3.12-slim-trixie
 # Rebuilds the Go library bundled in adbc-driver-flightsql against patched modules;
 # see ingestion/scripts/rebuild_adbc_flightsql.sh. Cross-compiled on the build host,
 # and on bookworm so the library needs no newer glibc than any of these images ship.
-FROM --platform=$BUILDPLATFORM golang:1.26.11-bookworm AS adbc-flightsql
+FROM --platform=$BUILDPLATFORM golang:1.26.12-bookworm AS adbc-flightsql
 ARG TARGETARCH
 RUN --mount=type=bind,source=ingestion/scripts/rebuild_adbc_flightsql.sh,target=/rebuild.sh \
     bash /rebuild.sh build /out
@@ -175,7 +175,7 @@ ENV PIP_QUIET=1
 ENV CFLAGS="-Wno-error=incompatible-pointer-types -Wno-error=implicit-function-declaration -Wno-error=int-conversion"
 
 ARG INGESTION_DEPENDENCY="all"
-ARG RI_VERSION="2.1.2.0"
+ARG RI_VERSION="2.1.3.0"
 RUN pip install "openmetadata-ingestion[airflow]~=${RI_VERSION}"
 RUN pip install "openmetadata-ingestion[${INGESTION_DEPENDENCY}]~=${RI_VERSION}"
 

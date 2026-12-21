@@ -324,6 +324,53 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
     assertEquals(DIRECT_USER_ASSIGNMENT_ERROR, exception.getMessage());
   }
 
+  /** SCIM links a team to an identity provider group through its external id. */
+  @Test
+  void test_externalIdIsStoredAndKeptByPut(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Team team = createEntity(createRequest(ns.prefix("externalIdTeam"), ns));
+    String teamPath = "/v1/teams/" + team.getId();
+
+    client
+        .getHttpClient()
+        .executeForString(HttpMethod.PATCH, teamPath, addOp("/externalId", "idp-group-1"));
+    Team linked = client.teams().get(team.getId().toString());
+    assertEquals("idp-group-1", linked.getExternalId());
+    assertTrue(linked.getVersion() > team.getVersion());
+
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/teams",
+            createRequest(team.getName(), ns).withDescription("edited by PUT"),
+            Team.class);
+    Team afterPut = client.teams().get(team.getId().toString());
+    assertEquals("edited by PUT", afterPut.getDescription());
+    assertEquals("idp-group-1", afterPut.getExternalId());
+
+    client.getHttpClient().executeForString(HttpMethod.PATCH, teamPath, removeOp("/externalId"));
+    assertNull(client.teams().get(team.getId().toString()).getExternalId());
+  }
+
+  @Test
+  void test_createAndPutCarryExternalId(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Team team =
+        createEntity(
+            createRequest(ns.prefix("externalIdCreate"), ns).withExternalId("idp-group-a"));
+    assertEquals("idp-group-a", client.teams().get(team.getId().toString()).getExternalId());
+
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/teams",
+            createRequest(team.getName(), ns).withExternalId("idp-group-b"),
+            Team.class);
+    assertEquals("idp-group-b", client.teams().get(team.getId().toString()).getExternalId());
+  }
+
   @Test
   void test_departmentRejectsDirectUsersOnPatch(TestNamespace ns) {
     Team department =
@@ -1955,6 +2002,18 @@ public class TeamResourceIT extends BaseEntityIT<Team, CreateTeam> {
   private static ArrayNode replaceOp(String path, String value) {
     ArrayNode ops = PATCH_MAPPER.createArrayNode();
     ops.addObject().put("op", "replace").put("path", path).put("value", value);
+    return ops;
+  }
+
+  private static ArrayNode addOp(String path, String value) {
+    ArrayNode ops = PATCH_MAPPER.createArrayNode();
+    ops.addObject().put("op", "add").put("path", path).put("value", value);
+    return ops;
+  }
+
+  private static ArrayNode removeOp(String path) {
+    ArrayNode ops = PATCH_MAPPER.createArrayNode();
+    ops.addObject().put("op", "remove").put("path", path);
     return ops;
   }
 

@@ -118,28 +118,33 @@ public class SearchLineagePermissionFilter {
 
   /**
    * For a lineage searched with {@code request} and read after it, such as an export job, decided
-   * as the user who asked. A filtered lineage is checked against the whole lineage it is cut from,
-   * as {@link #filterLineagePage} does.
+   * as the user who asked. The request covers the whole lineage within its depths, so it is checked
+   * up to the whole-lineage ceiling. A filtered lineage is checked against the whole lineage it is
+   * cut from, as {@link #filterLineagePage} does.
    */
   public static SearchLineageResult filterLineageFor(
       SubjectContext subjectContext, SearchLineageResult lineage, SearchLineageRequest request) {
     SearchLineageResult view = lineage;
     if (needsFiltering(subjectContext)) {
+      SearchLineagePermissionFilter filter = forWholeLineage(Entity.getAuthorizer());
+      SecurityContext securityContext = securityContextOf(subjectContext);
       view =
           AbstractLineageGraphBuilder.isFilteredPage(request)
-              ? forWholeLineage(Entity.getAuthorizer())
-                  .filterLineagePage(
-                      securityContextOf(subjectContext), subjectContext, lineage, request)
-              : filterFor(subjectContext, lineage, request.getFqn());
+              ? filter.filterLineagePage(securityContext, subjectContext, lineage, request)
+              : filter.filter(securityContext, subjectContext, lineage, request.getFqn());
     }
     return view;
   }
 
-  /** {@link #filterPage} for an entity-count page read after its request, such as an export job. */
+  /**
+   * {@link #filterPage} for an entity-count page read after its request, such as an export job.
+   * An export asks for a whole depth at once, so the graph it is cut from is read and checked up to
+   * the whole-lineage ceiling.
+   */
   public static SearchLineageResult filterPageFor(
       SubjectContext subjectContext, SearchLineageResult page, EntityCountLineageRequest request) {
     return needsFiltering(subjectContext)
-        ? new SearchLineagePermissionFilter(Entity.getAuthorizer())
+        ? forWholeLineage(Entity.getAuthorizer())
             .filterPage(securityContextOf(subjectContext), subjectContext, page, request)
         : page;
   }
@@ -188,7 +193,7 @@ public class SearchLineagePermissionFilter {
     if (!needsFiltering(subjectContext) || isEmpty(page)) {
       return page;
     }
-    SearchLineageResult wholeGraph = wholeGraphOf(request, subjectContext);
+    SearchLineageResult wholeGraph = wholeGraphOf(request, maxReferences, subjectContext);
     Set<String> keep =
         isEmpty(wholeGraph)
             ? new HashSet<>()
@@ -256,12 +261,17 @@ public class SearchLineagePermissionFilter {
     }
   }
 
-  /** The depth-based request for the graph an entity-count page is cut from. */
-  static SearchLineageRequest wholeGraphRequest(EntityCountLineageRequest page) {
+  /**
+   * The depth-based request for the graph an entity-count page is cut from. Each layer is read up
+   * to {@code layerSize} nodes: a filter reads no more of a layer than it will check.
+   */
+  static SearchLineageRequest wholeGraphRequest(EntityCountLineageRequest page, int layerSize) {
     int depth = AbstractLineageGraphBuilder.traversalDepth(page.getNodeDepth(), page.getMaxDepth());
     boolean upstream = page.getDirection() == LineageDirection.UPSTREAM;
     return new SearchLineageRequest()
         .withFqn(page.getFqn())
+        .withEntityType(page.getEntityType())
+        .withRootId(page.getRootId())
         .withDirection(page.getDirection())
         .withUpstreamDepth(upstream ? depth : 0)
         .withDownstreamDepth(upstream ? 0 : depth)
@@ -272,13 +282,15 @@ public class SearchLineagePermissionFilter {
         .withIncludeDeleted(page.getIncludeDeleted())
         .withIsConnectedVia(page.getIsConnectedVia())
         .withStartTime(page.getStartTime())
-        .withEndTime(page.getEndTime());
+        .withEndTime(page.getEndTime())
+        .withLayerSize(layerSize);
   }
 
   private static SearchLineageResult wholeGraphOf(
-      EntityCountLineageRequest page, SubjectContext subjectContext) {
+      EntityCountLineageRequest page, int layerSize, SubjectContext subjectContext) {
     try {
-      return Entity.getSearchRepository().searchLineage(wholeGraphRequest(page), subjectContext);
+      return Entity.getSearchRepository()
+          .searchLineage(wholeGraphRequest(page, layerSize), subjectContext);
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }

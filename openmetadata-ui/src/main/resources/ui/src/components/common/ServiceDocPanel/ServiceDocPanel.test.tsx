@@ -98,17 +98,30 @@ const mockProcessDocMarkdown = processDocMarkdown as jest.MockedFunction<
 >;
 
 const mockScrollIntoView = jest.fn();
+const mockScrollTo = jest.fn();
 
 Object.defineProperty(window, 'requestAnimationFrame', {
   writable: true,
   value: jest.fn((callback: FrameRequestCallback) => callback(0)),
 });
 
-// jsdom does not implement scrollIntoView.
+// jsdom does not implement scrollIntoView or Element.scrollTo.
 Object.defineProperty(Element.prototype, 'scrollIntoView', {
   writable: true,
   value: mockScrollIntoView,
 });
+Object.defineProperty(Element.prototype, 'scrollTo', {
+  writable: true,
+  value: mockScrollTo,
+});
+
+// A container that overflows, so the panel finds it as its scroll parent.
+const asScrollParent = (element: HTMLDivElement | null) => {
+  if (element) {
+    Object.defineProperty(element, 'scrollHeight', { value: 500 });
+    Object.defineProperty(element, 'clientHeight', { value: 100 });
+  }
+};
 
 const getSection = (container: HTMLElement, dataId: string) =>
   container.querySelector<HTMLElement>(`[data-id="${CSS.escape(dataId)}"]`);
@@ -1115,6 +1128,152 @@ describe('ServiceDocPanel Component', () => {
       expect(
         getSection(container, 'host')?.dataset.highlighted
       ).toBeUndefined();
+    });
+
+    it('should highlight without scrolling while a field listbox is open', async () => {
+      mockFetchMarkdownFile.mockResolvedValue(
+        '<section data-id="host"></section><section data-id="name"></section>'
+      );
+
+      const { container } = render(
+        <>
+          <button aria-expanded="true" aria-haspopup="listbox" type="button">
+            Language
+          </button>
+          <ServiceDocPanel {...defaultProps} activeField="root/database/name" />
+        </>
+      );
+
+      await waitFor(() => {
+        expect(getSection(container, 'name')?.dataset.highlighted).toBe('true');
+      });
+
+      expect(mockScrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('should highlight without scrolling while a core combobox is open', async () => {
+      mockFetchMarkdownFile.mockResolvedValue(
+        '<section data-id="host"></section><section data-id="name"></section>'
+      );
+
+      const { container } = render(
+        <>
+          <input aria-expanded="true" aria-label="Entities" role="combobox" />
+          <ServiceDocPanel {...defaultProps} activeField="root/database/name" />
+        </>
+      );
+
+      await waitFor(() => {
+        expect(getSection(container, 'name')?.dataset.highlighted).toBe('true');
+      });
+
+      expect(mockScrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('should highlight without scrolling while a combobox is focused, before its list opens', async () => {
+      mockFetchMarkdownFile.mockResolvedValue(
+        '<section data-id="host"></section><section data-id="name"></section>'
+      );
+
+      const { container, getByRole } = render(
+        <>
+          <input aria-expanded="false" aria-label="Entities" role="combobox" />
+          <ServiceDocPanel {...defaultProps} activeField="root/database/name" />
+        </>
+      );
+      getByRole('combobox').focus();
+
+      await waitFor(() => {
+        expect(getSection(container, 'name')?.dataset.highlighted).toBe('true');
+      });
+
+      expect(mockScrollIntoView).not.toHaveBeenCalled();
+    });
+
+    it('should stop a running page scroll while a combobox is focused', async () => {
+      mockFetchMarkdownFile.mockResolvedValue(
+        '<section data-id="host"></section><section data-id="name"></section>'
+      );
+      const page = document.createElement('div');
+      Object.defineProperty(document, 'scrollingElement', {
+        configurable: true,
+        value: page,
+      });
+
+      const { container, getByRole } = render(
+        <>
+          <input aria-expanded="false" aria-label="Entities" role="combobox" />
+          <ServiceDocPanel {...defaultProps} activeField="root/database/name" />
+        </>
+      );
+      getByRole('combobox').focus();
+
+      await waitFor(() => {
+        expect(getSection(container, 'name')?.dataset.highlighted).toBe('true');
+      });
+
+      expect(mockScrollTo).toHaveBeenCalledWith({
+        top: 0,
+        behavior: 'instant',
+      });
+      expect(mockScrollTo.mock.contexts).toEqual([page]);
+
+      Reflect.deleteProperty(document, 'scrollingElement');
+    });
+
+    describe('inside a scroll container shared with the form', () => {
+      const renderInScroller = () =>
+        render(
+          <div ref={asScrollParent} style={{ overflowY: 'auto' }}>
+            <input
+              aria-expanded="false"
+              aria-label="Entities"
+              role="combobox"
+            />
+            <ServiceDocPanel
+              {...defaultProps}
+              activeField="root/database/name"
+            />
+          </div>
+        );
+
+      beforeEach(() => {
+        mockFetchMarkdownFile.mockResolvedValue(
+          '<section data-id="host"></section><section data-id="name"></section>'
+        );
+      });
+
+      it('should smooth-scroll only that container to the active field', async () => {
+        const { container } = renderInScroller();
+
+        await waitFor(() => {
+          expect(mockScrollTo).toHaveBeenCalledWith(
+            expect.objectContaining({ behavior: 'smooth' })
+          );
+        });
+
+        expect(getSection(container, 'name')?.dataset.highlighted).toBe('true');
+        expect(mockScrollIntoView).not.toHaveBeenCalled();
+      });
+
+      it('should stop the running container scroll instead while a combobox is focused', async () => {
+        const { container, getByRole } = renderInScroller();
+        getByRole('combobox').focus();
+
+        await waitFor(() => {
+          expect(getSection(container, 'name')?.dataset.highlighted).toBe(
+            'true'
+          );
+        });
+
+        expect(mockScrollTo).toHaveBeenCalledWith({
+          top: 0,
+          behavior: 'instant',
+        });
+        expect(mockScrollTo).not.toHaveBeenCalledWith(
+          expect.objectContaining({ behavior: 'smooth' })
+        );
+      });
     });
 
     it('should align the selected entity summary to the top of the panel', async () => {

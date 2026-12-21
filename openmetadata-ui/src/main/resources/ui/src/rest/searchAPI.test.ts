@@ -230,6 +230,30 @@ describe('searchAPI tests', () => {
 
     expect(config.params.index).toBe('aiApplication,llmModel,mcpServer');
     expect(config.params.fetch_source).toBe(true);
+    expect(config.params.include_aggregations).toBeUndefined();
+  });
+
+  it('searchQuery should forward include_aggregations', async () => {
+    const mockGet = jest
+      .fn()
+      .mockImplementation(() =>
+        Promise.resolve({ data: mockTableSearchResponse })
+      );
+
+    jest.mock('./axiosClient', () => ({
+      get: mockGet,
+    }));
+
+    const { searchQuery } = require('./searchAPI');
+
+    await searchQuery({
+      searchIndex: SearchIndex.TABLE,
+      includeAggregations: false,
+    });
+
+    const [, config] = mockGet.mock.calls[0];
+
+    expect(config.params.include_aggregations).toBe(false);
   });
 
   it('nlqSearch should forward query_filter', async () => {
