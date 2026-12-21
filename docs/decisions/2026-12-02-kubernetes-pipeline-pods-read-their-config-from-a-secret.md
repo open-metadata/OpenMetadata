@@ -1,7 +1,8 @@
 # Kubernetes pipeline pods read their workflow config from a Secret
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-02 (initial)
+- **Revisions:** v1 2026-12-02 (initial); v2 2026-12-21 (an unanswered create is read back; both
+  run kinds keep the old ConfigMap)
 - **Deciders:** Adrià Manero
 - **Guard:** `K8sPipelineClientTest` (`testDeployedConfigLivesOnlyInThePipelineSecret`,
   `testRunPipelineReadsItsConfigFromASecretTheJobOwns`,
@@ -13,6 +14,8 @@
   `testRunPipelineWithOMJobOperatorCreatesMainAndExitPods`,
   `testBuildCronOMJobReadsConfigFromThePipelineSecret`,
   `testDeployKeepsTheEarlierReleaseConfigMapWhileARunReadingItIsUnfinished`,
+  `testDeployKeepsTheEarlierReleaseConfigMapWhileAnOMJobOfTheOtherModeReadsIt`,
+  `testRunPipelineWithOMJobOperatorReadsBackTheSecretWhoseCreateGotNoAnswer`,
   `testKillIngestionDeletesActiveJobs`); on a K3s cluster,
   `IngestionPipelineResourceIT#triggeredRunReadsItsConfigFromASecretTheJobOwns`
 - **Related:** ADR:2026-10-27-pod-labels-and-annotations-cover-every-spawned-resource
@@ -51,6 +54,9 @@ separately from the server.
   - If any step fails, the client deletes what it created (the run, which takes its owned Secret
     with it, and an unowned Secret itself) and the trigger fails. A Secret left behind because a
     delete also failed carries the pipeline's labels, so deleting the pipeline removes it.
+  - A create of the Secret, Job or OMJob that gets 409 after a retry, or no answer at all because
+    the connection dropped, may have written the object. Its name is unique to the run, so it is
+    read back and the run goes on; if it is not there, the create's error fails the trigger.
 - The config itself is unchanged, so the ingestion image needs no change and any
   image version works with this server.
 - Deleting a pipeline also deletes every Secret labelled with it.
@@ -58,7 +64,10 @@ separately from the server.
   and the CronJob or CronOMJob are written, unless a Job or OMJob of the pipeline is unfinished: a
   run an earlier release started reads that ConfigMap each time one of its pods starts (a retry, an
   exit handler). Only runs whose spec references that ConfigMap count, runs are listed only while
-  it exists, and runs that cannot be read count as using it. The cleanup never fails a deploy. Running `deploy-pipelines` after `migrate`
+  it exists, and runs that cannot be read count as using it. Runs of both kinds count, whichever
+  the server starts, as an upgrade may also switch between Jobs and OMJobs; a kind the server does
+  not start and cannot list (no OMJob resource, no permission) counts as having none. The cleanup
+  never fails a deploy. Running `deploy-pipelines` after `migrate`
   therefore moves every pipeline over, except those with a run in flight, which the next deploy or
   the pipeline's deletion finishes.
 

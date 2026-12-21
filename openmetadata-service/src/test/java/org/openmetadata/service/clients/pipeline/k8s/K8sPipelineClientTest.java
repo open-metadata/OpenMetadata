@@ -298,6 +298,7 @@ class K8sPipelineClientTest {
     stubPipelineSecretAndCronJobCreation();
     stubEarlierReleaseConfigMap();
     stubPodListFetchOnly(itemsJson());
+    stubNoOMJobs();
     stubConfigMapDeletionNotFound();
 
     client.deployPipeline(pipeline, testService);
@@ -383,6 +384,7 @@ class K8sPipelineClientTest {
     stubPipelineSecretAndCronJobCreation();
     stubEarlierReleaseConfigMap();
     stubPodListFetchOnly(itemsJson(jobJson(true, true), jobJson(false, false)));
+    stubNoOMJobs();
     stubConfigMapDeletionNotFound();
 
     client.deployPipeline(pipeline, testService);
@@ -415,9 +417,64 @@ class K8sPipelineClientTest {
         Map.of(
             "items",
             List.of(omJob("Succeeded", true), omJob("Failed", true), omJob("Running", false))));
+    stubPodListFetchOnly(itemsJson());
     stubConfigMapDeletionNotFound();
 
     clientWithOMJob.deployPipeline(pipeline, testService);
+
+    verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
+  }
+
+  /**
+   * An upgrade may also move from OMJobs to Jobs. An unfinished OMJob the earlier release started
+   * still reads the old ConfigMap, so a deploy with Jobs keeps it.
+   */
+  @Test
+  void testDeployKeepsTheEarlierReleaseConfigMapWhileAnOMJobOfTheOtherModeReadsIt()
+      throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineSecretAndCronJobCreation();
+    stubEarlierReleaseConfigMap();
+    stubPodListFetchOnly(itemsJson());
+    stubPipelineOMJobs(Map.of("items", List.of(omJob("ExitHandlerRunning", true))));
+
+    PipelineServiceClientResponse response = client.deployPipeline(pipeline, testService);
+
+    assertEquals(200, response.getCode());
+    verify(coreApi, never()).deleteNamespacedConfigMap(any(), any());
+  }
+
+  /** The same holds the other way: a deploy with OMJobs keeps it for an unfinished Job. */
+  @Test
+  void testDeployWithOMJobOperatorKeepsTheEarlierReleaseConfigMapWhileAJobReadsIt()
+      throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    stubOnDemandOMJobDeploy();
+    stubPipelineOMJobs(Map.of("items", List.of()));
+    stubPodListFetchOnly(itemsJson(jobJson(false, true)));
+
+    PipelineServiceClientResponse response = clientWithOMJob.deployPipeline(pipeline, testService);
+
+    assertEquals(200, response.getCode());
+    verify(coreApi, never()).deleteNamespacedConfigMap(any(), any());
+  }
+
+  /** A cluster without the OMJob resource has no OMJobs, so a deploy with Jobs deletes it. */
+  @Test
+  void testDeployDeletesTheEarlierReleaseConfigMapWhenOMJobsCannotBeListed() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineSecretAndCronJobCreation();
+    stubEarlierReleaseConfigMap();
+    stubPodListFetchOnly(itemsJson());
+    when(customObjectsApi.listNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.labelSelector(any())).thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.execute()).thenThrow(new ApiException(404, "Not Found"));
+    stubConfigMapDeletionNotFound();
+
+    client.deployPipeline(pipeline, testService);
 
     verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
   }
@@ -429,6 +486,7 @@ class K8sPipelineClientTest {
     stubPipelineSecretAndCronJobCreation();
     stubEarlierReleaseConfigMap();
     stubPodListFetchOnly(itemsJson());
+    stubNoOMJobs();
     when(coreApi.deleteNamespacedConfigMap(any(), eq(NAMESPACE)))
         .thenReturn(deleteConfigMapRequest);
     when(deleteConfigMapRequest.execute()).thenThrow(new ApiException(403, "Forbidden"));
@@ -767,6 +825,76 @@ class K8sPipelineClientTest {
         .getNamespacedCustomObject(
             eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), eq(omJobName));
     assertSecretPatchedToBeOwnedByTheOMJob(omJobName);
+  }
+
+  /**
+   * A create whose connection drops before the answer may still have written the Secret. It is
+   * named after the run, so it is read back and the run goes on instead of leaving it unowned.
+   */
+  @Test
+  void testRunPipelineWithOMJobOperatorReadsBackTheSecretWhoseCreateGotNoAnswer() throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    when(coreApi.createNamespacedSecret(eq(NAMESPACE), any())).thenReturn(createSecretRequest);
+    when(createSecretRequest.execute())
+        .thenThrow(new ApiException(new IOException("Connection reset")));
+    when(coreApi.readNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(readSecretRequest);
+    when(readSecretRequest.execute()).thenReturn(new V1Secret());
+    when(customObjectsApi.createNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(createCustomObjectRequest);
+    when(createCustomObjectRequest.execute())
+        .thenReturn(Map.of("metadata", Map.of("uid", OMJOB_UID)));
+    stubSecretOwnerPatch();
+
+    PipelineServiceClientResponse response = clientWithOMJob.runPipeline(pipeline, testService);
+
+    assertEquals(200, response.getCode());
+    String runName = capturedSecret().getMetadata().getName();
+    verify(coreApi).readNamespacedSecret(eq(runName), eq(NAMESPACE));
+    assertSecretPatchedToBeOwnedByTheOMJob(runName);
+  }
+
+  /** A Secret the unanswered create did not write is not there to read: the run fails unstarted. */
+  @Test
+  void testRunPipelineWithOMJobOperatorFailsWhenAnUnansweredSecretCreateWroteNothing()
+      throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    when(coreApi.createNamespacedSecret(eq(NAMESPACE), any())).thenReturn(createSecretRequest);
+    when(createSecretRequest.execute())
+        .thenThrow(new ApiException(new IOException("Connection reset")));
+    when(coreApi.readNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(readSecretRequest);
+    when(readSecretRequest.execute()).thenThrow(new ApiException(404, "Not found"));
+
+    assertThrows(
+        IngestionPipelineDeploymentException.class,
+        () -> clientWithOMJob.runPipeline(pipeline, testService));
+
+    verify(customObjectsApi, never())
+        .createNamespacedCustomObject(any(), any(), any(), any(), any());
+  }
+
+  /** An application run's suspended Job is read back the same way, so it never stays suspended. */
+  @Test
+  void testRunApplicationFlowReadsBackTheJobWhoseCreateGotNoAnswer() throws Exception {
+    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
+    when(createJobRequest.execute())
+        .thenThrow(new ApiException(new IOException("Connection reset")));
+    when(batchApi.readNamespacedJob(any(), eq(NAMESPACE))).thenReturn(readJobRequest);
+    when(readJobRequest.execute()).thenReturn(createdJob());
+    stubSecretCreation();
+    stubJobResume();
+
+    PipelineServiceClientResponse response =
+        client.runApplicationFlow(createTestApplication("Query Runner"));
+
+    assertEquals(200, response.getCode());
+    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
+    String jobName = jobCaptor.getValue().getMetadata().getName();
+    verify(batchApi).readNamespacedJob(eq(jobName), eq(NAMESPACE));
+    assertOwnedBy(capturedSecret(), "batch/v1", "Job", jobName, JOB_UID);
   }
 
   @Test
@@ -1314,6 +1442,10 @@ class K8sPipelineClientTest {
     stubRunSecrets(List.of());
   }
 
+  private void stubNoOMJobs() throws ApiException {
+    stubPipelineOMJobs(Map.of("items", List.of()));
+  }
+
   private void stubPipelineOMJobs(Map<String, Object> omJobs) throws ApiException {
     when(customObjectsApi.listNamespacedCustomObject(
             eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs")))
@@ -1513,8 +1645,12 @@ class K8sPipelineClientTest {
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
     when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
 
-    // Code 0: the request got no answer, so a retry once the cluster API is back can work.
+    // Code 0: the request got no answer, so a retry once the cluster API is back can work. The
+    // read-back of a Job the create may have written gets no answer either.
     when(createJobRequest.execute())
+        .thenThrow(new ApiException(new ConnectException("Connection refused")));
+    when(batchApi.readNamespacedJob(any(), eq(NAMESPACE))).thenReturn(readJobRequest);
+    when(readJobRequest.execute())
         .thenThrow(new ApiException(new ConnectException("Connection refused")));
     IngestionPipelineDeploymentException unreachable =
         assertThrows(

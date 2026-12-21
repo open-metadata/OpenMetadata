@@ -203,6 +203,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private static final String KUBERNETES_CLUSTER_PREFIX = "Kubernetes cluster - namespace: ";
   private static final int KUBERNETES_NAME_MAX_LENGTH = 63;
   private static final int HTTP_CONFLICT = 409;
+  // The code of an ApiException raised when the connection failed before any answer arrived.
+  private static final int NO_ANSWER = 0;
   private static final String KUBERNETES_CLUSTER = "Kubernetes cluster";
   private static final String NO_LOGS_MESSAGE = "No logs available for pod: ";
   private static final String NO_PODS_MESSAGE = "No pods found for this pipeline";
@@ -1074,8 +1076,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
     try {
       V1Job job = buildAutomationJob(runId, jobName);
-      V1Job createdJob = batchApi.createNamespacedJob(k8sConfig.getNamespace(), job).execute();
-      startRunJob(job, createdJob, JsonUtils.pojoToJson(workflow));
+      startRunJob(job, createRunJob(job), JsonUtils.pojoToJson(workflow));
 
       return buildSuccessResponse(
           "Automation workflow triggered", Map.of("runId", runId, "jobName", jobName));
@@ -1102,8 +1103,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
         startRunOMJob(buildApplicationOMJob(application, runId, jobName), applicationConfig);
       } else {
         V1Job job = buildApplicationJob(application, runId, jobName);
-        V1Job createdJob = batchApi.createNamespacedJob(k8sConfig.getNamespace(), job).execute();
-        startRunJob(job, createdJob, applicationConfig);
+        startRunJob(job, createRunJob(job), applicationConfig);
       }
 
       return buildSuccessResponse(
@@ -1537,8 +1537,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
   /**
    * Creates an object of a one-off run, named after the run. A create retried after a server error
-   * may find its first attempt already written and get 409. The name is unique to the run, so the
-   * object found is this run's, and it is read back in place of the create's answer.
+   * may find its first attempt already written and get 409, and a create whose connection drops
+   * before the answer (no status code) may have written it too. The name is unique to the run, so
+   * an object found is this run's, and it is read back in place of the create's answer.
    */
   private <T> T createRunObject(K8sApiCall<T> create, K8sApiCall<T> readExisting)
       throws ApiException {
@@ -1546,12 +1547,23 @@ public class K8sPipelineClient extends PipelineServiceClient {
     try {
       runObject = executeWithRetry(create);
     } catch (ApiException e) {
-      if (e.getCode() != HTTP_CONFLICT) {
+      if (e.getCode() != HTTP_CONFLICT && e.getCode() != NO_ANSWER) {
         throw e;
       }
-      runObject = executeWithRetry(readExisting);
+      runObject = readWrittenRunObject(readExisting, e);
     }
     return runObject;
+  }
+
+  /** Reads back the object a failed create may have written; if that fails too, the create's. */
+  private <T> T readWrittenRunObject(K8sApiCall<T> readExisting, ApiException createFailure)
+      throws ApiException {
+    try {
+      return executeWithRetry(readExisting);
+    } catch (ApiException readFailure) {
+      createFailure.addSuppressed(readFailure);
+      throw createFailure;
+    }
   }
 
   private static String customObjectUid(Object customObject) {
@@ -2593,6 +2605,24 @@ public class K8sPipelineClient extends PipelineServiceClient {
               : isReadByUnfinishedJob(pipelineLabel, configMapName);
     } catch (IOException e) {
       LOG.warn("Could not read the runs using ConfigMap {}: {}", configMapName, e.getMessage());
+    }
+    return inUse || isReadByUnfinishedRunOfTheOtherKind(pipelineLabel, configMapName);
+  }
+
+  /**
+   * Whether a run of the kind this server does not start reads the ConfigMap: an upgrade may also
+   * switch between Jobs and OMJobs, and the earlier release's runs keep running. A cluster without
+   * that kind, or a server not allowed to list it, has none it could have started.
+   */
+  private boolean isReadByUnfinishedRunOfTheOtherKind(String pipelineLabel, String configMapName) {
+    boolean inUse = false;
+    try {
+      inUse =
+          useOMJobOperator
+              ? isReadByUnfinishedJob(pipelineLabel, configMapName)
+              : isReadByUnfinishedOMJob(pipelineLabel, configMapName);
+    } catch (ApiException | IOException e) {
+      LOG.debug("Could not list the other kind of run for ConfigMap {}", configMapName, e);
     }
     return inUse;
   }
