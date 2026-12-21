@@ -238,6 +238,33 @@ def test_ci_workflows_leave_the_shard_lanes_to_the_plan(workflow_name: str) -> N
         assert job["with"]["profile_label"] in profiles, f"{workflow_name}:{name}"
 
 
+@pytest.mark.parametrize("workflow_name", ["ci-merge-queue.yml", "ci-nightly.yml"])
+def test_every_profile_of_a_run_plans_from_one_pinned_timings_commit(workflow_name: str) -> None:
+    workflow = yaml.safe_load((WORKFLOWS / workflow_name).read_text(encoding="utf-8"))
+    build = workflow["jobs"]["integration-test-build"]
+    [pin] = [s for s in build["steps"] if s.get("id") == "timings"]
+    assert "refs/heads/ci/java-it-timing" in pin["run"]
+    assert build["outputs"]["timings-sha"] == "${{ steps.timings.outputs.sha }}"
+    for name in ("it-mysql-elasticsearch", "it-postgres-opensearch-redis"):
+        job = workflow["jobs"][name]
+        assert "integration-test-build" in job["needs"], f"{workflow_name}:{name}"
+        assert job["with"]["timings_sha"] == (
+            "${{ needs.integration-test-build.outputs.timings-sha }}"
+        ), f"{workflow_name}:{name}"
+
+
+def test_a_plan_job_fails_rather_than_plan_from_other_timings_than_the_run_pinned() -> None:
+    lanes = yaml.safe_load(
+        (WORKFLOWS / "reusable-java-integration-lanes.yml").read_text(encoding="utf-8")
+    )
+    steps = lanes["jobs"]["plan-shards"]["steps"]
+    [fetch] = [s for s in steps if "timings_sha" in str(s.get("env", {}))]
+    # A fallback in one profile only would split the run's runners from different data.
+    assert not fetch.get("continue-on-error")
+    assert 'git fetch --depth=1 --no-tags origin "$TIMINGS_SHA"' in fetch["run"]
+    assert "|| " not in fetch["run"]
+
+
 def test_every_shard_runs_the_one_plan_its_profile_made() -> None:
     lanes = yaml.safe_load(
         (WORKFLOWS / "reusable-java-integration-lanes.yml").read_text(encoding="utf-8")

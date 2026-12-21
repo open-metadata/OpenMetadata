@@ -1,7 +1,7 @@
 # Java IT shard counts end the run earliest within a runner cap, from nightly-refreshed class timings
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s); v3 2026-12-20 (the serial pool's shards are named `serial-N`); v4 2026-12-20 (a run uses at most `max_run_shards` runners, 26; the checked-in model and seeds always apply); v5 2026-12-20 (each next shard goes to the bottleneck pool; the 15-minute budget only warns); v6 2026-12-21 (no time budget at all; the cap lives alone in a file code owners protect; an `rdf` shard runs its serial classes first)
+- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s); v3 2026-12-20 (the serial pool's shards are named `serial-N`); v4 2026-12-20 (a run uses at most `max_run_shards` runners, 26; the checked-in model and seeds always apply); v5 2026-12-20 (each next shard goes to the bottleneck pool; the 15-minute budget only warns); v6 2026-12-21 (no time budget at all; the cap lives alone in a file code owners protect; an `rdf` shard runs its serial classes first); v7 2026-12-21 (the run pins one timings commit for both profiles, so the cap holds exactly)
 - **Deciders:** Platform
 - **Guard:** `.github/scripts/tests/test_select_java_it_shard.py`,
   `.github/scripts/tests/test_refresh_java_it_timings.py`, and
@@ -45,9 +45,10 @@ predicted every shard's job within about 2 minutes.
   19 Dec used: 13 per profile). No flag or other file overrides it, and `.github/CODEOWNERS`
   protects that file, so raising the cap takes a code owner's approval; the allocation above
   spreads whatever it allows by load. A cap below the shards the run needs at least (one per
-  non-empty pool, 8 today) fails the plan rather than exceeding it. Each profile's plan job computes the same split from the same timings; a nightly
-  refresh landing between the two jobs' fetches can move the run one runner off its cap, which
-  the next run corrects.
+  non-empty pool, 8 today) fails the plan rather than exceeding it. Each profile's plan job
+  computes the same split from the same timings: the caller's `integration-test-build` job pins
+  one `ci/java-it-timing` commit for the run and passes it to both profiles, and a plan job whose
+  fetch of that commit fails fails, rather than plan from other data and break the cap.
 - **Packing minimises the estimate.** Serial classes, then concurrent ones longest first, each go
   to the shard whose estimate they raise least, which keeps long concurrent classes apart.
 - **An `rdf` shard runs its serial classes first.** An RDF class that must run alone
@@ -66,7 +67,8 @@ predicted every shard's job within about 2 minutes.
   `ci/java-it-timing` branch, as Playwright does with `ci/playwright-timing`. A profile whose
   reports cover under 90% of its known classes is left unchanged; a class absent from its
   profile's last 5 accepted runs is dropped. The checked-in file is the fallback and is re-seeded
-  by hand when the format or model changes.
+  by hand when the format or model changes; the run plans from it only when the branch is absent
+  or its file is malformed, which both profiles see alike.
 - **One plan per profile and run.** `reusable-java-integration-lanes.yml` job `plan-shards` plans
   once; its `lanes` output is the shard matrix and each shard takes its class list from the `plan`
   output. Callers pass no lane list, and a shard never re-plans, so a rerun of one shard runs the

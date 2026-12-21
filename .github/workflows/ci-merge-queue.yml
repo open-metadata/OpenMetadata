@@ -276,12 +276,19 @@ jobs:
     timeout-minutes: 60
     needs: plan
     if: ${{ needs.plan.outputs.java-it == 'true' }}
+    outputs:
+      timings-sha: ${{ steps.timings.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.plan.outputs.ref }}
           persist-credentials: false
+      # One timings commit for the whole run, so every profile's plan job splits the same runners
+      # from the same data and the run stays within its cap.
+      - name: Pin the shard timings
+        id: timings
+        run: echo "sha=$(git ls-remote origin refs/heads/ci/java-it-timing | cut -f1)" >> "$GITHUB_OUTPUT"
       - name: Build the Java integration test runtime
         uses: ./.github/actions/java-integration-build
         with:
@@ -304,6 +311,7 @@ jobs:
       profile_label: mysql-elasticsearch
       maven_profile: mysql-elasticsearch
       artifact_name: java-it-build-${{ github.run_id }}
+      timings_sha: ${{ needs.integration-test-build.outputs.timings-sha }}
       store_database_version: ${{ inputs.store-database-version || 'shipped' }}
 
   it-postgres-opensearch-redis:
@@ -322,6 +330,7 @@ jobs:
       profile_label: postgres-opensearch-redis
       maven_profile: postgres-os-redis
       artifact_name: java-it-build-${{ github.run_id }}
+      timings_sha: ${{ needs.integration-test-build.outputs.timings-sha }}
 
   # JSON/YAML syntax, the CI rules and the quickstart compose file, each a step
   # that runs only when the planner selects it, and each failing on its own. No

@@ -237,12 +237,19 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     if: ${{ github.event_name == 'schedule' || inputs.workload == 'all' || inputs.workload == 'java' }}
+    outputs:
+      timings-sha: ${{ steps.timings.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      # One timings commit for the whole run, so every profile's plan job splits the same runners
+      # from the same data and the run stays within its cap.
+      - name: Pin the shard timings
+        id: timings
+        run: echo "sha=$(git ls-remote origin refs/heads/ci/java-it-timing | cut -f1)" >> "$GITHUB_OUTPUT"
       - name: Build the Java integration test runtime
         uses: ./.github/actions/java-integration-build
         with:
@@ -259,6 +266,7 @@ jobs:
       profile_label: mysql-elasticsearch
       maven_profile: mysql-elasticsearch
       artifact_name: java-it-build-${{ github.run_id }}
+      timings_sha: ${{ needs.integration-test-build.outputs.timings-sha }}
       store_database_version: oldest
 
   # The merge queue runs this profile only when Java paths change, and pushes to
@@ -273,6 +281,7 @@ jobs:
       profile_label: postgres-opensearch-redis
       maven_profile: postgres-os-redis
       artifact_name: java-it-build-${{ github.run_id }}
+      timings_sha: ${{ needs.integration-test-build.outputs.timings-sha }}
 
   # Feeds tonight's class times to the shard planner. They go to the data-only ci/java-it-timing
   # branch: main takes changes only through the merge queue, and the branch has no ruleset, so the
