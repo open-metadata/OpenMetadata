@@ -512,7 +512,7 @@ public class PersonaRepository extends EntityRepository<Persona> {
 
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
-      compareAndUpdate("users", () -> updateUsers(original, updated));
+      compareAndUpdate("users", () -> updateUsers(original, updated, consolidatingChanges));
       compareAndUpdate("default", () -> updateDefault(original, updated));
       compareAndUpdate(
           "contextDefinition",
@@ -525,7 +525,8 @@ public class PersonaRepository extends EntityRepository<Persona> {
     }
 
     @Transaction
-    private void updateUsers(Persona origPersona, Persona updatedPersona) {
+    private void updateUsers(
+        Persona origPersona, Persona updatedPersona, boolean consolidatingChanges) {
       List<EntityReference> origUsers = listOrEmpty(origPersona.getUsers());
       List<EntityReference> updatedUsers = listOrEmpty(updatedPersona.getUsers());
       boolean assignmentsChanged = !userAssignmentsMatch(origUsers, updatedUsers);
@@ -538,9 +539,12 @@ public class PersonaRepository extends EntityRepository<Persona> {
           origUsers,
           updatedUsers,
           false);
-      ((UserRepository) Entity.getEntityRepository(USER))
-          .dropUnassignedDefaultPersona(
-              origPersona.getId(), unassignedUsers(origUsers, updatedUsers));
+      // Replaying the pre-session users list during consolidation is not an unassignment.
+      if (!consolidatingChanges) {
+        ((UserRepository) Entity.getEntityRepository(USER))
+            .dropUnassignedDefaultPersona(
+                origPersona.getId(), unassignedUsers(origUsers, updatedUsers));
+      }
       if (assignmentsChanged) {
         deferReactOperation(() -> invalidateUserContexts(origUsers, updatedUsers));
       }

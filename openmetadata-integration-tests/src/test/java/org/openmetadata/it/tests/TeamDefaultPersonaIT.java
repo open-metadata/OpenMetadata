@@ -1278,6 +1278,47 @@ public class TeamDefaultPersonaIT {
   }
 
   @Test
+  void test_unassigningTheOwnDefaultAfterAnotherSessionEditKeepsTheTeamFallback(TestNamespace ns) {
+    Persona teamPersona = createPersona(ns, "unassignAfterEditTeamPersona");
+    Persona ownPersona = createPersona(ns, "unassignAfterEditOwnPersona");
+    Team team = createGroupTeam(ns, "unassignAfterEditTeam", teamPersona.getId());
+    User user = createUserHoldingDefault(ns, "unassignAfterEditUser", team, ownPersona);
+
+    patchUser(user, "[{\"op\":\"add\",\"path\":\"/displayName\",\"value\":\"Edited\"}]");
+    patchUser(user, "[{\"op\":\"remove\",\"path\":\"/personas/0\"}]");
+    EntityReference afterRead = defaultPersonaOf(user);
+
+    assertEquals(teamPersona.getId(), afterRead.getId());
+    assertEquals(
+        Boolean.TRUE,
+        afterRead.getInherited(),
+        "Replaying the session must not store the team fallback as the user's own default");
+  }
+
+  @Test
+  void test_addingAnotherUserToThePersonaInTheSameSessionKeepsTheDefault(TestNamespace ns) {
+    Persona persona = createPersona(ns, "addInSessionPersona");
+    User first = createTestUser(ns, "addInSessionFirst");
+    User second = createTestUser(ns, "addInSessionSecond");
+
+    setPersonaUsers(persona, first);
+    User chosen =
+        patchUser(
+            first,
+            "[{\"op\":\"add\",\"path\":\"/defaultPersona\",\"value\":"
+                + personaRefJson(persona)
+                + "}]");
+    assertEquals(persona.getId(), chosen.getDefaultPersona().getId());
+    setPersonaUsers(persona, first, second);
+    EntityReference afterRead = defaultPersonaOf(first);
+
+    assertEquals(
+        persona.getId(),
+        afterRead == null ? null : afterRead.getId(),
+        "Replaying the persona's earlier users is not an unassignment");
+  }
+
+  @Test
   void test_unassigningTheOwnDefaultPersonaStaysDroppedAcrossSessionEdits(TestNamespace ns) {
     Persona teamPersona = createPersona(ns, "unassignSessionTeamPersona");
     Persona ownPersona = createPersona(ns, "unassignSessionOwnPersona");
@@ -1364,6 +1405,15 @@ public class TeamDefaultPersonaIT {
         SdkClients.adminClient(),
         "/v1/personas/" + persona.getId(),
         "[{\"op\":\"replace\",\"path\":\"/users\",\"value\":[]}]");
+  }
+
+  private static void setPersonaUsers(Persona persona, User... users) {
+    patchAndReturn(
+        SdkClients.adminClient(),
+        "/v1/personas/" + persona.getId(),
+        "[{\"op\":\"add\",\"path\":\"/users\",\"value\":"
+            + JsonUtils.pojoToJson(Arrays.stream(users).map(User::getEntityReference).toList())
+            + "}]");
   }
 
   private static boolean recordsDeletedField(User user, String field) {
