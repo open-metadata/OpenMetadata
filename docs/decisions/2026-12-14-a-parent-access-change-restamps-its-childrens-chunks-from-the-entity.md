@@ -8,7 +8,8 @@
   domain, tag, glossary term or logical test suite; a soft-deleted tag's or glossary term's
   tagged assets evicted from the cache; sub-domains and a suite's test cases listed
   from the database a page at a time; a queued rename keyed by the name it left; the own chunks of
-  the domains below a renamed domain; a column-tag change of a table without test cases)
+  the domains below a renamed domain; a column-tag change of a table without test cases); v5 2026-12-21 (a queued rename or
+  delete refresh kept in a retry row of its own and replayed from its change)
 - **Deciders:** Search and vector search maintainers
 - **Guard:** `VectorChunkParentChangeIT` (both engine pairs: schema, sub-domains at two levels
   and their data products, data product move, domain / tag / classification / glossary-term
@@ -171,11 +172,15 @@ chunks of a table with an owner of its own.
   schedules the same refresh again. A rename is queued as a `fullyQualifiedName` change from the
   old name to the new; a delete with each value it removed as a deleted field that also names the
   deleted entity's type. Each is queued in a row of its own: the entity's id, and the name it left
-  or had with a suffix that entity names do not carry (they do not contain `::`). No later rename,
-  and no other queued change or write of the entity, replaces that row. The worker takes a row for
-  such a refresh when its name has the suffix and its queued change names a rename or a deleted
-  value, and replays it from that change alone without resolving it, so the refresh runs the same
-  whether the entity was deleted since or another entity now has its name.
+  or had with the suffix `::chunkAccessRenamed` (a rename) or `::chunkAccessDeleted` (a delete).
+  The deleted values are fields named `chunkAccessValueDeleted`, each holding the value and the
+  entity type. Entity names do not contain `::`, except that a test suite's name has no such
+  rule. No later rename, and no other queued change or write of the entity, replaces that row.
+  The worker takes a row for such a refresh when its name has a suffix and its queued change
+  names a rename or a deleted value, so a row of another kind under a name that happens to end in
+  a suffix is an ordinary retry row. It replays the refresh from that change alone without
+  resolving the row, so the refresh runs the same whether the entity was deleted since or another
+  entity now has its name. The suffix lengthens the stored name by 20 characters.
 - A table's owner, domain or tag change refreshes its test suites and test cases through the same
   queue as a schema's or a service's change. They stay in one queue: a change that does not fit
   goes to the retry queue, so a burst of table edits delays a parent's refresh but does not lose
