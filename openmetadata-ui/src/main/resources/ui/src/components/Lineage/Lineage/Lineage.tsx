@@ -65,6 +65,7 @@ import {
   LineagePlatformView,
   LineageTimeRange,
 } from '../../../hooks/lineage/types';
+import { useArchitectureLayers } from '../../../hooks/lineage/useArchitectureLayers';
 import { useFullScreenBounds } from '../../../hooks/lineage/useFullScreenBounds';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
@@ -2098,6 +2099,29 @@ export const Lineage = ({
   useEffect(() => {
     redrawRef.current();
   }, [isColumnLevelLineage]);
+
+  // "Group by layer" changes the layout, so turning it on or off, turning the
+  // overlay off, or changing the layers while grouped lays the graph out again.
+  const isGroupedByArchitectureLayer = useLineageStore(
+    (s) => s.isGroupedByArchitectureLayer
+  );
+  const { isEnabled: isArchitectureLayerEnabled, layers: architectureLayers } =
+    useArchitectureLayers();
+  const isGroupedLayout =
+    isGroupedByArchitectureLayer && isArchitectureLayerEnabled;
+  const drawnGroupingRef = useRef({ isGroupedLayout, architectureLayers });
+
+  useEffect(() => {
+    const drawn = drawnGroupingRef.current;
+    if (
+      drawn.isGroupedLayout === isGroupedLayout &&
+      (!isGroupedLayout || drawn.architectureLayers === architectureLayers)
+    ) {
+      return;
+    }
+    drawnGroupingRef.current = { isGroupedLayout, architectureLayers };
+    redrawRef.current();
+  }, [isGroupedLayout, architectureLayers]);
 
   const onPlatformViewUpdate = useCallback(() => {
     // The main Lineage page is drawn from the scene API by LineageMap; this
