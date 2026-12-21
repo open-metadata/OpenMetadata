@@ -602,15 +602,14 @@ describe(
       await opensDetail(server);
     });
 
-    test('the Context Center breadcrumb leads back to the dashboard', async () => {
+    test("the list's Context Center breadcrumb leads back to the dashboard", async () => {
       const server = serveAi();
 
       await openAiArticles();
-      await userEvent.click(node(article));
-      await opensDetail(server);
-
+      const lists = server.lists.length;
       await userEvent.click(
         page
+          .getByTestId('context-center-header')
           .getByTestId('breadcrumb')
           .getByRole('link', { name: 'Context Center' })
       );
@@ -621,6 +620,8 @@ describe(
         .element(page.getByTestId('context-center-dashboard-page'))
         .toBeVisible();
       await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
+      // The dashboard loads its newest articles.
+      await expect.poll(() => server.lists.length).toBeGreaterThan(lists);
     });
   }
 );
