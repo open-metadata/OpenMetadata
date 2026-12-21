@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
@@ -190,8 +191,9 @@ class LineageRepositoryTest {
   void columnImpactExportAsksForEveryNodeOfALayerThatOneSearchCanReturn() throws Exception {
     ArgumentCaptor<SearchLineageRequest> request =
         ArgumentCaptor.forClass(SearchLineageRequest.class);
-    when(searchRepository.searchLineageWithDirection(request.capture(), any()))
-        .thenThrow(new IllegalStateException("request captured"));
+    doThrow(new IllegalStateException("request captured"))
+        .when(searchRepository)
+        .searchLineageWithDirection(request.capture(), any());
     ColumnImpactExportArgs args =
         new ColumnImpactExportArgs()
             .setFqn("service.db.schema.shared_name")
@@ -231,8 +233,9 @@ class LineageRepositoryTest {
     UUID rootId = UUID.randomUUID();
     ArgumentCaptor<SearchLineageRequest> request =
         ArgumentCaptor.forClass(SearchLineageRequest.class);
-    when(searchRepository.searchLineageWithDirection(request.capture(), any()))
-        .thenThrow(new IllegalStateException("request captured"));
+    doThrow(new IllegalStateException("request captured"))
+        .when(searchRepository)
+        .searchLineageWithDirection(request.capture(), any());
     ColumnImpactExportArgs args =
         new ColumnImpactExportArgs()
             .setFqn("service.db.schema.shared_name")
