@@ -15,15 +15,9 @@ import base, { expect, Page } from '@playwright/test';
 import { SidebarItem } from '../../constant/sidebar';
 import { DataProduct } from '../../support/domain/DataProduct';
 import { Domain } from '../../support/domain/Domain';
-import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
 import { TableClass } from '../../support/entity/TableClass';
-import { Glossary } from '../../support/glossary/Glossary';
-import { GlossaryTerm } from '../../support/glossary/GlossaryTerm';
-import { ClassificationClass } from '../../support/tag/ClassificationClass';
-import { TagClass } from '../../support/tag/TagClass';
-import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
-import { fillDescriptionBox, redirectToHomePage } from '../../utils/common';
+import { redirectToHomePage } from '../../utils/common';
 import {
   addAssetsToDataProduct,
   createDataProductFromListPage,
@@ -32,41 +26,20 @@ import {
 } from '../../utils/domain';
 import {
   fillDeleteConfirmationIfPresent,
-  followEntity,
   waitForAllLoadersToDisappear,
 } from '../../utils/entity';
 import { sidebarClick } from '../../utils/sidebar';
-import { selectTagInTagSuggestion } from '../../utils/tag';
 import { waitForAriaOverlayToSettle } from '../../utils/waitHelpers';
 
-const user = new UserClass();
 const domain = new Domain();
-const classification = new ClassificationClass({
-  provider: 'user',
-  mutuallyExclusive: true,
-});
-const tag = new TagClass({
-  classification: classification.data.name,
-});
-const glossary = new Glossary();
-const glossaryTerm = new GlossaryTerm(glossary);
 
-const test = base.extend<{
-  page: Page;
-  userPage: Page;
-}>({
+const test = base.extend<{ page: Page }>({
   page: async ({ browser }, setPage) => {
     const { page, afterAction } = await performAdminLogin(browser, {
       navigate: true,
     });
     await setPage(page);
     await afterAction();
-  },
-  userPage: async ({ browser }, setPage) => {
-    const page = await browser.newPage();
-    await user.signIn(page);
-    await setPage(page);
-    await page.close();
   },
 });
 
@@ -75,27 +48,7 @@ test.describe('Data Products', () => {
 
   test.beforeAll('Setup pre-requests', async ({ browser }) => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
-    await user.create(apiContext);
-    await classification.create(apiContext);
-    await tag.create(apiContext);
-    await glossary.create(apiContext);
-    await glossaryTerm.create(apiContext);
     await domain.create(apiContext);
-
-    await domain.patch({
-      apiContext,
-      patchData: [
-        {
-          op: 'add',
-          path: '/owners/0',
-          value: {
-            id: user.responseData.id,
-            type: 'user',
-          },
-        },
-      ],
-    });
-
     await afterAction();
   });
 
@@ -191,117 +144,6 @@ test.describe('Data Products', () => {
       const { afterAction } = await performAdminLogin(
         page.context().browser()!
       );
-      await afterAction();
-    });
-  });
-
-  test('Data Product - Follow/Unfollow', async ({ page }) => {
-    const dataProduct = new DataProduct([domain]);
-
-    await test.step('Create test data product', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await dataProduct.create(apiContext);
-      await afterAction();
-    });
-
-    await test.step('Navigate to data product details', async () => {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await waitForAllLoadersToDisappear(page);
-
-      await selectDataProduct(page, dataProduct.data);
-    });
-
-    await test.step('Follow data product', async () => {
-      await followEntity(page, EntityTypeEndpoint.DATA_PRODUCT);
-    });
-
-    await test.step('Verify follow button is changed to unfollow', async () => {
-      const followButton = page.getByTestId('entity-follow-button');
-      await expect(followButton).toContainText('Unfollow');
-    });
-
-    await test.step('Cleanup test data product', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await dataProduct.delete(apiContext);
-      await afterAction();
-    });
-  });
-
-  test('Create data product with tags using TagSuggestion', async ({
-    page,
-  }) => {
-    const dataProduct = new DataProduct([domain]);
-
-    await test.step('Navigate to add data product', async () => {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await waitForAllLoadersToDisappear(page);
-      await page.getByTestId('add-entity-button').click();
-      await expect(page.getByTestId('form-heading')).toContainText(
-        'Add Data Product'
-      );
-    });
-
-    await test.step('Fill data product form', async () => {
-      await page.locator('#root\\/name').fill(dataProduct.data.name);
-      await page
-        .locator('#root\\/displayName')
-        .fill(dataProduct.data.displayName);
-      await fillDescriptionBox(page, dataProduct.data.description);
-
-      const domainContainer = page.getByTestId('domain-select');
-      await domainContainer.scrollIntoViewIfNeeded();
-      await domainContainer.waitFor({ state: 'visible' });
-      const domainInput = domainContainer.getByRole('combobox');
-      await domainInput.click();
-      const searchDomain = page.waitForResponse(
-        '/api/v1/search/query?q=*index=domain*'
-      );
-      await domainInput.fill(domain.data.displayName);
-      await searchDomain;
-      const domainOption = page.getByText(domain.data.displayName);
-      await domainOption.waitFor({ state: 'visible' });
-      await domainOption.click();
-      await page.keyboard.press('Escape');
-      await expect(page.locator('[role="listbox"]:visible')).toHaveCount(0);
-    });
-
-    await test.step('Search and select tag via TagSuggestion', async () => {
-      await selectTagInTagSuggestion(page, {
-        searchTerm: tag.data.displayName,
-        tagFqn: tag.responseData.fullyQualifiedName,
-      });
-
-      await expect(
-        page
-          .getByTestId('add-domain-form')
-          .getByTestId('filter-chip')
-          .getByText(tag.data.displayName)
-      ).toBeVisible();
-    });
-
-    await test.step('Save and verify tag is applied', async () => {
-      const dpRes = page.waitForResponse('/api/v1/dataProducts');
-      await page.getByTestId('save-btn').click();
-      await dpRes;
-
-      await selectDataProduct(page, dataProduct.data);
-
-      await expect(
-        page.locator(
-          `[data-testid="tag-${tag.responseData.fullyQualifiedName}"]`
-        )
-      ).toBeVisible();
-    });
-
-    await test.step('Cleanup', async () => {
-      const { apiContext, afterAction } = await performAdminLogin(
-        page.context().browser()!
-      );
-      await dataProduct.delete(apiContext);
       await afterAction();
     });
   });

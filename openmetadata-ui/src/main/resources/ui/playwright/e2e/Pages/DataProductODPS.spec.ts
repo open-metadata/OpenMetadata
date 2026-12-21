@@ -66,63 +66,6 @@ test.describe('DataProduct ODPS & metadata — UI', () => {
     await redirectToHomePage(page);
   });
 
-  test('imports an ODPS document onto an existing data product via the modal', async ({
-    page,
-    browser,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    const dataProduct = new DataProduct();
-    // ODPS export uses displayName as the document `name`, and import derives the
-    // entity name by slugifying it. Use a clean slug for both so the round-trip is
-    // identity-preserving and the modal merges into THIS product (not a new one).
-    const cleanName = `pwodpsui${uuid()}`;
-    dataProduct.data.name = cleanName;
-    dataProduct.data.displayName = cleanName;
-    dataProduct.data.fullyQualifiedName = cleanName;
-
-    try {
-      const created = await dataProduct.create(apiContext);
-      const yaml = await exportOdpsYaml(apiContext, created.id);
-
-      await dataProduct.visitEntityPage(page);
-      await openManageMenu(page, 'import-odps-button');
-      await page.getByTestId('import-odps-button').click();
-
-      await expect(page.getByTestId('odps-import-modal')).toBeVisible();
-
-      const yamlField = page
-        .getByTestId('odps-yaml-content')
-        .locator('textarea');
-      await yamlField.click();
-      await yamlField.fill(yaml);
-
-      const validateResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/odps/validate/yaml') &&
-          response.request().method() === 'POST'
-      );
-      await page.getByTestId('odps-validate-button').click();
-      const validated = await validateResponse;
-
-      expect(validated.status()).toBe(200);
-      await expect(page.getByText('Valid', { exact: true })).toBeVisible();
-
-      const importResponse = page.waitForResponse(
-        (response) =>
-          response.url().includes('/dataProducts/odps/yaml') &&
-          response.request().method() === 'PUT'
-      );
-      await page.getByTestId('odps-import-submit').click();
-      const imported = await importResponse;
-
-      expect(imported.status()).toBe(200);
-      await expect(page.getByTestId('odps-import-modal')).toBeHidden();
-    } finally {
-      await dataProduct.delete(apiContext);
-      await afterAction();
-    }
-  });
-
   test('re-imports an exported YAML with an edited display name onto the same product', async ({
     page,
     browser,

@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import test, {
+import {
   APIRequestContext,
   expect,
   Locator,
@@ -21,9 +21,6 @@ import { Operation } from 'fast-json-patch';
 import { get, isEmpty, isUndefined } from 'lodash';
 import { ACTION_TIMEOUT } from '../constant/common';
 import { LONG_DESCRIPTION_END_TEXT } from '../constant/domain';
-import { SidebarItem } from '../constant/sidebar';
-import { PolicyClass } from '../support/access-control/PoliciesClass';
-import { RolesClass } from '../support/access-control/RolesClass';
 import { DataProduct } from '../support/domain/DataProduct';
 import { Domain } from '../support/domain/Domain';
 import { SubDomain } from '../support/domain/SubDomain';
@@ -36,8 +33,6 @@ import { MessagingServiceClass } from '../support/entity/service/MessagingServic
 import { TableClass } from '../support/entity/TableClass';
 import { TopicClass } from '../support/entity/TopicClass';
 import { TagClass } from '../support/tag/TagClass';
-import { TeamClass } from '../support/team/TeamClass';
-import { UserClass } from '../support/user/UserClass';
 import {
   closeFirstPopupAlert,
   fillDescriptionBox,
@@ -45,9 +40,7 @@ import {
   INVALID_NAMES,
   NAME_MAX_LENGTH_VALIDATION_ERROR,
   NAME_VALIDATION_ERROR,
-  redirectToHomePage,
   selectOptionWithRetry,
-  uuid,
 } from './common';
 import {
   addOwner,
@@ -63,7 +56,6 @@ import {
   toggleGlossaryTermInPicker,
 } from './glossaryPicker';
 import { waitForSearchIndexed } from './polling';
-import { sidebarClick } from './sidebar';
 import { waitForResponseWithStatus } from './waitHelpers';
 
 const waitForSearchDebounce = async (page: Page) => {
@@ -480,35 +472,6 @@ export const selectSubDomain = async (
   await waitForAllLoadersToDisappear(page);
 
   await page.getByTestId(subDomain.name).click();
-};
-
-export const selectDataProductFromTab = async (
-  page: Page,
-  dataProduct: DataProduct['data']
-) => {
-  const dpRes = page.waitForResponse((response) => {
-    const url = response.url();
-
-    return (
-      url.includes('/api/v1/search/query') && url.includes('index=dataProduct')
-    );
-  });
-  await page
-    .locator('.domain-details-page-tabs')
-    .getByText('Data Products')
-    .click();
-
-  await dpRes;
-
-  await waitForAllLoadersToDisappear(page);
-
-  await Promise.all([
-    page
-      .getByTestId(`explore-card-${dataProduct.name}`)
-      .getByTestId('entity-link')
-      .click(),
-    page.waitForResponse('/api/v1/dataProducts/name/*'),
-  ]);
 };
 
 export const selectDataProduct = async (
@@ -1204,92 +1167,6 @@ export const createDataProductFromListPage = async (
   await saveRes;
 };
 
-export const verifyDataProductAssetsAfterDelete = async (
-  page: Page,
-  {
-    domain,
-    dataProduct1,
-    dataProduct2,
-    assets,
-    subDomain,
-  }: {
-    domain: Domain;
-    dataProduct1: DataProduct;
-    dataProduct2: DataProduct;
-    assets: EntityClass[];
-    subDomain?: SubDomain;
-  }
-) => {
-  const { apiContext } = await getApiContext(page);
-  const newDataProduct1 = new DataProduct([domain], 'PW_DataProduct_Sales');
-
-  await test.step('Add assets to DataProduct Sales', async () => {
-    await redirectToHomePage(page);
-
-    if (subDomain) {
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectSubDomain(page, domain.data, subDomain.data);
-      await selectDataProductFromTab(page, dataProduct1.data);
-    } else {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await selectDataProduct(page, dataProduct1.data);
-    }
-    await addAssetsToDataProduct(
-      page,
-      dataProduct1.responseData.fullyQualifiedName ?? '',
-      assets.slice(0, 2)
-    );
-  });
-
-  await test.step('Add assets to DataProduct Finance', async () => {
-    await redirectToHomePage(page);
-
-    if (subDomain) {
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectSubDomain(page, domain.data, subDomain.data);
-      await selectDataProductFromTab(page, dataProduct2.data);
-    } else {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await selectDataProduct(page, dataProduct2.data);
-    }
-    await addAssetsToDataProduct(
-      page,
-      dataProduct2.responseData.fullyQualifiedName ?? '',
-      [assets[2]]
-    );
-  });
-
-  await test.step('Remove Data Product Sales and Create the same again', async () => {
-    // Remove sales data product
-    await dataProduct1.delete(apiContext);
-
-    // Create sales data product again
-    await redirectToHomePage(page);
-    await sidebarClick(page, SidebarItem.DOMAIN);
-    if (subDomain) {
-      await selectSubDomain(page, domain.data, subDomain.data);
-    } else {
-      await selectDomain(page, domain.data);
-    }
-
-    await createDataProduct(page, newDataProduct1.data);
-  });
-
-  await test.step('Verify assets are not present in the newly created data product', async () => {
-    await redirectToHomePage(page);
-
-    if (subDomain) {
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await selectSubDomain(page, domain.data, subDomain.data);
-      await selectDataProductFromTab(page, newDataProduct1.data);
-    } else {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await selectDataProduct(page, newDataProduct1.data);
-    }
-    await checkAssetsCount(page, 0);
-  });
-};
-
 export const addTagsAndGlossaryToDomain = async (
   page: Page,
   {
@@ -1364,26 +1241,6 @@ export const clearPersistedDomain = async (apiContext: APIRequestContext) => {
   );
 };
 
-/** Saves `domainId` as the caller's navbar selection (User.defaultDomain) through the API. */
-export const setPersistedDomain = async (
-  apiContext: APIRequestContext,
-  domainId: string
-) => {
-  const me = await (await apiContext.get('/api/v1/users/loggedInUser')).json();
-  const res = await apiContext.patch(`/api/v1/users/${me.id}`, {
-    data: [
-      {
-        op: 'add',
-        path: '/defaultDomain',
-        value: { id: domainId, type: 'domain' },
-      },
-    ],
-    headers: { 'Content-Type': 'application/json-patch+json' },
-  });
-
-  expect(res.ok(), `saving defaultDomain returned ${res.status()}`).toBe(true);
-};
-
 /**
  * Runs a navbar domain pick and waits for it to settle: the pick is saved on the user, then the
  * page reloads. Interacting before the reload races it (e.g. a second pick lands first).
@@ -1420,237 +1277,6 @@ export const clearDomainFromNavbar = async (page: Page) => {
     await page.getByTestId('domain-dropdown').click();
     await page.getByTestId('tree-node-All Domains').click();
   });
-};
-
-/**
- * Verifies if the active domain is set to All Domains (DEFAULT_DOMAIN_VALUE)
- */
-export const verifyActiveDomainIsDefault = async (page: Page) => {
-  await expect(page.getByTestId('domain-dropdown')).toContainText(
-    'All Domains'
-  );
-};
-
-/**
- * Sets up a complete environment for domain ownership testing
- * Creates user, policy, role, domain, data product and assigns ownership
- * Returns all created objects and a cleanup function
- */
-export const setupDomainOwnershipTest = async (
-  apiContext: APIRequestContext
-) => {
-  // Create all necessary resources
-  const dataConsumerUser = new UserClass();
-  const id = uuid();
-  const domainForTest = new Domain({
-    name: `PW_Domain_Owner_Rule_Testing-${id}`,
-    displayName: `PW_Domain_Owner_Rule_Testing-${id}`,
-    description: 'playwright domain description',
-    domainType: 'Aggregate',
-    fullyQualifiedName: `PW_Domain_Owner_Rule_Testing-${id}`,
-  });
-  const dataProductForTest = new DataProduct(
-    [domainForTest],
-    `PW_DataProduct_Owner_Rule-${id}`
-  );
-
-  await dataConsumerUser.create(apiContext);
-  await domainForTest.create(apiContext);
-
-  // Setup permissions
-  const dataConsumerPolicy = new PolicyClass();
-  const dataConsumerRole = new RolesClass();
-
-  // Create domain access policy
-  const domainRule = [
-    {
-      name: 'DomainRule',
-      description: '',
-      resources: ['dataProduct', 'domain'],
-      operations: ['All'],
-      effect: 'allow',
-      condition: 'isOwner()',
-    },
-  ];
-
-  await dataConsumerPolicy.create(apiContext, domainRule);
-  await dataConsumerRole.create(apiContext, [
-    dataConsumerPolicy.responseData.name,
-  ]);
-
-  await dataProductForTest.create(apiContext);
-
-  // Create team for the user
-  const dataConsumerTeam = new TeamClass({
-    name: `PW_data_consumer_team-${id}`,
-    displayName: `PW Data Consumer Team ${id}`,
-    description: 'playwright data consumer team description',
-    teamType: 'Group',
-    users: [dataConsumerUser.responseData.id ?? ''],
-    defaultRoles: [dataConsumerRole.responseData.id ?? ''],
-  });
-
-  await dataConsumerTeam.create(apiContext);
-
-  // Set domain ownership
-  await domainForTest.patch({
-    apiContext,
-    patchData: [
-      {
-        op: 'add',
-        path: '/owners/0',
-        value: {
-          id: dataConsumerUser.responseData.id,
-          type: 'user',
-        },
-      },
-    ],
-  });
-
-  // Return cleanup function and all created resources
-  const cleanup = async (apiContext1: APIRequestContext) => {
-    await dataProductForTest.delete(apiContext1);
-    await domainForTest.delete(apiContext1);
-    await dataConsumerUser.delete(apiContext1);
-    await dataConsumerTeam.delete(apiContext1);
-    await dataConsumerPolicy.delete(apiContext1);
-    await dataConsumerRole.delete(apiContext1);
-  };
-
-  return {
-    dataConsumerUser,
-    domainForTest,
-    dataProductForTest,
-    dataConsumerTeam,
-    dataConsumerPolicy,
-    dataConsumerRole,
-    cleanup,
-  };
-};
-
-/**
- * Creates a data product under a subdomain via direct API call.
- * Use this when you need to create a data product that belongs to a subdomain
- * rather than a parent domain.
- */
-export const createDataProductForSubDomain = async (
-  apiContext: APIRequestContext,
-  subDomain: SubDomain
-) => {
-  const id = uuid();
-  const response = await apiContext.post('/api/v1/dataProducts', {
-    data: {
-      name: `PW%dataProduct.${id}`,
-      displayName: `PW SubDomain Data Product ${id}`,
-      description: 'playwright subdomain data product description',
-      domains: [subDomain.responseData.fullyQualifiedName],
-    },
-  });
-
-  if (!response.ok()) {
-    throw new Error(
-      `Failed to create data product for subdomain: ${response.status()} ${await response.text()}`
-    );
-  }
-
-  const responseData = await response.json();
-
-  return {
-    ...responseData,
-    async delete(deleteContext: APIRequestContext) {
-      await deleteContext.delete(
-        `/api/v1/dataProducts/name/${encodeURIComponent(
-          responseData.fullyQualifiedName
-        )}`
-      );
-    },
-  };
-};
-
-/**
- * Verifies the data products count displayed in the Data Products tab.
- * Clicks on the Data Products tab and checks if the count matches the expected value.
- * If apiContext and domainFqn are provided, polls the search API first to wait for
- * index convergence (e.g. after domain rename).
- */
-export const verifyDataProductsCount = async (
-  page: Page,
-  expectedCount: number,
-  options?: { apiContext: APIRequestContext; domainFqn: string }
-) => {
-  if (options) {
-    const { apiContext, domainFqn } = options;
-    const queryFilter = JSON.stringify({
-      query: {
-        bool: {
-          must: [
-            {
-              bool: {
-                should: [
-                  { term: { 'domains.fullyQualifiedName': domainFqn } },
-                  {
-                    prefix: {
-                      'domains.fullyQualifiedName': `${domainFqn}.`,
-                    },
-                  },
-                ],
-              },
-            },
-          ],
-        },
-      },
-    });
-    const searchUrl = `/api/v1/search/query?q=&index=data_product_search_index&from=0&size=0&deleted=false&query_filter=${encodeURIComponent(
-      queryFilter
-    )}`;
-
-    await expect
-      .poll(
-        async () => {
-          const response = await apiContext.get(searchUrl);
-
-          if (!response.ok()) {
-            return -1;
-          }
-
-          const data = await response.json();
-
-          return data.hits?.total?.value ?? 0;
-        },
-        {
-          message: `Wait for data product search index to show ${expectedCount} results for domain "${domainFqn}"`,
-          timeout: 120_000,
-          intervals: [2_000, 3_000, 5_000],
-        }
-      )
-      .toEqual(expectedCount);
-  }
-
-  await page.getByTestId('data_products').click();
-  await waitForAllLoadersToDisappear(page);
-
-  const dataProductCountElement = page
-    .getByTestId('data_products')
-    .getByTestId('count');
-
-  await expect(dataProductCountElement).toHaveText(String(expectedCount));
-};
-
-/**
- * Navigates to a subdomain from the current domain/subdomain page.
- * Clicks on the Sub Domains tab and then clicks on the specified subdomain.
- */
-export const navigateToSubDomain = async (
-  page: Page,
-  subDomainData: { name: string }
-) => {
-  await page.getByTestId('subdomains').getByText('Sub Domains').click();
-  await waitForAllLoadersToDisappear(page);
-
-  await Promise.all([
-    page.getByTestId(subDomainData.name).click(),
-    page.waitForResponse('/api/v1/domains/name/*'),
-  ]);
 };
 
 /**
