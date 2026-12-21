@@ -190,7 +190,7 @@ const CalloutBox: React.FC<{ callout: TaskDetailCallout }> = ({ callout }) => {
       <Box align="center" gap={2}>
         <Icon
           className={classNames('tw:shrink-0', className)}
-          data-testid={`task-detail-callout-icon-${tone}`}
+          data-testid="task-detail-callout-icon"
           size={16}
         />
         <Typography color="secondary" size="text-sm">

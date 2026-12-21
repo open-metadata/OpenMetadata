@@ -153,11 +153,11 @@ describe('TaskDetailSummary', () => {
   });
 
   it.each([
-    [undefined, 'neutral'],
-    ['error', 'error'],
+    [undefined, 'tw:text-fg-quaternary', 'tw:text-fg-error-secondary'],
+    ['error', 'tw:text-fg-error-secondary', 'tw:text-fg-quaternary'],
   ] as const)(
-    'heads a %s-toned callout with the %s icon and its label',
-    (tone, expected) => {
+    'heads a %s-toned callout with an icon coloured %s and its label',
+    (tone, colour, otherColour) => {
       render(
         <TaskDetailSummary
           callout={{ label: 'Failure Comment', text: 'Nulls found.', tone }}
@@ -165,9 +165,10 @@ describe('TaskDetailSummary', () => {
         />
       );
 
-      expect(
-        screen.getByTestId(`task-detail-callout-icon-${expected}`)
-      ).toBeInTheDocument();
+      const icon = screen.getByTestId('task-detail-callout-icon');
+
+      expect(icon).toHaveClass(colour);
+      expect(icon).not.toHaveClass(otherColour);
       expect(screen.getByText('Failure Comment')).toBeInTheDocument();
     }
   );
