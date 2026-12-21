@@ -149,12 +149,9 @@ const TestCaseFormDrawer: FC<TestCaseFormDrawerProps> = ({
       enableDebugLog: false,
       raiseOnError: true,
       selectAllTestCases: true,
-      // The table field holds a select item; a bare FQN renders an id-less chip.
+      // A bare FQN would render the table chip without an id.
       selectedTable: table?.fullyQualifiedName
-        ? ({
-            id: table.fullyQualifiedName,
-            label: table.fullyQualifiedName,
-          } as never)
+        ? { id: table.fullyQualifiedName, label: table.fullyQualifiedName }
         : undefined,
     } as FormValues,
   });

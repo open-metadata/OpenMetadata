@@ -326,7 +326,7 @@ describe('TestCaseFormBody', () => {
     expect(screen.queryByText('label.selected-entity')).not.toBeInTheDocument();
 
     await act(async () => {
-      formRef?.setValue('selectedTable', TABLE_ITEM as never);
+      formRef?.setValue('selectedTable', TABLE_ITEM);
     });
 
     expect(
@@ -368,7 +368,7 @@ describe('TestCaseFormBody', () => {
       } as FormValues);
     });
     await act(async () => {
-      formRef?.setValue('selectedTable', TABLE_ITEM as never);
+      formRef?.setValue('selectedTable', TABLE_ITEM);
     });
     await act(async () => {
       formRef?.setValue('selectedColumn', 'email' as never);
@@ -524,7 +524,7 @@ describe('TestCaseFormBody', () => {
     });
 
     await act(async () => {
-      formRef?.setValue('selectedTable', TABLE_ITEM as never);
+      formRef?.setValue('selectedTable', TABLE_ITEM);
     });
     await act(async () => {
       formRef?.setValue('testTypeId', {
@@ -1152,7 +1152,7 @@ describe('TestCaseFormBody', () => {
           { table: SELECTED_TABLE, isEditMode: true },
           {
             testLevel: TestLevel.COLUMN,
-            selectedTable: TABLE_ITEM as never,
+            selectedTable: TABLE_ITEM,
             selectedColumn: 'email',
             testTypeId: {
               id: TEST_DEFINITION_FQN,
@@ -1179,7 +1179,7 @@ describe('TestCaseFormBody', () => {
           { table: SELECTED_TABLE, isEditMode: true },
           {
             testLevel: TestLevel.COLUMN_DIMENSION,
-            selectedTable: TABLE_ITEM as never,
+            selectedTable: TABLE_ITEM,
             selectedColumn: 'email',
             dimensionColumns: [{ id: 'id', label: 'id' }],
             topDimensions: 5,
@@ -1209,7 +1209,7 @@ describe('TestCaseFormBody', () => {
           { table: SELECTED_TABLE, isEditMode: true },
           {
             testLevel: TestLevel.TABLE,
-            selectedTable: TABLE_ITEM as never,
+            selectedTable: TABLE_ITEM,
             dataQualityDimension: { id: 'Timeliness', label: 'Timeliness' },
           }
         );
