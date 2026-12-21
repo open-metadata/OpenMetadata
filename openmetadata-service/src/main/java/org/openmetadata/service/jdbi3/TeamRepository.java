@@ -857,7 +857,8 @@ public class TeamRepository extends EntityRepository<Team> {
   }
 
   @Override
-  protected DeleteLifecycle beginDeleteLifecycle(Team entity, String deletedBy, boolean hardDelete) {
+  protected DeleteLifecycle beginDeleteLifecycle(
+      Team entity, String deletedBy, boolean hardDelete) {
     DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(entity, deletedBy, hardDelete);
     // Evict the cached `owners` snapshot on every asset this team owns. Runs before the OWNS edges
     // are removed by cleanup()/deleteAll (hard) or the team is marked soft-deleted, while the rows
