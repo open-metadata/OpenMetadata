@@ -59,7 +59,8 @@ class EntityIndexMappingRulesTest {
 
   /**
    * Mappings that still lack an {@code extension} block. Fixing one fails this test until it is
-   * removed from the list, so the list only shrinks.
+   * removed from the list, so the list only shrinks. Tracked in
+   * https://github.com/open-metadata/OpenMetadata/issues/41251.
    */
   private static final Set<String> KNOWN_MISSING_EXTENSION =
       Set.of(
