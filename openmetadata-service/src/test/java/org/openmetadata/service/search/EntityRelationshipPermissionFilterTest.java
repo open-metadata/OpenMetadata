@@ -83,14 +83,16 @@ class EntityRelationshipPermissionFilterTest {
   }
 
   @Test
-  void aCountBelowTheNeighboursThatAreLeftIsKept() {
+  void aCountBelowTheNeighboursThatAreLeftIsKeptWhileAnotherIsCapped() {
     SearchEntityRelationshipResult graph = graph();
-    graph.getNodes().get(fqn("root")).setPaging(counts(0, 0));
+    graph.getNodes().get(fqn("root")).setPaging(counts(0, 10));
     viewableAre(viewableId);
 
     filter.filter(securityContext, subject(false), graph, Set.of(fqn("root")));
 
-    assertEquals(0, graph.getNodes().get(fqn("root")).getPaging().getEntityUpstreamCount());
+    LayerPaging root = graph.getNodes().get(fqn("root")).getPaging();
+    assertEquals(0, root.getEntityUpstreamCount());
+    assertEquals(0, root.getEntityDownstreamCount());
   }
 
   @Test
@@ -121,6 +123,16 @@ class EntityRelationshipPermissionFilterTest {
             .map(entry -> ((Map<?, ?>) ((Map<?, ?>) entry).get("entity")).get("id").toString())
             .collect(Collectors.toSet()));
     assertEquals(2, graph.getNodes().get(fqn("root")).getPaging().getEntityUpstreamCount());
+  }
+
+  @Test
+  void aCallerWithoutASubjectIsFilteredLikeAnyoneElse() {
+    SearchEntityRelationshipResult graph = graph();
+    viewableAre(viewableId, behindDeniedId);
+
+    filter.filter(securityContext, null, graph, Set.of(fqn("root")));
+
+    assertEquals(Set.of(fqn("root"), fqn("viewable")), graph.getNodes().keySet());
   }
 
   @Test
