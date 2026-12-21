@@ -64,6 +64,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipel
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
+import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
@@ -270,15 +271,21 @@ public class AppResource extends EntityResource<App, AppRepository> {
   }
 
   private Object snapshotForCaller(SecurityContext securityContext, Object snapshot) {
-    Object result = snapshot;
-    if (authorizer.shouldMaskPasswords(securityContext)) {
-      try {
-        App app = JsonUtils.readValue((String) snapshot, App.class);
-        result = JsonUtils.pojoToJson(AppConfigurationSecrets.masked(app));
-      } catch (Exception e) {
-        LOG.warn("Failed to read app version snapshot to mask its secrets; dropping its body", e);
-        result = REDACTED_APP_SNAPSHOT;
-      }
+    return authorizer.shouldMaskPasswords(securityContext) ? maskedSnapshot(snapshot) : snapshot;
+  }
+
+  /**
+   * A version snapshot with its configuration secrets masked. A snapshot that is not an app's JSON
+   * is returned without its body, never as stored.
+   */
+  static Object maskedSnapshot(Object snapshot) {
+    Object result;
+    try {
+      App app = JsonUtils.readValue((String) snapshot, App.class);
+      result = JsonUtils.pojoToJson(AppConfigurationSecrets.masked(app));
+    } catch (JsonParsingException | ClassCastException e) {
+      LOG.warn("Failed to read app version snapshot to mask its secrets; dropping its body", e);
+      result = REDACTED_APP_SNAPSHOT;
     }
     return result;
   }
