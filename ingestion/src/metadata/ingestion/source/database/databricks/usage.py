@@ -14,7 +14,7 @@ Databricks usage module
 
 import traceback
 from collections.abc import Iterable
-from itertools import groupby
+from datetime import date, timedelta
 
 from sqlalchemy import text
 
@@ -48,47 +48,50 @@ class DatabricksUsageSource(DatabricksQueryParserSource, UsageSource):
     """
 
     def _iter(self, *_, **__) -> Iterable[Either]:
+        day = self.start.date()
+        while day < self.end.date():
+            yield from self._publish_day(day)
+            day += timedelta(days=1)
+
+    def _publish_day(self, day: date) -> Iterable[Either]:
         try:
-            rows = self._read_table_usage()
+            rows = self._read_table_usage(day)
         except Exception as exc:
             logger.debug(traceback.format_exc())
-            yield self._failure("Table usage", f"Failed to read table usage from system.access.table_lineage: {exc}")
+            yield self._failure(
+                f"Table usage {day}", f"Failed to read table usage for {day} from system.access.table_lineage: {exc}"
+            )
             return
-        for table_full_name, table_rows in groupby(rows, key=lambda row: row.table_full_name):
-            yield from self._publish_table_usage(table_full_name, list(table_rows))
+        for row in rows:
+            yield from self._publish_table_usage(row)
 
-    def _read_table_usage(self) -> list:
+    def _read_table_usage(self, day: date) -> list:
         """
-        Read every count before publishing any. Databricks drops a result held open for
-        hours, and holding it while each table is looked up and published could take that
-        long on a large metastore. The rows are already one per table and day.
+        Read one day's counts and close the result before any is published. Databricks
+        drops a result held open for hours, which looking up and publishing every table
+        can take on a large metastore, and a day at a time keeps no more than one row per
+        table used that day in memory, however long the lookback.
         """
-        query = DATABRICKS_TABLE_USAGE.format(start_date=self.start.date(), end_date=self.end.date())
+        query = DATABRICKS_TABLE_USAGE.format(start_date=day, end_date=day + timedelta(days=1))
         rows = []
         for engine in self.get_engine():
             with engine.connect() as connection:  # pyright: ignore[reportOptionalMemberAccess]
                 rows.extend(connection.execute(text(query)).fetchall())
         return rows
 
-    def _publish_table_usage(self, table_full_name: str, table_rows: list) -> Iterable[Either]:
+    def _publish_table_usage(self, row) -> Iterable[Either]:
         try:
-            table = self._get_table(table_full_name)
+            table = self._get_table(row.table_full_name)
+            if table is None:
+                logger.debug("Skipping usage of %s: not ingested in this service", row.table_full_name)
+                return
+            self.metadata.publish_table_usage(table, UsageRequest(date=str(row.usage_date), count=row.usage_count))
+            self.status.scanned(f"Table: {model_str(table.fullyQualifiedName)}")
         except Exception as exc:
             logger.debug(traceback.format_exc())
-            yield self._failure(table_full_name, f"Failed to look up {table_full_name}: {exc}")
-            return
-        if table is None:
-            logger.debug("Skipping usage of %s: not ingested in this service", table_full_name)
-            return
-        for row in table_rows:
-            try:
-                self.metadata.publish_table_usage(table, UsageRequest(date=str(row.usage_date), count=row.usage_count))
-            except Exception as exc:
-                logger.debug(traceback.format_exc())
-                yield self._failure(
-                    table_full_name, f"Failed to publish usage of {table_full_name} for {row.usage_date}: {exc}"
-                )
-        self.status.scanned(f"Table: {model_str(table.fullyQualifiedName)}")
+            yield self._failure(
+                row.table_full_name, f"Failed to publish usage of {row.table_full_name} for {row.usage_date}: {exc}"
+            )
 
     @staticmethod
     def _failure(name: str, error: str) -> Either:
