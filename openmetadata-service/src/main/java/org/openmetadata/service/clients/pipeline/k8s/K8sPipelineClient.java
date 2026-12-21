@@ -2613,9 +2613,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
   /**
    * Whether a run of the kind this server does not start reads the ConfigMap: an upgrade may also
-   * switch between Jobs and OMJobs, and the earlier release's runs keep running. A cluster without
-   * OMJobs (404), or a server not allowed to list them (403), has none it could have started; runs
-   * that cannot be listed for any other reason count as using it, as for the server's own kind.
+   * switch between Jobs and OMJobs, and the earlier release's runs keep running. Runs that cannot
+   * be listed count as using it, as for the server's own kind.
    */
   private boolean isReadByUnfinishedRunOfTheOtherKind(String pipelineLabel, String configMapName) {
     boolean inUse = true;
@@ -2623,12 +2622,24 @@ public class K8sPipelineClient extends PipelineServiceClient {
       inUse =
           useOMJobOperator
               ? isReadByUnfinishedJob(pipelineLabel, configMapName)
-              : isReadByUnfinishedOMJob(pipelineLabel, configMapName);
-    } catch (ApiException e) {
-      inUse = !OMJOBS_ABSENT_OR_HIDDEN.contains(e.getCode());
-      LOG.debug("Could not list the other kind of run for ConfigMap {}", configMapName, e);
+              : isReadByUnfinishedOMJobIfServed(pipelineLabel, configMapName);
     } catch (IOException e) {
       LOG.warn("Could not read the runs using ConfigMap {}: {}", configMapName, e.getMessage());
+    }
+    return inUse;
+  }
+
+  /**
+   * {@link #isReadByUnfinishedOMJob}, for a server that starts Jobs: a cluster without the OMJob
+   * resource (404), or a server not allowed to list OMJobs (403), has none it could have started.
+   */
+  private boolean isReadByUnfinishedOMJobIfServed(String pipelineLabel, String configMapName) {
+    boolean inUse = true;
+    try {
+      inUse = isReadByUnfinishedOMJob(pipelineLabel, configMapName);
+    } catch (ApiException e) {
+      inUse = !OMJOBS_ABSENT_OR_HIDDEN.contains(e.getCode());
+      LOG.debug("Could not list the OMJobs reading ConfigMap {}", configMapName, e);
     }
     return inUse;
   }

@@ -460,6 +460,30 @@ class K8sPipelineClientTest {
     verify(coreApi, never()).deleteNamespacedConfigMap(any(), any());
   }
 
+  /**
+   * Jobs are always served, so in operator mode a Jobs listing that is refused, even with 403 or
+   * 404, says nothing about the Jobs an earlier release started: the ConfigMap stays.
+   */
+  @Test
+  void testDeployWithOMJobOperatorKeepsTheEarlierReleaseConfigMapWhenJobsAreRefused()
+      throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    stubOnDemandOMJobDeploy();
+    stubPipelineOMJobs(Map.of("items", List.of()));
+    when(coreApi.getApiClient()).thenReturn(apiClient);
+    when(apiClient.getBasePath()).thenReturn(K8S_BASE_PATH);
+    when(apiClient.getHttpClient()).thenReturn(httpClient);
+    Call listCall = mock(Call.class);
+    when(listCall.execute()).thenReturn(refusedResponse(403));
+    when(httpClient.newCall(any(Request.class))).thenReturn(listCall);
+
+    PipelineServiceClientResponse response = clientWithOMJob.deployPipeline(pipeline, testService);
+
+    assertEquals(200, response.getCode());
+    verify(coreApi, never()).deleteNamespacedConfigMap(any(), any());
+  }
+
   /** A cluster without the OMJob resource has no OMJobs, so a deploy with Jobs deletes it. */
   @Test
   void testDeployDeletesTheEarlierReleaseConfigMapWhenOMJobsCannotBeListed() throws Exception {
@@ -3376,6 +3400,16 @@ class K8sPipelineClientTest {
     ObjectNode root = mapper.createObjectNode();
     root.set("items", items);
     return root.toString();
+  }
+
+  private static Response refusedResponse(int code) {
+    return new Response.Builder()
+        .request(new Request.Builder().url(K8S_BASE_PATH + "/apis/batch/v1/jobs").build())
+        .protocol(Protocol.HTTP_1_1)
+        .code(code)
+        .message("Refused")
+        .body(ResponseBody.create("{}", MediaType.get("application/json")))
+        .build();
   }
 
   private static Response jsonResponse(String json) {
