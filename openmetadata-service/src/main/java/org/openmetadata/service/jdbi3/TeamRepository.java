@@ -1242,16 +1242,12 @@ public class TeamRepository extends EntityRepository<Team> {
     }
 
     List<UUID> addedUserIds =
-        updatedUsers.stream()
-            .map(EntityReference::getId)
-            .filter(id -> !oldUserIds.contains(id))
-            .collect(Collectors.toList());
+        addedUsers.stream().map(EntityReference::getId).collect(Collectors.toList());
 
+    List<EntityReference> removedUsers =
+        currentUsers.stream().filter(user -> !updatedUserIds.contains(user.getId())).toList();
     List<UUID> removedUserIds =
-        currentUsers.stream()
-            .map(EntityReference::getId)
-            .filter(id -> !updatedUserIds.contains(id))
-            .collect(Collectors.toList());
+        removedUsers.stream().map(EntityReference::getId).collect(Collectors.toList());
 
     Optional.of(addedUserIds)
         .filter(ids -> !ids.isEmpty())
@@ -1266,15 +1262,17 @@ public class TeamRepository extends EntityRepository<Team> {
     reindexMembership(team, Stream.concat(addedUserIds.stream(), removedUserIds.stream()).toList());
 
     setFieldsInternal(team, new EntityUtil.Fields(allowedFields, USERS_FIELD));
-    ChangeDescription change = new ChangeDescription().withPreviousVersion(team.getVersion());
-    fieldAdded(change, USERS_FIELD, updatedUsers);
+    ChangeDescription change = usersChange(team, addedUsers, removedUsers);
 
     ChangeEvent changeEvent =
         new ChangeEvent()
             .withId(UUID.randomUUID())
             .withEntity(team)
             .withChangeDescription(change)
-            .withEventType(EventType.ENTITY_UPDATED)
+            .withEventType(
+                isNullOrEmptyChangeDescription(change)
+                    ? EventType.ENTITY_NO_CHANGE
+                    : EventType.ENTITY_UPDATED)
             .withEntityType(entityType)
             .withEntityId(teamId)
             .withEntityFullyQualifiedName(team.getFullyQualifiedName())
@@ -1285,6 +1283,19 @@ public class TeamRepository extends EntityRepository<Team> {
     team.setChangeDescription(change);
 
     return new RestUtil.PutResponse<>(Response.Status.OK, changeEvent, ENTITY_FIELDS_CHANGED);
+  }
+
+  /** Records only the members the request added or removed, not the whole list it sent. */
+  private static ChangeDescription usersChange(
+      Team team, List<EntityReference> addedUsers, List<EntityReference> removedUsers) {
+    ChangeDescription change = new ChangeDescription().withPreviousVersion(team.getVersion());
+    if (!addedUsers.isEmpty()) {
+      fieldAdded(change, USERS_FIELD, addedUsers);
+    }
+    if (!removedUsers.isEmpty()) {
+      fieldDeleted(change, USERS_FIELD, removedUsers);
+    }
+    return change;
   }
 
   public final RestUtil.PutResponse<Team> deleteTeamUser(
