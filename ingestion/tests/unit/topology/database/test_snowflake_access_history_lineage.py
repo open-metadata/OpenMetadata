@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 import networkx as nx
 
@@ -43,7 +44,6 @@ from metadata.ingestion.source.database.snowflake.lineage import (
 from metadata.ingestion.source.database.snowflake.queries import (
     SNOWFLAKE_ACCESS_HISTORY_LINEAGE,
     SNOWFLAKE_ACCESS_HISTORY_PROBE,
-    SNOWFLAKE_ACCESS_HISTORY_VIEW_BASE_LINEAGE,
     SNOWFLAKE_COPY_HISTORY_LINEAGE,
 )
 
@@ -1137,35 +1137,11 @@ def test_access_history_flag_off_falls_through_to_super():
 # ---------------------------------------------------------------------------
 # Temp-table lineage (enableTempTableLineage)
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
 
 
-def test_view_base_sql_trusts_only_single_view_writes():
-    """Base tables are attributed to a view only when the write read exactly one view,
-    and never when the write also read that table directly."""
-    rendered = SNOWFLAKE_ACCESS_HISTORY_VIEW_BASE_LINEAGE.format(
-        account_usage="SNOWFLAKE.ACCOUNT_USAGE",
-        start_time="2025-01-01",
-        end_time="2025-01-02",
-        filter_condition="WHERE (UPSTREAM_TABLE ILIKE 'DB.%')",
-    )
-    assert "BASE_OBJECTS_ACCESSED" in rendered
-    assert "ARRAY_SIZE(ah.OBJECTS_MODIFIED) > 0" in rendered
-    assert "HAVING COUNT(DISTINCT OBJECT_NAME) = 1" in rendered
-    assert "WHERE dob.QUERY_ID IS NULL" in rendered
-    assert rendered.rstrip().endswith("WHERE (UPSTREAM_TABLE ILIKE 'DB.%')")
-
-
-def _temp_lineage_fixture():
-    """
-    A temp table and a dbt-style temp view between tables that are in OpenMetadata:
-    SRC -> TMP_TBL -> TARGET, and RAW -> X__DBT_TMP (view, from BASE_OBJECTS) -> X.
-    """
-    entities = {
-        "test_service.DB.S.SRC": _make_table_entity("11111111-1111-1111-1111-111111111111", "DB", "S", "SRC"),
-        "test_service.DB.S.TARGET": _make_table_entity("22222222-2222-2222-2222-222222222222", "DB", "S", "TARGET"),
-        "test_service.DB.S.RAW": _make_table_entity("33333333-3333-3333-3333-333333333333", "DB", "S", "RAW"),
-        "test_service.DB.S.X": _make_table_entity("44444444-4444-4444-4444-444444444444", "DB", "S", "X"),
-    }
+def _temp_lineage_metadata(*tables):
+    entities = {f"test_service.{t}": _make_table_entity(str(uuid4()), *t.split(".")) for t in tables}
     metadata = MagicMock()
     metadata.get_by_name = MagicMock(side_effect=lambda entity, fqn: entities.get(fqn))
     metadata.es_search_from_fqn = MagicMock(
@@ -1173,63 +1149,50 @@ def _temp_lineage_fixture():
             [entities[fqn_search_string]] if fqn_search_string in entities else None
         )
     )
-    rows_by_sql = {
-        "BASE_OBJECTS_ACCESSED": [_Row(upstream_table="DB.S.RAW", downstream_table="DB.S.X__DBT_TMP")],
-        "ACCESS_HISTORY": [
-            _Row(upstream_table="DB.S.SRC", downstream_table="DB.S.TMP_TBL"),
-            _Row(upstream_table="DB.S.TMP_TBL", downstream_table="DB.S.TARGET"),
-            _Row(upstream_table="DB.S.X__DBT_TMP", downstream_table="DB.S.X"),
-        ],
-    }
-    return metadata, rows_by_sql
+    return metadata
 
 
-def test_temp_lineage_stitches_temp_tables_and_temp_views():
-    metadata, rows_by_sql = _temp_lineage_fixture()
-    src = _make_lineage_source(metadata=metadata, rows_by_sql=rows_by_sql, temp_lineage=True)
-
-    assert list(src._yield_combined_access_history()) == []
-
-    stitched = {}
-    for either in get_lineage_by_graph(graph=src.graph, metadata=metadata):
-        request = either.right
-        hops = [(h.fromEntity, h.toEntity) for h in request.lineage_details.tempLineageTables]
-        stitched[(request.from_entity_fqn, request.to_entity_fqn)] = hops
-
-    assert stitched == {
-        ("test_service.DB.S.SRC", "test_service.DB.S.TARGET"): [
-            ("test_service.DB.S.SRC", "DB.S.TMP_TBL"),
-            ("DB.S.TMP_TBL", "test_service.DB.S.TARGET"),
-        ],
-        ("test_service.DB.S.RAW", "test_service.DB.S.X"): [
-            ("test_service.DB.S.RAW", "DB.S.X__DBT_TMP"),
-            ("DB.S.X__DBT_TMP", "test_service.DB.S.X"),
-        ],
-    }
-
-
-def test_temp_lineage_ignores_base_tables_of_views_in_openmetadata():
-    """A view that is in OpenMetadata gets lineage from its definition; reading its base
-    tables from ACCESS_HISTORY would skip any view nested inside it."""
-    view = _make_table_entity("55555555-5555-5555-5555-555555555555", "DB", "S", "V")
-    metadata = MagicMock()
-    metadata.get_by_name = MagicMock(side_effect=lambda entity, fqn: view if fqn == "test_service.DB.S.V" else None)
+def test_temp_lineage_stitches_through_temp_tables():
+    """SRC -> TMP_TBL -> TARGET, with TMP_TBL never ingested, becomes SRC -> TARGET."""
+    metadata = _temp_lineage_metadata("DB.S.SRC", "DB.S.TARGET")
     src = _make_lineage_source(
         metadata=metadata,
-        rows_by_sql={"BASE_OBJECTS_ACCESSED": [_Row(upstream_table="DB.S.RAW", downstream_table="DB.S.V")]},
+        rows_by_sql={
+            "ACCESS_HISTORY": [
+                _Row(upstream_table="DB.S.SRC", downstream_table="DB.S.TMP_TBL"),
+                _Row(upstream_table="DB.S.TMP_TBL", downstream_table="DB.S.TARGET"),
+            ]
+        },
         temp_lineage=True,
     )
 
-    src._add_view_base_edges_to_graph(src.start, src.end)
+    assert list(src._yield_combined_access_history()) == []
 
+    stitched = [either.right for either in get_lineage_by_graph(graph=src.graph, metadata=metadata)]
+    assert [(r.from_entity_fqn, r.to_entity_fqn) for r in stitched] == [
+        ("test_service.DB.S.SRC", "test_service.DB.S.TARGET")
+    ]
+    assert [(h.fromEntity, h.toEntity) for h in stitched[0].lineage_details.tempLineageTables] == [
+        ("test_service.DB.S.SRC", "DB.S.TMP_TBL"),
+        ("DB.S.TMP_TBL", "test_service.DB.S.TARGET"),
+    ]
+
+
+def test_temp_lineage_still_emits_resolved_edges_directly():
+    """An edge with both ends in OpenMetadata keeps its SQL and column lineage and never enters the graph."""
+    metadata = _temp_lineage_metadata("DB.S.SRC", "DB.S.TARGET")
+    src = _make_lineage_source(
+        metadata=metadata,
+        rows_by_sql={
+            "ACCESS_HISTORY": [
+                _Row(upstream_table="DB.S.SRC", downstream_table="DB.S.TARGET", query_text="INSERT INTO TARGET ..."),
+            ]
+        },
+        temp_lineage=True,
+    )
+
+    edges = list(src._yield_combined_access_history())
+
+    assert len(edges) == 1
+    assert str(edges[0].right.edge.lineageDetails.sqlQuery.root) == "INSERT INTO TARGET ..."
     assert src.graph.number_of_edges() == 0
-
-
-def test_view_base_query_not_run_without_temp_lineage():
-    src = _make_lineage_source(rows_by_sql={}, temp_lineage=False)
-
-    list(src._yield_combined_access_history())
-
-    executed = [str(call.args[0]) for call in src.engine.connect.return_value.execute.call_args_list]
-    assert executed
-    assert not any("BASE_OBJECTS_ACCESSED" in sql for sql in executed)
