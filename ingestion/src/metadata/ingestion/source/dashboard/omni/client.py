@@ -228,10 +228,16 @@ class OmniApiClient:
         return semantic_models
 
     def get_model(self, model_id: str) -> OmniModel | None:
-        """Fetch a single model by id (any kind, including WORKBOOK)."""
+        """Fetch a single model by id (any kind, including WORKBOOK).
+
+        Uses the documented list-models route (``GET /models?modelId=<id>``)
+        rather than ``GET /models/{id}``, which is absent from Omni's published
+        OpenAPI spec (only ``PATCH``/``DELETE`` are exposed there). ``baseModelId``
+        is read from the returned record.
+        """
         try:
-            payload = cast("dict | None", self.client.get(f"/models/{model_id}"))
-            return OmniModel.model_validate(payload) if payload else None
+            records = list(self._paginate("/models", ModelsResponse, params={"modelId": model_id}))
+            return records[0] if records else None
         except Exception as exc:  # pylint: disable=broad-except
             logger.debug(traceback.format_exc())
             logger.warning("Error fetching model %s: %s", model_id, exc)
@@ -245,8 +251,9 @@ class OmniApiClient:
         ``baseModelId`` names the semantic model it extends, so we resolve
         through it before the topic filter. Returns the resolved id, or ``None``
         when the model can't be fetched (a failed lookup never returns the input
-        workbook id -- that would match no indexed topic and drop lineage -- the
-        source's ``_tile_topics`` falls back to the global topic match instead).
+        workbook id -- that would match no indexed topic and drop lineage; the
+        source's ``_tile_topics`` leaves the edge unresolved instead of falling
+        back to a global match that could attach lineage to the wrong model).
         Failed lookups are cached as ``None`` so a repeated workbook id is not
         refetched against the rate limit.
         """

@@ -625,18 +625,22 @@ class OmniSource(DashboardServiceSource):
         # ``dataModelFilterPattern`` hides the extension's topic and only the
         # shared model's remains). A WORKBOOK id (not in the known set) is
         # resolved through ``baseModelId`` before filtering so a tile that names
-        # a workbook still links to its base model's data model (``getattr``
-        # keeps tests that stub ``client`` working).
+        # a workbook still links to its base model's data model. A failed
+        # workbook lookup leaves the edge unresolved rather than falling back to
+        # a global match -- a unique global topic can belong to another model,
+        # for example when filtering hides the workbook's own topic
+        # (``getattr`` keeps tests that stub ``client`` working).
         model_id = tile.modelId
         if model_id is not None and model_id not in getattr(self, "_known_model_ids", ()):
             resolver = getattr(self.client, "resolve_base_model_id", None)
-            if callable(resolver):
-                resolved = resolver(model_id)
-                # A ``None`` result means the workbook lookup failed (the model
-                # could not be fetched or has no ``baseModelId``). Skip the
-                # strict filter so a globally unique view still resolves to its
-                # single topic rather than matching nothing and dropping lineage.
-                model_id = resolved if isinstance(resolved, str) else None
+            resolved = resolver(model_id) if callable(resolver) else None
+            if isinstance(resolved, str):
+                model_id = resolved
+            else:
+                # Workbook lookup failed (or no resolver): leave the edge
+                # unresolved. Falling back to a global match could attach the
+                # dashboard to another model's data model.
+                return
         refs = [tile.query.table]
         refs.extend(field.split(".")[0] for field in tile.query.fields or [] if "." in field)
         # Distinct references can resolve to the same data model (a bare view name

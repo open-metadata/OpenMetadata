@@ -1666,8 +1666,10 @@ def test_get_dashboard_document_carries_query_model_id_through():
 def test_resolve_base_model_id_resolves_workbook_through_base_model_id():
     """A workbook model id resolves through ``baseModelId`` to the base
     semantic model; a semantic model id resolves to itself; a fetch failure
-    returns ``None`` (not the input id) so a globally unique view still resolves
-    in ``_tile_topics`` rather than matching nothing and dropping lineage."""
+    returns ``None`` (not the input id) so ``_tile_topics`` leaves the edge
+    unresolved instead of matching nothing and dropping lineage. Resolution
+    uses the documented list-models route (``GET /models?modelId=<id>``), not
+    the undocumented ``GET /models/{id}`` path."""
     from metadata.generated.schema.entity.services.connections.dashboard.omniConnection import (
         OmniConnection as OmniConnectionConfig,
     )
@@ -1675,11 +1677,12 @@ def test_resolve_base_model_id_resolves_workbook_through_base_model_id():
 
     client = OmniApiClient(OmniConnectionConfig(hostPort="https://acme.omniapp.co", token="t"))
     client.client = MagicMock()
+    # ``GET /models?modelId=<id>`` returns a ModelsResponse (records + pageInfo).
     client.client.get.side_effect = lambda path, **kw: (
-        {"id": "m-shared", "name": "sales", "modelKind": "SHARED"}
-        if path == "/models/m-shared"
-        else {"id": "wb-1", "name": "Q1", "modelKind": "WORKBOOK", "baseModelId": "m-shared"}
-        if path == "/models/wb-1"
+        _models_page({"id": "m-shared", "name": "sales", "modelKind": "SHARED"})
+        if path == "/models" and kw.get("data", {}).get("modelId") == "m-shared"
+        else _models_page({"id": "wb-1", "name": "Q1", "modelKind": "WORKBOOK", "baseModelId": "m-shared"})
+        if path == "/models" and kw.get("data", {}).get("modelId") == "wb-1"
         else None
     )
     # A semantic model resolves to itself.
@@ -1690,8 +1693,10 @@ def test_resolve_base_model_id_resolves_workbook_through_base_model_id():
     call_count = client.client.get.call_count
     client.resolve_base_model_id("wb-1")
     assert client.client.get.call_count == call_count
-    # A fetch failure returns None (never the input id) so a globally unique
-    # view still resolves in ``_tile_topics``. The failure is cached so the same
+    # The documented route was used -- no request to ``/models/{id}``.
+    assert all(call.args[0] == "/models" for call in client.client.get.call_args_list if call.args)
+    # A fetch failure returns None (never the input id) so the edge is left
+    # unresolved in ``_tile_topics``. The failure is cached so the same
     # workbook id is not refetched against the rate limit.
     client.client.get.side_effect = Exception("boom")
     assert client.resolve_base_model_id("wb-2") is None
@@ -1726,12 +1731,12 @@ def test_get_model_topics_marks_listing_failed_when_yaml_file_is_unparsable():
     assert client.models_listing_failed is True
 
 
-def test_tile_with_failed_workbook_model_id_falls_back_to_global_match(omni_source):
-    """Regression: a tile's ``query.modelId`` is a WORKBOOK id whose lookup
-    fails. ``resolve_base_model_id`` returns ``None`` (not the input id) and
-    ``_tile_topics`` skips the strict model filter, so a globally unique view
-    still resolves and the dashboard <- data-model lineage edge fires instead of
-    being dropped (which the cached-as-input failure did before)."""
+def test_tile_with_failed_workbook_model_id_leaves_edge_unresolved(omni_source):
+    """A tile's ``query.modelId`` is a WORKBOOK id whose lookup fails.
+    ``resolve_base_model_id`` returns ``None`` (not the input id) and
+    ``_tile_topics`` leaves the edge unresolved rather than falling back to a
+    global match, because a unique global topic can belong to another model
+    (e.g. when filtering hides the workbook's own topic)."""
     shared_topic = OmniTopic(
         model_id="m-shared",
         model_name="sales",
@@ -1775,9 +1780,9 @@ def test_tile_with_failed_workbook_model_id_falls_back_to_global_match(omni_sour
     edges = [
         r for r in _rights(omni_source.yield_dashboard_lineage_details(details)) if isinstance(r, AddLineageRequest)
     ]
-    # The workbook lookup failed but the view is globally unique, so the edge fires.
-    assert len(edges) == 1
-    assert str(edges[0].edge.fromEntity.id) == str(datamodel_entity.id)
+    # The workbook lookup failed, so the edge is left unresolved -- a global
+    # match could attach lineage to the wrong model.
+    assert edges == []
 
 
 def test_tile_with_workbook_model_id_resolves_to_base_model(omni_source):
@@ -1830,6 +1835,82 @@ def test_tile_with_workbook_model_id_resolves_to_base_model(omni_source):
     # The workbook model id resolved to the shared model, so the edge fires.
     assert len(edges) == 1
     assert str(edges[0].edge.fromEntity.id) == str(datamodel_entity.id)
+
+
+def test_tile_workbook_model_id_resolves_through_documented_list_models_route(omni_source):
+    """The workbook->base-model resolution uses the documented list-models route
+    (``GET /models?modelId=<id>``), not the undocumented ``GET /models/{id}`` path
+    (which Omni's published OpenAPI spec only exposes for PATCH/DELETE). A tile
+    carrying a WORKBOOK ``query.modelId`` is resolved through ``baseModelId`` so
+    the edge fires to the base semantic model's data model, exercising the real
+    ``resolve_base_model_id`` (not a stubbed replacement)."""
+    from metadata.generated.schema.entity.services.connections.dashboard.omniConnection import (
+        OmniConnection as OmniConnectionConfig,
+    )
+    from metadata.ingestion.source.dashboard.omni.client import OmniApiClient
+
+    shared_topic = OmniTopic(
+        model_id="m-shared",
+        model_name="sales",
+        name="orders",
+        base_view="orders",
+        base_schema="ANALYTICS",
+        base_table="ORDERS",
+    )
+    # Real ``OmniApiClient`` so ``resolve_base_model_id`` runs against a mocked
+    # transport, exercising the documented ``GET /models?modelId=<id>`` route.
+    client = OmniApiClient(OmniConnectionConfig(hostPort="https://acme.omniapp.co", token="t"))
+    client.client = MagicMock()
+    client.client.get.side_effect = lambda path, **kw: (
+        _models_page({"id": "wb-1", "name": "Q1", "modelKind": "WORKBOOK", "baseModelId": "m-shared"})
+        if path == "/models" and kw.get("data", {}).get("modelId") == "wb-1"
+        else None
+    )
+    client.get_models = lambda *_: [OmniModel(id="m-shared", name="sales", modelKind="SHARED")]
+    client.get_model_topics = lambda *_: [shared_topic]
+    client.get_users = lambda *_: []
+    omni_source.client = client
+    omni_source.prepare()
+
+    datamodel_entity = DashboardDataModel(
+        id="550e8400-e29b-41d4-a716-446655440093",
+        name="sales.orders",
+        dataModelType="OmniDataModel",
+        columns=[],
+    )
+    omni_source._get_datamodel_entity = lambda topic: datamodel_entity if topic.model_id == "m-shared" else None
+    dashboard_entity = Dashboard(
+        id="550e8400-e29b-41d4-a716-446655440094",
+        name="doc-1",
+        service=EntityReference(id="550e8400-e29b-41d4-a716-446655440095", type="dashboardService"),
+    )
+    omni_source.metadata.get_by_name = MagicMock(return_value=dashboard_entity)
+
+    details = OmniDashboardDetails(
+        document=MOCK_DOCUMENT,
+        dashboard=OmniDashboardDocument(
+            identifier="doc-1",
+            queryPresentations=[
+                QueryPresentation(name="Tile", modelId="wb-1", query=OmniQuery(table="orders")),
+            ],
+        ),
+    )
+
+    edges = [
+        r for r in _rights(omni_source.yield_dashboard_lineage_details(details)) if isinstance(r, AddLineageRequest)
+    ]
+    # The workbook resolved to its base shared model, so the edge fires.
+    assert len(edges) == 1
+    assert str(edges[0].edge.fromEntity.id) == str(datamodel_entity.id)
+    # The documented route was used: ``GET /models`` with ``modelId`` param,
+    # never the undocumented ``GET /models/wb-1`` path.
+    routes = [call.args[0] for call in client.client.get.call_args_list if call.args]
+    assert "/models/wb-1" not in routes
+    assert any(
+        call.args[0] == "/models" and call.kwargs.get("data", {}).get("modelId") == "wb-1"
+        for call in client.client.get.call_args_list
+        if call.args
+    )
 
 
 def test_known_model_id_preserved_when_resolve_fails_no_misroute(omni_source):
