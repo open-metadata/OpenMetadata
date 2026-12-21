@@ -619,8 +619,11 @@ class OmniSource(DashboardServiceSource):
             resolver = getattr(self.client, "resolve_base_model_id", None)
             if callable(resolver):
                 resolved = resolver(model_id)
-                if isinstance(resolved, str):
-                    model_id = resolved
+                # A ``None`` result means the workbook lookup failed (the model
+                # could not be fetched or has no ``baseModelId``). Skip the
+                # strict filter so a globally unique view still resolves to its
+                # single topic rather than matching nothing and dropping lineage.
+                model_id = resolved if isinstance(resolved, str) else None
         refs = [tile.query.table]
         refs.extend(field.split(".")[0] for field in tile.query.fields or [] if "." in field)
         # Distinct references can resolve to the same data model (a bare view name

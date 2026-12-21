@@ -237,19 +237,22 @@ class OmniApiClient:
             logger.warning("Error fetching model %s: %s", model_id, exc)
             return None
 
-    def resolve_base_model_id(self, model_id: str) -> str:
+    def resolve_base_model_id(self, model_id: str) -> str | None:
         """Resolve a (possibly workbook) model id to its base semantic-model id.
 
         A tile's ``query.modelId`` can be a WORKBOOK id, while the ingested
         topics carry their SHARED/SHARED_EXTENSION model id. A workbook model's
         ``baseModelId`` names the semantic model it extends, so we resolve
-        through it before the topic filter. Returns the resolved id, or the
-        original id when the model can't be fetched (a direct semantic-model id
-        is unchanged and a failed lookup still tries the exact-match path).
+        through it before the topic filter. Returns the resolved id, or ``None``
+        when the model can't be fetched (a failed lookup never returns the input
+        workbook id -- that would match no indexed topic and drop lineage -- the
+        source's ``_tile_topics`` falls back to the global topic match instead).
+        Failed lookups are cached as ``None`` so a repeated workbook id is not
+        refetched against the rate limit.
         """
         if model_id in self._base_model_id_cache:
             return self._base_model_id_cache[model_id]
-        resolved = model_id
+        resolved: str | None = None
         model = self.get_model(model_id)
         if model:
             if model.modelKind in SEMANTIC_MODEL_KINDS:
@@ -277,7 +280,21 @@ class OmniApiClient:
                 self.client.get(f"/models/{model.id}/yaml", data={"fullyResolved": "true"}),
             )
             files = (payload or {}).get("files") or {}
-            return self._parse_model_yaml(model, files)
+            skipped: list[str] = []
+            topics = self._parse_model_yaml(model, files, skipped=skipped)
+            if skipped:
+                # An unreadable ``.view``/``.topic`` file leaves the seen-set
+                # partial: a missing view/topic is not the same as a model with
+                # no topics. Surface it so the source skips stale data-model
+                # deletion and does not confirm an empty seen-set as
+                # authoritative (mirroring a per-kind listing or YAML-read
+                # failure).
+                logger.warning(
+                    "Skipped %d unreadable YAML file(s) in model %s; marking listing incomplete",
+                    len(skipped),
+                    model.id,
+                )
+                self.models_listing_failed = True
         except Exception as exc:  # pylint: disable=broad-except
             logger.debug(traceback.format_exc())
             logger.warning("Error fetching topics for model %s: %s", model.id, exc)
@@ -287,6 +304,8 @@ class OmniApiClient:
             # listing unconfirmed (an empty run must not soft-delete saved models).
             self.models_listing_failed = True
             return []
+        else:
+            return topics
 
     @staticmethod
     def _first(mapping: dict, keys) -> str | None:
@@ -385,13 +404,18 @@ class OmniApiClient:
         return new_views
 
     @classmethod
-    def _parse_model_yaml(cls, model: OmniModel, files: dict) -> list[OmniTopic]:
+    def _parse_model_yaml(cls, model: OmniModel, files: dict, skipped: list | None = None) -> list[OmniTopic]:
         """
         Build normalized data models from the model's YAML files.
 
         Each ``.view`` file, and each inline view with a table of its own, -> a data
         model backed by a physical warehouse table. Each ``.topic`` file -> a curated
         data model over its base view, or over its ``semantic_view`` when it has one.
+
+        ``skipped`` (when given) collects the filenames that could not be parsed so
+        the caller can flag the listing partial -- a dropped ``.view``/``.topic``
+        means the seen-set is not authoritative and stale data-model deletion must
+        be skipped.
         """
         # ``view_lookup`` maps every reference form (full path, dotted-qualified and
         # the bare leaf when unambiguous) to a parsed view, so a schema-qualified
@@ -406,6 +430,8 @@ class OmniApiClient:
                 content = yaml.safe_load(raw) if isinstance(raw, str) else (raw or {})
             except Exception as exc:  # pylint: disable=broad-except
                 logger.warning("Skipping unparsable YAML file %s: %s", filename, exc)
+                if skipped is not None:
+                    skipped.append(filename)
                 continue
             if not isinstance(content, dict):
                 continue

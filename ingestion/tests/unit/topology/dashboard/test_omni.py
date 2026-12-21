@@ -1666,7 +1666,8 @@ def test_get_dashboard_document_carries_query_model_id_through():
 def test_resolve_base_model_id_resolves_workbook_through_base_model_id():
     """A workbook model id resolves through ``baseModelId`` to the base
     semantic model; a semantic model id resolves to itself; a fetch failure
-    returns the original id (best-effort, never None)."""
+    returns ``None`` (not the input id) so a globally unique view still resolves
+    in ``_tile_topics`` rather than matching nothing and dropping lineage."""
     from metadata.generated.schema.entity.services.connections.dashboard.omniConnection import (
         OmniConnection as OmniConnectionConfig,
     )
@@ -1689,9 +1690,94 @@ def test_resolve_base_model_id_resolves_workbook_through_base_model_id():
     call_count = client.client.get.call_count
     client.resolve_base_model_id("wb-1")
     assert client.client.get.call_count == call_count
-    # A fetch failure returns the original id (never None).
+    # A fetch failure returns None (never the input id) so a globally unique
+    # view still resolves in ``_tile_topics``. The failure is cached so the same
+    # workbook id is not refetched against the rate limit.
     client.client.get.side_effect = Exception("boom")
-    assert client.resolve_base_model_id("wb-2") == "wb-2"
+    assert client.resolve_base_model_id("wb-2") is None
+    call_count = client.client.get.call_count
+    assert client.resolve_base_model_id("wb-2") is None
+    assert client.client.get.call_count == call_count
+
+
+def test_get_model_topics_marks_listing_failed_when_yaml_file_is_unparsable():
+    """An unreadable ``.view``/``.topic`` file in a model's YAML response is
+    skipped, but the seen-set is partial: ``get_model_topics`` flags the listing
+    failed so the source skips stale data-model deletion and does not confirm an
+    empty seen-set as authoritative (mirroring a per-kind listing or YAML-read
+    failure). The parseable files are still returned as topics."""
+    from metadata.ingestion.source.dashboard.omni.models import OmniModel
+
+    client = _omni_api_client()
+    # One parsable view file, one unreadable file (``@`` cannot start a token).
+    client.client.get.return_value = {
+        "files": {
+            "ANALYTICS/orders.view": "schema: ANALYTICS\ntable_name: ORDERS\n",
+            "ANALYTICS/broken.view": "@not valid yaml\n",
+        }
+    }
+    model = OmniModel(id="m1", name="sales", modelKind="SHARED")
+
+    topics = client.get_model_topics(model)
+
+    # The parsable view is still returned.
+    assert [t.name for t in topics] == ["orders"]
+    # The unreadable file left the listing partial.
+    assert client.models_listing_failed is True
+
+
+def test_tile_with_failed_workbook_model_id_falls_back_to_global_match(omni_source):
+    """Regression: a tile's ``query.modelId`` is a WORKBOOK id whose lookup
+    fails. ``resolve_base_model_id`` returns ``None`` (not the input id) and
+    ``_tile_topics`` skips the strict model filter, so a globally unique view
+    still resolves and the dashboard <- data-model lineage edge fires instead of
+    being dropped (which the cached-as-input failure did before)."""
+    shared_topic = OmniTopic(
+        model_id="m-shared",
+        model_name="sales",
+        name="orders",
+        base_view="orders",
+        base_schema="ANALYTICS",
+        base_table="ORDERS",
+    )
+    omni_source.client.get_models = lambda *_: [OmniModel(id="m-shared", name="sales", modelKind="SHARED")]
+    omni_source.client.get_model_topics = lambda *_: [shared_topic]
+    omni_source.prepare()
+
+    # The workbook lookup failed (the model could not be fetched / has no
+    # baseModelId): ``resolve_base_model_id`` returns None, not the input id.
+    omni_source.client.resolve_base_model_id = lambda model_id: None
+
+    datamodel_entity = DashboardDataModel(
+        id="550e8400-e29b-41d4-a716-446655440090",
+        name="sales.orders",
+        dataModelType="OmniDataModel",
+        columns=[],
+    )
+    omni_source._get_datamodel_entity = lambda topic: datamodel_entity if topic.model_id == "m-shared" else None
+    dashboard_entity = Dashboard(
+        id="550e8400-e29b-41d4-a716-446655440091",
+        name="doc-1",
+        service=EntityReference(id="550e8400-e29b-41d4-a716-446655440092", type="dashboardService"),
+    )
+    omni_source.metadata.get_by_name = MagicMock(return_value=dashboard_entity)
+
+    details = OmniDashboardDetails(
+        document=MOCK_DOCUMENT,
+        dashboard=OmniDashboardDocument(
+            identifier="doc-1",
+            queryPresentations=[
+                QueryPresentation(name="Tile", modelId="wb-1", query=OmniQuery(table="orders")),
+            ],
+        ),
+    )
+
+    edges = [
+        r for r in _rights(omni_source.yield_dashboard_lineage_details(details)) if isinstance(r, AddLineageRequest)
+    ]
+    # The workbook lookup failed but the view is globally unique, so the edge fires.
+    assert len(edges) == 1
+    assert str(edges[0].edge.fromEntity.id) == str(datamodel_entity.id)
 
 
 def test_tile_with_workbook_model_id_resolves_to_base_model(omni_source):
