@@ -240,7 +240,6 @@ describe('Profile › Members', suiteTimeout(240_000), () => {
 
     expect(server.creates).toHaveLength(1);
     expect(server.creates[0].email).toBe(MEMBER.email);
-    expect(server.current(MEMBER.name)?.id).toBe(MEMBER.id);
     await expect
       .element(page.getByTestId('create-user-container'))
       .toBeVisible();

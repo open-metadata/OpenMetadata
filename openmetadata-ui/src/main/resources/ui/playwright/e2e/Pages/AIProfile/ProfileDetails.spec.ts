@@ -608,103 +608,95 @@ test.describe('Profile — Personal space permissions', PROFILE_TAGS, () => {
     }
   });
 
-  test(
-    'a non-admin viewer can browse but cannot edit admin fields',
-    migratedTo.browser(
-      'src/test/browser/users/AiProfileDetails.browser.test.tsx'
-    ),
-    async ({ viewOnlyPage }) => {
-      test.slow();
+  test('a non-admin viewer can browse but cannot edit admin fields', async ({
+    viewOnlyPage,
+  }) => {
+    test.slow();
 
-      await test.step('Profile renders for the permitted viewer', async () => {
-        await visitProfile(viewOnlyPage);
+    await test.step('Profile renders for the permitted viewer', async () => {
+      await visitProfile(viewOnlyPage);
+    });
+
+    await test.step('Persona assignment is locked (admin-managed)', async () => {
+      // Persona assignment is admin-only: no edit affordance, a lock +
+      // "Admin-managed" is shown instead (same as teams/roles). The lock and
+      // the self-editable Default Persona row prove the rows have resolved
+      // their permissions before the absence checks below.
+      await expect(viewOnlyPage.getByTestId('persona-locked')).toBeVisible();
+      await expect(
+        viewOnlyPage.getByTestId('default-persona-edit')
+      ).toBeVisible();
+      await expect(viewOnlyPage.getByTestId('persona-edit')).toHaveCount(0);
+    });
+
+    await test.step('The Domains row exposes no edit control', async () => {
+      await expect(viewOnlyPage.getByTestId('domains')).toBeVisible();
+      await expect(viewOnlyPage.getByTestId('domains-edit')).toHaveCount(0);
+    });
+
+    await test.step('Self can still set their own default persona', async () => {
+      // Default Persona is its own row, editable by the user themselves.
+      await viewOnlyPage.getByTestId('default-persona-edit').click();
+      const select = viewOnlyPage.getByTestId('default-persona-select');
+      await expect(select).toBeVisible();
+      await expect(select).not.toHaveAttribute('data-disabled');
+      await expect(select.locator('input')).toBeEditable();
+    });
+
+    await test.step('Teams & Roles are Admin-managed in the Permissions tab', async () => {
+      await visitProfile(viewOnlyPage, 'permissions');
+      // No edit affordance; a lock + "Admin-managed" is shown instead.
+      await expect(viewOnlyPage.getByTestId('teams-locked')).toBeVisible();
+      await expect(viewOnlyPage.getByTestId('roles-locked')).toBeVisible();
+      await expect(viewOnlyPage.getByTestId('teams-edit')).toHaveCount(0);
+      await expect(viewOnlyPage.getByTestId('roles-edit')).toHaveCount(0);
+    });
+
+    await test.step('Inbox and My Data also render for the permitted viewer', async () => {
+      await visitInbox(viewOnlyPage);
+      await visitMyData(viewOnlyPage);
+    });
+  });
+
+  test('a user without USER view permission is blocked across the personal space', async ({
+    browser,
+  }) => {
+    test.slow();
+    // A clean (non-admin) context — the file's admin storageState would
+    // otherwise leak into browser.newPage().
+    const { page, afterAction } = await performUserLogin(browser, denyUser);
+
+    // Scope the placeholder lookup: with the Profile modal open over the gated
+    // inbox, BOTH the page background and the modal dialog render a
+    // permission-error-placeholder. Default to the page for the routed step
+    // (single placeholder); the modal step passes the dialog to disambiguate.
+    //
+    // The gate is a lazy chunk that renders a loader until its USER permission
+    // fetch settles; on a contended runner that fetch can start seconds late,
+    // so the placeholder gets the AI-shell ceiling rather than the 5s default.
+    const expectGateError = async (scope: Page | Locator = page) => {
+      await expect(
+        scope.getByTestId('permission-error-placeholder')
+      ).toBeVisible({ timeout: AI_SHELL_TIMEOUT });
+      await expect(page.getByTestId('personal-space')).toHaveCount(0);
+    };
+
+    try {
+      await test.step('Inbox shows the permission error', async () => {
+        await gotoPersonalSpace(page, PERSONAL_SPACE_ROUTES.INBOX);
+        await expectGateError();
       });
 
-      await test.step('Persona assignment is locked (admin-managed)', async () => {
-        // Persona assignment is admin-only: no edit affordance, a lock +
-        // "Admin-managed" is shown instead (same as teams/roles). The lock and
-        // the self-editable Default Persona row prove the rows have resolved
-        // their permissions before the absence checks below.
-        await expect(viewOnlyPage.getByTestId('persona-locked')).toBeVisible();
-        await expect(
-          viewOnlyPage.getByTestId('default-persona-edit')
-        ).toBeVisible();
-        await expect(viewOnlyPage.getByTestId('persona-edit')).toHaveCount(0);
+      // Profile is modal-only; the gate replaces its content with the error.
+      await test.step('Profile modal shows the permission error', async () => {
+        await openProfileModal(page);
+        await expectGateError(page.getByRole('dialog'));
+        await expect(page.getByTestId('ai-profile-page')).toHaveCount(0);
       });
-
-      await test.step('The Domains row exposes no edit control', async () => {
-        await expect(viewOnlyPage.getByTestId('domains')).toBeVisible();
-        await expect(viewOnlyPage.getByTestId('domains-edit')).toHaveCount(0);
-      });
-
-      await test.step('Self can still set their own default persona', async () => {
-        // Default Persona is its own row, editable by the user themselves.
-        await viewOnlyPage.getByTestId('default-persona-edit').click();
-        const select = viewOnlyPage.getByTestId('default-persona-select');
-        await expect(select).toBeVisible();
-        await expect(select).not.toHaveAttribute('data-disabled');
-        await expect(select.locator('input')).toBeEditable();
-      });
-
-      await test.step('Teams & Roles are Admin-managed in the Permissions tab', async () => {
-        await visitProfile(viewOnlyPage, 'permissions');
-        // No edit affordance; a lock + "Admin-managed" is shown instead.
-        await expect(viewOnlyPage.getByTestId('teams-locked')).toBeVisible();
-        await expect(viewOnlyPage.getByTestId('roles-locked')).toBeVisible();
-        await expect(viewOnlyPage.getByTestId('teams-edit')).toHaveCount(0);
-        await expect(viewOnlyPage.getByTestId('roles-edit')).toHaveCount(0);
-      });
-
-      await test.step('Inbox and My Data also render for the permitted viewer', async () => {
-        await visitInbox(viewOnlyPage);
-        await visitMyData(viewOnlyPage);
-      });
+    } finally {
+      await afterAction();
     }
-  );
-
-  test(
-    'a user without USER view permission is blocked across the personal space',
-    migratedTo.browser(
-      'src/test/browser/users/AiProfileDetails.browser.test.tsx'
-    ),
-    async ({ browser }) => {
-      test.slow();
-      // A clean (non-admin) context — the file's admin storageState would
-      // otherwise leak into browser.newPage().
-      const { page, afterAction } = await performUserLogin(browser, denyUser);
-
-      // Scope the placeholder lookup: with the Profile modal open over the gated
-      // inbox, BOTH the page background and the modal dialog render a
-      // permission-error-placeholder. Default to the page for the routed step
-      // (single placeholder); the modal step passes the dialog to disambiguate.
-      //
-      // The gate is a lazy chunk that renders a loader until its USER permission
-      // fetch settles; on a contended runner that fetch can start seconds late,
-      // so the placeholder gets the AI-shell ceiling rather than the 5s default.
-      const expectGateError = async (scope: Page | Locator = page) => {
-        await expect(
-          scope.getByTestId('permission-error-placeholder')
-        ).toBeVisible({ timeout: AI_SHELL_TIMEOUT });
-        await expect(page.getByTestId('personal-space')).toHaveCount(0);
-      };
-
-      try {
-        await test.step('Inbox shows the permission error', async () => {
-          await gotoPersonalSpace(page, PERSONAL_SPACE_ROUTES.INBOX);
-          await expectGateError();
-        });
-
-        // Profile is modal-only; the gate replaces its content with the error.
-        await test.step('Profile modal shows the permission error', async () => {
-          await openProfileModal(page);
-          await expectGateError(page.getByRole('dialog'));
-          await expect(page.getByTestId('ai-profile-page')).toHaveCount(0);
-        });
-      } finally {
-        await afterAction();
-      }
-    }
-  );
+  });
 });
 
 const NEW_PASSWORD = 'NewUser@OMD456';

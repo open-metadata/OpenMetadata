@@ -186,6 +186,15 @@ describe('Profile › own profile', suiteTimeout(240_000), () => {
         .getByCSS('[data-testid^="domain-tag-"]')
         .getByRole('button')
     );
+
+    await expect
+      .element(
+        page
+          .getByTestId('domains-multiselect')
+          .getByCSS('[data-testid^="domain-tag-"]')
+      )
+      .not.toBeInTheDocument();
+
     await userEvent.click(page.getByTestId('domains-cancel'));
 
     await expect.element(domains).toHaveTextContent(DOMAIN.displayName);
