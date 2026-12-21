@@ -1990,6 +1990,40 @@ public class UserRepository extends EntityRepository<User> {
           added,
           deleted,
           EntityUtil.entityReferenceMatch);
+      dropUnassignedDefaultPersona(deleted);
+    }
+
+    /**
+     * A persona taken off the user is also dropped as their own default, unless a team still gives
+     * it, so they stop holding it and fall back to the team or organization persona.
+     * ADR:2026-12-21-unassigning-a-persona-drops-it-as-the-users-default
+     */
+    private void dropUnassignedDefaultPersona(List<EntityReference> unassigned) {
+      EntityReference ownDefault =
+          getFromEntityRef(original.getId(), USER, Relationship.DEFAULTS_TO, Entity.PERSONA, false);
+      if (isUnassignedDefaultKeptByRequest(ownDefault, unassigned)) {
+        deleteTo(original.getId(), USER, Relationship.DEFAULTS_TO, Entity.PERSONA);
+        recordChange("defaultPersona", ownDefault, null, true);
+        updated.setDefaultPersona(
+            fallbackDefaultPersona(
+                getInheritedPersonas(updated), UserRepository.this::systemDefaultPersonaReference));
+      }
+    }
+
+    /** A request that names a different default persona has chosen it, so it is left alone. */
+    private boolean isUnassignedDefaultKeptByRequest(
+        EntityReference ownDefault, List<EntityReference> unassigned) {
+      EntityReference requested = updated.getDefaultPersona();
+      return ownDefault != null
+          && requested != null
+          && requested.getId().equals(ownDefault.getId())
+          && containsPersona(unassigned, ownDefault)
+          && !containsPersona(getInheritedPersonas(updated), ownDefault);
+    }
+
+    private static boolean containsPersona(
+        List<EntityReference> personas, EntityReference persona) {
+      return personas.stream().anyMatch(candidate -> candidate.getId().equals(persona.getId()));
     }
 
     private void updateDefaultPersona(User original, User updated) {
