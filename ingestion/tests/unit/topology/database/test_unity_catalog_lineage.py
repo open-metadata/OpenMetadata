@@ -88,7 +88,6 @@ TableRow = namedtuple(
         "target_table_full_name",
         "target_path",
         "column_pairs",
-        "statement_text",
     ],
 )
 ExternalRow = namedtuple("ExternalRow", ["table_catalog", "table_schema", "table_name", "storage_path"])
@@ -107,10 +106,9 @@ def table_row(
     source_path=None,
     target_path=None,
     column_pairs=None,
-    statement_text=None,
 ):
-    """A native lineage row: one table edge with its column mappings and its SQL"""
-    return TableRow(source, source_path, target, target_path, pairs_json(column_pairs), statement_text)
+    """A native lineage row: one table edge with its column mappings"""
+    return TableRow(source, source_path, target, target_path, pairs_json(column_pairs))
 
 
 def a_column(name, column_fqn):
@@ -162,10 +160,9 @@ def rows_of_read(sql, rows):
     return rows
 
 
-def stub_rows(lineage_source, rows=(), external_rows=(), probe_error=None):
+def stub_rows(lineage_source, rows=(), external_rows=()):
     """
-    Answer every query the connector runs: the query history probe, the external
-    location query and the native lineage reads, one per catalog the rows end in.
+    Answer every query the connector runs: the external location query and the native lineage reads, one per catalog the rows end in.
 
     Returns the list executed statements are recorded into, so a test can assert what
     was actually asked of the warehouse.
@@ -180,10 +177,6 @@ def stub_rows(lineage_source, rows=(), external_rows=(), probe_error=None):
     def execute(statement, *_args, **_kwargs):
         sql = str(statement)
         executed.append(sql)
-        if "WHERE 1=0" in sql:
-            if probe_error:
-                raise probe_error
-            return []
         if "information_schema.tables" in sql:
             return external_rows
         if "system.access.table_lineage" in sql:
@@ -207,9 +200,9 @@ def resolve_tables(lineage_source, tables):
     lineage_source.metadata.get_by_name.side_effect = get_by_name
 
 
-def run(lineage_source, rows=(), tables=None, external_rows=(), probe_error=None):
+def run(lineage_source, rows=(), tables=None, external_rows=()):
     """Everything the connector emits for `rows`"""
-    stub_rows(lineage_source, rows, external_rows=external_rows, probe_error=probe_error)
+    stub_rows(lineage_source, rows, external_rows=external_rows)
     resolve_tables(lineage_source, tables or {})
     return list(lineage_source._iter())
 
@@ -251,10 +244,10 @@ def container_edges(results, tables):
 
 
 class TestNativeLineageQuery:
-    """The single query both system tables and the statement text are read with."""
+    """The single query both system tables are read with."""
 
     def test_both_system_tables_are_read_in_one_query(self):
-        query = unity_catalog_native_lineage_query(7, include_query_history=True)
+        query = unity_catalog_native_lineage_query(7)
 
         assert query.count("FROM system.access.table_lineage") == 1
         assert query.count("FROM system.access.column_lineage") == 1
@@ -262,7 +255,7 @@ class TestNativeLineageQuery:
 
     def test_rows_are_ordered_by_target(self):
         """The reader emits a target and forgets it, which needs its rows together"""
-        query = unity_catalog_native_lineage_query(1, include_query_history=True)
+        query = unity_catalog_native_lineage_query(1)
 
         assert query.rstrip().endswith("ORDER BY table_edges.target_table_full_name, table_edges.target_path")
 
@@ -271,29 +264,17 @@ class TestNativeLineageQuery:
         `source_path` is NULL on every edge reported by table name and `=` on NULL
         never matches, so a plain join would drop those edges' column mappings.
         """
-        query = unity_catalog_native_lineage_query(1, include_query_history=True)
+        query = unity_catalog_native_lineage_query(1)
 
-        join = query.split("LEFT JOIN column_edges")[1].split("LEFT JOIN system.query.history")[0]
+        join = query.split("LEFT JOIN column_edges")[1].split("ORDER BY")[0]
         assert join.count("<=>") == 4
         assert " = " not in join
 
-    def test_history_reaches_one_day_further_back_than_lineage(self):
-        """A statement that ran just before the oldest lineage day still wrote that edge"""
-        query = unity_catalog_native_lineage_query(2, include_query_history=True)
-
-        assert "history.start_time >= current_date() - INTERVAL 3 DAYS" in query
-
-    def test_unusable_statement_text_is_left_out(self):
-        query = unity_catalog_native_lineage_query(1, include_query_history=True)
-
-        assert "UPPER(TRIM(history.statement_text)) <> '<REDACTED>'" in query
-
-    def test_without_query_history_the_query_does_not_name_it(self):
-        query = unity_catalog_native_lineage_query(1, include_query_history=False)
+    def test_no_statement_is_read(self):
+        query = unity_catalog_native_lineage_query(1)
 
         assert "system.query.history" not in query
-        assert "statement_id" not in query
-        assert "CAST(NULL AS STRING) AS statement_text" in query
+        assert "statement" not in query
 
 
 class TestNativeLineageStream:
@@ -356,9 +337,9 @@ class TestNativeLineageStream:
 
         original = lineage_source._process_target_lineage
 
-        def record(target, upstream_columns, upstream_sql, upstream_paths):
+        def record(target, upstream_columns, upstream_paths):
             held.append(len(upstream_columns))
-            yield from original(target, upstream_columns, upstream_sql, upstream_paths)
+            yield from original(target, upstream_columns, upstream_paths)
 
         lineage_source._process_target_lineage = record
 
@@ -401,7 +382,7 @@ class TestNativeLineageStream:
 
     def test_unreadable_column_pairs_keep_the_edge(self, lineage_source):
         tables = {"cat.schema.src": a_table("src"), "cat.schema.tgt": a_table("tgt")}
-        stub_rows(lineage_source, [TableRow("cat.schema.src", None, "cat.schema.tgt", None, "not json", None)])
+        stub_rows(lineage_source, [TableRow("cat.schema.src", None, "cat.schema.tgt", None, "not json")])
         resolve_tables(lineage_source, tables)
 
         results = list(lineage_source._iter())
