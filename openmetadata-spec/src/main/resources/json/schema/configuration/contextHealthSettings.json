@@ -114,6 +114,28 @@
       },
       "additionalProperties": false
     },
+    "conflicts": {
+      "description": "Settings for finding and judging conflicting definitions.",
+      "type": "object",
+      "javaType": "org.openmetadata.schema.configuration.ContextHealthConflicts",
+      "properties": {
+        "maxJudgedPerRun": {
+          "description": "Maximum new definition pairs the conflict judge assesses per analysis run. Pairs over the cap wait for later runs, and 0 turns judging off.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 5000,
+          "default": 500
+        },
+        "maxSearchedPerRun": {
+          "description": "Maximum changed definitions the look-alike search reads per analysis run. Remaining definitions are searched in later runs, and 0 turns look-alike search off.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100000,
+          "default": 5000
+        }
+      },
+      "additionalProperties": false
+    },
     "privacy": {
       "description": "Who sees sample questions.",
       "type": "object",
@@ -157,6 +179,10 @@
     "surfaces": {
       "description": "Surfaces left out of the analysis.",
       "$ref": "#/definitions/surfaces"
+    },
+    "conflicts": {
+      "description": "Settings for finding and judging conflicting definitions.",
+      "$ref": "#/definitions/conflicts"
     },
     "privacy": {
       "description": "Who sees sample questions.",

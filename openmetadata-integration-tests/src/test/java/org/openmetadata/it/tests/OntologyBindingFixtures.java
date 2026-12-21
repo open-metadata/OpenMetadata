@@ -14,6 +14,7 @@ import org.openmetadata.it.factories.TopicTestFactory;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestRequestScope;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.data.CreateOntologyAxiom;
 import org.openmetadata.schema.api.data.CreateOntologyProperty;
@@ -66,7 +67,11 @@ final class OntologyBindingFixtures {
 
   static OpenMetadataClient client(final String token) {
     return new OpenMetadataClient(
-        OpenMetadataConfig.builder().serverUrl(SdkClients.baseUrl()).accessToken(token).build());
+        OpenMetadataConfig.builder()
+            .serverUrl(SdkClients.baseUrl())
+            .accessToken(token)
+            .headerProvider(TestRequestScope::currentHeaders)
+            .build());
   }
 
   static void assertStatus(final int status, final Runnable request) {

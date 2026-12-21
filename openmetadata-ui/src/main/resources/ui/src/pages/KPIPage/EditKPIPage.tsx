@@ -34,10 +34,11 @@ import RichTextEditor from '../../components/common/RichTextEditor/RichTextEdito
 import TitleBreadcrumb from '../../components/common/TitleBreadcrumb/TitleBreadcrumb.component';
 import { ROUTES } from '../../constants/constants';
 import { EntityType, TabSpecificField } from '../../enums/entity.enum';
+import { ResourceEntity } from '../../enums/permissions.enum';
 import { DataInsightChart } from '../../generated/api/dataInsight/kpi/createKpiRequest';
 import { Kpi, KpiTargetType } from '../../generated/dataInsight/kpi/kpi';
 import { withPageLayout } from '../../hoc/withPageLayout';
-import { useAuth } from '../../hooks/authHooks';
+import { useEntityPermissions } from '../../hooks/useEntityPermissions/useEntityPermissions';
 import { useFqn } from '../../hooks/useFqn';
 import { getKPIByName, patchKPI } from '../../rest/KpiAPI';
 import { getDataInsightPathWithFqn } from '../../utils/DataInsightPureUtils';
@@ -64,8 +65,8 @@ const toFormValues = (kpi?: Kpi): KPIFormValues => ({
 });
 
 const EditKPIPage = () => {
-  const { isAdminUser } = useAuth();
   const { fqn: kpiName } = useFqn();
+  const { canEditAll } = useEntityPermissions(ResourceEntity.KPI, kpiName);
   const { t } = useTranslation();
   const navigate = useNavigate();
   const form = useForm<KPIFormValues>({ defaultValues: toFormValues() });
@@ -207,7 +208,7 @@ const EditKPIPage = () => {
                   onClick={handleCancel}>
                   {t('label.go-back')}
                 </Button>
-                {isAdminUser ? (
+                {canEditAll ? (
                   <Tooltip arrow title={t('label.save')}>
                     <Button
                       color="primary"
