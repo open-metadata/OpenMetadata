@@ -94,7 +94,12 @@ const fillContractDetailsForm = async (
 
 const fillTermsOfServiceForm = async (page: Page, termsContent: string) => {
   await page.getByRole('tab', { name: 'Terms of Service' }).click();
-  await page.fill('.om-block-editor .has-focus', termsContent);
+  // The editor does not autofocus, so `.has-focus` never appears; visited tabs
+  // stay mounted, so scope to this tab's panel.
+  await page
+    .getByRole('tabpanel', { name: 'Terms of Service' })
+    .locator('.om-block-editor[contenteditable="true"]')
+    .fill(termsContent);
 };
 
 const fillSemanticsForm = async (
@@ -442,25 +447,20 @@ test.describe('Data Contract Inheritance', () => {
       await tableWithoutContract.visitEntityPage(page);
       await openContractTab(page);
 
-      // Wait for contract to load
       await waitForAllLoadersToDisappear(page);
 
-      // Verify the contract is displayed (inherited from data product)
       await expect(page.getByTestId('contract-title')).toBeVisible();
 
-      // Verify the inherited icon is shown next to contract name
       await expect(
         page.getByTestId('contract-header-container').locator('.inherit-icon')
       ).toBeVisible();
 
-      // Verify Terms of Service has inherited icon
       await expect(
         page
           .locator('.contract-card-items')
           .filter({ hasText: 'Terms of Service' })
       ).toBeVisible();
 
-      // Verify SLA section exists and has inherited icon
       await expect(
         page
           .locator('.contract-card-items')
@@ -473,10 +473,8 @@ test.describe('Data Contract Inheritance', () => {
           .locator('.inherit-icon')
       ).toBeVisible();
 
-      // Verify Semantics section exists
       await expect(page.getByTestId('semantics-card')).toBeVisible();
 
-      // Check for inherited icon on semantics rules
       await expect(
         page.getByTestId('semantics-card').locator('.inherit-icon')
       ).toBeVisible();
@@ -509,7 +507,6 @@ test.describe('Data Contract Inheritance', () => {
     await test.step('Save asset contract', async () => {
       await saveContract(page);
 
-      // Verify contract was saved
       await expect(page.getByTestId('contract-title')).toBeVisible();
       await expect(page.getByTestId('semantics-card')).toBeVisible();
     });
@@ -563,10 +560,8 @@ test.describe('Data Contract Inheritance', () => {
       await tableWithContract.visitEntityPage(page);
       await openContractTab(page);
 
-      // Wait for contract to load
       await waitForAllLoadersToDisappear(page);
 
-      // Verify the contract is displayed
       await expect(page.getByTestId('contract-title')).toBeVisible();
 
       // Contract itself should NOT show inherited icon (asset has its own contract)
@@ -582,24 +577,20 @@ test.describe('Data Contract Inheritance', () => {
       await expect(termsSection.locator('.inherit-icon')).toBeVisible();
 
       // Verify SLA section exists with inherited icon (from Data Product)
-      // Using the test ID for SLA card
       await expect(page.getByTestId('contract-sla-card')).toBeVisible();
       await expect(
         page.getByTestId('contract-sla-card').locator('.inherit-icon')
       ).toBeVisible();
 
-      // Verify Semantics section exists
       await expect(page.getByTestId('semantics-card')).toBeVisible();
 
       // Should have 2 semantic rules - one from asset (no inherited icon) and one from data product (with inherited icon)
       const semanticsSection = page.getByTestId('semantics-card');
 
-      // Verify asset's semantic rule exists (without inherited icon)
       await expect(
         semanticsSection.getByText(ASSET_SEMANTICS.name)
       ).toBeVisible();
 
-      // Verify data product's semantic rule exists (with inherited icon)
       await expect(
         semanticsSection.getByText(DATA_PRODUCT_SEMANTICS.name)
       ).toBeVisible();
@@ -669,21 +660,18 @@ test.describe('Data Contract Inheritance', () => {
       // Wait for contract to load - it should show inherited contract
       await waitForAllLoadersToDisappear(page);
 
-      // Verify inherited SLA is shown
       await expect(
         page
           .locator('.contract-card-items')
           .filter({ hasText: 'Service Level Agreement' })
       ).toBeVisible();
 
-      // Click edit to add asset's own contract
       await page.getByTestId('manage-contract-actions').click();
       await page.getByTestId('contract-action-dropdown').waitFor({
         state: 'visible',
       });
       await page.getByTestId('contract-edit-button').click();
 
-      // Wait for edit form to load
       await expect(page.getByTestId('add-contract-card')).toBeVisible();
     });
 
@@ -708,12 +696,10 @@ test.describe('Data Contract Inheritance', () => {
       await page.getByTestId('save-contract-btn').click();
       const response = await createResponse;
 
-      // Verify POST succeeded (201 Created)
       expect(response.status()).toBe(201);
 
       await waitForAllLoadersToDisappear(page);
 
-      // Verify contract was saved
       await expect(page.getByTestId('contract-title')).toBeVisible();
 
       // Verify SLA is still shown (inherited from Data Product)
@@ -724,14 +710,12 @@ test.describe('Data Contract Inheritance', () => {
     });
 
     await test.step('Edit contract again to ADD its own SLA', async () => {
-      // Click edit to modify contract
       await page.getByTestId('manage-contract-actions').click();
       await page.getByTestId('contract-action-dropdown').waitFor({
         state: 'visible',
       });
       await page.getByTestId('contract-edit-button').click();
 
-      // Wait for edit form to load
       await expect(page.getByTestId('add-contract-card')).toBeVisible();
     });
 
@@ -758,18 +742,15 @@ test.describe('Data Contract Inheritance', () => {
       await page.getByTestId('save-contract-btn').click();
       const response = await patchResponse;
 
-      // Verify PATCH succeeded (200 OK)
       expect(response.status()).toBe(200);
 
       await waitForAllLoadersToDisappear(page);
     });
 
     await test.step('Verify asset now has its own SLA (no inherited icon)', async () => {
-      // Reload to get fresh data
       await page.reload({ waitUntil: 'domcontentloaded' });
       await waitForAllLoadersToDisappear(page);
 
-      // Verify SLA section exists using the correct test ID
       await expect(page.getByTestId('contract-sla-card')).toBeVisible();
 
       // Verify SLA does NOT have inherited icon (asset has its own SLA now)
@@ -821,7 +802,6 @@ test.describe('Data Contract Inheritance', () => {
 
       await saveContract(page);
 
-      // Verify contract was saved
       await expect(page.getByTestId('contract-title')).toContainText(
         DP_CONTRACT_DETAILS.name
       );
@@ -841,12 +821,10 @@ test.describe('Data Contract Inheritance', () => {
 
       await waitForAllLoadersToDisappear(page);
 
-      // Verify the inherited contract is displayed
       await expect(page.getByTestId('contract-title')).toContainText(
         DP_CONTRACT_DETAILS.name
       );
 
-      // Verify the inherited icon is shown
       await expect(
         page.getByTestId('contract-header-container').locator('.inherit-icon')
       ).toBeVisible();
@@ -859,7 +837,6 @@ test.describe('Data Contract Inheritance', () => {
       });
       await page.getByTestId('contract-edit-button').click();
 
-      // Wait for form to load
       await expect(page.getByTestId('add-contract-card')).toBeVisible();
 
       // The contract name field should be EMPTY (not pre-filled with DP contract name)
@@ -868,7 +845,6 @@ test.describe('Data Contract Inheritance', () => {
         .getByTestId('contract-name')
         .locator('input');
 
-      // Contract name should be empty for a new contract
       await expect(contractNameInput).toHaveValue('');
     });
 
@@ -881,7 +857,6 @@ test.describe('Data Contract Inheritance', () => {
     });
 
     await test.step('Save new asset contract - should create, not update', async () => {
-      // Listen for POST request (create), NOT PATCH (update)
       const createResponse = page.waitForResponse((response) => {
         return (
           response.url().includes('/api/v1/dataContracts') &&
@@ -892,14 +867,12 @@ test.describe('Data Contract Inheritance', () => {
       await page.getByTestId('save-contract-btn').click();
       const response = await createResponse;
 
-      // Verify POST succeeded (201 Created)
       expect(response.status()).toBe(201);
 
       await waitForAllLoadersToDisappear(page);
     });
 
     await test.step('Verify asset now has its own contract (non-inherited)', async () => {
-      // Verify the new contract is displayed
       await expect(page.getByTestId('contract-title')).toContainText(
         NEW_ASSET_CONTRACT_DETAILS.name
       );
@@ -911,7 +884,6 @@ test.describe('Data Contract Inheritance', () => {
     });
 
     await test.step('Verify Data Product contract was NOT modified', async () => {
-      // Navigate back to Data Product
       await sidebarClick(page, SidebarItem.DATA_PRODUCT);
       await selectDataProduct(page, dataProductForEditInheritedTest.data);
 
@@ -981,12 +953,10 @@ test.describe('Data Contract Inheritance', () => {
 
       await waitForAllLoadersToDisappear(page);
 
-      // Verify the inherited contract is displayed
       await expect(page.getByTestId('contract-title')).toContainText(
         DP_CONTRACT_DETAILS.name
       );
 
-      // Open the contract actions menu
       await page.getByTestId('manage-contract-actions').click();
       await page.getByTestId('contract-action-dropdown').waitFor({
         state: 'visible',
@@ -1008,10 +978,8 @@ test.describe('Data Contract Inheritance', () => {
 
       const response = await validateResponse;
 
-      // Verify validation request succeeded
       expect(response.status()).toBeLessThan(400);
 
-      // Wait for success toast
       await expect(
         page.getByText(/contract validation.*trigger.*successfully/i)
       ).toBeVisible({ timeout: 10000 });
@@ -1073,7 +1041,6 @@ test.describe('Data Contract Inheritance', () => {
         );
       }).toPass({ timeout: 30_000, intervals: [2_000, 3_000, 5_000] });
 
-      // Verify the inherited icon is shown
       await expect(
         page.getByTestId('contract-header-container').locator('.inherit-icon')
       ).toBeVisible();
@@ -1086,7 +1053,6 @@ test.describe('Data Contract Inheritance', () => {
       await page.getByTestId('assets').click();
       await waitForAllLoadersToDisappear(page);
 
-      // Select the asset checkbox
       const assetFqn =
         tableForRemoveAssetTest.entityResponseData.fullyQualifiedName;
       await page
@@ -1094,7 +1060,6 @@ test.describe('Data Contract Inheritance', () => {
         .getByTestId('asset-checkbox')
         .click();
 
-      // Click delete button
       const removeResponse = page.waitForResponse(
         '/api/v1/dataProducts/*/assets/remove'
       );
@@ -1108,7 +1073,6 @@ test.describe('Data Contract Inheritance', () => {
 
       await waitForAllLoadersToDisappear(page);
 
-      // Verify no contract is displayed (empty state)
       await expect(page.getByTestId('no-data-placeholder')).toBeVisible();
       await expect(page.getByTestId('add-contract-button')).toBeVisible();
     });
@@ -1167,7 +1131,6 @@ test.describe('Data Contract Inheritance', () => {
 
       await waitForAllLoadersToDisappear(page);
 
-      // Click edit to add asset's own contract
       await page.getByTestId('manage-contract-actions').click();
       await page.getByTestId('contract-action-dropdown').waitFor({
         state: 'visible',
@@ -1193,12 +1156,10 @@ test.describe('Data Contract Inheritance', () => {
       await page.getByTestId('save-contract-btn').click();
       const response = await createResponse;
 
-      // Verify POST succeeded (201 Created)
       expect(response.status()).toBe(201);
 
       await waitForAllLoadersToDisappear(page);
 
-      // Verify asset's own contract is displayed
       await expect(page.getByTestId('contract-title')).toContainText(
         ASSET_CONTRACT_DETAILS.name
       );
@@ -1215,7 +1176,6 @@ test.describe('Data Contract Inheritance', () => {
         state: 'visible',
       });
 
-      // Click delete
       const deleteResponse = page.waitForResponse((response) => {
         return (
           response.url().includes('/api/v1/dataContracts/') &&
@@ -1234,7 +1194,6 @@ test.describe('Data Contract Inheritance', () => {
     });
 
     await test.step('Verify asset now shows inherited contract from Data Product', async () => {
-      // Wait for contract to reload after deletion
       await waitForAllLoadersToDisappear(page);
 
       // Refresh the page to ensure we get the latest contract state

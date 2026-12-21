@@ -2435,44 +2435,43 @@ testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
       testPersona.slow(true);
       const { apiContext } = await getApiContext(page);
       const persona = new PersonaClass();
-      await personaTable.create(apiContext);
-      await persona.create(apiContext);
-      await personaAdminUser.patch({
-        apiContext,
-        patchData: [
-          {
-            op: 'add',
-            path: '/personas/0',
-            value: {
-              id: persona.responseData.id,
-              name: persona.responseData.name,
-              displayName: persona.responseData.displayName,
-              fullyQualifiedName: persona.responseData.fullyQualifiedName,
-              type: 'persona',
-            },
-          },
-          {
-            op: 'add',
-            path: '/defaultPersona',
-            value: {
-              id: persona.responseData.id,
-              name: persona.responseData.name,
-              displayName: persona.responseData.displayName,
-              fullyQualifiedName: persona.responseData.fullyQualifiedName,
-              type: 'persona',
-            },
-          },
-        ],
-      });
-
       try {
+        await personaTable.create(apiContext);
+        await persona.create(apiContext);
+        await personaAdminUser.patch({
+          apiContext,
+          patchData: [
+            {
+              op: 'add',
+              path: '/personas/0',
+              value: {
+                id: persona.responseData.id,
+                name: persona.responseData.name,
+                displayName: persona.responseData.displayName,
+                fullyQualifiedName: persona.responseData.fullyQualifiedName,
+                type: 'persona',
+              },
+            },
+            {
+              op: 'add',
+              path: '/defaultPersona',
+              value: {
+                id: persona.responseData.id,
+                name: persona.responseData.name,
+                displayName: persona.responseData.displayName,
+                fullyQualifiedName: persona.responseData.fullyQualifiedName,
+                type: 'persona',
+              },
+            },
+          ],
+        });
+
         await testPersona.step(
           'Create Data Contract in Table and validate it fails',
           async () => {
             await personaTable.visitEntityPage(page);
             await waitForAllLoadersToDisappear(page);
 
-            // Open contract section and start adding contract
             await navigateToContractTab(page);
 
             await expect(page.getByTestId('no-data-placeholder')).toBeVisible();
@@ -2485,7 +2484,6 @@ testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
 
             await expect(page.getByTestId('add-contract-card')).toBeVisible();
 
-            // Fill Contract Details form
             await fillContractName(page, DATA_CONTRACT_DETAILS.name);
             await page.fill(
               '.om-block-editor[contenteditable="true"]',
@@ -2494,7 +2492,6 @@ testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
 
             await selectContractOwners(page, ['admin']);
 
-            // Fill Contract Semantics form
             await page.getByRole('tab', { name: 'Semantics' }).click();
 
             await expect(
@@ -2557,7 +2554,6 @@ testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
 
             await waitForAllLoadersToDisappear(page, 'skeleton-card-loader');
 
-            // Navigate to persona details
             await navigateToPersonaWithPagination(
               page,
               persona.data.name,
@@ -2565,7 +2561,6 @@ testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
             );
             await page.getByRole('tab', { name: 'Users' }).click();
 
-            // Add user to persona
             await page.getByTestId('add-persona-button').click();
             await waitForAllLoadersToDisappear(page);
 
@@ -2598,17 +2593,14 @@ testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
             await personaTable.visitEntityPage(page);
             await waitForAllLoadersToDisappear(page);
 
-            // Verify Contract tab is not visible (should be hidden by persona customization)
             await expect(
               page.getByRole('tab').getByTestId('contract')
             ).toBeVisible();
 
-            // Verify Contract status badge is not visible in header
             await expect(
               page.getByTestId('data-contract-latest-result-btn')
             ).toBeVisible();
 
-            // Additional verification: Check that other common tabs are still visible
             await expect(page.getByTestId('activity_feed')).toBeVisible();
             await expect(page.getByTestId('custom_properties')).toBeVisible();
           }
@@ -2621,7 +2613,6 @@ testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
 
             await waitForAllLoadersToDisappear(page);
 
-            // Navigate to persona details and customize UI
             await navigateToPersonaWithPagination(
               page,
               persona.data.name,
@@ -2629,7 +2620,6 @@ testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
             );
             await page.getByRole('tab', { name: 'Customize UI' }).click();
 
-            // Navigate to Table customization
             await page
               .getByTestId('data-assets')
               .getByText('Data Assets')
@@ -2641,11 +2631,9 @@ testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
 
             await waitForAllLoadersToDisappear(page);
 
-            // Hide the Contract tab
             await page.getByTestId('tab-contract').click();
             await page.getByText('Hide', { exact: true }).click();
 
-            // Save the customization
             await page.getByTestId('save-button').click();
             await toastNotification(
               page,
@@ -2657,31 +2645,29 @@ testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
         await testPersona.step(
           'Verify Contract tab and status badge are hidden after persona customization',
           async () => {
-            // After applying persona customization to hide the contract tab,
-            // we need to verify that the contract tab and status badge are not visible
-            // when viewing the table page with the customized persona.
-
             await redirectToHomePage(page);
             await personaTable.visitEntityPage(page);
             await waitForAllLoadersToDisappear(page);
 
-            // Verify Contract tab is not visible (should be hidden by persona customization)
             await expect(
               page.getByRole('tab').getByTestId('contract')
             ).not.toBeVisible();
 
-            // Verify Contract status badge is not visible in header
             await expect(
               page.getByTestId('data-contract-latest-result-btn')
             ).not.toBeVisible();
 
-            // Additional verification: Check that other common tabs are still visible
             await expect(page.getByTestId('activity_feed')).toBeVisible();
             await expect(page.getByTestId('custom_properties')).toBeVisible();
           }
         );
       } finally {
-        await persona.delete(apiContext);
+        if (persona.responseData?.id) {
+          await persona.delete(apiContext);
+        }
+        if (personaTable.entityResponseData?.id) {
+          await personaTable.delete(apiContext);
+        }
       }
     }
   );

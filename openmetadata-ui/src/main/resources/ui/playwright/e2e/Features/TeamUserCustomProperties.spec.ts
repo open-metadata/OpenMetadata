@@ -31,6 +31,7 @@ import { createNewPage, redirectToHomePage, uuid } from '../../utils/common';
 import {
   addCustomPropertiesForEntity,
   deleteCreatedProperty,
+  removeCustomPropertyViaApi,
   setValueForProperty,
   validateValueForProperty,
 } from '../../utils/customProperty';
@@ -62,6 +63,7 @@ test.describe('Team custom properties', () => {
   test.describe.configure({ mode: 'default' });
 
   const team = new TeamClass();
+  const propertyName = `cpTeam${uuid().replace(/-/g, '')}`;
 
   test.beforeAll(async ({ browser }) => {
     const { apiContext, afterAction } = await createNewPage(browser);
@@ -71,6 +73,7 @@ test.describe('Team custom properties', () => {
 
   test.afterAll(async ({ browser }) => {
     const { apiContext, afterAction } = await createNewPage(browser);
+    await removeCustomPropertyViaApi(apiContext, 'team', propertyName);
     await team.delete(apiContext);
     await afterAction();
   });
@@ -82,7 +85,6 @@ test.describe('Team custom properties', () => {
   test('set and read a string custom property on a team', async ({ page }) => {
     test.slow();
 
-    const propertyName = `cpTeam${uuid().replace(/-/g, '')}`;
     const propertyValue = `cost-centre-${uuid()}`;
 
     await settingClick(page, GlobalSettingOptions.TEAMS, true);
@@ -117,6 +119,7 @@ test.describe('User custom properties', () => {
   test.describe.configure({ mode: 'default' });
 
   const user = new UserClass();
+  const propertyName = `cpUser${uuid().replace(/-/g, '')}`;
 
   test.beforeAll(async ({ browser }) => {
     const { apiContext, afterAction } = await createNewPage(browser);
@@ -126,6 +129,7 @@ test.describe('User custom properties', () => {
 
   test.afterAll(async ({ browser }) => {
     const { apiContext, afterAction } = await createNewPage(browser);
+    await removeCustomPropertyViaApi(apiContext, 'user', propertyName);
     await user.delete(apiContext);
     await afterAction();
   });
@@ -137,7 +141,6 @@ test.describe('User custom properties', () => {
   test('set and read a string custom property on a user', async ({ page }) => {
     test.slow();
 
-    const propertyName = `cpUser${uuid().replace(/-/g, '')}`;
     const propertyValue = `desk-${uuid()}`;
 
     await settingClick(page, GlobalSettingOptions.USERS, true);

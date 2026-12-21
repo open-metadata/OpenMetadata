@@ -705,7 +705,6 @@ test('Adds one tag and removes another in the same save preserves appliedBy on t
       tagsPanel.getByTestId('edit-button')
     );
 
-    // Search for and uncheck the tag to remove
     const searchRemove = page.waitForResponse(
       (response) =>
         response.url().includes('/api/v1/search/query') &&
@@ -722,7 +721,6 @@ test('Adds one tag and removes another in the same save preserves appliedBy on t
     await searchRemove;
     await page.getByTestId(`tree-node-${removedTagFqn}`).click();
 
-    // Now search for and select the tag to add
     const searchAdd = page.waitForResponse(
       (response) =>
         response.url().includes('/api/v1/search/query') &&

@@ -14,7 +14,6 @@ import { expect, test } from '../../support/fixtures/base';
 import { ClassificationClass } from '../../support/tag/ClassificationClass';
 import { createNewPage, redirectToHomePage, uuid } from '../../utils/common';
 
-// use the admin user to login
 test.use({ storageState: 'playwright/.auth/admin.json' });
 
 const userClassification = new ClassificationClass();

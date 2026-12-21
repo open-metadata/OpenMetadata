@@ -291,7 +291,6 @@ test.describe('Tag Page with Admin Roles', () => {
       type: 'Users',
     });
 
-    // Verify in My Data page
     await visitUserProfilePage(adminPage, user1.responseData.name);
 
     const myDataRes = adminPage.waitForResponse(
@@ -324,13 +323,11 @@ test.describe('Tag Page with Admin Roles', () => {
       `tag-disable-toggle-${tag1.data.name}`
     );
 
-    // Verify initial state using role locator separately
     const switchInput = tagToggle.getByRole('switch');
 
     await expect(switchInput).toBeVisible();
     await expect(switchInput).toBeChecked();
 
-    // Disable
     await Promise.all([
       adminPage.waitForResponse(
         (response) =>
@@ -342,7 +339,6 @@ test.describe('Tag Page with Admin Roles', () => {
 
     await expect(switchInput).not.toBeChecked();
 
-    // Enable
     await Promise.all([
       adminPage.waitForResponse(
         (response) =>
@@ -424,7 +420,6 @@ test.describe('Tag Page with Data Consumer Roles', () => {
   }) => {
     await classification.visitPage(dataConsumerPage);
 
-    // Verify toggle is visible but disabled for data consumer user (no EditAll permission)
     const tagToggle = dataConsumerPage
       .getByTestId(`tag-disable-toggle-${tag.data.name}`)
       .getByRole('switch');
