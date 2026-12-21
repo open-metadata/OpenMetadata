@@ -103,11 +103,10 @@ const ApplicationPage = () => {
     cursorType,
   }: PagingHandlerParams) => {
     if (cursorType) {
-      handlePageChange(
-        currentPage,
-        { cursorType, cursorValue: paging[cursorType] },
-        pageSize
-      );
+      handlePageChange(currentPage, {
+        cursorType,
+        cursorValue: paging[cursorType],
+      });
     }
   };
 

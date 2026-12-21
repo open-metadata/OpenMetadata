@@ -26,4 +26,18 @@ describe('PaginationCardWithControls theme roles', () => {
     // downward and would be a no-op here, so this keeps the purpose-built value.
     expect(pagination?.className).toMatch(/tw:shadow-\[0_-1px_4px/);
   });
+
+  it('centres the page buttons in their own column without a size picker', () => {
+    const { getByTestId, queryByTestId } = render(
+      <PaginationCardWithControls page={1} total={3} />
+    );
+    const buttons = getByTestId('next').parentElement;
+
+    expect(queryByTestId('rows-per-page-dropdown')).not.toBeInTheDocument();
+    expect(buttons).toHaveClass('tw:justify-self-center');
+    expect(buttons?.parentElement).toHaveClass(
+      'tw:grid',
+      'tw:grid-cols-[1fr_auto_1fr]'
+    );
+  });
 });
