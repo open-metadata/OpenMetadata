@@ -18,6 +18,8 @@ import static org.openmetadata.it.tests.MetricMigrationSqlFixture.currentConnect
 import static org.openmetadata.it.tests.MetricMigrationSqlFixture.readMigrationScripts;
 
 import java.net.URI;
+import java.util.Collection;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -49,11 +51,13 @@ class McpGrantMigrationIT {
   private static final String USER_TABLE = "user_entity";
   private static final List<String> GRANT_TABLES =
       List.of("oauth_authorization_codes", "oauth_access_tokens", "oauth_refresh_tokens");
+  // Counted per client, one client per seeded user: user_name compares case-insensitively on
+  // MySQL, so counting by name would also count the grant seeded under the other casing.
   private static final List<String> LIVE_GRANT_COUNTS =
       List.of(
-          "SELECT COUNT(*) FROM oauth_authorization_codes WHERE user_name = :user",
-          "SELECT COUNT(*) FROM oauth_access_tokens WHERE user_name = :user",
-          "SELECT COUNT(*) FROM oauth_refresh_tokens WHERE user_name = :user AND revoked = FALSE");
+          "SELECT COUNT(*) FROM oauth_authorization_codes WHERE client_id = :client",
+          "SELECT COUNT(*) FROM oauth_access_tokens WHERE client_id = :client",
+          "SELECT COUNT(*) FROM oauth_refresh_tokens WHERE client_id = :client AND revoked = FALSE");
 
   @Test
   void grantsOfMissingAndDeletedUsersEndAndLiveUsersKeepTheirs() throws Exception {
@@ -77,48 +81,59 @@ class McpGrantMigrationIT {
 
   private static void runOverSeededGrants(
       List<String> statements, String liveName, String deletedName) {
-    String clientId = "mcp-grant-migration-" + UUID.randomUUID();
+    String missingName = "mcp_gone_" + UUID.randomUUID();
+    String liveOtherCasing = liveName.toUpperCase(Locale.ROOT);
+    Map<String, String> clientByUser = new LinkedHashMap<>();
+    for (String user : List.of(missingName, deletedName, liveName, liveOtherCasing)) {
+      clientByUser.put(user, "mcp-grant-migration-" + UUID.randomUUID());
+    }
     TestSuiteBootstrap.getJdbi()
         .useHandle(
             handle -> {
-              handle.execute("INSERT INTO oauth_clients (client_id) VALUES (?)", clientId);
               try {
-                String missingName = "mcp_gone_" + UUID.randomUUID();
-                String liveOtherCasing = liveName.toUpperCase(Locale.ROOT);
-                for (String user : List.of(missingName, deletedName, liveName, liveOtherCasing)) {
-                  seedGrant(clientId, user);
-                }
+                clientByUser.forEach(
+                    (user, clientId) -> {
+                      handle.execute("INSERT INTO oauth_clients (client_id) VALUES (?)", clientId);
+                      seedGrant(clientId, user);
+                    });
                 ScratchDatabase.withDatabase(
                     scratch -> {
-                      copyGrantsAndUsers(scratch, clientId, List.of(liveName, deletedName));
+                      copyGrantsAndUsers(
+                          scratch, clientByUser.values(), List.of(liveName, deletedName));
                       statements.forEach(scratch::execute);
                       statements.forEach(scratch::execute);
 
-                      assertGrants(scratch, missingName, 0);
-                      assertGrants(scratch, deletedName, 0);
-                      assertGrants(scratch, liveName, 1);
-                      assertGrants(scratch, liveOtherCasing, 1);
+                      assertGrants(scratch, clientByUser.get(missingName), 0);
+                      assertGrants(scratch, clientByUser.get(deletedName), 0);
+                      assertGrants(scratch, clientByUser.get(liveName), 1);
+                      assertGrants(scratch, clientByUser.get(liveOtherCasing), 1);
                     });
               } finally {
-                handle.execute("DELETE FROM oauth_clients WHERE client_id = ?", clientId);
+                clientByUser
+                    .values()
+                    .forEach(
+                        clientId ->
+                            handle.execute(
+                                "DELETE FROM oauth_clients WHERE client_id = ?", clientId));
               }
             });
   }
 
-  private static void copyGrantsAndUsers(Handle scratch, String clientId, List<String> users) {
+  private static void copyGrantsAndUsers(
+      Handle scratch, Collection<String> clientIds, List<String> users) {
     ScratchTables.create(scratch, USER_TABLE);
     ScratchTables.create(scratch, GRANT_TABLES.toArray(String[]::new));
     ScratchTables.copyRows(scratch, USER_TABLE, "name", users);
     GRANT_TABLES.forEach(
-        table -> ScratchTables.copyRows(scratch, table, "client_id", List.of(clientId)));
+        table -> ScratchTables.copyRows(scratch, table, "client_id", List.copyOf(clientIds)));
   }
 
-  private static void assertGrants(Handle scratch, String userName, int expected) {
+  private static void assertGrants(Handle scratch, String clientId, int expected) {
     for (String query : LIVE_GRANT_COUNTS) {
       assertEquals(
           expected,
-          scratch.createQuery(query).bind("user", userName).mapTo(Integer.class).one(),
-          query + " for " + userName);
+          scratch.createQuery(query).bind("client", clientId).mapTo(Integer.class).one(),
+          query + " for " + clientId);
     }
   }
 
