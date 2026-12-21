@@ -4190,11 +4190,11 @@ class SearchRepositoryBehaviorTest {
   }
 
   /**
-   * A table whose column documents could not be written from the table, and not rebuilt either, is
-   * not reported as written: its propagation writes them, and replays that write on a conflict.
+   * A table whose column documents could not be written from the table, and not upserted either, is
+   * not reported as written: its reconcile and its propagation write them.
    */
   @Test
-  void aTableWhoseColumnWriteAndRebuildFailedLeavesItsColumnsToThePropagation() throws Exception {
+  void aTableWhoseColumnWriteAndUpsertFailedLeavesItsColumnsToThePropagation() throws Exception {
     final SearchRepository repo =
         newRepository(
             Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
@@ -4204,9 +4204,9 @@ class SearchRepositoryBehaviorTest {
     doThrow(new IOException("conflicts left after retries"))
         .when(searchClient)
         .updateChildren(anyList(), eq(TABLE_ID_FIELD), anyList(), any(Pair.class));
-    doThrow(new IOException("engine down"))
+    doThrow(new RuntimeException("engine down"))
         .when(searchClient)
-        .deleteEntityByFields(anyList(), anyList());
+        .createEntities(anyString(), anyList());
 
     final Object written =
         invokePrivateMethod(
@@ -4219,9 +4219,15 @@ class SearchRepositoryBehaviorTest {
     assertEquals(false, written);
   }
 
-  /** A column write that failed but was rebuilt from the table is written. */
+  /**
+   * A change that leaves the column tree as it is upserts the column documents from the table when
+   * the in-place write fails, rather than deleting them and indexing them again: a failed index
+   * write would leave the table with no column documents, which no later update-by-query matches.
+   * The bulk write reports its failures to the retry queue, not to the caller, so the columns are
+   * not reported as written and the change's reconcile writes their owners and domains.
+   */
   @Test
-  void aTableWhoseColumnWriteFailedButWasRebuiltHasItsColumnsWritten() throws Exception {
+  void aTableWhoseColumnWriteFailedUpsertsItsColumnsWithoutDeletingThem() throws Exception {
     final SearchRepository repo =
         newRepository(
             Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
@@ -4240,9 +4246,199 @@ class SearchRepositoryBehaviorTest {
             table,
             ownersAdded());
 
-    assertEquals(true, written);
-    verify(searchClient).deleteEntityByFields(anyList(), anyList());
+    assertEquals(false, written);
+    verify(searchClient, never()).deleteEntityByFields(anyList(), anyList());
     verify(searchClient).createEntities(anyString(), anyList());
+  }
+
+  /**
+   * A column document carries its table's owners as the table holds them, without the inherited
+   * mark the plain update-by-query changes. When a table's owner change can write its column
+   * documents neither in place nor by an upsert, its reconcile writes the table's owners onto them
+   * from a read of the table, so the columns follow the table.
+   */
+  @Test
+  void aTableWhoseColumnWritesFailedHasItsColumnsFollowItsOwners() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    runReconcilesInline(repo);
+    final EntityReference ownerA = user("owner-a");
+    final EntityReference ownerB = user("owner-b");
+    final Table table = tableOwnedBy(ownerB);
+    final ColumnOwners columns = ColumnOwners.of(searchClient, table.getId(), ownerA);
+    doThrow(new IOException("engine down"))
+        .when(searchClient)
+        .deleteEntityByFields(anyList(), anyList());
+    doThrow(new RuntimeException("engine down"))
+        .when(searchClient)
+        .createEntities(anyString(), anyList());
+    doReturn(List.of(table))
+        .when(Entity.getEntityRepository(Entity.TABLE))
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    final ChangeDescription ownerChange = ownerReplaced(ownerA, ownerB);
+
+    final Object written =
+        invokePrivateMethod(
+            repo,
+            "syncTableColumns",
+            new Class<?>[] {Table.class, ChangeDescription.class},
+            table,
+            ownerChange);
+    repo.propagateInheritedFieldsToChildren(
+        Entity.TABLE, table.getId().toString(), ownerChange, TABLE_MAPPING, table);
+
+    assertEquals(false, written);
+    assertEquals(
+        List.of(ownerB.getId().toString()), columns.ownerIds(), "the column documents' owners");
+    assertFalse(columns.cascadeWroteOwners(), "the plain update-by-query left the owners alone");
+  }
+
+  /**
+   * A table's queued owner change is replayed from the retry queue. A table with no test suite is
+   * reindexed alone, which writes its own document only; the replay writes the table's owners onto
+   * its column documents from a read of the table.
+   */
+  @Test
+  void aReplayOfATableOwnerChangeHasItsColumnsFollowItsOwners() throws Exception {
+    final SearchRepository repo =
+        newRepository(
+            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
+    runReconcilesInline(repo);
+    final EntityReference ownerA = user("owner-a");
+    final EntityReference ownerB = user("owner-b");
+    final Table table = spy(tableOwnedBy(ownerB));
+    doReturn(
+            new EntityReference()
+                .withId(table.getId())
+                .withType(Entity.TABLE)
+                .withFullyQualifiedName(table.getFullyQualifiedName()))
+        .when(table)
+        .getEntityReference();
+    final ColumnOwners columns = ColumnOwners.of(searchClient, table.getId(), ownerA);
+    doReturn(List.of(table))
+        .when(Entity.getEntityRepository(Entity.TABLE))
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    final RecordedClaim claim = new RecordedClaim();
+    final UUID tableId = table.getId();
+
+    final boolean queued;
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntity(
+                      eq(Entity.TABLE), eq(tableId), anyString(), eq(Include.ALL), eq(false)))
+          .thenReturn(table);
+      queued = repo.propagateEntityAfterRetry(table, ownerReplaced(ownerA, ownerB), claim);
+    }
+
+    assertTrue(queued, "the row waits for the reconcile");
+    assertEquals(1, claim.finished.get());
+    assertEquals(
+        List.of(ownerB.getId().toString()), columns.ownerIds(), "the column documents' owners");
+  }
+
+  private void runReconcilesInline(final SearchRepository repo) throws Exception {
+    setPrivateField(
+        repo,
+        "inheritedReferences",
+        new InheritedReferenceReconciler(
+            repo::reconcileInheritedReferences, Runnable::run, Duration.ZERO));
+  }
+
+  private static Table tableOwnedBy(final EntityReference owner) {
+    return new Table()
+        .withId(UUID.randomUUID())
+        .withName("orders")
+        .withFullyQualifiedName(DATABASE_FQN + ".s.orders")
+        .withUpdatedAt(TABLE_CHANGED)
+        .withOwners(List.of(owner))
+        .withColumns(
+            List.of(
+                new Column()
+                    .withName("amount")
+                    .withFullyQualifiedName(DATABASE_FQN + ".s.orders.amount")));
+  }
+
+  private ChangeDescription ownerReplaced(final EntityReference from, final EntityReference to) {
+    return changeDescription(
+        List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withNewValue(List.of(to))),
+        List.of(),
+        List.of(new FieldChange().withName(Entity.FIELD_OWNERS).withOldValue(List.of(from))));
+  }
+
+  /**
+   * The owners of one table's column documents as the engine keeps them, written by the table with
+   * no inherited mark. The table's own write of them fails. A reconcile page writes the owners it
+   * read unless the documents hold a newer {@code updatedAt}. The plain update-by-query replaces
+   * owners only where the first one is marked inherited, as its script does.
+   */
+  private static final class ColumnOwners {
+    private final String tableId;
+    private List<EntityReference> owners;
+    private boolean cascadeWroteOwners;
+
+    private ColumnOwners(final String tableId, final EntityReference owner) {
+      this.tableId = tableId;
+      this.owners = List.of(owner);
+    }
+
+    @SuppressWarnings("unchecked")
+    static ColumnOwners of(
+        final SearchClient client, final UUID tableId, final EntityReference owner)
+        throws IOException {
+      final ColumnOwners document = new ColumnOwners(tableId.toString(), owner);
+      doAnswer(
+              invocation -> {
+                final Pair<String, Map<String, Object>> update = invocation.getArgument(3);
+                if (!update.getValue().containsKey("children")) {
+                  throw new IOException("conflicts left after retries");
+                }
+                document.pageWrite(update.getValue());
+                return null;
+              })
+          .when(client)
+          .updateChildren(anyList(), eq(TABLE_ID_FIELD), anyList(), any(Pair.class));
+      doAnswer(
+              invocation -> {
+                final List<String> targets = invocation.getArgument(0);
+                final Pair<String, Map<String, Object>> update = invocation.getArgument(2);
+                if (targets.contains("cluster_" + Entity.TABLE_COLUMN)
+                    && update.getKey().contains("ctx._source.owners")) {
+                  document.cascadeWrite(update.getValue());
+                }
+                return null;
+              })
+          .when(client)
+          .updateChildrenInBackground(anyList(), any(Pair.class), any(Pair.class));
+      return document;
+    }
+
+    private void pageWrite(final Map<String, Object> params) {
+      final JsonNode child = JsonUtils.valueToTree(params.get("children")).path(tableId);
+      if (child.path(UPDATED_AT).asLong() >= COLUMNS_INDEXED) {
+        owners =
+            JsonUtils.readOrConvertValues(
+                child.path("fields").path(Entity.FIELD_OWNERS), EntityReference.class);
+      }
+    }
+
+    private void cascadeWrite(final Map<String, Object> params) {
+      cascadeWroteOwners = true;
+      if ((owners.isEmpty() || Boolean.TRUE.equals(owners.getFirst().getInherited()))
+          && params.containsKey("updatedOwners")) {
+        owners = JsonUtils.readOrConvertValues(params.get("updatedOwners"), EntityReference.class);
+      }
+    }
+
+    List<String> ownerIds() {
+      return owners.stream().map(owner -> owner.getId().toString()).toList();
+    }
+
+    boolean cascadeWroteOwners() {
+      return cascadeWroteOwners;
+    }
   }
 
   private static EntityReference user(final String name) {

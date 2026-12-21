@@ -135,7 +135,12 @@ final class InheritedReferenceReconciler {
 
     /** A parent replayed from the search retry queue, which reports to the row it came from. */
     static Parent replayed(final String fqn, final ReplayClaim claim) {
-      return new Parent(fqn, null, claim::requeue, claim::finished, claim::missed);
+      return replayed(fqn, null, claim);
+    }
+
+    /** As above, writing its own document too when it has an {@code id}. */
+    static Parent replayed(final String fqn, final UUID id, final ReplayClaim claim) {
+      return new Parent(fqn, id, claim::requeue, claim::finished, claim::missed);
     }
 
     boolean writesItself() {

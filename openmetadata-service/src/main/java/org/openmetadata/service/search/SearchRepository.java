@@ -2120,9 +2120,10 @@ public class SearchRepository {
         .map(FieldChange::getName);
   }
 
-  // Returns whether the columns were written from the table: by the update or, when that failed, by
-  // rebuilding them. When neither worked they keep their older values, and the change's propagation
-  // writes them, with its own replay of the conflicts it leaves.
+  // Returns whether the columns were written from the table by the update. When it fails they are
+  // upserted from the table, a write whose failures go to the retry queue rather than to this
+  // caller, so they are not reported as written: the change's reconcile writes their owners and
+  // domains from a read of the table, and its propagation writes the other fields.
   private boolean updateTableColumnsInheritedFields(Table table, boolean retriesConflicts) {
     boolean written = true;
     final IndexMapping columnIndexMapping = columnIndexMappingIfEnabled();
@@ -2139,28 +2140,26 @@ public class SearchRepository {
             table.getFullyQualifiedName());
       } catch (Exception e) {
         LOG.error(
-            "Issue updating inherited fields for columns of table [{}]: {}. Falling back to full reindex.",
+            "Issue updating inherited fields for columns of table [{}]: {}. Falling back to upserting them.",
             table.getFullyQualifiedName(),
             e.getMessage());
-        written = rebuildTableColumns(table);
+        upsertTableColumns(table);
+        written = false;
       }
     }
     return written;
   }
 
-  private boolean rebuildTableColumns(Table table) {
-    boolean rebuilt = false;
+  // The change leaves the column tree as it is, so each column document is overwritten by its
+  // deterministic id rather than deleted and indexed again: a failed write leaves the older
+  // documents in place, which the reconcile and the propagation then match, instead of none.
+  private void upsertTableColumns(Table table) {
     try {
-      deleteTableColumns(table);
       indexTableColumns(table);
-      rebuilt = true;
     } catch (Exception fallbackEx) {
       LOG.error(
-          "Fallback column reindex also failed for [{}]",
-          table.getFullyQualifiedName(),
-          fallbackEx);
+          "Fallback column upsert also failed for [{}]", table.getFullyQualifiedName(), fallbackEx);
     }
-    return rebuilt;
   }
 
   private Map<String, Object> columnInheritedFields(Table table) {
@@ -3379,14 +3378,30 @@ public class SearchRepository {
             ? InheritedReferenceListPropagation.referenceFields(
                 entityType, referenceListFields(entityType))
             : Set.of();
+    final UUID own = writesOwnColumns(entityType, Set.of()) ? parent.getId() : null;
     return !fields.isEmpty()
         && inheritedReferences.schedule(
             new InheritedReferenceReconciler.Reconcile(
                 entityType,
-                List.of(InheritedReferenceReconciler.Parent.replayed(fqn, claim)),
+                List.of(InheritedReferenceReconciler.Parent.replayed(fqn, own, claim)),
                 fields,
                 Set.of()),
-            () -> inheritedReferenceLists.hasDescendantsToWrite(entityType, fqn, Set.of()));
+            () ->
+                own != null
+                    || inheritedReferenceLists.hasDescendantsToWrite(entityType, fqn, Set.of()));
+  }
+
+  /**
+   * A table change that did not write its column documents has its reconcile write the table's own
+   * document and those columns from a read of the table. A column document carries its table's
+   * owners and domains without the inherited mark, which the plain update-by-query looks for and so
+   * would leave them as they were; a retry-worker reindex of a table without test suites writes the
+   * table's document only.
+   */
+  private boolean writesOwnColumns(final String entityType, final Set<String> childAliasesWritten) {
+    return Entity.TABLE.equals(entityType)
+        && !childAliasesWritten.contains(Entity.TABLE_COLUMN)
+        && columnIndexMappingIfEnabled() != null;
   }
 
   private Set<String> referenceListFields(final String entityType) {
@@ -4026,8 +4041,9 @@ public class SearchRepository {
   }
 
   // Queued, not run: a wide change rewrites its descendants a page at a time for minutes. A parent
-  // with no descendant to write takes no slot of the queue. A replay queues its own reconcile,
-  // which reports to the retry row it came from (reconcileReplayed).
+  // with no descendant to write takes no slot of the queue, unless it writes its own documents
+  // (writesOwnColumns). A replay queues its own reconcile, which reports to the retry row it came
+  // from (reconcileReplayed).
   private void reconcileInheritedReferenceLists(final PropagatedChange propagated) {
     if (propagated.origin() == Origin.CHANGE
         && InheritedReferenceListPropagation.hasDescendants(propagated.entityType())) {
@@ -4040,18 +4056,24 @@ public class SearchRepository {
       changedFields.retainAll(referenceListFields(propagated.entityType()));
       final Set<String> fields =
           InheritedReferenceListPropagation.referenceFields(propagated.entityType(), changedFields);
-      if (!fields.isEmpty()) {
-        final String fqn = propagated.entity().getFullyQualifiedName();
+      final String fqn = propagated.entity().getFullyQualifiedName();
+      if (!fields.isEmpty() && fqn != null) {
+        final UUID own =
+            writesOwnColumns(propagated.entityType(), propagated.childAliasesWritten())
+                ? propagated.entity().getId()
+                : null;
         inheritedReferences.schedule(
             new InheritedReferenceReconciler.Reconcile(
                 propagated.entityType(),
-                fqn,
+                List.of(
+                    new InheritedReferenceReconciler.Parent(
+                        fqn, own, requeueOf(propagated, fields))),
                 fields,
-                propagated.childAliasesWritten(),
-                requeueOf(propagated, fields)),
+                propagated.childAliasesWritten()),
             () ->
-                inheritedReferenceLists.hasDescendantsToWrite(
-                    propagated.entityType(), fqn, propagated.childAliasesWritten()));
+                own != null
+                    || inheritedReferenceLists.hasDescendantsToWrite(
+                        propagated.entityType(), fqn, propagated.childAliasesWritten()));
       }
     }
   }
@@ -4176,11 +4198,23 @@ public class SearchRepository {
                   descriptor ->
                       !descriptor.reaches(alias)
                           || InheritedReferenceListPropagation.replacesCascade(
-                              entityType, alias, descriptor.fieldName())),
+                              entityType, alias, descriptor.fieldName())
+                          || isWrittenByTheReconcile(
+                              entityType, alias, skippedAliases, descriptor.fieldName())),
               fieldNames(descriptors, descriptor -> descriptor.carriesOnlyInheritedTerms(alias)));
       groups.computeIfAbsent(view, key -> new ArrayList<>()).add(alias);
     }
     return groups;
+  }
+
+  // The owners and domains of a table's column documents that its reconcile writes: the plain
+  // update-by-query would be a second writer of the same documents, and changes only values marked
+  // inherited, which theirs are not.
+  private boolean isWrittenByTheReconcile(
+      String entityType, String alias, Set<String> skippedAliases, String field) {
+    return InheritedReferenceListPropagation.isWrittenWithTheParent(entityType, alias)
+        && writesOwnColumns(entityType, skippedAliases)
+        && !InheritedReferenceListPropagation.referenceFields(entityType, Set.of(field)).isEmpty();
   }
 
   private static Set<String> fieldNames(

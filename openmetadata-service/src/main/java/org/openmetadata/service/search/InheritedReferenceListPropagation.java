@@ -87,7 +87,8 @@ final class InheritedReferenceListPropagation {
   // either makes the level's write retry or, landing later, finds the newer updatedAt and changes
   // nothing. A child written by neither its level's reconcile nor such a write keeps that page's
   // older value. A table's owner or domain change writes its column documents this way
-  // (SearchRepository#writeColumnInheritedFields).
+  // (SearchRepository#writeColumnInheritedFields); a change that did not write them has its
+  // reconcile write them with the table's own document (SearchRepository#writesOwnColumns).
   private static final Map<String, Set<String>> WRITTEN_WITH_THE_PARENT =
       Map.of(Entity.TABLE, Set.of(Entity.TABLE_COLUMN));
 
