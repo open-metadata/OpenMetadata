@@ -22,7 +22,6 @@ from datetime import datetime
 from functools import cached_property
 from typing import Any, Dict, Iterable, List, Optional, Union  # noqa: UP035
 
-from metadata.data_quality.processor.test_case_runner import resolve_column_path
 from metadata.domain.table_reference import TableReference
 from metadata.entity_resolution.table_binding import TableLookup
 from metadata.entity_resolution.table_search import get_table_binding_resolution
@@ -67,7 +66,6 @@ from metadata.generated.schema.tests.testDefinition import (
     TestPlatform,
 )
 from metadata.generated.schema.type.basic import (
-    FullyQualifiedEntityName,
     Markdown,
     SqlQuery,
     Timestamp,
@@ -121,7 +119,6 @@ from metadata.ingestion.source.database.dbt.dbt_utils import (
     find_semantic_models_transitive,
     format_domain_reference,
     format_validation_error_message,
-    generate_entity_link,
     get_corrected_name,
     get_data_model_path,
     get_dbt_compiled_query,
@@ -130,20 +127,18 @@ from metadata.ingestion.source.database.dbt.dbt_utils import (
     get_dbt_test_case_fqn,
     get_dbt_test_definition_name,
     get_dbt_test_description,
-    get_dbt_test_entity_link,
-    get_dbt_test_primary_table_fqn,
-    get_manifest_column_name,
     get_snapshot_effective_schema_and_database,
     get_source_physical_name,
     is_compiled_only_result,
     map_dbt_metric_type,
     order_metrics_by_dependency,
+    resolve_dbt_test_target,
     validate_custom_property_value,
 )
-from metadata.ingestion.source.database.dbt.models import DbtMeta
+from metadata.ingestion.source.database.dbt.models import DbtMeta, DbtTestTarget
 from metadata.utils import fqn
 from metadata.utils.elasticsearch import get_entity_from_es_result
-from metadata.utils.entity_link import get_table_fqn
+from metadata.utils.entity_link import resolve_column_path
 from metadata.utils.filters import filter_by_tag
 from metadata.utils.logger import ingestion_logger
 from metadata.utils.lru_cache import LRU_CACHE_SIZE, LRUCache
@@ -2220,8 +2215,8 @@ class DbtSource(DbtServiceSource):
             manifest_node = dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value)
             if manifest_node:
                 logger.debug(f"Processing DBT Tests Definition for node: {manifest_node.name}")
-                column_name = self._dbt_test_column_name(dbt_test)
-                entity_type = EntityType.COLUMN if column_name else EntityType.TABLE
+                target = resolve_dbt_test_target(dbt_test, self.metadata)
+                entity_type = EntityType.COLUMN if target.column_path else EntityType.TABLE
                 test_definition_name = get_dbt_test_definition_name(manifest_node, entity_type)
                 check_test_definition_exists = self.metadata.get_by_name(
                     fqn=fqn.quote_name(test_definition_name),
@@ -2262,43 +2257,39 @@ class DbtSource(DbtServiceSource):
             manifest_node = dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value)
             if manifest_node:
                 logger.debug(f"Processing DBT Test Case for node: {manifest_node.name}")
-                column_name = self._dbt_test_column_name(dbt_test)
-                entity_link_list = generate_entity_link(dbt_test)
-                for entity_link_str in entity_link_list:
-                    table_fqn = get_table_fqn(entity_link_str)
-                    logger.debug(f"Table fqn found: {table_fqn}")
-                    test_case_fqn = get_dbt_test_case_fqn(entity_link_str, manifest_node.name)
+                target = resolve_dbt_test_target(dbt_test, self.metadata)
+                if not target.entity_link:
+                    return
 
-                    test_case = self.metadata.get_by_name(TestCase, test_case_fqn, fields=["testDefinition,testSuite"])
-                    description = get_dbt_test_description(manifest_node)
-                    if test_case is None and (missing_column := self._missing_test_column(table_fqn, column_name)):
-                        # The server rejects it with "Invalid column name"; that is a schema.yml
-                        # mistake, not an ingestion failure, so it must not fail the run
-                        dbt_test[DbtCommonEnum.SKIPPED_MISSING_COLUMN.value] = True
-                        self.status.warning(
-                            test_case_fqn or manifest_node.name,
-                            f"Skipped dbt test [{manifest_node.name}]: column [{missing_column}] does not exist"
-                            f" in table [{table_fqn}]. Fix the column name in the dbt schema.yml, or re-run"
-                            " the metadata ingestion of the table if the column was added recently.",
+                test_case_fqn = get_dbt_test_case_fqn(target.entity_link, manifest_node.name)
+                test_case = target.existing_case or self.metadata.get_by_name(
+                    TestCase, test_case_fqn, fields=["testDefinition,testSuite"]
+                )
+                description = get_dbt_test_description(manifest_node)
+                if test_case:
+                    self.patch_dbt_test_case_description(test_case, description)
+                elif self._missing_test_column(target):
+                    dbt_test[DbtCommonEnum.SKIPPED_MISSING_COLUMN.value] = True
+                    self.status.warning(
+                        test_case_fqn,
+                        f"Skipped dbt test [{manifest_node.name}]: column [{target.column_path}] does not exist"
+                        f" in table [{target.table_fqn}]. Fix the column name in the dbt schema.yml, or re-run"
+                        " the metadata ingestion of the table if the column was added recently.",
+                    )
+                else:
+                    entity_type = EntityType.COLUMN if target.column_path else EntityType.TABLE
+                    test_definition_name = get_dbt_test_definition_name(manifest_node, entity_type)
+                    yield Either(
+                        right=CreateTestCaseRequest.model_validate(
+                            {
+                                "name": manifest_node.name,
+                                "description": description,
+                                "testDefinition": fqn.quote_name(test_definition_name),
+                                "entityLink": target.entity_link,
+                                "parameterValues": create_test_case_parameter_values(dbt_test),
+                            }
                         )
-                    elif test_case is None:
-                        # Create the test case only if it does not exist
-                        entity_type = EntityType.COLUMN if column_name else EntityType.TABLE
-                        test_definition_name = get_dbt_test_definition_name(manifest_node, entity_type)
-                        yield Either(
-                            right=CreateTestCaseRequest(
-                                name=manifest_node.name,
-                                description=Markdown(description) if description else None,
-                                testDefinition=FullyQualifiedEntityName(fqn.quote_name(test_definition_name)),
-                                entityLink=entity_link_str,
-                                parameterValues=create_test_case_parameter_values(dbt_test),
-                                displayName=None,
-                                owners=None,
-                            )
-                        )
-                    else:
-                        logger.debug(f"Test case Already Exists: {test_case_fqn}")
-                        self.patch_dbt_test_case_description(test_case, description)
+                    )
         except Exception as err:  # pylint: disable=broad-except
             yield Either(
                 left=StackTraceError(
@@ -2308,31 +2299,12 @@ class DbtSource(DbtServiceSource):
                 )
             )
 
-    def _dbt_test_column_name(self, dbt_test: dict) -> str | None:
-        column_key = DbtCommonEnum.RESOLVED_COLUMN_NAME.value
-        if column_key not in dbt_test:
-
-            def column_exists(column_name: str) -> bool:
-                table_fqn = get_dbt_test_primary_table_fqn(dbt_test)
-                table = self.metadata.get_by_name(entity=Table, fqn=table_fqn) if table_fqn else None
-                return table is not None and resolve_column_path(table, column_name)[0] is not None
-
-            dbt_test[column_key] = get_manifest_column_name(
-                dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value), column_exists=column_exists
-            )
-        return dbt_test[column_key]
-
-    def _missing_test_column(self, table_fqn: str, column_name: str | None) -> str | None:
-        """
-        The column a dbt test names when the table in OpenMetadata provably lacks it. An
-        unknown table or one without columns is left for the server to judge.
-        """
-        if not column_name:
-            return None
-        table = self.metadata.get_by_name(entity=Table, fqn=table_fqn)
-        if table and table.columns and resolve_column_path(table, column_name, encoded=True)[0] is None:
-            return column_name
-        return None
+    def _missing_test_column(self, target: DbtTestTarget) -> bool:
+        """Whether the catalog table is known to lack the target column."""
+        if not target.column_path or not target.table_fqn or target.column_verified:
+            return False
+        table = self.metadata.get_by_name(entity=Table, fqn=target.table_fqn)
+        return bool(table and table.columns and resolve_column_path(table, target.column_path)[0] is None)
 
     def patch_dbt_test_case_description(self, test_case: TestCase, description: Optional[str]) -> None:  # noqa: UP045
         """
@@ -2529,12 +2501,9 @@ class DbtSource(DbtServiceSource):
 
                 # Results belong to the single table the test case was created against,
                 # which for multi-upstream tests is not every entry in the upstream list
-                table_fqn = get_dbt_test_primary_table_fqn(dbt_test)
-                if table_fqn:
-                    column_name = self._dbt_test_column_name(dbt_test)
-                    test_case_fqn = get_dbt_test_case_fqn(
-                        get_dbt_test_entity_link(table_fqn, column_name), manifest_node.name
-                    )
+                target = resolve_dbt_test_target(dbt_test, self.metadata)
+                if target.entity_link:
+                    test_case_fqn = get_dbt_test_case_fqn(target.entity_link, manifest_node.name)
 
                     logger.debug(f"Adding test case results to {test_case_fqn} ")
                     try:

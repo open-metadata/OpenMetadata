@@ -12,10 +12,13 @@
 Models required for dbt
 """
 
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional  # noqa: UP035
 from uuid import UUID
 
 from pydantic import BaseModel
+
+from metadata.generated.schema.tests.testCase import TestCase
 
 
 class DbtFiles(BaseModel):
@@ -68,3 +71,14 @@ class UpstreamNode(BaseModel):
     qualified_name: Optional[str] = None  # noqa: UP045
     fqn: str
     table_id: Optional[UUID] = None  # noqa: UP045
+
+
+@dataclass(frozen=True)
+class DbtTestTarget:
+    """The resolved table or column address shared by the test stages."""
+
+    table_fqn: str | None
+    column_path: str | None
+    entity_link: str | None
+    column_verified: bool = False
+    existing_case: TestCase | None = None
