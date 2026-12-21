@@ -10,7 +10,7 @@
 #  limitations under the License.
 
 """
-Read files as string from S3
+Read files from Azure Data Lake Storage
 """
 
 import traceback
@@ -28,18 +28,10 @@ AZURE_PATH = "abfs://{bucket_name}@{account_name}.dfs.core.windows.net/{key}"
 
 
 def return_azure_storage_options(config_source: AzureConfig) -> dict[str, str]:
-    """
-    Build the Azure Storage options to pass to the readers.
-    We are not adding the `account_name` since it is added in the path.
-    If we pass it here as well we'll get an error reading the data:
-      "got multiple values for argument 'account_name'"
+    """Forward complete service-principal credentials, as AzureClient does.
 
-    Mirroring ``AzureClient.create_client``, the service-principal fields
-    (``tenantId`` / ``clientId`` / ``clientSecret``) are only forwarded when
-    all three are set. Any partial set returns ``{}`` so adlfs falls back to
-    its own credential resolution (e.g. ``DefaultAzureCredential``) for
-    managed-identity / ``accountName``-only configurations, instead of
-    receiving an unusable partial credential set.
+    With partial credentials, adlfs resolves authentication itself. The account
+    name comes from the file URL or the filesystem constructor.
     """
     connection_args = config_source.securityConfig
     if not (connection_args and connection_args.tenantId and connection_args.clientId and connection_args.clientSecret):
