@@ -22,7 +22,6 @@ import {
 } from '../../../../generated/tests/testCaseIncidentGroup';
 import { useDomainStore } from '../../../../hooks/useDomainStore';
 import { permissionQueryKeys } from '../../../../hooks/useEntityPermissions/permissionQueryKeys';
-import { queryClient as appQueryClient } from '../../../../queryClient';
 import { getListTestCaseIncidentStatus } from '../../../../rest/incidentManagerAPI';
 import { runQueryNotificationsSynchronously } from '../../../../test/unit/test-utils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
@@ -64,24 +63,29 @@ const INCIDENTS = [{ id: 'incident-1' }, { id: 'incident-2' }];
 
 runQueryNotificationsSynchronously();
 
-const createQueryWrapper = () => {
-  const queryClient = new QueryClient({
+const createQueryClient = () =>
+  new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
 
-  return ({ children }: { children: ReactNode }) => (
-    <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-  );
-};
-
-const renderIncidents = (group?: TestCaseIncidentGroup) =>
+const renderIncidents = (
+  group?: TestCaseIncidentGroup,
+  queryClient = createQueryClient()
+) =>
   renderHook(
     ({ current }) =>
       useIncidentGroupIncidents({
         group: current,
         filters: FILTERS,
       }),
-    { initialProps: { current: group }, wrapper: createQueryWrapper() }
+    {
+      initialProps: { current: group },
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={queryClient}>
+          {children}
+        </QueryClientProvider>
+      ),
+    }
   );
 
 describe('useIncidentGroupIncidents', () => {
@@ -132,7 +136,11 @@ describe('useIncidentGroupIncidents', () => {
         },
       },
     });
-    const { result } = renderIncidents(GROUP);
+    // Kept after its last observer leaves, as the app's client keeps it.
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { result } = renderIncidents(GROUP, queryClient);
 
     await waitFor(() =>
       expect(result.current.permissionsByFqn).toEqual({
@@ -144,7 +152,7 @@ describe('useIncidentGroupIncidents', () => {
       expect.objectContaining({ includePermissions: true })
     );
     expect(
-      appQueryClient.getQueryData(
+      queryClient.getQueryData(
         permissionQueryKeys.entity(ResourceEntity.TEST_CASE, 'svc.tc1')
       )
     ).toEqual({ EditStatus: true });
@@ -237,18 +245,11 @@ describe('useIncidentGroupIncidents', () => {
         resolveList = resolve;
       })
     );
+    // Keeps an unobserved entry, so a late write would still be seen.
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
-    appQueryClient.clear();
-    renderHook(
-      () => useIncidentGroupIncidents({ group: GROUP, filters: FILTERS }),
-      {
-        wrapper: ({ children }: { children: ReactNode }) => (
-          <QueryClientProvider client={client}>{children}</QueryClientProvider>
-        ),
-      }
-    );
+    renderIncidents(GROUP, client);
     await waitFor(() => expect(mockList).toHaveBeenCalled());
 
     // A sign-out clears the cache while the page is still on its way.
@@ -269,7 +270,7 @@ describe('useIncidentGroupIncidents', () => {
     });
 
     expect(
-      appQueryClient.getQueryData(
+      client.getQueryData(
         permissionQueryKeys.entity(ResourceEntity.TEST_CASE, 'svc.tc1')
       )
     ).toBeUndefined();

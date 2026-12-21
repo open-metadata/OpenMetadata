@@ -129,15 +129,12 @@ export const useIncidentList = ({
           ...pre,
           options: assigneeOptions,
         }));
-        setTestCaseListData((prev) => ({
-          ...prev,
-          data,
-          permissionsByFqn: cacheInlinePermissions(
-            ResourceEntity.TEST_CASE,
-            data.map((incident) => incident.testCaseReference),
-            entityPermissions
-          ),
-        }));
+        const permissionsByFqn = cacheInlinePermissions(
+          ResourceEntity.TEST_CASE,
+          data.map((incident) => incident.testCaseReference),
+          entityPermissions
+        );
+        setTestCaseListData((prev) => ({ ...prev, data, permissionsByFqn }));
         handlePagingChange(paging);
       } catch (error) {
         if (requestId === latestRequestId.current) {

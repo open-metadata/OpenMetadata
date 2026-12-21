@@ -11,7 +11,12 @@
  *  limitations under the License.
  */
 
-import { skipToken, useQuery } from '@tanstack/react-query';
+import {
+  QueryClient,
+  skipToken,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useCallback, useEffect, useRef } from 'react';
 import { DEFAULT_DOMAIN_VALUE } from '../../../../constants/constants';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
@@ -50,7 +55,7 @@ const NO_PERMISSIONS: Record<string, OperationPermission> = {};
  */
 const readIncidentPage = async (
   params: TestCaseIncidentStatusParams,
-  signal: AbortSignal
+  { signal, client }: { signal: AbortSignal; client: QueryClient }
 ) => {
   const response = await getListTestCaseIncidentStatus({
     ...params,
@@ -64,7 +69,8 @@ const readIncidentPage = async (
       : cacheInlinePermissions(
           ResourceEntity.TEST_CASE,
           response.data.map((incident) => incident.testCaseReference),
-          response.entityPermissions
+          response.entityPermissions,
+          client
         ),
   };
 };
@@ -96,6 +102,7 @@ export const useIncidentGroupIncidents = ({
   const groupRef = useRef(group);
   groupRef.current = group;
 
+  const queryClient = useQueryClient();
   const incidentsQuery = useQuery({
     queryKey: incidentGroupIncidentsQueryKey({
       groupKey,
@@ -119,7 +126,7 @@ export const useIncidentGroupIncidents = ({
               limit: pageSize,
               page: currentPage,
             },
-            signal
+            { signal, client: queryClient }
           )
       : skipToken,
     placeholderData: (previous, previousQuery) =>

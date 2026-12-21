@@ -13,6 +13,7 @@
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../enums/permissions.enum';
 import { ResourcePermission } from '../../generated/entity/policies/accessControl/resourcePermission';
+import { QueryClient } from '@tanstack/react-query';
 import { queryClient } from '../../queryClient';
 import { getOperationPermissions } from '../../utils/PermissionsUtils';
 import { permissionQueryKeys } from './permissionQueryKeys';
@@ -24,18 +25,20 @@ type ListedEntity = { id?: string; fullyQualifiedName?: string };
  * the request asks for `includePermissions=true`) as each listed entity's
  * permissions keyed by FQN. Each one is also published under the key the
  * per-entity fetch writes, so a drawer or detail page opened from the list
- * reads it instead of asking again.
+ * reads it instead of asking again. `client` is the app's query client unless
+ * the caller reads through another one (`useQueryClient()`).
  */
 export const cacheInlinePermissions = (
   resource: ResourceEntity,
   entities: Array<ListedEntity | undefined>,
-  entityPermissions?: Record<string, ResourcePermission>
+  entityPermissions?: Record<string, ResourcePermission>,
+  client: QueryClient = queryClient
 ): Record<string, OperationPermission> =>
   entities.reduce<Record<string, OperationPermission>>((byFqn, entity) => {
     const permission = entity?.id ? entityPermissions?.[entity.id] : undefined;
     if (permission && entity?.fullyQualifiedName) {
       const operations = getOperationPermissions(permission);
-      queryClient.setQueryData(
+      client.setQueryData(
         permissionQueryKeys.entity(resource, entity.fullyQualifiedName),
         operations
       );
