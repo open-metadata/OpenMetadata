@@ -213,6 +213,15 @@ public class K8sIngestionPipelineResourceIT {
         .count();
   }
 
+  private static List<String> waitingReasons(V1Pod pod) {
+    return pod.getStatus() == null || pod.getStatus().getContainerStatuses() == null
+        ? List.of()
+        : pod.getStatus().getContainerStatuses().stream()
+            .filter(status -> status.getState() != null && status.getState().getWaiting() != null)
+            .map(status -> status.getState().getWaiting().getReason())
+            .toList();
+  }
+
   private static boolean ownedByAnyJob(V1Pod pod, Set<String> jobNames) {
     List<V1OwnerReference> owners = pod.getMetadata().getOwnerReferences();
     return owners != null
@@ -392,6 +401,22 @@ public class K8sIngestionPipelineResourceIT {
                 return false;
               }
             });
+
+    // The run's Secret was written before its Job and is now owned by it, so the pod never waits
+    // for its config, and the sweep finds the Secret by its label if a start is cut short.
+    V1Job job = pipelineJobs(sanitizedName).getFirst();
+    String jobName = job.getMetadata().getName();
+    V1Secret runSecret = coreApi.readNamespacedSecret(jobName, K8S_NAMESPACE).execute();
+    assertEquals("true", runSecret.getMetadata().getLabels().get("openmetadata.org/run-config"));
+    V1OwnerReference owner = runSecret.getMetadata().getOwnerReferences().getFirst();
+    assertEquals("Job", owner.getKind());
+    assertEquals(job.getMetadata().getUid(), owner.getUid());
+    assertNull(job.getSpec().getSuspend(), "the Job starts as created: its Secret already exists");
+    assertTrue(
+        pipelinePods(sanitizedName).stream()
+            .flatMap(pod -> waitingReasons(pod).stream())
+            .noneMatch("CreateContainerConfigError"::equals),
+        "no pod of the run waits for a missing Secret");
 
     LOG.info("Pipeline run triggered successfully with K8s backend");
   }

@@ -21,11 +21,9 @@ import com.google.common.annotations.VisibleForTesting;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
 import io.kubernetes.client.custom.Quantity;
-import io.kubernetes.client.custom.V1Patch;
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.Configuration;
-import io.kubernetes.client.openapi.JSON;
 import io.kubernetes.client.openapi.apis.BatchV1Api;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
 import io.kubernetes.client.openapi.apis.CustomObjectsApi;
@@ -41,22 +39,19 @@ import io.kubernetes.client.openapi.models.V1JobSpec;
 import io.kubernetes.client.openapi.models.V1JobTemplateSpec;
 import io.kubernetes.client.openapi.models.V1ObjectFieldSelector;
 import io.kubernetes.client.openapi.models.V1ObjectMeta;
-import io.kubernetes.client.openapi.models.V1OwnerReference;
 import io.kubernetes.client.openapi.models.V1PodSecurityContext;
 import io.kubernetes.client.openapi.models.V1PodSpec;
 import io.kubernetes.client.openapi.models.V1PodTemplateSpec;
 import io.kubernetes.client.openapi.models.V1ResourceRequirements;
 import io.kubernetes.client.openapi.models.V1Secret;
 import io.kubernetes.client.openapi.models.V1SecretKeySelector;
-import io.kubernetes.client.openapi.models.V1SecretList;
 import io.kubernetes.client.openapi.models.V1SecurityContext;
 import io.kubernetes.client.util.ClientBuilder;
 import io.kubernetes.client.util.Config;
-import io.kubernetes.client.util.PatchUtils;
 import jakarta.ws.rs.core.Response.Status;
 import java.io.IOException;
 import java.io.StringReader;
-import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
@@ -68,8 +63,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
-import okhttp3.Call;
 import okhttp3.HttpUrl;
 import okhttp3.Request;
 import okhttp3.Response;
@@ -124,7 +119,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private static final String LABEL_APP = "app.kubernetes.io/name";
   private static final String LABEL_COMPONENT = "app.kubernetes.io/component";
   private static final String LABEL_MANAGED_BY = "app.kubernetes.io/managed-by";
-  private static final String LABEL_PIPELINE = "app.kubernetes.io/pipeline";
+  static final String LABEL_PIPELINE = "app.kubernetes.io/pipeline";
   private static final String LABEL_PIPELINE_TYPE = "app.kubernetes.io/pipeline-type";
   private static final String LABEL_RUN_ID = "app.kubernetes.io/run-id";
   private static final String OMJOB_LABEL_POD_TYPE = "omjob.pipelines.openmetadata.org/pod-type";
@@ -181,13 +176,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private static final String RESTART_POLICY_NEVER = "Never";
   private static final String PROPAGATION_POLICY_BACKGROUND = "Background";
   private static final String CONCURRENCY_POLICY_FORBID = "Forbid";
-  private static final String SECRET_KEY_CONFIG = "config";
-  private static final String JOB_API_VERSION = "batch/v1";
-  private static final String JOB_KIND = "Job";
   private static final String OMJOB_KIND = "OMJob";
-  // A one-off run's Job is created suspended and resumed once its config Secret exists.
-  private static final String RESUME_JOB_PATCH =
-      "[{\"op\":\"replace\",\"path\":\"/spec/suspend\",\"value\":false}]";
   private static final Set<String> JOB_FINISHED_CONDITIONS = Set.of("Complete", "Failed");
   private static final String CONDITION_TRUE = "True";
   private static final Set<String> OMJOB_TERMINAL_PHASES = Set.of("Succeeded", "Failed");
@@ -202,9 +191,6 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private static final String NAMESPACE_PREFIX = " in namespace: ";
   private static final String KUBERNETES_CLUSTER_PREFIX = "Kubernetes cluster - namespace: ";
   private static final int KUBERNETES_NAME_MAX_LENGTH = 63;
-  private static final int HTTP_CONFLICT = 409;
-  // The code of an ApiException raised when the connection failed before any answer arrived.
-  private static final int NO_ANSWER = 0;
   private static final String KUBERNETES_CLUSTER = "Kubernetes cluster";
   private static final String NO_LOGS_MESSAGE = "No logs available for pod: ";
   private static final String NO_PODS_MESSAGE = "No pods found for this pipeline";
@@ -295,6 +281,12 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private final ValidateSSLClientConfig sslConfig;
   private final boolean useOMJobOperator;
 
+  // One-off runs: their config Secrets, the two run kinds, and the kind this client starts
+  private final RunSecrets runSecrets;
+  private final RunLauncher launcher;
+  private final JobRunKind jobRuns;
+  private final RunKind<?> runKind;
+
   public K8sPipelineClient(PipelineServiceClientConfiguration clientConfig) {
     super(clientConfig);
     this.setPlatform(PLATFORM);
@@ -328,10 +320,35 @@ public class K8sPipelineClient extends PipelineServiceClient {
             : null;
     this.useOMJobOperator =
         Boolean.parseBoolean(getStringParam(params, USE_OM_JOB_OPERATOR_KEY, "false"));
+    String namespace = k8sConfig.getNamespace();
+    this.runSecrets =
+        new RunSecrets(
+            () -> coreApi, namespace, this::executeWithRetry, podAnnotations(), Clock.systemUTC());
+    this.launcher = new RunLauncher(runSecrets);
+    this.jobRuns =
+        new JobRunKind(
+            () -> batchApi,
+            namespace,
+            this::executeWithRetry,
+            new RunKind.Builders<>(
+                this::buildJob,
+                (app, runId) -> buildApplicationJob(app, runId, applicationRunName(app, runId))));
+    this.runKind =
+        useOMJobOperator
+            ? new OMJobRunKind(
+                () -> customObjectsApi,
+                namespace,
+                this::executeWithRetry,
+                new RunKind.Builders<>(
+                    this::buildOMJob,
+                    (app, runId) ->
+                        buildApplicationOMJob(app, runId, applicationRunName(app, runId))))
+            : jobRuns;
 
     // Validate k8sConfig.getNamespace() exists
     if (!skipInit) {
       validateNamespaceExists();
+      runSecrets.sweepIfDue();
     }
 
     LOG.info(
@@ -370,7 +387,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
   }
 
   /** Execute a K8s API call with retry logic. */
-  private <T> T executeWithRetry(K8sApiCall<T> call) throws ApiException {
+  private <T> T executeWithRetry(K8sCalls.Call<T> call) throws ApiException {
     try {
       return Retry.decorateCheckedSupplier(retry, call::execute).get();
     } catch (Throwable t) {
@@ -380,18 +397,6 @@ public class K8sPipelineClient extends PipelineServiceClient {
       LOG.error("K8s API call failed after retries", t);
       throw new PipelineServiceClientException(K8S_API_CALL_FAILED + t.getMessage());
     }
-  }
-
-  /** Functional interface for K8s API calls that can throw ApiException. */
-  @FunctionalInterface
-  private interface K8sApiCall<T> {
-    T execute() throws ApiException;
-  }
-
-  /** A K8s API call made for its effect alone. */
-  @FunctionalInterface
-  private interface K8sApiAction {
-    void run() throws ApiException;
   }
 
   private ApiClient initializeK8sClient(Map<String, Object> params) {
@@ -451,7 +456,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
       try {
         // The Secret holds the workflow config the scheduled pods read, so it is written first
         V1Secret secret = buildSecret(ingestionPipeline, service);
-        boolean created = createOrUpdateSecret(secret);
+        boolean created = runSecrets.write(secret);
         if (created) {
           final String secretName = secret.getMetadata().getName();
           rollbacks.add(() -> safeDeleteSecret(secretName));
@@ -492,6 +497,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
         }
 
         deleteEarlierReleaseConfigMap(ingestionPipeline);
+        runSecrets.sweepIfDue();
 
         ingestionPipeline.setDeployed(true);
         LOG.info("Pipeline deployment completed successfully [correlationId={}]", correlationId);
@@ -531,7 +537,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
   /** Safe delete methods for rollback - swallow exceptions */
   private void safeDeleteSecret(String name) {
     try {
-      deleteSecretIfExists(name);
+      runSecrets.delete(name);
     } catch (Exception e) {
       LOG.debug("Rollback: failed to delete Secret {}: {}", name, e.getMessage());
     }
@@ -625,24 +631,12 @@ public class K8sPipelineClient extends PipelineServiceClient {
       LOG.info("Running pipeline [correlationId={}]", correlationId);
       String workflowConfig = buildWorkflowConfigWithOverrides(ingestionPipeline, service, config);
 
-      if (useOMJobOperator) {
-        // Use OMJob operator for guaranteed exit handler execution
-        startRunOMJob(buildOMJob(ingestionPipeline, runId), workflowConfig);
-        LOG.info(
-            "Created OMJob {} for pipeline {} [correlationId={}]",
-            jobName,
-            pipelineName,
-            correlationId);
-      } else {
-        // Use regular Job with lifecycle hooks
-        V1Job job = buildJob(ingestionPipeline, runId);
-        startRunJob(job, createRunJob(job), workflowConfig);
-        LOG.info(
-            "Created Job {} for pipeline {} [correlationId={}]",
-            jobName,
-            pipelineName,
-            correlationId);
-      }
+      startRun(runKind, kind -> kind.ingestionRun(ingestionPipeline, runId), workflowConfig);
+      LOG.info(
+          "Started run {} for pipeline {} [correlationId={}]",
+          jobName,
+          pipelineName,
+          correlationId);
       return buildSuccessResponse(
               "Pipeline triggered successfully", Map.of("runId", runId, "jobName", jobName))
           .withRunId(runId);
@@ -708,13 +702,13 @@ public class K8sPipelineClient extends PipelineServiceClient {
       }
 
       try {
-        deleteSecretIfExists(SECRET_PREFIX + pipelineName);
+        runSecrets.delete(SECRET_PREFIX + pipelineName);
       } catch (ApiException e) {
         errors.add("Failed to delete secret: " + parseK8sErrorMessage(e));
       }
 
       try {
-        deleteRunSecretsForPipeline(pipelineName);
+        runSecrets.deleteForPipeline(pipelineName);
       } catch (ApiException e) {
         errors.add("Failed to delete run secrets: " + parseK8sErrorMessage(e));
       }
@@ -1075,8 +1069,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
     LOG.info("Running automation workflow: {} with runId: {}", workflowName, runId);
 
     try {
-      V1Job job = buildAutomationJob(runId, jobName);
-      startRunJob(job, createRunJob(job), JsonUtils.pojoToJson(workflow));
+      launcher.start(jobRuns, buildAutomationJob(runId, jobName), JsonUtils.pojoToJson(workflow));
 
       return buildSuccessResponse(
           "Automation workflow triggered", Map.of("runId", runId, "jobName", jobName));
@@ -1092,19 +1085,15 @@ public class K8sPipelineClient extends PipelineServiceClient {
   public PipelineServiceClientResponse runApplicationFlow(App application) {
     String appName = sanitizeName(application.getName());
     String runId = UUID.randomUUID().toString();
-    String jobName =
-        buildKubernetesName("om-app-", application.getName(), "-" + runId.substring(0, 8));
+    String jobName = applicationRunName(application, runId);
 
     LOG.info("Running application: {} with runId: {}", appName, runId);
 
     try {
-      String applicationConfig = JsonUtils.pojoToJson(application);
-      if (useOMJobOperator) {
-        startRunOMJob(buildApplicationOMJob(application, runId, jobName), applicationConfig);
-      } else {
-        V1Job job = buildApplicationJob(application, runId, jobName);
-        startRunJob(job, createRunJob(job), applicationConfig);
-      }
+      startRun(
+          runKind,
+          kind -> kind.applicationRun(application, runId),
+          JsonUtils.pojoToJson(application));
 
       return buildSuccessResponse(
           "Application triggered", Map.of("runId", runId, "jobName", jobName));
@@ -1114,6 +1103,16 @@ public class K8sPipelineClient extends PipelineServiceClient {
       throw IngestionPipelineDeploymentException.byMessage(
           appName, TRIGGER_ERROR, e.getResponseBody());
     }
+  }
+
+  private String applicationRunName(App application, String runId) {
+    return buildKubernetesName("om-app-", application.getName(), "-" + runId.substring(0, 8));
+  }
+
+  /** Builds a one-off run of {@code kind} and starts it through the launcher. */
+  private <R> void startRun(RunKind<R> kind, Function<RunKind<R>, R> build, String config)
+      throws ApiException {
+    launcher.start(kind, build.apply(kind), config);
   }
 
   @Override
@@ -1374,13 +1373,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
             .namespace(k8sConfig.getNamespace())
             .labels(buildLabels(pipeline, null))
             .annotations(podAnnotations());
-    return buildConfigSecret(metadata, buildWorkflowConfig(pipeline, service));
-  }
-
-  private static V1Secret buildConfigSecret(V1ObjectMeta metadata, String config) {
-    return new V1Secret()
-        .metadata(metadata)
-        .data(Map.of(SECRET_KEY_CONFIG, config.getBytes(StandardCharsets.UTF_8)));
+    return RunSecrets.configSecret(metadata, buildWorkflowConfig(pipeline, service));
   }
 
   private String pipelineSecretName(IngestionPipeline pipeline) {
@@ -1393,195 +1386,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
         .name(ENV_CONFIG)
         .valueFrom(
             new V1EnvVarSource()
-                .secretKeyRef(new V1SecretKeySelector().name(secretName).key(SECRET_KEY_CONFIG)));
-  }
-
-  /**
-   * Starts a one-off run's Job, which was created suspended, once its config Secret exists: the
-   * Secret is written owned by the Job, then the Job is resumed and only then creates its pod. A pod
-   * started before the Secret exists would fail with {@code CreateContainerConfigError} and wait
-   * for the kubelet's next sync. A Job that cannot get there is deleted, and its Secret with it.
-   */
-  private void startRunJob(V1Job job, V1Job createdJob, String config) throws ApiException {
-    String name = job.getMetadata().getName();
-    V1OwnerReference owner =
-        new V1OwnerReference()
-            .apiVersion(JOB_API_VERSION)
-            .kind(JOB_KIND)
-            .name(name)
-            .uid(createdJob.getMetadata().getUid());
-    K8sApiAction deleteJob = () -> deleteJobIfExists(name);
-    runStartStep(
-        name,
-        () -> createRunConfigSecret(name, job.getMetadata().getLabels(), config, List.of(owner)),
-        deleteJob);
-    runStartStep(name, () -> resumeJob(name), deleteJob);
-  }
-
-  /**
-   * Starts a one-off run's OMJob once its config Secret exists. An OMJob cannot be created
-   * suspended, so the Secret comes first, without an owner and with the run's labels, and gets the
-   * OMJob as its owner once the OMJob exists. A run that cannot get there is deleted with its
-   * Secret.
-   */
-  private void startRunOMJob(OMJob omJob, String config) throws ApiException {
-    String name = omJob.getMetadata().getName();
-    createRunConfigSecret(name, omJob.getMetadata().getLabels(), config, List.of());
-    K8sApiAction deleteSecret = () -> deleteSecretIfExists(name);
-    Object createdOMJob = runStartStep(name, () -> createRunOMJob(omJob), deleteSecret);
-    V1OwnerReference owner =
-        new V1OwnerReference()
-            .apiVersion(OMJOB_GROUP + "/" + OMJOB_VERSION)
-            .kind(OMJOB_KIND)
-            .name(name)
-            .uid(customObjectUid(createdOMJob));
-    runStartStep(
-        name, () -> ownRunConfigSecret(name, owner), () -> deleteOMJobIfExists(name), deleteSecret);
-  }
-
-  /** Writes the Secret a one-off run's pods read their config from, named after the run. */
-  private V1Secret createRunConfigSecret(
-      String runName, Map<String, String> labels, String config, List<V1OwnerReference> owners)
-      throws ApiException {
-    String namespace = k8sConfig.getNamespace();
-    V1ObjectMeta metadata =
-        new V1ObjectMeta()
-            .name(runName)
-            .namespace(namespace)
-            .labels(labels)
-            .annotations(podAnnotations())
-            .ownerReferences(owners);
-    V1Secret secret = buildConfigSecret(metadata, config);
-    return createRunObject(
-        () -> coreApi.createNamespacedSecret(namespace, secret).execute(),
-        () -> coreApi.readNamespacedSecret(runName, namespace).execute());
-  }
-
-  private Object resumeJob(String name) throws ApiException {
-    String namespace = k8sConfig.getNamespace();
-    V1Patch patch = new V1Patch(RESUME_JOB_PATCH);
-    return executeWithRetry(
-        () ->
-            jsonPatch(
-                batchApi.getApiClient(),
-                batchApi.patchNamespacedJob(name, namespace, patch).buildCall(null)));
-  }
-
-  private Object ownRunConfigSecret(String name, V1OwnerReference owner) throws ApiException {
-    String namespace = k8sConfig.getNamespace();
-    V1Patch patch =
-        new V1Patch(
-            JSON.serialize(
-                List.of(
-                    Map.of(
-                        "op",
-                        "add",
-                        "path",
-                        "/metadata/ownerReferences",
-                        "value",
-                        List.of(owner)))));
-    return executeWithRetry(
-        () ->
-            jsonPatch(
-                coreApi.getApiClient(),
-                coreApi.patchNamespacedSecret(name, namespace, patch).buildCall(null)));
-  }
-
-  /**
-   * Sends a JSON Patch. The generated client would send it as {@code application/json}, which the
-   * API server rejects for a PATCH, so {@link PatchUtils} resends the built call with the patch
-   * type. Nothing reads the patched object it answers with.
-   */
-  private static Object jsonPatch(ApiClient apiClient, Call call) throws ApiException {
-    return PatchUtils.patch(Object.class, () -> call, V1Patch.PATCH_FORMAT_JSON_PATCH, apiClient);
-  }
-
-  /** Runs one step of starting a one-off run; if it fails, deletes what the run has so far. */
-  private <T> T runStartStep(String runName, K8sApiCall<T> step, K8sApiAction... cleanup)
-      throws ApiException {
-    try {
-      return step.execute();
-    } catch (ApiException | PipelineServiceClientException e) {
-      for (K8sApiAction delete : cleanup) {
-        deleteAfterFailedStart(runName, delete);
-      }
-      throw e;
-    }
-  }
-
-  private V1Job createRunJob(V1Job job) throws ApiException {
-    String namespace = k8sConfig.getNamespace();
-    return createRunObject(
-        () -> batchApi.createNamespacedJob(namespace, job).execute(),
-        () -> batchApi.readNamespacedJob(job.getMetadata().getName(), namespace).execute());
-  }
-
-  private Object createRunOMJob(OMJob omJob) throws ApiException {
-    String namespace = k8sConfig.getNamespace();
-    return createRunObject(
-        () ->
-            customObjectsApi
-                .createNamespacedCustomObject(
-                    OMJOB_GROUP, OMJOB_VERSION, namespace, OMJOB_PLURAL, omJob.toMap())
-                .execute(),
-        () ->
-            customObjectsApi
-                .getNamespacedCustomObject(
-                    OMJOB_GROUP,
-                    OMJOB_VERSION,
-                    namespace,
-                    OMJOB_PLURAL,
-                    omJob.getMetadata().getName())
-                .execute());
-  }
-
-  /**
-   * Creates an object of a one-off run, named after the run. A create retried after a server error
-   * may find its first attempt already written and get 409, and a create whose connection drops
-   * before the answer (no status code) may have written it too. The name is unique to the run, so
-   * an object found is this run's, and it is read back in place of the create's answer.
-   */
-  private <T> T createRunObject(K8sApiCall<T> create, K8sApiCall<T> readExisting)
-      throws ApiException {
-    T runObject;
-    try {
-      runObject = executeWithRetry(create);
-    } catch (ApiException e) {
-      if (e.getCode() != HTTP_CONFLICT && e.getCode() != NO_ANSWER) {
-        throw e;
-      }
-      runObject = readWrittenRunObject(readExisting, e);
-    }
-    return runObject;
-  }
-
-  /** Reads back the object a failed create may have written; if that fails too, the create's. */
-  private <T> T readWrittenRunObject(K8sApiCall<T> readExisting, ApiException createFailure)
-      throws ApiException {
-    try {
-      return executeWithRetry(readExisting);
-    } catch (ApiException readFailure) {
-      createFailure.addSuppressed(readFailure);
-      throw createFailure;
-    }
-  }
-
-  private static String customObjectUid(Object customObject) {
-    Object metadata = customObject instanceof Map<?, ?> fields ? fields.get("metadata") : null;
-    return metadata instanceof Map<?, ?> metadataFields
-        ? Objects.toString(metadataFields.get("uid"), null)
-        : null;
-  }
-
-  private void deleteAfterFailedStart(String runName, K8sApiAction delete) {
-    try {
-      delete.run();
-    } catch (ApiException e) {
-      LOG.warn(
-          "Could not clean up run {} after it failed to start: {}",
-          runName,
-          parseK8sErrorMessage(e));
-    }
+                .secretKeyRef(
+                    new V1SecretKeySelector().name(secretName).key(RunSecrets.CONFIG_KEY)));
   }
 
   private V1CronJob buildCronJob(IngestionPipeline pipeline) {
@@ -1818,7 +1624,6 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private V1JobSpec buildJobSpec(IngestionPipeline pipeline, String runId) {
 
     return new V1JobSpec()
-        .suspend(true)
         .backoffLimit(k8sConfig.getBackoffLimit())
         .activeDeadlineSeconds(k8sConfig.getActiveDeadlineSeconds())
         .ttlSecondsAfterFinished(k8sConfig.getTtlSecondsAfterFinished())
@@ -1995,7 +1800,6 @@ public class K8sPipelineClient extends PipelineServiceClient {
                 .annotations(podAnnotations()))
         .spec(
             new V1JobSpec()
-                .suspend(true)
                 .backoffLimit(k8sConfig.getBackoffLimit())
                 .activeDeadlineSeconds(k8sConfig.getActiveDeadlineSeconds())
                 .ttlSecondsAfterFinished(k8sConfig.getTtlSecondsAfterFinished())
@@ -2044,7 +1848,6 @@ public class K8sPipelineClient extends PipelineServiceClient {
                 .annotations(podAnnotations()))
         .spec(
             new V1JobSpec()
-                .suspend(true)
                 .backoffLimit(k8sConfig.getBackoffLimit())
                 .activeDeadlineSeconds(k8sConfig.getActiveDeadlineSeconds())
                 .ttlSecondsAfterFinished(k8sConfig.getTtlSecondsAfterFinished())
@@ -2348,31 +2151,6 @@ public class K8sPipelineClient extends PipelineServiceClient {
   }
 
   /**
-   * Create or update a Secret with optimistic locking.
-   *
-   * @return true if a new resource was created, false if updated
-   */
-  private boolean createOrUpdateSecret(V1Secret secret) throws ApiException {
-    String name = secret.getMetadata().getName();
-    try {
-      V1Secret existing = coreApi.readNamespacedSecret(name, k8sConfig.getNamespace()).execute();
-      // Use resourceVersion for optimistic locking
-      secret.getMetadata().setResourceVersion(existing.getMetadata().getResourceVersion());
-      coreApi.replaceNamespacedSecret(name, k8sConfig.getNamespace(), secret).execute();
-      LOG.debug("Updated Secret: {}", name);
-      return false;
-    } catch (ApiException e) {
-      if (e.getCode() == 404) {
-        coreApi.createNamespacedSecret(k8sConfig.getNamespace(), secret).execute();
-        LOG.debug("Created Secret: {}", name);
-        return true;
-      } else {
-        throw e;
-      }
-    }
-  }
-
-  /**
    * Create or update a CronJob with optimistic locking.
    *
    * @return true if a new resource was created, false if updated
@@ -2536,17 +2314,6 @@ public class K8sPipelineClient extends PipelineServiceClient {
     }
   }
 
-  private void deleteSecretIfExists(String name) throws ApiException {
-    try {
-      coreApi.deleteNamespacedSecret(name, k8sConfig.getNamespace()).execute();
-      LOG.debug("Deleted Secret: {}", name);
-    } catch (ApiException e) {
-      if (e.getCode() != 404) {
-        throw e;
-      }
-    }
-  }
-
   private void deleteConfigMapIfExists(String name) throws ApiException {
     try {
       coreApi.deleteNamespacedConfigMap(name, k8sConfig.getNamespace()).execute();
@@ -2689,21 +2456,6 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private static boolean readsConfigMap(JsonNode run, String configMapName) {
     return run.path("spec").findValues(CONFIG_MAP_KEY_REF).stream()
         .anyMatch(reference -> configMapName.equals(reference.path("name").asText()));
-  }
-
-  /**
-   * The Secrets of the pipeline's one-off runs that outlived them, such as one left unowned when a
-   * run failed to start and its cleanup failed too.
-   */
-  private void deleteRunSecretsForPipeline(String pipelineName) throws ApiException {
-    V1SecretList secrets =
-        coreApi
-            .listNamespacedSecret(k8sConfig.getNamespace())
-            .labelSelector(LABEL_PIPELINE + "=" + pipelineName)
-            .execute();
-    for (V1Secret secret : secrets.getItems()) {
-      deleteSecretIfExists(secret.getMetadata().getName());
-    }
   }
 
   private boolean isJobActive(V1Job job) {

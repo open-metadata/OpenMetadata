@@ -55,7 +55,6 @@ import io.kubernetes.client.openapi.models.V1Job;
 import io.kubernetes.client.openapi.models.V1JobList;
 import io.kubernetes.client.openapi.models.V1JobStatus;
 import io.kubernetes.client.openapi.models.V1ObjectMeta;
-import io.kubernetes.client.openapi.models.V1OwnerReference;
 import io.kubernetes.client.openapi.models.V1PodList;
 import io.kubernetes.client.openapi.models.V1PodSecurityContext;
 import io.kubernetes.client.openapi.models.V1PodSpec;
@@ -143,7 +142,6 @@ class K8sPipelineClientTest {
   @Mock private BatchV1Api.APIlistNamespacedJobRequest listJobRequest;
   @Mock private BatchV1Api.APIdeleteNamespacedJobRequest deleteJobRequest;
   @Mock private BatchV1Api.APIreadNamespacedJobRequest readJobRequest;
-  @Mock private BatchV1Api.APIpatchNamespacedJobRequest patchJobRequest;
   @Mock private BatchV1Api.APIreadNamespacedCronJobRequest readCronJobRequest;
   @Mock private BatchV1Api.APIreplaceNamespacedCronJobRequest replaceCronJobRequest;
   @Mock private BatchV1Api.APIcreateNamespacedCronJobRequest createCronJobRequest;
@@ -175,8 +173,6 @@ class K8sPipelineClientTest {
   private static final String CONFIG_MARKER = "test-jwt-token";
   private static final String JOB_UID = "job-uid";
   private static final String OMJOB_UID = "omjob-uid";
-  private static final String RESUME_JOB_PATCH =
-      "[{\"op\":\"replace\",\"path\":\"/spec/suspend\",\"value\":false}]";
   private static final String SAMPLE_INGESTION_LOG_LINE =
       "2026-03-09 10:20:31,502 - metadata-ingestion - INFO - Workflow finished successfully";
 
@@ -586,7 +582,7 @@ class K8sPipelineClientTest {
   }
 
   /**
-   * A one-off run's config goes to a Secret named after the run and owned by its Job, so the Job
+   * A one-off run's config goes to a Secret named after the run and adopted by its Job, so the Job
    * spec holds no config and Kubernetes deletes the Secret with the Job.
    */
   @Test
@@ -606,22 +602,19 @@ class K8sPipelineClientTest {
 
     V1Secret secret = capturedSecret();
     assertEquals(jobName, secret.getMetadata().getName());
-    assertEquals(job.getMetadata().getLabels(), secret.getMetadata().getLabels());
-    assertOwnedBy(secret, "batch/v1", "Job", jobName, JOB_UID);
+    Map<String, String> runLabels = new HashMap<>(job.getMetadata().getLabels());
+    runLabels.put("openmetadata.org/run-config", "true");
+    assertEquals(runLabels, secret.getMetadata().getLabels());
+    assertSecretOwnedByTheJob(jobName);
     assertTrue(secretConfig(secret).contains(CONFIG_MARKER), "the run's pod needs the config");
   }
 
-  /** A run whose Secret cannot be written could never start, so its Job is deleted again. */
+  /** A run's Secret comes first, so a Job whose Secret cannot be written is never created. */
   @Test
-  void testRunPipelineDeletesTheJobWhenItsSecretCannotBeWritten() throws Exception {
+  void testRunPipelineCreatesNoJobWhenItsSecretCannotBeWritten() throws Exception {
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
-    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
-    when(createJobRequest.execute()).thenReturn(createdJob());
     when(coreApi.createNamespacedSecret(eq(NAMESPACE), any())).thenReturn(createSecretRequest);
     when(createSecretRequest.execute()).thenThrow(new ApiException(403, "Forbidden"));
-    when(batchApi.deleteNamespacedJob(any(), eq(NAMESPACE))).thenReturn(deleteJobRequest);
-    when(deleteJobRequest.propagationPolicy(eq("Background"))).thenReturn(deleteJobRequest);
-    when(deleteJobRequest.execute()).thenReturn(new V1Status());
 
     IngestionPipelineDeploymentException failure =
         assertThrows(
@@ -629,10 +622,8 @@ class K8sPipelineClientTest {
             () -> client.runPipeline(pipeline, testService));
 
     assertEquals(400, failure.getResponse().getStatus());
-    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
-    verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
-    verify(batchApi)
-        .deleteNamespacedJob(eq(jobCaptor.getValue().getMetadata().getName()), eq(NAMESPACE));
+    verify(batchApi, never()).createNamespacedJob(any(), any());
+    verify(coreApi, never()).deleteNamespacedSecret(any(), any());
   }
 
   /** An OMJob's Secret comes first, so an OMJob whose Secret cannot be written is never created. */
@@ -740,60 +731,6 @@ class K8sPipelineClientTest {
   }
 
   /**
-   * A Job is created suspended, given its Secret, then resumed, so the Job controller creates its
-   * pod only once the Secret exists. A pod started before would fail with
-   * CreateContainerConfigError and wait for the kubelet's next sync.
-   */
-  @Test
-  void testRunPipelineStartsTheJobOnlyOnceItsSecretExists() throws Exception {
-    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
-    stubRunJobCreation();
-
-    client.runPipeline(pipeline, testService);
-
-    InOrder order = inOrder(batchApi, coreApi);
-    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
-    order.verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
-    order.verify(coreApi).createNamespacedSecret(eq(NAMESPACE), any());
-    String jobName = jobCaptor.getValue().getMetadata().getName();
-    ArgumentCaptor<V1Patch> patchCaptor = ArgumentCaptor.forClass(V1Patch.class);
-    order.verify(batchApi).patchNamespacedJob(eq(jobName), eq(NAMESPACE), patchCaptor.capture());
-    assertTrue(jobCaptor.getValue().getSpec().getSuspend(), "no pod before the Secret exists");
-    assertEquals(RESUME_JOB_PATCH, sentPatch(patchCaptor));
-  }
-
-  /** A Job that cannot be resumed would never run, so it is deleted, its Secret with it. */
-  @Test
-  void testRunPipelineDeletesTheJobWhenItCannotBeResumed() throws Exception {
-    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
-    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
-    when(createJobRequest.execute()).thenReturn(createdJob());
-    stubSecretCreation();
-    Call generated = generatedPatchCall();
-    when(batchApi.getApiClient()).thenReturn(apiClient);
-    when(batchApi.patchNamespacedJob(any(), eq(NAMESPACE), any())).thenReturn(patchJobRequest);
-    when(patchJobRequest.buildCall(null)).thenReturn(generated);
-    Call sent = stubPatchTransport();
-    when(apiClient.<Object>execute(eq(sent), eq(Object.class)))
-        .thenThrow(new ApiException(403, "Forbidden"));
-    when(batchApi.deleteNamespacedJob(any(), eq(NAMESPACE))).thenReturn(deleteJobRequest);
-    when(deleteJobRequest.propagationPolicy(eq("Background"))).thenReturn(deleteJobRequest);
-    when(deleteJobRequest.execute()).thenReturn(new V1Status());
-
-    IngestionPipelineDeploymentException failure =
-        assertThrows(
-            IngestionPipelineDeploymentException.class,
-            () -> client.runPipeline(pipeline, testService));
-
-    assertEquals(400, failure.getResponse().getStatus());
-    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
-    verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
-    verify(batchApi)
-        .deleteNamespacedJob(eq(jobCaptor.getValue().getMetadata().getName()), eq(NAMESPACE));
-    verify(coreApi, never()).deleteNamespacedSecret(any(), any());
-  }
-
-  /**
    * A Secret create retried after a server error can find its first attempt written and get 409.
    * The Secret is named after the run, so it is this run's: the run is kept and the trigger works.
    */
@@ -808,7 +745,7 @@ class K8sPipelineClientTest {
         .thenThrow(new ApiException(409, "AlreadyExists"));
     when(coreApi.readNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(readSecretRequest);
     when(readSecretRequest.execute()).thenReturn(new V1Secret());
-    stubJobResume();
+    stubSecretOwnerPatch();
 
     PipelineServiceClientResponse response = client.runPipeline(pipeline, testService);
 
@@ -823,7 +760,7 @@ class K8sPipelineClientTest {
 
   /**
    * A Job create retried after a server error can find its first attempt written and get 409. The
-   * Job is named after the run, so it is read back and its Secret is owned by it.
+   * Job is named after the run, so it is read back and adopts its Secret.
    */
   @Test
   void testRunPipelineReadsBackTheJobARetriedCreateFindsWritten() throws Exception {
@@ -835,7 +772,7 @@ class K8sPipelineClientTest {
     when(batchApi.readNamespacedJob(any(), eq(NAMESPACE))).thenReturn(readJobRequest);
     when(readJobRequest.execute()).thenReturn(createdJob());
     stubSecretCreation();
-    stubJobResume();
+    stubSecretOwnerPatch();
 
     PipelineServiceClientResponse response = client.runPipeline(pipeline, testService);
 
@@ -844,7 +781,7 @@ class K8sPipelineClientTest {
     verify(batchApi, times(2)).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
     String jobName = jobCaptor.getValue().getMetadata().getName();
     verify(batchApi).readNamespacedJob(eq(jobName), eq(NAMESPACE));
-    assertOwnedBy(capturedSecret(), "batch/v1", "Job", jobName, JOB_UID);
+    assertSecretOwnedByTheJob(jobName);
   }
 
   @Test
@@ -923,7 +860,7 @@ class K8sPipelineClientTest {
         .createNamespacedCustomObject(any(), any(), any(), any(), any());
   }
 
-  /** An application run's suspended Job is read back the same way, so it never stays suspended. */
+  /** An application run's Job is read back the same way, so it still adopts its Secret. */
   @Test
   void testRunApplicationFlowReadsBackTheJobWhoseCreateGotNoAnswer() throws Exception {
     when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
@@ -932,7 +869,7 @@ class K8sPipelineClientTest {
     when(batchApi.readNamespacedJob(any(), eq(NAMESPACE))).thenReturn(readJobRequest);
     when(readJobRequest.execute()).thenReturn(createdJob());
     stubSecretCreation();
-    stubJobResume();
+    stubSecretOwnerPatch();
 
     PipelineServiceClientResponse response =
         client.runApplicationFlow(createTestApplication("Query Runner"));
@@ -942,27 +879,19 @@ class K8sPipelineClientTest {
     verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
     String jobName = jobCaptor.getValue().getMetadata().getName();
     verify(batchApi).readNamespacedJob(eq(jobName), eq(NAMESPACE));
-    assertOwnedBy(capturedSecret(), "batch/v1", "Job", jobName, JOB_UID);
+    assertSecretOwnedByTheJob(jobName);
   }
 
   @Test
-  void testRunAutomationsWorkflowDeletesTheJobWhenItsSecretCannotBeWritten() throws Exception {
-    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
-    when(createJobRequest.execute()).thenReturn(createdJob());
+  void testRunAutomationsWorkflowCreatesNoJobWhenItsSecretCannotBeWritten() throws Exception {
     when(coreApi.createNamespacedSecret(eq(NAMESPACE), any())).thenReturn(createSecretRequest);
     when(createSecretRequest.execute()).thenThrow(new ApiException(403, "Forbidden"));
-    when(batchApi.deleteNamespacedJob(any(), eq(NAMESPACE))).thenReturn(deleteJobRequest);
-    when(deleteJobRequest.propagationPolicy(eq("Background"))).thenReturn(deleteJobRequest);
-    when(deleteJobRequest.execute()).thenReturn(new V1Status());
 
     assertThrows(
         IngestionPipelineDeploymentException.class,
         () -> client.runAutomationsWorkflow(createTestWorkflow("Nightly Cleanup")));
 
-    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
-    verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
-    verify(batchApi)
-        .deleteNamespacedJob(eq(jobCaptor.getValue().getMetadata().getName()), eq(NAMESPACE));
+    verify(batchApi, never()).createNamespacedJob(any(), any());
   }
 
   /**
@@ -1663,7 +1592,7 @@ class K8sPipelineClientTest {
         .thenThrow(new ApiException(503, "Service Unavailable"))
         .thenReturn(createdJob());
     stubSecretCreation();
-    stubJobResume();
+    stubSecretOwnerPatch();
 
     PipelineServiceClientResponse response = client.runPipeline(pipeline, testService);
 
@@ -1676,6 +1605,8 @@ class K8sPipelineClientTest {
   void testNoRetryOnNonRetryableError() throws Exception {
     // Tests P0: Retry logic should NOT retry on 4xx errors (except 429)
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    stubSecretCreation();
+    stubSecretDeletion();
 
     when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
     when(createJobRequest.execute()).thenThrow(new ApiException(403, "Forbidden"));
@@ -1691,6 +1622,8 @@ class K8sPipelineClientTest {
   @Test
   void runFailureReadsAsATriggerAndIsA503WhenARetryCanHelp() throws Exception {
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    stubSecretCreation();
+    stubSecretDeletion();
     when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
 
     // Code 0: the request got no answer, so a retry once the cluster API is back can work. The
@@ -1731,6 +1664,8 @@ class K8sPipelineClientTest {
   void testDetailedErrorMessageOnFailure() throws Exception {
     // Tests P1: Detailed error messages with hints
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    stubSecretCreation();
+    stubSecretDeletion();
 
     when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
     ApiException apiException = new ApiException(403, "Forbidden");
@@ -2260,7 +2195,6 @@ class K8sPipelineClientTest {
     reset(batchApi, createJobRequest);
     when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
     when(createJobRequest.execute()).thenReturn(createdJob());
-    stubJobResume();
 
     App application = createTestApplication("Query Runner");
     PipelineServiceClientResponse applicationResponse = client.runApplicationFlow(application);
@@ -2278,7 +2212,7 @@ class K8sPipelineClientTest {
 
   /**
    * An automation workflow's and an application's Jobs read their config from a Secret the Job
-   * owns, like an ingestion run.
+   * adopts, like an ingestion run.
    */
   @Test
   void testAutomationAndApplicationJobsReadTheirConfigFromASecretTheJobOwns() throws Exception {
@@ -2301,11 +2235,10 @@ class K8sPipelineClientTest {
       assertConfigReadFromSecret(
           job.getSpec().getTemplate().getSpec().getContainers().get(0).getEnv(), jobName);
       assertFalse(Yaml.dump(job).contains(CONFIG_MARKER), jobName + " must not carry the config");
-      assertTrue(job.getSpec().getSuspend(), jobName + " must not start before its Secret exists");
-      verify(batchApi).patchNamespacedJob(eq(jobName), eq(NAMESPACE), any());
+      assertNull(job.getSpec().getSuspend(), jobName + " starts once created: its Secret exists");
       V1Secret secret = secretCaptor.getAllValues().get(run);
       assertEquals(jobName, secret.getMetadata().getName());
-      assertOwnedBy(secret, "batch/v1", "Job", jobName, JOB_UID);
+      assertSecretAdoptedBy(jobName, "batch/v1", "Job", JOB_UID);
       assertTrue(secretConfig(secret).contains(CONFIG_MARKER), jobName + " needs the config");
     }
   }
@@ -2403,6 +2336,8 @@ class K8sPipelineClientTest {
 
   @Test
   void testRunAutomationAndApplicationFlowsSurfaceApiFailures() throws Exception {
+    stubSecretCreation();
+    stubSecretDeletion();
     when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
     when(createJobRequest.execute()).thenThrow(new ApiException(500, "job create failed"));
 
@@ -2908,10 +2843,7 @@ class K8sPipelineClientTest {
                 "deleteCronOMJobIfExists",
                 new Class<?>[] {String.class},
                 "missing-cron-omjob"));
-    assertDoesNotThrow(
-        () ->
-            invokePrivate(
-                client, "deleteSecretIfExists", new Class<?>[] {String.class}, "missing-secret"));
+    assertDoesNotThrow(() -> runSecrets().delete("missing-secret"));
     assertDoesNotThrow(
         () ->
             invokePrivate(
@@ -2954,11 +2886,7 @@ class K8sPipelineClientTest {
                 "deleteCronOMJobIfExists",
                 new Class<?>[] {String.class},
                 "failing-cron-omjob"));
-    assertThrows(
-        ApiException.class,
-        () ->
-            invokePrivate(
-                client, "deleteSecretIfExists", new Class<?>[] {String.class}, "failing-secret"));
+    assertThrows(ApiException.class, () -> runSecrets().delete("failing-secret"));
     assertThrows(
         ApiException.class,
         () ->
@@ -3069,16 +2997,7 @@ class K8sPipelineClientTest {
     when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
     when(createJobRequest.execute()).thenReturn(createdJob());
     stubSecretCreation();
-    stubJobResume();
-  }
-
-  /** The Job resume goes out as the generated client builds it and PatchUtils sends it. */
-  private void stubJobResume() throws ApiException {
-    Call generated = generatedPatchCall();
-    when(batchApi.getApiClient()).thenReturn(apiClient);
-    when(batchApi.patchNamespacedJob(any(), eq(NAMESPACE), any())).thenReturn(patchJobRequest);
-    when(patchJobRequest.buildCall(null)).thenReturn(generated);
-    stubPatchSent();
+    stubSecretOwnerPatch();
   }
 
   private void stubSecretOwnerPatch() throws ApiException {
@@ -3114,7 +3033,7 @@ class K8sPipelineClientTest {
     return sent;
   }
 
-  private String sentPatch(ArgumentCaptor<V1Patch> patchCaptor) {
+  private void assertPatchSentAsJsonPatch() {
     ArgumentCaptor<Request> requestCaptor = ArgumentCaptor.forClass(Request.class);
     verify(httpClient).newCall(requestCaptor.capture());
     assertTrue(
@@ -3125,22 +3044,33 @@ class K8sPipelineClientTest {
             .toString()
             .startsWith("application/json-patch+json"),
         "the API server rejects a PATCH typed application/json");
-    return patchCaptor.getValue().getValue();
   }
 
   /** The JSON Patch that makes the OMJob the owner of the Secret named after it. */
   private void assertSecretPatchedToBeOwnedByTheOMJob(String omJobName) throws IOException {
+    assertSecretAdoptedBy(omJobName, "pipelines.openmetadata.org/v1", "OMJob", OMJOB_UID);
+    assertPatchSentAsJsonPatch();
+  }
+
+  private void assertSecretOwnedByTheJob(String jobName) throws IOException {
+    assertSecretAdoptedBy(jobName, "batch/v1", "Job", JOB_UID);
+    assertPatchSentAsJsonPatch();
+  }
+
+  /** The JSON Patch that makes the run the owner of the Secret named after it. */
+  private void assertSecretAdoptedBy(String runName, String apiVersion, String kind, String uid)
+      throws IOException {
     ArgumentCaptor<V1Patch> patchCaptor = ArgumentCaptor.forClass(V1Patch.class);
-    verify(coreApi).patchNamespacedSecret(eq(omJobName), eq(NAMESPACE), patchCaptor.capture());
-    JsonNode operation = new ObjectMapper().readTree(sentPatch(patchCaptor)).get(0);
+    verify(coreApi).patchNamespacedSecret(eq(runName), eq(NAMESPACE), patchCaptor.capture());
+    JsonNode operation = new ObjectMapper().readTree(patchCaptor.getValue().getValue()).get(0);
     assertEquals("add", operation.get("op").asText());
     assertEquals("/metadata/ownerReferences", operation.get("path").asText());
     JsonNode owners = operation.get("value");
     assertEquals(1, owners.size());
-    assertEquals("pipelines.openmetadata.org/v1", owners.get(0).get("apiVersion").asText());
-    assertEquals("OMJob", owners.get(0).get("kind").asText());
-    assertEquals(omJobName, owners.get(0).get("name").asText());
-    assertEquals(OMJOB_UID, owners.get(0).get("uid").asText());
+    assertEquals(apiVersion, owners.get(0).get("apiVersion").asText());
+    assertEquals(kind, owners.get(0).get("kind").asText());
+    assertEquals(runName, owners.get(0).get("name").asText());
+    assertEquals(uid, owners.get(0).get("uid").asText());
   }
 
   private void stubRunOMJobCreation() throws ApiException {
@@ -3199,16 +3129,6 @@ class K8sPipelineClientTest {
             assertFalse(
                 var.getValue() != null && var.getValue().contains(CONFIG_MARKER),
                 var.getName() + " must not carry the config"));
-  }
-
-  private static void assertOwnedBy(
-      V1Secret secret, String apiVersion, String kind, String name, String uid) {
-    V1OwnerReference owner = secret.getMetadata().getOwnerReferences().getFirst();
-    assertEquals(1, secret.getMetadata().getOwnerReferences().size());
-    assertEquals(apiVersion, owner.getApiVersion());
-    assertEquals(kind, owner.getKind());
-    assertEquals(name, owner.getName());
-    assertEquals(uid, owner.getUid());
   }
 
   private IngestionPipeline createTestPipeline(String name, String schedule) {
@@ -3486,6 +3406,16 @@ class K8sPipelineClientTest {
     service.setServiceType(CreateDatabaseService.DatabaseServiceType.Mysql);
 
     return service;
+  }
+
+  private RunSecrets runSecrets() {
+    try {
+      Field field = K8sPipelineClient.class.getDeclaredField("runSecrets");
+      field.setAccessible(true);
+      return (RunSecrets) field.get(client);
+    } catch (ReflectiveOperationException e) {
+      throw new RuntimeException(e);
+    }
   }
 
   private static void setField(Object target, String fieldName, Object value) {
