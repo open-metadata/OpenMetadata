@@ -110,6 +110,15 @@ export const SelectableList = ({
     return selectedItemMap;
   });
 
+  // Latest selection for selectionHandler, so toggles batched before a re-render each
+  // build on the previous one. Written wherever the selection is set, never in render,
+  // so a render that has not applied a queued toggle cannot reset it.
+  const selectedItemsRef = useRef(selectedItemsInternal);
+  const updateSelectedItems = (items: Map<string, EntityReference>) => {
+    selectedItemsRef.current = items;
+    setSelectedItemsInternal(items);
+  };
+
   const [fetching, setFetching] = useState(false);
   const [fetchOptionFailed, setFetchOptionFailed] = useState(false);
   const [updating, setUpdating] = useState(false);
@@ -122,13 +131,10 @@ export const SelectableList = ({
   };
 
   useEffect(() => {
-    setSelectedItemsInternal(() => {
-      const selectedItemMap = new Map();
+    const selectedItemMap = new Map<string, EntityReference>();
 
-      selectedItems.forEach((item) => selectedItemMap.set(item.id, item));
-
-      return selectedItemMap;
-    });
+    selectedItems.forEach((item) => selectedItemMap.set(item.id, item));
+    updateSelectedItems(selectedItemMap);
   }, [selectedItems]);
 
   const sortUniqueListFromSelectedList = useCallback(
@@ -245,20 +251,17 @@ export const SelectableList = ({
 
   const selectionHandler = (item: EntityReference) => {
     if (multiSelect) {
-      setSelectedItemsInternal((itemsMap) => {
-        const id = item.id;
-        const newItemsMap = cloneDeep(itemsMap);
-        if (newItemsMap.has(id)) {
-          newItemsMap?.delete(id);
-        } else {
-          newItemsMap?.set(id, item);
-        }
+      const newItemsMap = cloneDeep(selectedItemsRef.current);
+      if (newItemsMap.has(item.id)) {
+        newItemsMap.delete(item.id);
+      } else {
+        newItemsMap.set(item.id, item);
+      }
 
-        const newSelectedItems = [...newItemsMap.values()];
-        onChange?.(newSelectedItems);
-
-        return newItemsMap;
-      });
+      // Notify the parent here, not inside a state updater: updaters run during
+      // render, so a parent setState there updates another component mid-render.
+      updateSelectedItems(newItemsMap);
+      onChange?.([...newItemsMap.values()]);
     } else {
       handleUpdate(selectedItemsInternal.has(item.id) ? [] : [item]);
     }
@@ -278,7 +281,7 @@ export const SelectableList = ({
   }, [handleUpdate]);
 
   const handleClearAllClick = () => {
-    setSelectedItemsInternal(new Map());
+    updateSelectedItems(new Map());
     onChange?.([]);
   };
 
@@ -324,17 +327,20 @@ export const SelectableList = ({
               itemKey="id"
               onScroll={onScroll}>
               {(item, index) => (
-                <li key={item.id}>
+                <li
+                  className={classNames(
+                    'selectable-list-item',
+                    'tw:flex tw:items-center tw:rounded-md tw:hover:bg-primary_hover',
+                    {
+                      'tw:bg-active active': checkActiveSelectedItem(item),
+                    }
+                  )}
+                  key={item.id}>
                   <button
                     className={classNames(
-                      'selectable-list-item',
-                      'tw:flex tw:w-full tw:items-center tw:justify-between tw:px-2 tw:py-2 tw:rounded-md tw:cursor-pointer tw:select-none tw:border-0 tw:text-left',
-                      'tw:hover:bg-primary_hover',
-                      'tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring',
-                      {
-                        'tw:bg-active active': checkActiveSelectedItem(item),
-                        'tw:bg-transparent': !checkActiveSelectedItem(item),
-                      }
+                      'tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:justify-between tw:px-2 tw:py-2 tw:rounded-md',
+                      'tw:cursor-pointer tw:select-none tw:border-0 tw:bg-transparent tw:text-left',
+                      'tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring'
                     )}
                     data-testid="owner-option"
                     type="button"
@@ -360,22 +366,23 @@ export const SelectableList = ({
                         </span>
                       )}
                     </div>
-                    <div className="tw:flex tw:items-center tw:shrink-0 tw:ml-2">
-                      {multiSelect ? (
+                    {multiSelect && (
+                      <div className="tw:flex tw:items-center tw:shrink-0 tw:ml-2">
                         <CheckboxBase
                           isSelected={checkActiveSelectedItem(item)}
                           size="sm"
                         />
-                      ) : (
-                        checkActiveSelectedItem(item) && (
-                          <RemoveIcon
-                            removeIconTooltipLabel={removeIconTooltipLabel}
-                            removeOwner={handleRemoveClick}
-                          />
-                        )
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </button>
+                  {!multiSelect && checkActiveSelectedItem(item) && (
+                    <div className="tw:flex tw:items-center tw:shrink-0 tw:px-2">
+                      <RemoveIcon
+                        removeIconTooltipLabel={removeIconTooltipLabel}
+                        removeOwner={handleRemoveClick}
+                      />
+                    </div>
+                  )}
                 </li>
               )}
             </VirtualList>

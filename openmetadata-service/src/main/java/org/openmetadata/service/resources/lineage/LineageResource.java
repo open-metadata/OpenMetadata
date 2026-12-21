@@ -89,6 +89,7 @@ import org.openmetadata.service.resources.lineage.LineageEdgeAccess.ResolvedEdge
 import org.openmetadata.service.search.SearchAccessDecision;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.SearchHitLineageFilter;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.Authorizer;
@@ -521,26 +522,25 @@ public class LineageResource {
             .withPreservePaths(preservePaths)
             .withStartTime(startTime)
             .withEndTime(endTime);
-    SearchLineageResult lineage =
-        Entity.getSearchRepository().searchLineage(request, subjectContext);
-    return filterGraph(securityContext, subjectContext, lineage, request);
+    return searchLineageGraph(securityContext, subjectContext, request);
   }
 
-  /**
-   * The graph as the caller may see it. A filtered page is checked against the whole lineage it is
-   * cut from, walked from the root, since its drawn edges are only each parent's links to its first
-   * children; see ADR:2026-12-10-lineage-graph-filters-apply-before-the-page-is-cut.
-   */
-  private SearchLineageResult filterGraph(
-      SecurityContext securityContext,
-      SubjectContext subjectContext,
-      SearchLineageResult lineage,
-      SearchLineageRequest request) {
-    return AbstractLineageGraphBuilder.isFilteredPage(request)
-        ? wholeLineagePermissionFilter.filterLineagePage(
-            securityContext, subjectContext, lineage, request)
-        : searchLineagePermissionFilter.filter(
-            securityContext, subjectContext, lineage, request.getFqn());
+  private SearchLineageResult searchLineageGraph(
+      SecurityContext securityContext, SubjectContext subjectContext, SearchLineageRequest request)
+      throws IOException {
+    SearchLineagePermissionFilter permissionFilter =
+        AbstractLineageGraphBuilder.isFilteredPage(request)
+            ? wholeLineagePermissionFilter
+            : searchLineagePermissionFilter;
+    LineageVisibility.Graph graph =
+        Entity.getSearchRepository()
+            .searchLineageGraph(
+                request,
+                subjectContext,
+                (walk, pageNodes) ->
+                    permissionFilter.visibilityOfGraph(
+                        securityContext, subjectContext, walk, request.getFqn(), pageNodes));
+    return permissionFilter.filterGraph(securityContext, graph);
   }
 
   @GET
@@ -680,9 +680,7 @@ public class LineageResource {
     authorizeLineageParent(securityContext, request.getParentFqn());
     validateTemporalBounds(startTime, endTime);
     SubjectContext subjectContext = getSubjectContext(securityContext);
-    SearchLineageResult lineage =
-        Entity.getSearchRepository().searchLineageWithDirection(request, subjectContext);
-    return filterGraph(securityContext, subjectContext, lineage, request);
+    return searchLineageGraph(securityContext, subjectContext, request);
   }
 
   @GET
@@ -955,17 +953,23 @@ public class LineageResource {
       throws IOException {
     EntityReference root = authorizeLineageRoot(securityContext, entityType, fqn);
     validateTemporalBounds(startTime, endTime);
-    return Entity.getSearchRepository()
-        .getLineagePaginationInfo(
-            fqn,
-            upstreamDepth,
-            downstreamDepth,
-            queryFilter,
-            deleted,
-            root.getType(),
-            startTime,
-            endTime,
-            root.getId());
+    SearchLineageRequest counted =
+        new SearchLineageRequest()
+            .withFqn(fqn)
+            .withEntityType(root.getType())
+            .withRootId(root.getId())
+            .withUpstreamDepth(upstreamDepth)
+            .withDownstreamDepth(downstreamDepth)
+            .withQueryFilter(queryFilter)
+            .withIncludeDeleted(deleted)
+            .withIsConnectedVia(isConnectedVia(root.getType()))
+            .withStartTime(startTime)
+            .withEndTime(endTime);
+    // The counts cover only what the caller may see, decided on the whole lineage they count.
+    LineageVisibility visibility =
+        wholeLineagePermissionFilter.visibilityOf(
+            securityContext, getSubjectContext(securityContext), counted);
+    return Entity.getSearchRepository().getLineagePaginationInfo(counted, visibility);
   }
 
   @GET
@@ -1179,9 +1183,15 @@ public class LineageResource {
             .withIncludePaginationInfo(includePaginationInfo)
             .withStartTime(startTime)
             .withEndTime(endTime);
+    // The page is cut from, and its counts taken over, only what the caller may see of the whole
+    // lineage the counts cover.
+    LineageVisibility visibility =
+        wholeLineagePermissionFilter.visibilityOf(securityContext, subjectContext, request);
     SearchLineageResult page =
-        Entity.getSearchRepository().searchLineageByEntityCount(request, subjectContext);
-    return searchLineagePermissionFilter.filterPage(securityContext, subjectContext, page, request);
+        Entity.getSearchRepository()
+            .searchLineageByEntityCount(request, subjectContext, visibility);
+    return wholeLineagePermissionFilter.filterPage(
+        securityContext, subjectContext, page, request, visibility);
   }
 
   @PUT
@@ -1306,7 +1316,8 @@ public class LineageResource {
   public Response aggregateLineage(
       @Context SecurityContext securityContext, @Valid LineageAggregationRequest request)
       throws IOException {
-    authorizeLineageRoot(securityContext, request.getType(), request.getFqn());
+    EntityReference root =
+        authorizeLineageRoot(securityContext, request.getType(), request.getFqn());
     validateTemporalBounds(request.getStartTime(), request.getEndTime());
     SubjectContext subjectContext = getSubjectContext(securityContext);
     SearchAccessDecision decision = SearchAccessDecision.capture();
@@ -1315,7 +1326,7 @@ public class LineageResource {
             securityContext,
             subjectContext,
             Entity.getSearchRepository()
-                .lineageToAggregate(request, isConnectedVia(request.getType()), subjectContext),
+                .lineageToAggregate(request, root, isConnectedVia(root.getType()), subjectContext),
             request.getFqn());
     AggregationRequest aggregation =
         SearchRepository.scopeAggregationToLineage(request.getAggregation(), lineage);

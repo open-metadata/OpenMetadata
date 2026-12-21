@@ -17,6 +17,7 @@ from metadata.profiler.metrics.system.dml_operation import DatabaseDMLOperations
 from metadata.profiler.metrics.system.system import (
     CacheProvider,
     SystemMetricsComputer,
+    SystemMetricsWindow,
     register_system_metrics,
 )
 from metadata.profiler.orm.registry import PythonDialects
@@ -36,8 +37,10 @@ class RedshiftSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
         self,
         session: Session,
         runner: QueryRunner,
+        window: SystemMetricsWindow,
     ):
         self.session = session
+        self.window = window
         self.table = runner.table_name
         self.database = runner.session.get_bind().url.database
         self.schema = runner.schema_name
@@ -48,7 +51,8 @@ class RedshiftSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
     def get_inserts(self) -> list[SystemProfile]:
         queries = self.get_or_update_cache(
             f"{self.database}.{self.schema}.{DatabaseDMLOperations.INSERT.value}",
-            self._get_insert_queries,
+            self._get_queries,
+            operation=DatabaseDMLOperations.INSERT,
             database=self.database,
             schema=self.schema,
         )
@@ -57,7 +61,8 @@ class RedshiftSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
     def get_deletes(self) -> list[SystemProfile]:
         queries = self.get_or_update_cache(
             f"{self.database}.{self.schema}.{DatabaseDMLOperations.DELETE.value}",
-            self._get_delete_queries,
+            self._get_queries,
+            operation=DatabaseDMLOperations.DELETE,
             database=self.database,
             schema=self.schema,
         )
@@ -66,80 +71,36 @@ class RedshiftSystemMetricsComputer(SystemMetricsComputer, CacheProvider):
     def get_updates(self) -> list[SystemProfile]:
         queries = self.get_or_update_cache(
             f"{self.database}.{self.schema}.{DatabaseDMLOperations.UPDATE.value}",
-            self._get_update_queries,
+            self._get_queries,
+            operation=DatabaseDMLOperations.UPDATE,
             database=self.database,
             schema=self.schema,
         )
         return get_metric_result(queries, self.table)
 
-    def _get_insert_queries(self, database: str, schema: str) -> list[QueryResult]:
-        if self.redshift_instance_type == RedshiftInstanceType.PROVISIONED:
-            insert_query = REDSHIFT_SYSTEM_METRICS_QUERY_MAP[RedshiftInstanceType.PROVISIONED].format(
-                alias="si",
-                join_type="LEFT",
-                condition="sd.query is null",
-                database=database,
-                schema=schema,
-            )
-        else:
-            insert_query = REDSHIFT_SYSTEM_METRICS_QUERY_MAP[RedshiftInstanceType.SERVERLESS].format(
-                alias="si",
-                join_type="LEFT",
-                condition="sd.query_id is null",
-                database=database,
-                schema=schema,
-            )
-        return self._get_query_results(
-            self.session,
-            insert_query,
-            DatabaseDMLOperations.INSERT.value,
+    def _history_filter(self, column: str) -> str:
+        return (
+            f"{column} >= TIMESTAMP '{self.window.start:%Y-%m-%d} 00:00:00' "
+            f"AND {column} < TIMESTAMP '{self.window.end:%Y-%m-%d} 00:00:00'"
         )
 
-    def _get_delete_queries(self, database: str, schema: str) -> list[QueryResult]:
-        if self.redshift_instance_type == RedshiftInstanceType.PROVISIONED:
-            delete_query = REDSHIFT_SYSTEM_METRICS_QUERY_MAP[RedshiftInstanceType.PROVISIONED].format(
-                alias="sd",
-                join_type="RIGHT",
-                condition="si.query is null",
-                database=database,
-                schema=schema,
-            )
-        else:
-            delete_query = REDSHIFT_SYSTEM_METRICS_QUERY_MAP[RedshiftInstanceType.SERVERLESS].format(
-                alias="sd",
-                join_type="RIGHT",
-                condition="si.query_id is null",
-                database=database,
-                schema=schema,
-            )
-        return self._get_query_results(
-            self.session,
-            delete_query,
-            DatabaseDMLOperations.DELETE.value,
+    def _get_queries(self, database: str, schema: str, operation: DatabaseDMLOperations) -> list[QueryResult]:
+        provisioned = self.redshift_instance_type == RedshiftInstanceType.PROVISIONED
+        query_id = "query" if provisioned else "query_id"
+        alias, join_type, condition = {
+            DatabaseDMLOperations.INSERT: ("si", "LEFT", f"sd.{query_id} is null"),
+            DatabaseDMLOperations.DELETE: ("sd", "RIGHT", f"si.{query_id} is null"),
+            DatabaseDMLOperations.UPDATE: ("si", "INNER", f"sd.{query_id} is not null"),
+        }[operation]
+        query = REDSHIFT_SYSTEM_METRICS_QUERY_MAP[self.redshift_instance_type].format(
+            alias=alias,
+            join_type=join_type,
+            condition=condition,
+            database=database,
+            schema=schema,
+            history_filter=self._history_filter("starttime" if provisioned else f"{alias}.start_time"),
         )
-
-    def _get_update_queries(self, database: str, schema: str) -> list[QueryResult]:
-        if self.redshift_instance_type == RedshiftInstanceType.PROVISIONED:
-            update_query = REDSHIFT_SYSTEM_METRICS_QUERY_MAP[RedshiftInstanceType.PROVISIONED].format(
-                alias="si",
-                join_type="INNER",
-                condition="sd.query is not null",
-                database=database,
-                schema=schema,
-            )
-        else:
-            update_query = REDSHIFT_SYSTEM_METRICS_QUERY_MAP[RedshiftInstanceType.SERVERLESS].format(
-                alias="si",
-                join_type="INNER",
-                condition="sd.query_id is not null",
-                database=database,
-                schema=schema,
-            )
-        return self._get_query_results(
-            self.session,
-            update_query,
-            DatabaseDMLOperations.UPDATE.value,
-        )
+        return self._get_query_results(self.session, query, operation.value)
 
 
 def get_metric_result(ddls: list[QueryResult], table_name: str) -> list[SystemProfile]:

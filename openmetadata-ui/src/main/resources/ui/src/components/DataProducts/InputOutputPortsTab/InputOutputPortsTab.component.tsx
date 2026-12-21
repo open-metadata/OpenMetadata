@@ -178,34 +178,32 @@ const InputPortsAccordionSection = ({
         }
         onExpandedChange={(keys) => onExpandedChange(keys.has('input-ports'))}>
         <AccordionItem id="input-ports">
-          <AccordionHeader data-testid="toggle-input-ports-collapse">
-            <div className="tw:flex tw:items-center tw:justify-between tw:w-full tw:gap-2">
-              <div className="tw:flex tw:items-baseline tw:gap-1">
-                <Typography as="span" className="tw:text-md">
-                  {t('label.entity-port-plural', {
-                    entity: t('label.input'),
-                  })}
-                </Typography>
-                <Typography
-                  as="p"
-                  className="tw:text-xs tw:text-secondary tw:font-light"
-                  data-testid="input-port-count">
-                  ({inputPortsCount})
-                </Typography>
-              </div>
-              {showHeaderAddButton && (
+          <AccordionHeader
+            actions={
+              showHeaderAddButton && (
                 <Button
                   color="link-color"
                   data-testid="add-input-port-button"
                   iconLeading={Plus}
                   size="sm"
-                  onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-                    e.stopPropagation();
-                    onAddInputPort();
-                  }}>
+                  onPress={onAddInputPort}>
                   {`${t('label.add')} ${t('label.port')}`}
                 </Button>
-              )}
+              )
+            }
+            data-testid="toggle-input-ports-collapse">
+            <div className="tw:flex tw:items-baseline tw:gap-1">
+              <Typography as="span" className="tw:text-md">
+                {t('label.entity-port-plural', {
+                  entity: t('label.input'),
+                })}
+              </Typography>
+              <Typography
+                as="span"
+                className="tw:text-xs tw:text-secondary tw:font-light"
+                data-testid="input-port-count">
+                ({inputPortsCount})
+              </Typography>
             </div>
           </AccordionHeader>
           <AccordionPanel>
@@ -299,34 +297,32 @@ const OutputPortsAccordionSection = ({
         }
         onExpandedChange={(keys) => onExpandedChange(keys.has('output-ports'))}>
         <AccordionItem id="output-ports">
-          <AccordionHeader data-testid="toggle-output-ports-collapse">
-            <div className="tw:flex tw:items-center tw:justify-between tw:w-full tw:gap-2">
-              <div className="tw:flex tw:items-baseline tw:gap-1">
-                <Typography as="span" className="tw:text-md">
-                  {t('label.entity-port-plural', {
-                    entity: t('label.output'),
-                  })}
-                </Typography>
-                <Typography
-                  as="p"
-                  className="tw:text-xs tw:text-secondary tw:font-light"
-                  data-testid="output-port-count">
-                  ({outputPortsCount})
-                </Typography>
-              </div>
-              {showHeaderAddButton && (
+          <AccordionHeader
+            actions={
+              showHeaderAddButton && (
                 <Button
                   color="link-color"
                   data-testid="add-output-port-button"
                   iconLeading={Plus}
                   size="sm"
-                  onClick={(e: React.MouseEvent<HTMLButtonElement>) => {
-                    e.stopPropagation();
-                    onAddOutputPort();
-                  }}>
+                  onPress={onAddOutputPort}>
                   {`${t('label.add')} ${t('label.port')}`}
                 </Button>
-              )}
+              )
+            }
+            data-testid="toggle-output-ports-collapse">
+            <div className="tw:flex tw:items-baseline tw:gap-1">
+              <Typography as="span" className="tw:text-md">
+                {t('label.entity-port-plural', {
+                  entity: t('label.output'),
+                })}
+              </Typography>
+              <Typography
+                as="span"
+                className="tw:text-xs tw:text-secondary tw:font-light"
+                data-testid="output-port-count">
+                ({outputPortsCount})
+              </Typography>
             </div>
           </AccordionHeader>
           <AccordionPanel>

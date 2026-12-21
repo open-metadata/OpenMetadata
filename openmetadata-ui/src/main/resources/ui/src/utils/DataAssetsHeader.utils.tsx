@@ -530,16 +530,7 @@ const getSpreadsheetHeaderInfo: HeaderInfoBuilder = (dataAsset) => {
       readOnlyProperty(
         HeaderPropertyId.MimeType,
         t('label.mime-type'),
-        spreadsheet.mimeType && (
-          <Typography
-            as="span"
-            className="tw:text-primary"
-            ellipsis={{ tooltip: spreadsheet.mimeType }}
-            size="text-sm"
-            weight="medium">
-            {spreadsheet.mimeType}
-          </Typography>
-        )
+        spreadsheet.mimeType
       ),
       createdTimeProperty(spreadsheet.createdTime, 'spreadsheet-created-time'),
       readOnlyProperty(
@@ -585,14 +576,8 @@ const getTableHeaderInfo: HeaderInfoBuilder = (dataAsset) => {
         t('label.type'),
         tableDetails.tableType
       ),
-      readOnlyProperty(
-        HeaderPropertyId.Usage,
-        t('label.usage'),
-        tableDetails.usageSummary &&
-          getUsageValue(
-            tableDetails.usageSummary.weeklyStats?.percentileRank || 0
-          )
-      ),
+      // A table's usage is drawn by TableUsageStrip below the properties
+      // (ADR:2026-12-16-table-usage-is-a-header-strip-not-a-header-property).
       readOnlyProperty(
         HeaderPropertyId.Columns,
         t('label.column-plural'),

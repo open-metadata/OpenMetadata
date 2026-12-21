@@ -17,6 +17,8 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 import org.apache.commons.lang3.RandomStringUtils;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
@@ -24,6 +26,10 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.factories.DatabaseTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateDatabase;
@@ -99,32 +105,79 @@ public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
     return QueryResource.COLLECTION_PATH;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("QueryResourceIT");
+  private static volatile DatabaseService sharedService;
+  private static volatile Table sharedTable;
+
+  @BeforeAll
+  static void createSharedTable() {
+    SdkClients.adminClient();
+    final String shortId = CLASS_NAMESPACE.shortPrefix();
+    sharedService =
+        DatabaseServiceTestFactory.createPostgresWithName("pg_q_" + shortId, CLASS_NAMESPACE);
+    final Database database =
+        DatabaseTestFactory.createWithName(
+            sharedService.getFullyQualifiedName(), "db_q_" + shortId);
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.create(database.getFullyQualifiedName(), "s_q_" + shortId);
+    sharedTable = createSharedTableInSchema(schema, shortId);
+  }
+
+  private static Table createSharedTableInSchema(
+      final DatabaseSchema schema, final String shortId) {
+    final CreateTable tableRequest =
+        new CreateTable()
+            .withName("t_q_" + shortId)
+            .withDatabaseSchema(schema.getFullyQualifiedName())
+            .withColumns(
+                List.of(
+                    new Column().withName("id").withDataType(ColumnDataType.INT),
+                    new Column()
+                        .withName("name")
+                        .withDataType(ColumnDataType.VARCHAR)
+                        .withDataLength(255)));
+    return SdkClients.adminClient().tables().create(tableRequest);
+  }
+
+  @AfterAll
+  static void deleteSharedTable() {
+    sharedTable = null;
+    sharedService = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private Table resolveTable(TestNamespace ns) {
+    Table table = sharedTable;
+    return table != null && ns.belongsTo(QueryResourceIT.class) ? table : getOrCreateTable(ns);
+  }
+
+  private DatabaseService resolveService(TestNamespace ns) {
+    DatabaseService service = sharedService;
+    return service != null && ns.belongsTo(QueryResourceIT.class)
+        ? service
+        : getOrCreateDatabaseService(ns);
+  }
+
   @Override
   protected CreateQuery createMinimalRequest(TestNamespace ns) {
-    Table table = getOrCreateTable(ns);
-    DatabaseService service = getOrCreateDatabaseService(ns);
-
     return new CreateQuery()
         .withName(ns.prefix("query"))
         .withDescription("Test query created by integration test")
         .withQuery("SELECT * FROM " + RandomStringUtils.randomAlphabetic(10))
-        .withQueryUsedIn(List.of(table.getEntityReference()))
-        .withService(service.getFullyQualifiedName())
+        .withQueryUsedIn(List.of(resolveTable(ns).getEntityReference()))
+        .withService(resolveService(ns).getFullyQualifiedName())
         .withDuration(0.0)
         .withQueryDate(System.currentTimeMillis());
   }
 
   @Override
   protected CreateQuery createRequest(String name, TestNamespace ns) {
-    Table table = getOrCreateTable(ns);
-    DatabaseService service = getOrCreateDatabaseService(ns);
-
     return new CreateQuery()
         .withName(name)
         .withDescription("Test query")
         .withQuery("SELECT * FROM " + RandomStringUtils.randomAlphabetic(10))
-        .withQueryUsedIn(List.of(table.getEntityReference()))
-        .withService(service.getFullyQualifiedName())
+        .withQueryUsedIn(List.of(resolveTable(ns).getEntityReference()))
+        .withService(resolveService(ns).getFullyQualifiedName())
         .withDuration(0.0)
         .withQueryDate(System.currentTimeMillis());
   }
@@ -188,12 +241,13 @@ public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
   private DatabaseService getOrCreateDatabaseService(TestNamespace ns) {
     String shortId = ns.shortPrefix();
     String serviceName = "pg_q_" + shortId;
-
+    DatabaseService service;
     try {
-      return SdkClients.adminClient().databaseServices().getByName(serviceName);
+      service = SdkClients.adminClient().databaseServices().getByName(serviceName);
     } catch (Exception e) {
-      return createDatabaseService(serviceName);
+      service = ns.trackRoot(Entity.DATABASE_SERVICE, createDatabaseService(serviceName));
     }
+    return service;
   }
 
   private DatabaseService createDatabaseService(String serviceName) {

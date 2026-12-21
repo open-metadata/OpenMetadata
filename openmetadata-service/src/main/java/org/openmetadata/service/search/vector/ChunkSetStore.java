@@ -701,8 +701,7 @@ final class ChunkSetStore {
    * retried like a busy cluster.
    */
   private static JsonNode requireEveryShard(String index, JsonNode response) {
-    if (response.path("timed_out").asBoolean(false)
-        || response.path("_shards").path("failed").asInt(0) > 0) {
+    if (VectorSearchCompleteness.isPartial(response)) {
       throw new TransientChunkRequestException(
           "Search of " + index + " answered without every shard: " + response.path("_shards"),
           null);

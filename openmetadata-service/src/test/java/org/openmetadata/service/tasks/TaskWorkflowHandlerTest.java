@@ -35,10 +35,14 @@ import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.Response;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -1282,6 +1286,59 @@ class TaskWorkflowHandlerTest {
     saveChange(table, repository, "steward", JsonUtils.pojoToJson(table));
 
     verifyNoInteractions(repository);
+  }
+
+  @Test
+  void ontologyReviewBlankCommentRejectsEmptyHtmlMarkup() {
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment(null));
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment(""));
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment("   \n\t "));
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment("<p><br/></p>"));
+    assertTrue(TaskWorkflowHandler.isBlankReviewComment("<p>&nbsp; </p>"));
+    assertFalse(TaskWorkflowHandler.isBlankReviewComment("<p>Fix customer definition</p>"));
+    assertFalse(TaskWorkflowHandler.isBlankReviewComment("Needs rework"));
+  }
+
+  @Test
+  void serializeOntologyReviewRunsSameTaskRequestsSequentially() throws Exception {
+    final UUID taskId = UUID.randomUUID();
+    final CountDownLatch firstEntered = new CountDownLatch(1);
+    final CountDownLatch releaseFirst = new CountDownLatch(1);
+    final List<String> order = Collections.synchronizedList(new ArrayList<>());
+
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      final var first =
+          executor.submit(
+              () ->
+                  TaskWorkflowHandler.serializeOntologyReview(
+                      taskId,
+                      () -> {
+                        order.add("first-start");
+                        firstEntered.countDown();
+                        try {
+                          assertTrue(releaseFirst.await(5, TimeUnit.SECONDS));
+                        } catch (InterruptedException interrupted) {
+                          Thread.currentThread().interrupt();
+                          throw new AssertionError(interrupted);
+                        }
+                        order.add("first-end");
+                        return "first";
+                      }));
+      assertTrue(firstEntered.await(5, TimeUnit.SECONDS));
+      final var second =
+          executor.submit(
+              () ->
+                  TaskWorkflowHandler.serializeOntologyReview(
+                      taskId,
+                      () -> {
+                        order.add("second-start");
+                        return "second";
+                      }));
+      releaseFirst.countDown();
+      assertEquals("first", first.get(5, TimeUnit.SECONDS));
+      assertEquals("second", second.get(5, TimeUnit.SECONDS));
+    }
+    assertEquals(List.of("first-start", "first-end", "second-start"), order);
   }
 
   private static EntityRepository<?> repositoryAnswering(Table patched, EventType changeType) {

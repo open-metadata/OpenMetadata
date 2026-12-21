@@ -1,7 +1,7 @@
 # Power BI semantic model lifecycle uses completed refresh history
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-15 (initial)
+- **Revisions:** v1 2026-12-15 (initial); v2 2026-12-18 (a read the identity has no access to stays out of the run summary)
 - **Deciders:** PR author, following the requested lifecycle mapping
 - **Guard:** `test_powerbi_refresh_history.py`
 - **Related:** open-metadata/openmetadata-collate#8140, open-metadata/openmetadata-collate#9523, ADR:2026-11-03-source-lifecycle-merges-earliest-creation-and-latest-activity
@@ -54,3 +54,13 @@ costs one lookup. [Power BI refresh history API](https://learn.microsoft.com/en-
 
 A DirectQuery model that carries neither field is still read once, and its HTTP 415 stays at
 debug level.
+
+## Amendment (v2, 2026-12-18)
+
+Every warning logged during a run is counted in its summary, so the log line for each failed read
+already put one summary warning per affected model there; the per-kind entry is removed. A read the
+identity has no access to, HTTP 401 or 403 or, with admin APIs, the HTTP 404 of a workspace it is
+not a member of, is logged at info level and adds no summary warning. It repeats on every run for an
+identity given no access to history while the rest of the metadata ingests, and it failed the CLI
+E2E suite, which requires a run without warnings. Throttling, server and transport failures and
+unexpected responses are still logged as warnings and counted. HTTP 415 stays at debug level.
