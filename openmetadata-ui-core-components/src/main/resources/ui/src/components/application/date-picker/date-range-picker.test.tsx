@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { CalendarDate } from '@internationalized/date';
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { DateRangePicker } from './date-range-picker';
@@ -136,5 +137,49 @@ describe('DateRangePicker dismiss', () => {
     fireEvent.click(screen.getByRole('button'));
 
     expect(screen.getByRole('dialog').className).not.toMatch(/outline/);
+  });
+});
+
+describe('DateRangePicker focused date', () => {
+  beforeAll(() => {
+    vi.stubGlobal('matchMedia', () => ({
+      matches: true,
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }));
+  });
+
+  it('keeps the calendar focus controlled from the start, so picking a preset does not switch it', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const onChange = vi.fn();
+    render(<DateRangePicker onChange={onChange} />);
+
+    fireEvent.click(screen.getByRole('button'));
+    fireEvent.click(screen.getByRole('button', { name: 'Last month' }));
+
+    expect(onChange).toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('uncontrolled to controlled')
+    );
+
+    warn.mockRestore();
+  });
+
+  it('opens on the current range start, not where the last session left the calendar', () => {
+    const range = (year: number, month: number) => ({
+      start: new CalendarDate(year, month, 1),
+      end: new CalendarDate(year, month, 10),
+    });
+    const { rerender } = render(<DateRangePicker value={range(2020, 1)} />);
+
+    fireEvent.click(screen.getByRole('button'));
+
+    expect(screen.getByText(/January 2020/)).toBeInTheDocument();
+
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    rerender(<DateRangePicker value={range(2021, 6)} />);
+    fireEvent.click(screen.getByRole('button'));
+
+    expect(screen.getByText(/June 2021/)).toBeInTheDocument();
   });
 });

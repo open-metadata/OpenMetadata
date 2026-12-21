@@ -26,6 +26,8 @@ import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.type.lineage.NodeInformation;
+import org.openmetadata.service.cache.CacheConfig;
+import org.openmetadata.service.cache.InMemoryCacheProvider;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 class AbstractLineageGraphBuilderTest {
@@ -36,7 +38,15 @@ class AbstractLineageGraphBuilderTest {
 
   @BeforeEach
   void setUp() {
-    builder = new TestableLineageGraphBuilder();
+    InMemoryCacheProvider cacheProvider = new InMemoryCacheProvider();
+    CacheConfig cacheConfig = new CacheConfig();
+    cacheConfig.provider = CacheConfig.Provider.redis;
+    cacheConfig.lineageTtlSeconds = 60;
+    cacheConfig.redis.keyspace = "om:test";
+    LineageGraphConfiguration config = LineageGraphConfiguration.getDefault();
+    builder =
+        new TestableLineageGraphBuilder(
+            config, new RedisLineageGraphCache(config, () -> cacheProvider, () -> cacheConfig));
   }
 
   // --- applyEntityCountPagination tests ---
@@ -478,11 +488,69 @@ class AbstractLineageGraphBuilderTest {
         sorted.stream().map(DepthCarrier::fqn).toList());
   }
 
+  /**
+   * A filtered graph page is selected from the walk before its nodes are decided, so its own nodes
+   * are decided first, as a depth-based page's are, and the ceiling cannot leave them out.
+   */
+  @Test
+  void aFilteredGraphPageDecidesItsOwnNodesFirst() throws IOException {
+    String mid = "svc.db.schema.mid_table";
+    String match = "svc.db.schema.match_table";
+    SearchLineageResult walk =
+        new SearchLineageResult()
+            .withNodes(
+                new HashMap<>(
+                    Map.of(
+                        ROOT_FQN, new NodeInformation().withNodeDepth(0),
+                        mid, new NodeInformation().withNodeDepth(1),
+                        match, new NodeInformation().withNodeDepth(2))))
+            .withUpstreamEdges(new HashMap<>())
+            .withDownstreamEdges(
+                new HashMap<>(
+                    Map.of("1", downstreamEdge(ROOT_FQN, mid), "2", downstreamEdge(mid, match))));
+    builder.searchFqnsMatches = Set.of(match);
+    SearchLineageRequest request =
+        new SearchLineageRequest()
+            .withFqn(ROOT_FQN)
+            .withDirection(LineageDirection.DOWNSTREAM)
+            .withUpstreamDepth(0)
+            .withDownstreamDepth(2)
+            .withPreservePaths(true)
+            .withGraphPage(true)
+            .withLayerFrom(0)
+            .withLayerSize(10)
+            .withQueryFilter(
+                "{\"query\":{\"bool\":{\"must\":[{\"term\":{\"tags.tagFQN\":\"PII.Sensitive\"}}]}}}");
+    List<Set<String>> decidedFirst = new ArrayList<>();
+
+    builder.searchScopedGraph(
+        request,
+        (walked, pageNodes) -> {
+          decidedFirst.add(pageNodes);
+          return LineageVisibility.EVERYTHING;
+        },
+        pageRequest -> new SearchLineageResult(),
+        walkRequest -> walk,
+        (result, ignored) -> result);
+
+    assertEquals(List.of(Set.of(ROOT_FQN, mid, match)), decidedFirst);
+  }
+
+  private static EsLineageData downstreamEdge(String from, String to) {
+    return new EsLineageData()
+        .withFromEntity(new RelationshipRef().withFullyQualifiedName(from))
+        .withToEntity(new RelationshipRef().withFullyQualifiedName(to));
+  }
+
   private NodeInformation nodeWithEntity(String fqn, Map<String, Object> entity) {
     return new NodeInformation().withEntity(entity).withNodeDepth(1);
   }
 
   private static class TestableLineageGraphBuilder extends AbstractLineageGraphBuilder {
+
+    TestableLineageGraphBuilder(LineageGraphConfiguration config, LineageGraphCache cache) {
+      super(config, cache);
+    }
 
     int searchFqnsCalls = 0;
     Set<String> lastSearchedHashes = Set.of();
@@ -573,19 +641,25 @@ class AbstractLineageGraphBuilderTest {
   }
 
   @Test
-  void invalidateLineageCacheForFqnDropsEntryWhereFqnAppearsInNodes() {
-    SearchLineageRequest request =
+  void invalidateLineageCacheForFqnDropsAllVariantsForThatRoot() {
+    SearchLineageRequest depth1 =
+        new SearchLineageRequest().withFqn("svc.db.root").withUpstreamDepth(1);
+    SearchLineageRequest depth3 =
         new SearchLineageRequest().withFqn("svc.db.root").withUpstreamDepth(3);
     SearchLineageResult result = new SearchLineageResult().withNodes(new HashMap<>());
     result.getNodes().put("svc.db.target", new NodeInformation().withNodeDepth(1));
 
-    builder.cacheResultForTest(request, result);
+    builder.cacheResultForTest(depth1, result);
+    builder.cacheResultForTest(depth3, result);
 
-    builder.invalidateLineageCacheForFqn("svc.db.target");
+    builder.invalidateLineageCacheForFqn("svc.db.root");
 
     assertFalse(
-        builder.checkCacheForTest(request).isPresent(),
-        "Entry containing the FQN in its nodes must be evicted");
+        builder.checkCacheForTest(depth1).isPresent(),
+        "All cached variants for the invalidated root FQN must be evicted");
+    assertFalse(
+        builder.checkCacheForTest(depth3).isPresent(),
+        "All cached variants for the invalidated root FQN must be evicted");
   }
 
   @Test

@@ -16,7 +16,7 @@
  * GlossaryTermInverseRelation and GlossaryTermDetails specs: a term's related
  * terms with their relation types, synonyms and references, edited in place.
  * The relation types are the server's seeds; that the server stores the
- * inverse type on the other term is GlossaryTermResourceIT's job.
+ * inverse type on the other term is GlossaryTermRelatedTermsIT's job.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';

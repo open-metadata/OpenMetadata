@@ -33,20 +33,22 @@ import static org.openmetadata.it.tests.OntologyMappingFixtures.table;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
-import ch.qos.logback.core.read.ListAppender;
+import ch.qos.logback.core.AppenderBase;
 import jakarta.ws.rs.ClientErrorException;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.IntStream;
-import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.util.JdbiSqlLoggerRegistry;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
@@ -85,7 +87,7 @@ import org.slf4j.LoggerFactory;
  * person who may not read the working draft. It also counts the statements of a read of 300 classes
  * with 600 bindings, and changes a binding while the read is in flight.
  */
-@Isolated("Counts SQL statements and writes bindings in the middle of a read")
+@Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
   private static final URI CUSTOMER = URI.create("urn:Customer");
@@ -430,7 +432,19 @@ class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
     activate(ns, scene.ontology());
     final Logger logger = (Logger) LoggerFactory.getLogger(OntologyTableMappings.class);
     final Level before = logger.getLevel();
-    final ListAppender<ILoggingEvent> lines = new ListAppender<>();
+    final Thread callingThread = Thread.currentThread();
+    final List<String> captured = new CopyOnWriteArrayList<>();
+    // Filter to the calling thread with a thread-safe list so concurrent reads in sibling methods
+    // cannot pollute the captured log lines or race on an unsynchronized ArrayList.
+    final AppenderBase<ILoggingEvent> lines =
+        new AppenderBase<>() {
+          @Override
+          protected void append(final ILoggingEvent event) {
+            if (Thread.currentThread() == callingThread) {
+              captured.add(event.getFormattedMessage());
+            }
+          }
+        };
     lines.start();
     logger.addAppender(lines);
     logger.setLevel(Level.DEBUG);
@@ -442,14 +456,15 @@ class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
 
       read(reader, scene.ontology(), null);
 
-      assertEquals(1, lines.list.size());
+      assertEquals(1, captured.size());
       assertEquals(
           "Read the table mapping of ontology "
               + scene.ontology().getId()
               + ": 3 classes, 1 hidden tables, 0 hidden classes, 0 hidden properties",
-          lines.list.getFirst().getFormattedMessage());
+          captured.getFirst());
     } finally {
       logger.detachAppender(lines);
+      lines.stop();
       logger.setLevel(before);
     }
   }
@@ -495,16 +510,10 @@ class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
   void aBindingChangedWhileTheRowsAreReadGivesTheNewMappingAndNeverAMix(final TestNamespace ns) {
     final Scene scene = scene(ns);
     activate(ns, scene.ontology());
-    final Jdbi jdbi = Entity.getJdbi();
-    final SqlLogger previous =
-        jdbi.getConfig(org.jdbi.v3.core.statement.SqlStatements.class).getSqlLogger();
     final var changing = new WriteAfterBindingRows(1, flipProductKey(scene));
-    jdbi.setSqlLogger(changing);
     final OntologyTableMapping seen;
-    try {
+    try (var ignored = JdbiSqlLoggerRegistry.register(Entity.getJdbi(), changing)) {
       seen = read("admin", scene.ontology(), null);
-    } finally {
-      jdbi.setSqlLogger(previous);
     }
 
     assertEquals(1, changing.writes.get());
@@ -559,19 +568,13 @@ class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
               binding(boundRows, OntologyBindingRole.IDENTITY, "alt"),
               bindings(admin(), bound).getRevision());
         };
-    final Jdbi jdbi = Entity.getJdbi();
-    final SqlLogger previous =
-        jdbi.getConfig(org.jdbi.v3.core.statement.SqlStatements.class).getSqlLogger();
     final var changing = new WriteAfterStatement("assetcount", bindsThenRekeys);
-    jdbi.setSqlLogger(changing);
     OntologyTableMapping seen = null;
     ClientErrorException refused = null;
-    try {
+    try (var ignored = JdbiSqlLoggerRegistry.register(Entity.getJdbi(), changing)) {
       seen = read("admin", ontology, OntologyStatementVersion.DRAFT);
     } catch (final ClientErrorException conflict) {
       refused = conflict;
-    } finally {
-      jdbi.setSqlLogger(previous);
     }
 
     assertTrue(changing.writes.get() >= 1);
@@ -592,17 +595,11 @@ class OntologyTableMappingsIT extends BaseOntologyApprovalIT {
   void aBindingThatKeepsChangingIsA409AfterThreeReads(final TestNamespace ns) {
     final Scene scene = scene(ns);
     activate(ns, scene.ontology());
-    final Jdbi jdbi = Entity.getJdbi();
-    final SqlLogger previous =
-        jdbi.getConfig(org.jdbi.v3.core.statement.SqlStatements.class).getSqlLogger();
     final var changing = new WriteAfterBindingRows(Integer.MAX_VALUE, flipProductKey(scene));
-    jdbi.setSqlLogger(changing);
     final ClientErrorException refused;
-    try {
+    try (var ignored = JdbiSqlLoggerRegistry.register(Entity.getJdbi(), changing)) {
       refused =
           assertThrows(ClientErrorException.class, () -> read("admin", scene.ontology(), null));
-    } finally {
-      jdbi.setSqlLogger(previous);
     }
 
     assertEquals(409, refused.getResponse().getStatus());

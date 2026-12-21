@@ -40,7 +40,9 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.rdf.RdfInitialIndexRun;
 import org.openmetadata.service.jdbi3.AppRepository;
+import org.openmetadata.service.jdbi3.RdfInfraDAOs.RdfReindexLockDAO;
 import org.openmetadata.service.rdf.RdfLiveWriteStore;
+import org.openmetadata.service.rdf.rebuild.RdfLiveWritePause;
 
 /**
  * The suite server starts on an empty catalog with RDF on, so the startup hook has already queued
@@ -51,6 +53,7 @@ import org.openmetadata.service.rdf.RdfLiveWriteStore;
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
 class RdfFirstIndexRunIT {
   private static final String APP_NAME = "RdfIndexApp";
+  private static final String RDF_REINDEX_LOCK_KEY = "RDF_REINDEX_LOCK";
   private static final Set<AppRunRecord.Status> COMPLETED =
       Set.of(AppRunRecord.Status.SUCCESS, AppRunRecord.Status.COMPLETED);
 
@@ -63,6 +66,7 @@ class RdfFirstIndexRunIT {
         .atMost(Duration.ofMinutes(2))
         .until(() -> !startupRuns().isEmpty());
     awaitReady();
+    awaitRunAndMaintenanceIdle();
 
     assertEquals(1, startupRuns().size());
   }
@@ -106,8 +110,14 @@ class RdfFirstIndexRunIT {
       awaitSuccessfulRunStartedAtOrAfter(floor);
       awaitReady();
     } finally {
-      // A rebuild that failed here must not leave every later RDF test DEGRADED.
-      health.markRebuilt(health.failureVersion());
+      try {
+        // RdfIndexApp marks status COMPLETED before running post-index Fuseki compaction; wait for
+        // the run lock and write-pause lease to clear so later RDF classes do not hit compaction.
+        awaitRunAndMaintenanceIdle();
+      } finally {
+        // A rebuild that failed here must not leave every later RDF test DEGRADED.
+        health.markRebuilt(health.failureVersion());
+      }
     }
   }
 
@@ -131,7 +141,11 @@ class RdfFirstIndexRunIT {
       enqueueAsServerStartDoes();
       assertEquals(runsBefore, startupRuns().size());
     } finally {
-      health.markRebuilt(health.failureVersion());
+      try {
+        awaitRunAndMaintenanceIdle();
+      } finally {
+        health.markRebuilt(health.failureVersion());
+      }
     }
   }
 
@@ -182,6 +196,23 @@ class RdfFirstIndexRunIT {
         .atMost(Duration.ofMinutes(5))
         .pollInterval(Duration.ofSeconds(2))
         .untilAsserted(() -> assertEquals(RdfProjectionState.READY, projectionState()));
+  }
+
+  private static void awaitRunAndMaintenanceIdle() {
+    final RdfReindexLockDAO locks = Entity.getCollectionDAO().rdfReindexLockDAO();
+    Awaitility.await("RdfIndexApp run lock and write-pause lease released")
+        .atMost(Duration.ofMinutes(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
+        .until(
+            () ->
+                isLockFree(locks, RDF_REINDEX_LOCK_KEY)
+                    && isLockFree(locks, RdfLiveWritePause.LOCK_KEY));
+  }
+
+  private static boolean isLockFree(final RdfReindexLockDAO locks, final String lockKey) {
+    final RdfReindexLockDAO.RdfReindexLockRecord record = locks.findByKey(lockKey);
+    return record == null || record.isExpired();
   }
 
   private static List<AppRunRecord> startupRuns() {
