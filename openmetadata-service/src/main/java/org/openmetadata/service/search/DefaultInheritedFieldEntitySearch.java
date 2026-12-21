@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.search;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchConstants.DEFAULT_SORT_FIELD;
 import static org.openmetadata.service.search.SearchConstants.DEFAULT_SORT_ORDER;
@@ -22,9 +23,11 @@ import static org.openmetadata.service.search.SearchConstants.TAGS_FQN;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.json.JsonArray;
 import jakarta.json.JsonNumber;
@@ -40,6 +43,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.search.SearchRequest;
@@ -57,6 +61,7 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
   private static final int MAX_ONTOLOGY_TERM_BUCKETS = 60;
   private static final String EMPTY_QUERY = "";
   private static final String EMPTY_JSON = "{}";
+  private static final String CURSOR_SORT_FIELD = "id.keyword";
 
   // Elasticsearch/OpenSearch response field names
   private static final String HITS_KEY = "hits";
@@ -98,6 +103,87 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
   }
 
   @Override
+  public void forEachEntityPage(
+      final InheritedFieldQuery query, final Consumer<List<EntityReference>> visit)
+      throws IOException {
+    if (isSearchUnavailable()) {
+      throw new IOException("Search is unavailable for inherited assets");
+    }
+
+    final int pageSize = Math.min(query.getSize(), MAX_PAGE_SIZE);
+    if (pageSize < 1) {
+      throw new IllegalArgumentException("Inherited asset page size must be positive");
+    }
+    final SearchRequest request = cursorSearchRequest(query, pageSize);
+    final AccessScope scope = scopeOf(query);
+    List<Object> cursor = List.of();
+    int unmappableHits = 0;
+    do {
+      request.setSearchAfter(cursor);
+      final ArrayNode hits = readCompleteHits(request, scope);
+      final List<EntityReference> assets =
+          extractEntityReferences(hits).stream()
+              .filter(ref -> ref != null && ref.getId() != null && ref.getType() != null)
+              .toList();
+      unmappableHits += hits.size() - assets.size();
+      if (!nullOrEmpty(assets)) {
+        visit.accept(assets);
+      }
+      // An unmappable reference still occupies a hit and may carry the page's cursor.
+      cursor = hits.size() == pageSize ? nextCursor(hits.get(hits.size() - 1), cursor) : List.of();
+    } while (!nullOrEmpty(cursor));
+    if (unmappableHits > 0) {
+      throw new IOException("Unmappable inherited asset references: " + unmappableHits);
+    }
+  }
+
+  private SearchRequest cursorSearchRequest(final InheritedFieldQuery query, final int pageSize) {
+    return buildSearchRequest(
+            0,
+            pageSize,
+            getQueryFilter(query),
+            true,
+            ENTITY_REFERENCE_FIELDS,
+            CURSOR_SORT_FIELD,
+            "asc")
+        .withTrackTotalHits(false)
+        .withIncludeAggregations(false)
+        .withIncludeHighlights(false);
+  }
+
+  private ArrayNode readCompleteHits(final SearchRequest request, final AccessScope scope)
+      throws IOException {
+    final ArrayNode completeHits;
+    try (final Response response = searchRepository.getSearchGateway().search(request, scope)) {
+      if (response.getStatus() != Response.Status.OK.getStatusCode()) {
+        throw new IOException("Inherited asset search returned HTTP " + response.getStatus());
+      }
+      final JsonNode body = JsonUtils.readTree(extractResponseBody(response));
+      final JsonNode hits = body.path(HITS_KEY).path(HITS_KEY);
+      if (!(hits instanceof ArrayNode array)
+          || body.path("timed_out").asBoolean()
+          || body.path("_shards").path("failed").asInt() > 0) {
+        throw new IOException("Inherited asset search returned incomplete results");
+      }
+      completeHits = array;
+    }
+    return completeHits;
+  }
+
+  private static List<Object> nextCursor(final JsonNode lastHit, final List<Object> previous)
+      throws IOException {
+    final JsonNode sort = lastHit.path("sort");
+    if (!sort.isArray() || nullOrEmpty(sort)) {
+      throw new IOException("Inherited asset search returned no pagination cursor");
+    }
+    final List<Object> next = ENTITY_REF_MAPPER.convertValue(sort, new TypeReference<>() {});
+    if (next.equals(previous)) {
+      throw new IOException("Inherited asset search did not advance its pagination cursor");
+    }
+    return next;
+  }
+
+  @Override
   public InheritedFieldResult getEntitiesForField(
       InheritedFieldQuery query, Supplier<InheritedFieldResult> fallback) {
     try {
@@ -134,7 +220,8 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
       }
 
       // Extract entities from response
-      List<EntityReference> results = extractEntityReferencesFromSearchResponse(searchResponse);
+      List<EntityReference> results =
+          extractEntityReferences(searchResponse.path(HITS_KEY).path(HITS_KEY));
 
       return new InheritedFieldResult(results, totalCount);
 
@@ -173,10 +260,9 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
     return entity != null ? entity.toString() : EMPTY_JSON;
   }
 
-  private List<EntityReference> extractEntityReferencesFromSearchResponse(JsonNode searchResponse) {
+  private List<EntityReference> extractEntityReferences(final JsonNode searchResults) {
     List<EntityReference> entities = new ArrayList<>();
 
-    JsonNode searchResults = searchResponse.path(HITS_KEY).path(HITS_KEY);
     if (!searchResults.isArray()) {
       return entities;
     }
