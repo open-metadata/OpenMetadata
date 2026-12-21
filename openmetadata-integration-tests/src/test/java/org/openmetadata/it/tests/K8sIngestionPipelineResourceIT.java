@@ -411,7 +411,9 @@ public class K8sIngestionPipelineResourceIT {
     V1OwnerReference owner = runSecret.getMetadata().getOwnerReferences().getFirst();
     assertEquals("Job", owner.getKind());
     assertEquals(job.getMetadata().getUid(), owner.getUid());
-    assertNull(job.getSpec().getSuspend(), "the Job starts as created: its Secret already exists");
+    assertFalse(
+        Boolean.TRUE.equals(job.getSpec().getSuspend()),
+        "the Job starts as created: its Secret already exists");
     assertTrue(
         pipelinePods(sanitizedName).stream()
             .flatMap(pod -> waitingReasons(pod).stream())
