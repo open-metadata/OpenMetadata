@@ -4562,6 +4562,31 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   /**
+   * True when {@code changeDescription} records a {@code displayName} or {@code name} change. {@code
+   * postUpdate} receives {@code original} rebased onto the pre-session version by session
+   * consolidation ({@code revert()}), so when the same actor patches one of these fields from A to
+   * B and back to A within the consolidation window, a guard comparing {@code original} vs {@code
+   * updated} sees no difference and skips the fan-out — even though an asset read between the edits
+   * cached the intermediate B and stays serving it until the entity TTL. The {@code
+   * incrementalChangeDescription} (captured before the revert) still carries the per-request
+   * change, so a guard that also checks it via this helper closes that window. Mirrors the {@code
+   * wasRenamedInSession} consolidation-aware check on {@link EntityUpdater}.
+   */
+  public static boolean hasDisplayNameOrNameChange(ChangeDescription changeDescription) {
+    if (changeDescription == null) {
+      return false;
+    }
+    return Stream.of(
+            listOrEmpty(changeDescription.getFieldsAdded()),
+            listOrEmpty(changeDescription.getFieldsUpdated()),
+            listOrEmpty(changeDescription.getFieldsDeleted()))
+        .flatMap(List::stream)
+        .anyMatch(
+            fc ->
+                FIELD_DISPLAY_NAME.equals(fc.getName()) || Entity.FIELD_NAME.equals(fc.getName()));
+  }
+
+  /**
    * Drop cached entity JSON, bundle, and relationship caches for every entity that carries the
    * given tag FQN. The {@code tag_usage} table only stores {@code targetFQNHash}, so we cannot
    * cheaply derive (type, id, fqn) from it; we lean on the search index instead — the same source

@@ -219,6 +219,79 @@ class RelationshipCacheInvalidationIT {
     assertEquals(newDisplayName, ownerRef.getDisplayName());
   }
 
+  // Regression test for the session-consolidation hole greptile flagged on PR #41090: when the same
+  // actor patches a user's displayName from A to B and back to A within the consolidation window,
+  // revert() rebases `original` onto the pre-session version A, so a `postUpdate` guard comparing
+  // `original` vs `updated` (A == A) skips the cache fan-out — leaving a table that read the
+  // intermediate B serving it until the entity TTL. The fix complements that guard with a check of
+  // the request's incremental change description (captured before the revert, so it still records
+  // displayName B -> A). Exercises that path end-to-end.
+  @Test
+  void undoOwnerDisplayNameRenameWithinSession_assetOwnersCacheEvicted(TestNamespace ns)
+      throws Exception {
+    User owner = createUser(ns, "undo_rename_owner");
+    DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    Table table = createTable(ns, schema, "undo_rename_owner_tbl");
+    assignOwner(table, owner);
+
+    String displayNameA = owner.getDisplayName();
+    String displayNameB = "Renamed Then Reverted Owner";
+
+    // Warm the cache with the original displayName (A). The cached owner ref on the table embeds
+    // it.
+    Table warmed = SdkClients.adminClient().tables().get(table.getId().toString(), "owners");
+    assertOwnerPresent(warmed, owner.getId());
+    assertEquals(displayNameA, ownerDisplayName(warmed, owner.getId()));
+
+    // First PATCH A -> B. A normal (non-consolidated) update: postUpdate sees A != B and evicts the
+    // table cache. The GET below repopulates it with B.
+    patchUserDisplayName(owner, displayNameB);
+    Table afterFirstRename =
+        SdkClients.adminClient().tables().get(table.getId().toString(), "owners");
+    assertEquals(displayNameB, ownerDisplayName(afterFirstRename, owner.getId()));
+
+    // Second PATCH B -> A in the same session (within the 10-min consolidation window). Without
+    // the fix: consolidation produces a net-zero diff, postUpdate(A, A) skips the fan-out, and the
+    // cached owners field stays at B until the entity TTL. With the fix: the incremental B -> A is
+    // detected and the table cache is evicted, so the next read picks up the reverted A.
+    patchUserDisplayName(owner, displayNameA);
+    Table afterUndo = SdkClients.adminClient().tables().get(table.getId().toString(), "owners");
+    EntityReference ownerRef =
+        afterUndo.getOwners().stream()
+            .filter(o -> o.getId().equals(owner.getId()))
+            .findFirst()
+            .orElse(null);
+    assertNotNull(ownerRef, "owner must still be present after a displayName undo");
+    assertEquals(
+        displayNameA,
+        ownerRef.getDisplayName(),
+        "cached owners must reflect the reverted displayName, not the intermediate value");
+  }
+
+  private static void patchUserDisplayName(User user, String displayName) {
+    String patch =
+        "[{\"op\":\"replace\",\"path\":\"/displayName\",\"value\":\"" + displayName + "\"}]";
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            "/v1/users/" + user.getId(),
+            patch,
+            RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
+  }
+
+  private static String ownerDisplayName(Table table, UUID ownerId) {
+    if (table.getOwners() == null) {
+      return null;
+    }
+    return table.getOwners().stream()
+        .filter(o -> o.getId().equals(ownerId))
+        .map(EntityReference::getDisplayName)
+        .findFirst()
+        .orElse(null);
+  }
+
   @Test
   void renameDomainDisplayName_assetDomainsCacheReflectsNewName(TestNamespace ns) throws Exception {
     Domain domain = createDomain(ns, "rename_domain");

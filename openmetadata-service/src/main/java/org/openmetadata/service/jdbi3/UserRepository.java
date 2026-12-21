@@ -540,9 +540,13 @@ public class UserRepository extends EntityRepository<User> {
     // cached `owners` snapshot. Fan out to those assets so the next read rebuilds with the new
     // values instead of serving the frozen snapshot until the entity TTL. The OWNS edges reference
     // the user by id, so enumeration by id stays valid after a rename; invalidations are deferred
-    // to post-commit when a flush scope is open.
+    // to post-commit when a flush scope is open. The incremental-change check covers a name or
+    // displayName undo within the session consolidation window: revert() rebases `original` to the
+    // pre-session value, so the `original` vs `updated` comparison alone misses the intermediate
+    // edit and leaves assets that read it serving the stale value until TTL.
     if (!Objects.equals(original.getDisplayName(), updated.getDisplayName())
-        || !Objects.equals(original.getName(), updated.getName())) {
+        || !Objects.equals(original.getName(), updated.getName())
+        || EntityRepository.hasDisplayNameOrNameChange(updated.getIncrementalChangeDescription())) {
       EntityRepository.invalidateCacheForReferencersOf(
           updated.getId(), Entity.USER, Relationship.OWNS);
     }

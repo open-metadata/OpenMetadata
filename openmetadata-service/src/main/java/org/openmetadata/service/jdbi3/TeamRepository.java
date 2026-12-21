@@ -895,8 +895,13 @@ public class TeamRepository extends EntityRepository<Team> {
     // cached `owners` snapshot. Fan out so the next read rebuilds with the new values instead of
     // serving the frozen snapshot (old team FQN/displayName) until the entity TTL. The OWNS edges
     // reference the team by id, and invalidations are deferred to post-commit when a flush scope
-    // is open. See EntityRepository#getOwners.
-    if (nameChanged || !Objects.equals(original.getDisplayName(), updated.getDisplayName())) {
+    // is open. The incremental-change check covers a name or displayName undo within the session
+    // consolidation window: revert() rebases `original` to the pre-session value, so the `original`
+    // vs `updated` comparison alone misses the intermediate edit and leaves assets that read it
+    // serving the stale value until TTL. See EntityRepository#getOwners.
+    if (nameChanged
+        || !Objects.equals(original.getDisplayName(), updated.getDisplayName())
+        || EntityRepository.hasDisplayNameOrNameChange(updated.getIncrementalChangeDescription())) {
       EntityRepository.invalidateCacheForReferencersOf(
           updated.getId(), Entity.TEAM, Relationship.OWNS);
     }
