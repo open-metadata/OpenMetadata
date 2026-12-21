@@ -73,9 +73,11 @@ class VerticaConnection(BaseConnection[VerticaConnectionConfig, Engine]):
             address = urlsplit(f"//{host_port}")
             host, port = address.hostname, address.port
         except ValueError:
+            address = None
             host, port = None, None
-        # urlsplit would quietly drop credentials typed into hostPort ("user:pw@host").
-        if not host or "@" in host_port:
+        # urlsplit would quietly drop credentials typed into hostPort ("user:pw@host"),
+        # trailing path/query/fragment delimiters, or stripped control characters.
+        if not host or address is None or address.netloc != host_port or any(char in host_port for char in "@/?#"):
             # Not a ValueError: BaseTableParameter._get_service_connection_config
             # catches that and silently falls back to the rendered URL.
             raise SourceConnectionException(

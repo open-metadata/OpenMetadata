@@ -108,6 +108,12 @@ class TestVerticaConnectionDict:
             "[::1",
             "::1",
             "user:topsecret@vertica.corp.local:5433",
+            "vertica.corp.local:5433/vmart",
+            "vertica.corp.local/vmart",
+            "vertica.corp.local?x=1",
+            "vertica.corp.local:5433#frag",
+            "[::1]:5433/vmart",
+            "vertica.corp.local:5433\n",
         ],
     )
     def test_bad_host_port_is_not_swallowed_by_base_table_parameter(self, bad_host_port):
