@@ -436,6 +436,10 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
       // normalized, so a mixed-case sub-domain prefix would match nothing.
       domainEntityMatches.add(
           queryBuilderFactory.prefixQuery(FQN_FIELD, prefix.toLowerCase(Locale.ROOT)));
+      // Chunk documents on the vector aliases keep fullyQualifiedName as written (no normalizer).
+      if (target == Target.VECTOR_INDEX && !prefix.equals(prefix.toLowerCase(Locale.ROOT))) {
+        domainEntityMatches.add(queryBuilderFactory.prefixQuery(FQN_FIELD, prefix));
+      }
     }
     if (holdsUserAndDomainDocuments()) {
       clauses.add(

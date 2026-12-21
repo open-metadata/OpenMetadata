@@ -243,6 +243,22 @@ class VectorChunkParentChangeIT {
   }
 
   /**
+   * A caller whose domain is a parent with an upper-case name sees the chunks of its sub-domains in
+   * vector search, as the permission check does: chunks store the name as written.
+   */
+  @Test
+  void aMixedCaseParentDomainMatchesItsSubDomainsChunks(TestNamespace ns) throws Exception {
+    String parent = domain(ns, "Parent", null, null);
+    String subDomain = domain(ns, "sub", fqnOf("/v1/domains/", parent), null);
+    String caller =
+        user(ns, "mixed_case_caller", "!hasDomain()", List.of(fqnOf("/v1/domains/", parent)));
+    awaitChunks(List.of(subDomain));
+    Audience audience = new Audience(client(caller), "domains", Entity.DOMAIN, List.of(subDomain));
+
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(subDomain));
+  }
+
+  /**
    * A data product moved to another domain takes its assets with it: a table it holds, and a
    * schema whose table inherits the schema's domain. The caller of the old domain loses both
    * tables in vector search, and the caller of the new one gains them.

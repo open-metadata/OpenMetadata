@@ -1,5 +1,6 @@
 package org.openmetadata.service.search.security;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -43,6 +44,9 @@ class SearchPolicyPushdownTest {
       UUID.fromString("00000000-0000-0000-0000-000000000020");
   private static final UUID RISK_SUBTEAM_ID =
       UUID.fromString("00000000-0000-0000-0000-000000000021");
+
+  private static final String FQN_PREFIX_LOWER = "\"fullyQualifiedName\":{\"value\":\"finance.\"";
+  private static final String FQN_PREFIX_STORED = "\"fullyQualifiedName\":{\"value\":\"Finance.\"";
 
   @AfterEach
   void clearImpersonation() {
@@ -248,6 +252,54 @@ class SearchPolicyPushdownTest {
       assertTrue(json.contains("prefix"), "Sub-domains must be matched via prefix query: " + json);
       assertTrue(json.contains("Finance."), "Sub-domain prefix must carry FQN delimiter: " + json);
     }
+  }
+
+  @Test
+  void vectorTargetMatchesSubdomainChunksByStoredAndLowercasedPrefix() {
+    String json = domainPrefixJson("Finance", true);
+
+    assertEquals(1, countOccurrences(json, FQN_PREFIX_STORED), json);
+    assertEquals(1, countOccurrences(json, FQN_PREFIX_LOWER), json);
+  }
+
+  @Test
+  void entityTargetKeepsOnlyLowercasedDomainEntityPrefix() {
+    String json = domainPrefixJson("Finance", false);
+
+    assertEquals(1, countOccurrences(json, FQN_PREFIX_LOWER), json);
+    assertEquals(0, countOccurrences(json, FQN_PREFIX_STORED), json);
+  }
+
+  @Test
+  void vectorTargetAddsNoDuplicatePrefixForLowercaseParentDomain() {
+    String json = domainPrefixJson("finance", true);
+
+    assertEquals(1, countOccurrences(json, FQN_PREFIX_LOWER), json);
+  }
+
+  private static String domainPrefixJson(String domainName, boolean vector) {
+    EntityReference domain =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.DOMAIN)
+            .withName(domainName)
+            .withFullyQualifiedName(domainName);
+    SubjectContext subject =
+        subjectWithDomainAndRules(domain, List.of(rule(Rule.Effect.ALLOW, "hasDomain()")));
+    SearchPolicyPushdown.Target target =
+        vector ? SearchPolicyPushdown.Target.VECTOR_INDEX : SearchPolicyPushdown.Target.ENTITY_INDEX;
+    RBACConditionEvaluator evaluator =
+        new RBACConditionEvaluator(
+            new OpenSearchQueryBuilderFactory(),
+            target,
+            vector,
+            SearchPolicyPushdownTest::emptyTree,
+            List::of);
+    return osJson(evaluator.evaluateConditions(subject));
+  }
+
+  private static int countOccurrences(String haystack, String needle) {
+    return haystack.split(java.util.regex.Pattern.quote(needle), -1).length - 1;
   }
 
   @Test
