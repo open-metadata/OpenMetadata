@@ -130,12 +130,6 @@ jest.mock('../../utils/DataAssetSummaryPanelUtils', () => {
   };
 });
 
-// Mock DataInsight constants to prevent undefined DEFAULT_SELECTED_RANGE
-jest.mock('../../constants/DataInsight.constants', () => ({
-  DEFAULT_SELECTED_RANGE: { days: 30 },
-  INITIAL_CHART_FILTER: { startTs: 0, endTs: 0 },
-}));
-
 jest.mock('../../constants/profiler.constant', () => ({
   PROFILER_FILTER_RANGE: {
     last30days: {

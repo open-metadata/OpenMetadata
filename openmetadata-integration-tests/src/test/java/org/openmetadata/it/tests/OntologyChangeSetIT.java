@@ -64,6 +64,7 @@ import org.openmetadata.schema.type.OntologyEditLeaseToken;
 import org.openmetadata.schema.type.OntologyEditLock;
 import org.openmetadata.schema.type.OntologyRelationship;
 import org.openmetadata.schema.type.RelationProvenance;
+import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
@@ -576,6 +577,47 @@ public class OntologyChangeSetIT {
   }
 
   @Test
+  void appliesAnAddRelationshipWithTheChosenType(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = GlossaryTestFactory.createSimple(ns);
+    GlossaryTerm from = createTerm(client, glossary, ns.prefix("addRelFrom"));
+    GlossaryTerm to = createTerm(client, glossary, ns.prefix("addRelTo"));
+    OntologyChangeSet proposal =
+        trackedNamedChangeSet(
+            client,
+            ns,
+            "aiProposal",
+            glossary,
+            List.of(addRelationshipOperation(client, from, to, "relatedTo")));
+    OntologyChangeSet accepted =
+        trackedNamedChangeSet(
+            client,
+            ns,
+            "acceptedProposal",
+            glossary,
+            List.of(addRelationshipOperation(client, from, to, "seeAlso")));
+    OntologyEditLeaseToken lease = acquire(client, accepted, ns.prefix("addRelEditor"));
+
+    OntologyChangeSet applied =
+        client
+            .ontologyChangeSets()
+            .apply(accepted.getId(), new ApplyOntologyChangeSet().withLease(lease));
+
+    assertEquals(OntologyChangeSetState.APPLIED, applied.getState());
+    assertEquals(1, applied.getApplicationResult().getOperationsApplied());
+    GlossaryTerm after = client.glossaryTerms().get(from.getId().toString(), "relatedTerms");
+    assertEquals(
+        List.of("seeAlso"),
+        listOrEmpty(after.getRelatedTerms()).stream()
+            .filter(relation -> relation.getTerm().getId().equals(to.getId()))
+            .map(TermRelation::getRelationType)
+            .toList());
+    assertEquals(
+        OntologyChangeSetState.DRAFT,
+        client.ontologyChangeSets().get(proposal.getId().toString()).getState());
+  }
+
+  @Test
   void applyingDeleteRelationshipRemovesTheNamedTypedEdge(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Glossary glossary = GlossaryTestFactory.createSimple(ns);
@@ -695,7 +737,7 @@ public class OntologyChangeSetIT {
     assertEquals(OntologyChangeSetState.APPLY_FAILED, failed.getState());
     assertEquals(1, failed.getApplicationResult().getOperationsFailed());
     GlossaryTerm after = client.glossaryTerms().get(termA.getId().toString(), "relatedTerms");
-    List<org.openmetadata.schema.type.TermRelation> remaining =
+    List<TermRelation> remaining =
         listOrEmpty(after.getRelatedTerms()).stream()
             .filter(relation -> relation.getTerm().getId().equals(termB.getId()))
             .toList();
@@ -704,9 +746,26 @@ public class OntologyChangeSetIT {
 
   private static OntologyChangeOperation deleteRelationshipOperation(
       GlossaryTerm from, GlossaryTerm to, String relationType, String user) {
+    return relationshipOperation(
+        OntologyChangeOperationType.DELETE_RELATIONSHIP,
+        from,
+        to,
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType("relationshipType")
+            .withName(relationType),
+        user);
+  }
+
+  private static OntologyChangeOperation relationshipOperation(
+      OntologyChangeOperationType operationType,
+      GlossaryTerm from,
+      GlossaryTerm to,
+      EntityReference relationshipType,
+      String user) {
     return new OntologyChangeOperation()
         .withId(UUID.randomUUID())
-        .withOperationType(OntologyChangeOperationType.DELETE_RELATIONSHIP)
+        .withOperationType(operationType)
         .withTargetId(from.getId())
         .withBaseVersion(from.getVersion())
         .withState(OntologyChangeOperationState.ACTIVE)
@@ -715,15 +774,21 @@ public class OntologyChangeSetIT {
                 .withId(UUID.randomUUID())
                 .withFromTerm(from.getEntityReference())
                 .withToTerm(to.getEntityReference())
-                .withRelationshipType(
-                    new EntityReference()
-                        .withId(UUID.randomUUID())
-                        .withType("relationshipType")
-                        .withName(relationType))
+                .withRelationshipType(relationshipType)
                 .withProvenance(RelationProvenance.MANUAL)
                 .withStatus(EntityStatus.APPROVED)
                 .withCreatedBy(user)
                 .withCreatedAt(0L));
+  }
+
+  private static OntologyChangeOperation addRelationshipOperation(
+      OpenMetadataClient client, GlossaryTerm from, GlossaryTerm to, String relationType) {
+    return relationshipOperation(
+        OntologyChangeOperationType.ADD_RELATIONSHIP,
+        from,
+        to,
+        client.relationshipTypes().getByName(relationType).getEntityReference(),
+        "admin");
   }
 
   private static Set<UUID> listedIds(OpenMetadataClient client, String query) {

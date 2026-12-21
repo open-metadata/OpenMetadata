@@ -13,7 +13,7 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import { getLimitConfig } from '../rest/limitsAPI';
 import { getNLPEnabledStatus } from '../rest/searchAPI';
-import { getSettingsByType } from '../rest/settingConfigAPI';
+import { getBootstrapSettingsByType } from '../rest/settingConfigAPI';
 import {
   usePersistentStorage,
   UserPreferences,
@@ -54,7 +54,7 @@ jest.mock('../rest/limitsAPI', () => ({
 }));
 
 jest.mock('../rest/settingConfigAPI', () => ({
-  getSettingsByType: jest.fn(),
+  getBootstrapSettingsByType: jest.fn(),
 }));
 
 const LINEAGE_SETTINGS = {
@@ -75,7 +75,9 @@ describe('useAppConfigurations', () => {
     });
     (getNLPEnabledStatus as jest.Mock).mockResolvedValue(true);
     (getLimitConfig as jest.Mock).mockResolvedValue({ enable: false });
-    (getSettingsByType as jest.Mock).mockResolvedValue(LINEAGE_SETTINGS);
+    (getBootstrapSettingsByType as jest.Mock).mockResolvedValue(
+      LINEAGE_SETTINGS
+    );
   });
 
   it('loads lineage settings into app preferences once the user is known', async () => {
@@ -98,7 +100,7 @@ describe('useAppConfigurations', () => {
 
     renderHook(() => useAppConfigurations());
 
-    expect(getSettingsByType).not.toHaveBeenCalled();
+    expect(getBootstrapSettingsByType).not.toHaveBeenCalled();
     expect(getLimitConfig).not.toHaveBeenCalled();
     expect(getNLPEnabledStatus).not.toHaveBeenCalled();
   });
@@ -113,13 +115,30 @@ describe('useAppConfigurations', () => {
     expect(getNLPEnabledStatus).toHaveBeenCalledTimes(1);
   });
 
-  it('applies the saved natural-language search choice', () => {
+  it('applies the saved natural-language search choice', async () => {
     usePersistentStorage.setState({
       preferences: { aaron: { isNLPActive: true } as UserPreferences },
     });
 
     renderHook(() => useAppConfigurations());
 
-    expect(useSearchStore.getState().isNLPActive).toBe(true);
+    await waitFor(() =>
+      expect(useSearchStore.getState().isNLPActive).toBe(true)
+    );
+  });
+
+  it('ignores a saved natural-language search choice when the server has it off', async () => {
+    (getNLPEnabledStatus as jest.Mock).mockResolvedValue(false);
+    usePersistentStorage.setState({
+      preferences: { aaron: { isNLPActive: true } as UserPreferences },
+    });
+
+    renderHook(() => useAppConfigurations());
+
+    await waitFor(() =>
+      expect(useSearchStore.getState().isNLPInitialized).toBe(true)
+    );
+
+    expect(useSearchStore.getState().isNLPActive).toBe(false);
   });
 });

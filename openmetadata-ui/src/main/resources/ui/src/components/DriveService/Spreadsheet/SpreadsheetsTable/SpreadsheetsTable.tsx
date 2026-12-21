@@ -29,6 +29,7 @@ import { EntityType } from '../../../../enums/entity.enum';
 import { SearchIndex } from '../../../../enums/search.enum';
 import { Spreadsheet } from '../../../../generated/entity/data/spreadsheet';
 import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
+import { useNameSort } from '../../../../hooks/useNameSort';
 import { useTableFilters } from '../../../../hooks/useTableFilters';
 import { searchQuery } from '../../../../rest/searchAPI';
 import { buildSchemaQueryFilter } from '../../../../utils/DatabaseSchemaDetailsUtils';
@@ -37,7 +38,11 @@ import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../../../utils/EntitySortUtils';
+import {
+  DISPLAY_NAME_SORT_FIELD,
+  SPREADSHEET_SORT_URL_KEY,
+  toPageableTotal,
+} from '../../../../utils/EntitySortUtils';
 import { getEntityDetailsPath } from '../../../../utils/RouterUtils';
 import {
   descriptionTableObject,
@@ -74,6 +79,19 @@ function SpreadsheetsTable({
     return searchData.spreadsheet as string | undefined;
   }, [location.search]);
 
+  const resetToFirstPage = useCallback(
+    () =>
+      paging.handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      }),
+    [paging.handlePageChange]
+  );
+  const { nameSort, nameColumnSortOrder, handleNameSortChange } = useNameSort(
+    resetToFirstPage,
+    SPREADSHEET_SORT_URL_KEY
+  );
+
   const searchSpreadsheets = useCallback(
     async (searchValue: string, pageNumber = INITIAL_PAGING_VALUE) => {
       setIsLoading(true);
@@ -90,11 +108,13 @@ function SpreadsheetsTable({
           searchIndex: SearchIndex.SPREADSHEET,
           includeDeleted: showDeleted,
           trackTotalHits: true,
+          sortField: nameSort ? DISPLAY_NAME_SORT_FIELD : undefined,
+          sortOrder: nameSort,
         });
         const data = response.hits.hits.map(
           (spreadsheet) => spreadsheet._source
         );
-        const total = response.hits.total.value;
+        const total = toPageableTotal(response.hits.total.value);
         setSpreadsheets(data);
         paging.handlePagingChange({ total });
       } catch (error) {
@@ -103,7 +123,7 @@ function SpreadsheetsTable({
         setIsLoading(false);
       }
     },
-    [serviceFqn, showDeleted, paging, setSpreadsheets, setIsLoading]
+    [serviceFqn, showDeleted, paging, setSpreadsheets, setIsLoading, nameSort]
   );
 
   const onSpreadsheetSearch = useCallback(
@@ -124,7 +144,8 @@ function SpreadsheetsTable({
         dataIndex: TABLE_COLUMNS_KEYS.NAME,
         key: TABLE_COLUMNS_KEYS.NAME,
         width: 300,
-        sorter: getColumnSorter<Spreadsheet, 'name'>('name'),
+        sorter: true,
+        sortOrder: nameColumnSortOrder,
         render: (_, record: Spreadsheet) => {
           const spreadsheetDisplayName = getEntityName(record);
 
@@ -148,7 +169,7 @@ function SpreadsheetsTable({
       ...descriptionTableObject<Spreadsheet>({ width: 400 }),
       ...tagTableObject<Spreadsheet>(),
     ],
-    [searchValue, t]
+    [searchValue, t, nameColumnSortOrder]
   );
 
   const handleShowDeletedChange = (checked: boolean) => {
@@ -175,7 +196,7 @@ function SpreadsheetsTable({
     if (searchValue) {
       searchSpreadsheets(searchValue, paging.currentPage);
     }
-  }, [searchValue, paging?.currentPage, showDeleted]);
+  }, [searchValue, nameSort, paging?.currentPage, showDeleted]);
 
   return (
     <Table
@@ -232,6 +253,7 @@ function SpreadsheetsTable({
       searchProps={searchProps}
       size="small"
       staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
+      onChange={handleNameSortChange}
     />
   );
 }

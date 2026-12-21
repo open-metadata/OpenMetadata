@@ -36,6 +36,7 @@ class DashOwner(BaseModel):
 
 class DashboardResult(BaseModel):
     dashboard_title: str | None = None
+    description: str | None = None
     url: str | None = None
     owners: list[DashOwner] | None = []
     position_json: str | None = None
@@ -142,6 +143,7 @@ class ListDatabaseResult(BaseModel):
 class FetchDashboard(BaseModel):
     id: int | None = None
     dashboard_title: str | None = None
+    description: str | None = None
     position_json: str | None = None
     published: bool | None = None
     email: str | None = None
