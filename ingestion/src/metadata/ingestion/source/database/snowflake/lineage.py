@@ -705,25 +705,29 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
     def _resolve_snowflake_table(self, snowflake_fqn: str) -> Table | None:
         """
         Parse a Snowflake-style `DB.SCHEMA.TABLE` FQN into OM-style and resolve
-        to a Table entity. Caches both hits and misses for the run.
+        to a Table entity. None means the table is not in OpenMetadata; a failed
+        lookup raises, so the row fails instead of being stitched through a real
+        table as if it were temporary.
         """
         parts = self._split_snowflake_fqn(snowflake_fqn)
         if parts is None:
             return None
         db, schema, table = parts
         om_fqn = fqn._build(self.config.serviceName, db, schema, table)
-        return self._get_table_by_fqn(om_fqn)
+        return self._lookup_table(om_fqn)
 
     def _get_table_by_fqn(self, om_fqn: str) -> Table | None:
-        if om_fqn in self._table_cache:
-            return self._table_cache[om_fqn]
         try:
-            entity = self.metadata.get_by_name(entity=Table, fqn=om_fqn)
+            return self._lookup_table(om_fqn)
         except Exception as exc:
             logger.debug("Failed to resolve Table `%s`: %s", om_fqn, exc)
-            entity = None
-        self._table_cache[om_fqn] = entity
-        return entity
+            return None
+
+    def _lookup_table(self, om_fqn: str) -> Table | None:
+        """`get_by_name` returns None only on a 404; any other failure raises and is not cached."""
+        if om_fqn not in self._table_cache:
+            self._table_cache[om_fqn] = self.metadata.get_by_name(entity=Table, fqn=om_fqn)
+        return self._table_cache[om_fqn]
 
     def _get_metric_by_name(self, name: str) -> Metric | None:
         return self.metadata.get_by_name(entity=Metric, fqn=name)

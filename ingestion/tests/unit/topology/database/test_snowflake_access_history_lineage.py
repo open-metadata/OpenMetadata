@@ -1137,7 +1137,6 @@ def test_access_history_flag_off_falls_through_to_super():
 # ---------------------------------------------------------------------------
 # Temp-table lineage (enableTempTableLineage)
 # ---------------------------------------------------------------------------
-# ---------------------------------------------------------------------------
 
 
 def _temp_lineage_metadata(*tables):
@@ -1208,6 +1207,39 @@ def test_temp_lineage_stitches_through_a_chain_of_temp_tables():
         ("DB.S.TMP1", "DB.S.TMP2"),
         ("DB.S.TMP2", "test_service.DB.S.TARGET"),
     ]
+
+
+def test_temp_lineage_skips_rows_whose_table_lookup_failed():
+    """A lookup that fails (5xx, timeout) is not a table missing from OpenMetadata: REAL must not
+    become a pass-through that stitches SRC -> TARGET."""
+    entities = {
+        f"test_service.{t}": _make_table_entity(str(uuid4()), *t.split("."))
+        for t in ("DB.S.SRC", "DB.S.REAL", "DB.S.TARGET")
+    }
+
+    def _get_by_name(entity, fqn):
+        if fqn == "test_service.DB.S.REAL":
+            raise RuntimeError("503 Service Unavailable")
+        return entities.get(fqn)
+
+    metadata = MagicMock()
+    metadata.get_by_name = MagicMock(side_effect=_get_by_name)
+    src = _make_lineage_source(
+        metadata=metadata,
+        rows_by_sql={
+            "ACCESS_HISTORY": [
+                _Row(upstream_table="DB.S.SRC", downstream_table="DB.S.REAL"),
+                _Row(upstream_table="DB.S.REAL", downstream_table="DB.S.TARGET"),
+            ]
+        },
+        temp_lineage=True,
+    )
+
+    with patch("metadata.ingestion.source.database.snowflake.lineage.logger") as mock_logger:
+        assert list(src._yield_combined_access_history()) == []
+
+    assert src.graph.number_of_edges() == 0
+    assert mock_logger.info.call_args.args[-1] == 2
 
 
 def test_temp_lineage_still_emits_resolved_edges_directly():
