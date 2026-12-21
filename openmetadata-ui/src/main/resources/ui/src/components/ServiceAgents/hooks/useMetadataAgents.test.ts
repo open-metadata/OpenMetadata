@@ -317,6 +317,19 @@ describe('classification status reconciliation', () => {
       )
     );
 
+  const holdStatusRead = () => {
+    let resolve!: (value: IngestionPipeline) => void;
+    let reject!: (error: Error) => void;
+    mockGetIngestionPipelineByFqn.mockReturnValueOnce(
+      new Promise<IngestionPipeline>((done, fail) => {
+        resolve = done;
+        reject = fail;
+      })
+    );
+
+    return { resolve, reject };
+  };
+
   beforeEach(() => jest.clearAllMocks());
 
   it('resets progress and stale errors on same-run discovery without fetching status', () => {
@@ -476,10 +489,20 @@ describe('classification status reconciliation', () => {
   );
 
   it('preserves an explicit Error event when its final status is unavailable', async () => {
-    mockGetIngestionPipelineByFqn.mockRejectedValue(new Error('unavailable'));
-    const { result } = renderAgentsHook([pipeline()]);
-    await act(async () => {
+    const read = holdStatusRead();
+    const { result, rerender } = renderAgentsHook([pipeline()]);
+    act(() => {
       emit(ProgressUpdateType.Error, 101, 'run-1', 99);
+    });
+    rerender({ pipelines: [pipeline('run-1', PipelineState.Running, 12)] });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'failed',
+      assets: 99,
+    });
+
+    await act(async () => {
+      read.reject(new Error('unavailable'));
     });
 
     expect(result.current.agents[0]).toMatchObject({
@@ -489,6 +512,120 @@ describe('classification status reconciliation', () => {
     });
     expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
   });
+
+  it('uses the matching terminal status from an older list entry and preserves refreshed settings', async () => {
+    const read = holdStatusRead();
+    const { result, rerender } = renderAgentsHook([pipeline()]);
+    act(() => {
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+    });
+    rerender({
+      pipelines: [
+        {
+          ...pipeline('run-0', PipelineState.Success, 15),
+          displayName: 'Renamed classification',
+          enabled: false,
+        },
+      ],
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      name: 'Renamed classification',
+      enabled: false,
+      currentRunId: 'run-1',
+      status: 'none',
+      assets: 100,
+      finishedAt: expect.any(String),
+    });
+
+    await act(async () => {
+      read.resolve({
+        ...pipeline(),
+        pipelineStatuses: [
+          ...(pipeline('run-0', PipelineState.Success, 15).pipelineStatuses ??
+            []),
+          ...(pipeline('run-1', PipelineState.PartialSuccess, 97)
+            .pipelineStatuses ?? []),
+        ],
+      });
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      name: 'Renamed classification',
+      enabled: false,
+      currentRunId: 'run-1',
+      status: 'partial',
+      assets: 97,
+      recentRuns: [
+        { id: 'run-0', status: 'success' },
+        { id: 'run-1', status: 'partial' },
+      ],
+    });
+  });
+
+  it('lets a matching terminal parent refresh hand off to a later run', async () => {
+    const read = holdStatusRead();
+    const { result, rerender } = renderAgentsHook([pipeline()]);
+    act(() => {
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+    });
+    rerender({
+      pipelines: [pipeline('run-1', PipelineState.PartialSuccess, 97)],
+    });
+    await act(async () => {
+      read.resolve(pipeline('run-1', PipelineState.Success, 100));
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'partial',
+      assets: 97,
+    });
+
+    rerender({ pipelines: [pipeline('run-2', PipelineState.Running, 12)] });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'running',
+      currentRunId: 'run-2',
+      assets: 12,
+    });
+  });
+
+  it.each(['unavailable', 'wrong run', 'running', 'queued'])(
+    'keeps a terminal parent status when the targeted read returns %s',
+    async (reply) => {
+      const read = holdStatusRead();
+      const { result, rerender } = renderAgentsHook([pipeline()]);
+      act(() => {
+        emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+      });
+      rerender({
+        pipelines: [pipeline('run-1', PipelineState.PartialSuccess, 97)],
+      });
+
+      expect(result.current.agents[0]).toMatchObject({
+        status: 'partial',
+        assets: 97,
+      });
+
+      await act(async () => {
+        if (reply === 'unavailable') {
+          read.reject(new Error('unavailable'));
+        } else if (reply === 'wrong run') {
+          read.resolve(pipeline('run-0', PipelineState.Success, 15));
+        } else {
+          const state =
+            reply === 'running' ? PipelineState.Running : PipelineState.Queued;
+          read.resolve(pipeline('run-1', state, 10));
+        }
+      });
+
+      expect(result.current.agents[0]).toMatchObject({
+        currentRunId: 'run-1',
+        status: 'partial',
+        assets: 97,
+      });
+    }
+  );
 
   it('does not use a different run status as confirmation', async () => {
     mockGetIngestionPipelineByFqn.mockResolvedValue(
@@ -573,14 +710,41 @@ describe('classification status reconciliation', () => {
     });
   });
 
-  it('keeps live counts on parent refresh and resets them on replacement discovery', () => {
-    const { result, rerender } = renderAgentsHook([pipeline()]);
+  it('keeps live counts and refreshed settings and resets progress on replacement discovery', () => {
+    const { result, rerender } = renderAgentsHook([
+      pipeline('run-0', PipelineState.Failed),
+    ]);
     act(() => {
       emit(ProgressUpdateType.Processing, 101, 'run-1', 99, 98);
     });
-    rerender({ pipelines: [pipeline('run-1', PipelineState.Running, 0)] });
+    rerender({
+      pipelines: [
+        {
+          ...pipeline('run-0', PipelineState.Success, 0),
+          enabled: false,
+          displayName: 'Renamed classification',
+          airflowConfig: {
+            scheduleInterval: '0 * * * *',
+            pipelineTimezone: 'Europe/Madrid',
+          },
+        },
+      ],
+    });
 
-    expect(result.current.agents[0].assets).toBe(99);
+    expect(result.current.agents[0]).toMatchObject({
+      enabled: false,
+      name: 'Renamed classification',
+      schedule: '0 * * * *',
+      scheduleTimezone: 'Europe/Madrid',
+      recentRuns: [{ id: 'run-0', status: 'success' }],
+      currentRunId: 'run-1',
+      status: 'running',
+      assets: 99,
+      pct: 99,
+      restored: 98,
+      errors: 0,
+      warnings: 0,
+    });
 
     act(() => {
       emit(ProgressUpdateType.Discovery, 102, 'run-1', 0);
@@ -609,6 +773,12 @@ describe('classification status reconciliation', () => {
         emit(ProgressUpdateType.Processing, 100, 'run-1', 98);
         emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
         emit(updateType, 102, 'run-1', 99);
+      });
+
+      expect(result.current.agents[0]).toMatchObject({
+        status: 'none',
+        currentRunId: 'run-1',
+        assets: 100,
       });
 
       await act(async () => {
@@ -698,5 +868,59 @@ describe('classification status reconciliation', () => {
     });
 
     expect(result.current.agents[0].currentRunId).toBe('run-2');
+  });
+
+  it('accepts discovery from a slower runner and rejects superseded or older progress events', () => {
+    const { result } = renderAgentsHook([pipeline()]);
+    act(() => {
+      emit(ProgressUpdateType.Processing, 99, 'run-1', 98);
+      emit(ProgressUpdateType.Discovery, 80, 'run-2', 4);
+      emit(ProgressUpdateType.Processing, 81, 'run-2', 5);
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      currentRunId: 'run-2',
+      status: 'running',
+      assets: 5,
+    });
+
+    act(() => {
+      emit(ProgressUpdateType.Processing, 79, 'unknown', 99);
+      emit(ProgressUpdateType.Processing, 100, 'run-1', 99);
+      emit(ProgressUpdateType.Discovery, 101, 'run-1', 99);
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      currentRunId: 'run-2',
+      assets: 5,
+    });
+  });
+
+  it('rejects events for completed historical runs and a superseded persisted run', () => {
+    const previous = pipeline('run-0', PipelineState.Success);
+    const { result } = renderAgentsHook([
+      {
+        ...pipeline(),
+        pipelineStatuses: [
+          ...(pipeline().pipelineStatuses ?? []),
+          ...(previous.pipelineStatuses ?? []),
+        ],
+      },
+    ]);
+    act(() => {
+      emit(ProgressUpdateType.Discovery, 100, 'run-0', 99);
+    });
+
+    expect(result.current.agents[0].currentRunId).toBe('run-1');
+
+    act(() => {
+      emit(ProgressUpdateType.Discovery, 90, 'run-2', 4);
+      emit(ProgressUpdateType.Discovery, 101, 'run-1', 99);
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      currentRunId: 'run-2',
+      assets: 4,
+    });
   });
 });

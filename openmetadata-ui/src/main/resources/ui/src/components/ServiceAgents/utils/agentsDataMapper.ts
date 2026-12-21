@@ -86,7 +86,7 @@ const COMPLETED_PIPELINE_STATES = new Set<PipelineState>([
   PipelineState.Stopped,
 ]);
 
-const RECENT_RUNS_LIMIT = 5;
+export const RECENT_RUNS_LIMIT = 5;
 
 const PIPELINE_STATE_TO_RUN_STATUS: Record<PipelineState, RunStatus> = {
   [PipelineState.Success]: 'success',
