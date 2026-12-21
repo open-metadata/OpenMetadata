@@ -12459,7 +12459,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // A consolidated update diffs from the version before the user's session, so its stage change
     // can include one an earlier version made, such as a workflow approving on the user's behalf.
     // This request's own stage change was already validated against the stored entity.
-    private boolean isDiffFromSessionStart() {
+    protected boolean isDiffFromSessionStart() {
       return previous != null && original == previous;
     }
 
