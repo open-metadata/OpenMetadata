@@ -3734,13 +3734,13 @@ public class IngestionPipelineResourceIT
   /**
    * What an administrator and an editor do to an application pipeline as they read it, without its
    * configuration: patch its description, schedule, enabled flag and owners as a diff of the read,
-   * and PUT it back. Each is saved, and the stored configuration stays as it was.
+   * and PUT it back. Each caller edits a pipeline of its own; each edit is saved, and the stored
+   * configuration stays as it was.
    */
   @Test
   void test_editsOfAnApplicationPipelineAsReadKeepItsConfig(TestNamespace ns) {
     String secret = "exporter-key-" + ns.uniqueShortId();
     String privateSecret = "exporter-private-" + ns.uniqueShortId();
-    IngestionPipeline pipeline = createExporterShapedPipeline(ns, secret, privateSecret);
     User editor = pipelineEditor(ns);
     OpenMetadataClient editorClient =
         SdkClients.createClient(editor.getEmail(), editor.getEmail(), new String[] {});
@@ -3756,15 +3756,19 @@ public class IngestionPipelineResourceIT
                         .withEmail(ns.shortPrefix("pipelineOwner") + "@example.com")));
     List<PipelineEdit> edits =
         List.of(
-            new PipelineEdit(SdkClients.adminClient(), "0 3 * * *", editor),
-            new PipelineEdit(editorClient, "0 4 * * *", otherOwner));
+            new PipelineEdit("editedByAdmin", SdkClients.adminClient(), "0 3 * * *", editor),
+            new PipelineEdit("editedByEditor", editorClient, "0 4 * * *", otherOwner));
 
     for (PipelineEdit edit : edits) {
+      IngestionPipeline pipeline =
+          SdkClients.ingestionBotClient()
+              .ingestionPipelines()
+              .create(exporterShapedRequest(ns, edit.name(), secret, privateSecret));
       IngestionPipeline read =
           edit.client().ingestionPipelines().get(pipeline.getId().toString(), "owners");
       IngestionPipeline edited = JsonUtils.deepCopy(read, IngestionPipeline.class);
       String description = "Patched to " + edit.schedule();
-      boolean enabled = Boolean.FALSE.equals(read.getEnabled());
+      boolean enabled = !Boolean.TRUE.equals(read.getEnabled());
       edited.setDescription(description);
       edited.getAirflowConfig().setScheduleInterval(edit.schedule());
       edited.setEnabled(enabled);
@@ -3791,7 +3795,8 @@ public class IngestionPipelineResourceIT
     }
   }
 
-  private record PipelineEdit(OpenMetadataClient client, String schedule, User owner) {}
+  private record PipelineEdit(
+      String name, OpenMetadataClient client, String schedule, User owner) {}
 
   private static void assertApplicationConfigKept(
       UUID pipelineId, String secret, String privateSecret) {
