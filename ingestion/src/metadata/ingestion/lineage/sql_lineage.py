@@ -16,7 +16,7 @@ import functools
 import itertools
 import re
 import traceback
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterable
 from copy import deepcopy
 from typing import Any, cast
@@ -1222,6 +1222,31 @@ def _collect_temp_lineage_hops(paths: list[list[Any]], graph: DiGraph) -> dict[t
     return hops_map
 
 
+def _reachable(sources: list[Any], neighbours: Any) -> set[Any]:
+    """Every node reachable from `sources` through `neighbours`, sources included."""
+    seen = set(sources)
+    queue = deque(sources)
+    while queue:
+        for node in neighbours(queue.popleft()):
+            if node not in seen:
+                seen.add(node)
+                queue.append(node)
+    return seen
+
+
+def _prune_to_stitchable_nodes(graph: DiGraph) -> DiGraph:
+    """
+    Keep only the nodes that lie on a path from one table found in OpenMetadata to
+    another. `_process_sequence` only emits edges between two such tables, so nothing
+    else can produce lineage, but path enumeration over it is exponential: a cluster of
+    tables this service never ingests, or an unresolved branch hanging off one table,
+    would otherwise stall the run until every root times out.
+    """
+    resolved = [node for node, fqns in graph.nodes(data="fqns") if fqns]
+    stitchable = _reachable(resolved, graph.successors) & _reachable(resolved, graph.predecessors)
+    return cast("DiGraph", graph.subgraph(stitchable))
+
+
 def get_lineage_by_graph(
     graph: DiGraph | None,
     metadata: OpenMetadata,
@@ -1241,6 +1266,8 @@ def get_lineage_by_graph(
         return
 
     logger.info(f"Processing graph with {graph.number_of_nodes()} nodes and {graph.number_of_edges()} edges")
+    graph = _prune_to_stitchable_nodes(graph)
+    logger.info(f"Stitching {graph.number_of_nodes()} nodes that lie between tables found in OpenMetadata")
     # Get all weakly connected components
     components = list(nx.weakly_connected_components(graph))
 

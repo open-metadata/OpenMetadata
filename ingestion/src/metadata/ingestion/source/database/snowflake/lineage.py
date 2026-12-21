@@ -557,8 +557,8 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
         downstream_entity: Table | None,
     ) -> None:
         """
-        Keep an edge with an end that is not in OpenMetadata (a temporary or transient
-        table) in the temp-table lineage graph, so
+        Keep an edge with an end that is not in OpenMetadata (a temporary or transient table,
+        or any table this service does not ingest) in the temp-table lineage graph, so
         `get_lineage_by_graph` can join `A -> tmp -> B` into `A -> B` once the run ends.
         Nodes use Snowflake's fully qualified names, which every ACCESS_HISTORY row carries.
         Temporary views stay unresolved: ADR:2026-12-21-snowflake-temp-views-are-not-stitched-from-base-objects-accessed.

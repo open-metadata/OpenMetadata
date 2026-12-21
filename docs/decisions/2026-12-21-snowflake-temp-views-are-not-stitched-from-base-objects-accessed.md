@@ -17,9 +17,10 @@ it lists only base tables and omits intermediate views: a temp view over a view 
 OpenMetadata (`STG`, over `RAW`) would yield `RAW -> X` and never the real `STG -> X`.
 
 ## Decision
-The ACCESS_HISTORY path stitches through temporary and transient tables only. A temporary view
-stays an unresolved end, as before, and no hop is derived from `BASE_OBJECTS_ACCESSED` or
-`baseSources`.
+The ACCESS_HISTORY path stitches only through edges that ACCESS_HISTORY records, passing through
+any end that is not in OpenMetadata (temporary and transient tables, and tables this service does
+not ingest; ACCESS_HISTORY does not mark which tables are temporary). A temporary view stays an
+unresolved end, as before, and no hop is derived from `BASE_OBJECTS_ACCESSED` or `baseSources`.
 
 ## Consequences
 dbt incremental models built through a temp view still get no upstream lineage on this path; the

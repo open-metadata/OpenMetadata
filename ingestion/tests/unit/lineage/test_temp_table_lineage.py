@@ -36,6 +36,7 @@ from metadata.ingestion.lineage.sql_lineage import (
     _get_lineage_for_path,
     _get_paths_from_subtree,
     _process_sequence,
+    _prune_to_stitchable_nodes,
     get_lineage_by_graph,
     get_lineage_by_procedure_graph,
 )
@@ -282,6 +283,79 @@ class TestGetLineageByGraph:
 
         # With mocked ES returning nothing, we should get no lineage
         assert len(results) == 0
+
+
+def _layered_untracked_dag(graph: nx.DiGraph, root: str, layers: int, width: int) -> None:
+    """Tables never found in OpenMetadata, each reading three tables of the layer above."""
+    previous = [root]
+    for layer in range(layers):
+        current = [f"untracked.l{layer}_{i}" for i in range(width)]
+        for i, node in enumerate(current):
+            graph.add_node(node, fqns=[])
+            for parent in {previous[(i + k) % len(previous)] for k in range(3)}:
+                graph.add_edge(parent, node)
+        previous = current
+
+
+class TestPruneToStitchableNodes:
+    """Only nodes between two tables found in OpenMetadata can produce lineage."""
+
+    def test_keeps_temp_chain_and_drops_untracked_nodes(self):
+        graph = nx.DiGraph()
+        graph.add_node("A", fqns=["svc.db.s.A"])
+        graph.add_node("B", fqns=["svc.db.s.B"])
+        for node in ("TMP", "DANGLING", "UPSTREAM_ONLY", "X", "Y"):
+            graph.add_node(node, fqns=[])
+        graph.add_edges_from(
+            [
+                ("A", "TMP"),
+                ("TMP", "B"),
+                ("TMP", "DANGLING"),
+                ("UPSTREAM_ONLY", "A"),
+                ("X", "Y"),
+            ]
+        )
+
+        assert set(_prune_to_stitchable_nodes(graph)) == {"A", "TMP", "B"}
+
+    def test_keeps_chain_of_unresolved_nodes_between_resolved_tables(self):
+        graph = nx.DiGraph()
+        graph.add_node("A", fqns=["svc.db.s.A"])
+        graph.add_node("B", fqns=["svc.db.s.B"])
+        graph.add_edges_from([("A", "TMP1"), ("TMP1", "TMP2"), ("TMP2", "B")])
+
+        assert set(_prune_to_stitchable_nodes(graph)) == {"A", "TMP1", "TMP2", "B"}
+
+
+class TestGetLineageByGraphPruning:
+    def test_untracked_branch_off_a_temp_table_does_not_cost_the_stitched_edge(self):
+        """
+        A -> TMP -> B with TMP also feeding a large DAG of tables never found in
+        OpenMetadata. Enumerating paths from A into that DAG runs past
+        NODE_PROCESSING_TIMEOUT, which discarded A's paths and with them A -> B.
+        """
+        graph = nx.DiGraph()
+        graph.add_node("A", fqns=["svc.db.s.A"])
+        graph.add_node("B", fqns=["svc.db.s.B"])
+        graph.add_node("TMP", fqns=[])
+        graph.add_edges_from([("A", "TMP"), ("TMP", "B")])
+        _layered_untracked_dag(graph, "TMP", layers=12, width=30)
+
+        entities = {}
+        for fqn in ("svc.db.s.A", "svc.db.s.B"):
+            entity = MagicMock()
+            entity.fullyQualifiedName.root = fqn
+            entity.id = Uuid(uuid4())
+            entities[fqn] = entity
+        metadata = MagicMock()
+        metadata.es_search_from_fqn.side_effect = lambda entity_type, fqn_search_string, **_: [
+            entities[fqn_search_string]
+        ]
+
+        with patch("metadata.ingestion.lineage.sql_lineage.NODE_PROCESSING_TIMEOUT", 2):
+            results = list(get_lineage_by_graph(graph, metadata))
+
+        assert [(r.right.from_entity_fqn, r.right.to_entity_fqn) for r in results] == [("svc.db.s.A", "svc.db.s.B")]
 
 
 class TestGetLineageByProcedureGraph:

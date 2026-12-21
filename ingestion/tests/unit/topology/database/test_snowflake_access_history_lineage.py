@@ -1182,6 +1182,34 @@ def test_temp_lineage_stitches_through_temp_tables():
     ]
 
 
+def test_temp_lineage_stitches_through_a_chain_of_temp_tables():
+    """Edges with neither end in OpenMetadata are kept, so SRC -> TMP1 -> TMP2 -> TARGET stitches."""
+    metadata = _temp_lineage_metadata("DB.S.SRC", "DB.S.TARGET")
+    src = _make_lineage_source(
+        metadata=metadata,
+        rows_by_sql={
+            "ACCESS_HISTORY": [
+                _Row(upstream_table="DB.S.SRC", downstream_table="DB.S.TMP1"),
+                _Row(upstream_table="DB.S.TMP1", downstream_table="DB.S.TMP2"),
+                _Row(upstream_table="DB.S.TMP2", downstream_table="DB.S.TARGET"),
+            ]
+        },
+        temp_lineage=True,
+    )
+    list(src._yield_combined_access_history())
+
+    stitched = [either.right for either in get_lineage_by_graph(graph=src.graph, metadata=metadata)]
+
+    assert [(r.from_entity_fqn, r.to_entity_fqn) for r in stitched] == [
+        ("test_service.DB.S.SRC", "test_service.DB.S.TARGET")
+    ]
+    assert [(h.fromEntity, h.toEntity) for h in stitched[0].lineage_details.tempLineageTables] == [
+        ("test_service.DB.S.SRC", "DB.S.TMP1"),
+        ("DB.S.TMP1", "DB.S.TMP2"),
+        ("DB.S.TMP2", "test_service.DB.S.TARGET"),
+    ]
+
+
 def test_temp_lineage_still_emits_resolved_edges_directly():
     """An edge with both ends in OpenMetadata keeps its SQL and column lineage and never enters the graph."""
     metadata = _temp_lineage_metadata("DB.S.SRC", "DB.S.TARGET")
