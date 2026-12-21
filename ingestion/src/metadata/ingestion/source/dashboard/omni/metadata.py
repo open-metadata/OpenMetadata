@@ -58,6 +58,7 @@ from metadata.ingestion.lineage.parser import LineageParser
 from metadata.ingestion.models.barrier import Barrier
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.dashboard.dashboard_service import DashboardServiceSource
 from metadata.ingestion.source.dashboard.omni.client import canonical_ref
 from metadata.ingestion.source.dashboard.omni.models import (
@@ -98,11 +99,9 @@ _DATAMODEL_LINEAGE_SENTINEL = object()
 OMNI_SQL_VIEW_REF = re.compile(r"\$\{([^}]+)\}")
 OMNI_SQL_VIEW_PLACEHOLDER = "omni_view_ref"
 OMNI_SQL_TABLE_CANDIDATES = 10
+OMNI_SQL_DIALECT_CACHE_SIZE = 100
+OMNI_SQL_SEARCH_SPECIALS = ("\\", "*", "?")
 OMNI_SQL_DOLLAR_QUOTE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
-OMNI_SQL_NUMBER = re.compile(
-    r"0[xX](?:_?[0-9A-Fa-f])+|0[oO](?:_?[0-7])+|0[bB](?:_?[01])+"
-    r"|(?:\d(?:_?\d)*(?:\.(?:\d(?:_?\d)*)?)?|\.\d(?:_?\d)*)(?:[eE][+-]?\d(?:_?\d)*)?"
-)
 OMNI_SQL_SEARCH_WILDCARDS = frozenset("*?")
 OMNI_SQL_WORD_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_$")
 OMNI_SQL_BACKSLASH_ESCAPE_DIALECTS = frozenset(
@@ -135,6 +134,7 @@ OMNI_SQL_DOLLAR_QUOTE_DIALECTS = frozenset({Dialect.POSTGRES, Dialect.REDSHIFT, 
 OMNI_SQL_HASH_COMMENT_DIALECTS = frozenset({Dialect.BIGQUERY, Dialect.MARIADB, Dialect.MYSQL, Dialect.STARROCKS})
 OMNI_SQL_SLASH_COMMENT_DIALECTS = frozenset({Dialect.SNOWFLAKE})
 OMNI_SQL_ESCAPE_STRING_DIALECTS = frozenset({Dialect.POSTGRES})
+OMNI_SQL_TRIPLE_QUOTE_DIALECTS = frozenset({Dialect.BIGQUERY})
 OMNI_SQL_NESTED_COMMENT_DIALECTS = frozenset({Dialect.POSTGRES})
 
 # Map Omni field data types to OpenMetadata column types.
@@ -195,18 +195,8 @@ def _is_escape_string(sql: str, start: int, dialect: Dialect | None) -> bool:
     )
 
 
-def _number_end(sql: str, start: int) -> int | None:
-    """Index just past the numeric literal that opens at ``start``, or None when none does."""
-    if start and sql[start - 1] in OMNI_SQL_WORD_CHARS | {".", '"', "`", "]", ")"}:
-        return None
-    number = OMNI_SQL_NUMBER.match(sql, start)
-    if not number or (number.end() < len(sql) and sql[number.end()] in OMNI_SQL_WORD_CHARS):
-        return None
-    return number.end()
-
-
-def scan_omni_sql(sql: str, dialect: Dialect | None, mask_literals: bool = False) -> str:
-    """Blank out comments, and optionally literals, leaving identifiers and ``${}`` refs intact; None = unknown."""
+def scan_omni_sql(sql: str, dialect: Dialect | None) -> str:
+    """Blank out comments, leaving strings, identifiers and ``${}`` refs intact; a None dialect is unknown."""
     quotes = "'\"" + ("`" if dialect is None or dialect in OMNI_SQL_BACKTICK_DIALECTS else "")
     slash_comments = dialect is None or dialect in OMNI_SQL_SLASH_COMMENT_DIALECTS
     out: list[str] = []
@@ -214,21 +204,21 @@ def scan_omni_sql(sql: str, dialect: Dialect | None, mask_literals: bool = False
     while index < len(sql):
         char = sql[index]
         dollar = OMNI_SQL_DOLLAR_QUOTE.match(sql, index) if dialect in OMNI_SQL_DOLLAR_QUOTE_DIALECTS else None
-        number_end = _number_end(sql, index) if mask_literals else None
-        if number_end is not None:
-            end = number_end
-            out.append("0")
+        triple = sql[index : index + 3] if dialect in OMNI_SQL_TRIPLE_QUOTE_DIALECTS else ""
+        if triple in ("'''", '"""'):
+            end = _triple_quoted_end(sql, index)
+            out.append(sql[index:end])
         elif char in quotes:
             is_string = char == "'" or (char == '"' and dialect in OMNI_SQL_DOUBLE_QUOTE_STRING_DIALECTS)
             backslash_escapes = is_string and (
                 dialect in OMNI_SQL_BACKSLASH_ESCAPE_DIALECTS or _is_escape_string(sql, index, dialect)
             )
             end = _quoted_end(sql, index, backslash_escapes)
-            out.append("'?'" if mask_literals and is_string else sql[index:end])
+            out.append(sql[index:end])
         elif dollar:
             close = sql.find(dollar.group(), dollar.end())
             end = len(sql) if close < 0 else close + len(dollar.group())
-            out.append("'?'" if mask_literals else sql[index:end])
+            out.append(sql[index:end])
         elif sql.startswith("/*", index):
             end = _block_comment_end(sql, index, dialect in OMNI_SQL_NESTED_COMMENT_DIALECTS)
             out.append(" ")
@@ -245,6 +235,28 @@ def scan_omni_sql(sql: str, dialect: Dialect | None, mask_literals: bool = False
             out.append(char)
         index = end
     return "".join(out)
+
+
+def _triple_quoted_end(sql: str, start: int) -> int:
+    """Index just past the BigQuery triple-quoted string that opens at ``start``."""
+    delimiter, index = sql[start : start + 3], start + 3
+    while index < len(sql):
+        if sql[index] == "\\":
+            index += 2
+        elif sql.startswith(delimiter, index):
+            return index + 3
+        else:
+            index += 1
+    return len(sql)
+
+
+def _search_literal(name: str | None) -> str | None:
+    """A name with the search syntax characters escaped, so it matches only itself."""
+    if name is None:
+        return None
+    for special in OMNI_SQL_SEARCH_SPECIALS:
+        name = name.replace(special, "\\" + special)
+    return name
 
 
 def _is_literal_name(name: str) -> bool:
@@ -298,7 +310,7 @@ class OmniSource(DashboardServiceSource):
         self._datamodel_table_lineage_prefixes: set = set()
         # Bounded cache of resolved data model entities (negative caching included).
         self._datamodel_cache: LRUCache = LRUCache(maxsize=DATAMODEL_CACHE_SIZE)
-        self._sql_dialects: dict[str, Dialect] = {}
+        self._sql_dialects: LRUCache = LRUCache(maxsize=OMNI_SQL_DIALECT_CACHE_SIZE)
         self._logged_unscoped_sql_tiles = False
         self._usable_db_service_prefixes: list[str] | None = None
 
@@ -770,7 +782,6 @@ class OmniSource(DashboardServiceSource):
                 return None
             if dialect is None:
                 logger.warning("Database service %r for Omni SQL tile lineage was not found", service_name)
-                return None
             self._sql_dialects[service_name] = dialect
         return self._sql_dialects[service_name]
 
@@ -788,13 +799,12 @@ class OmniSource(DashboardServiceSource):
         sql_tiles: list[tuple[QueryPresentation, str]],
         dialect: Dialect,
     ) -> set[tuple[str | None, str, str]]:
-        """Qualified ``(database, schema, table)`` names read by the SQL tiles, parsed with literals masked."""
+        """Qualified ``(database, schema, table)`` names read by the SQL tiles, parsed as written."""
         references: set[tuple[str | None, str, str]] = set()
         for tile, sql in sql_tiles:
-            query_hash = LineageParser.get_query_hash(sql)
             try:
                 parser = LineageParser(
-                    OMNI_SQL_VIEW_REF.sub(OMNI_SQL_VIEW_PLACEHOLDER, scan_omni_sql(sql, dialect, mask_literals=True)),
+                    OMNI_SQL_VIEW_REF.sub(OMNI_SQL_VIEW_PLACEHOLDER, sql),
                     dialect,
                     parser_type=self.get_query_parser_type(),
                 )
@@ -804,18 +814,18 @@ class OmniSource(DashboardServiceSource):
                     "Could not parse SQL of tile %r in document %s (query %s, dialect %s): %s",
                     tile.name,
                     document_id,
-                    query_hash,
+                    LineageParser.get_query_hash(sql),
                     dialect.value,
                     type(exc).__name__,
                 )
                 continue
             if not source_tables and not parser.query_parsing_success:
                 logger.warning(
-                    "Could not parse SQL of tile %r in document %s (query %s, dialect %s): unparsable",
+                    "Could not parse SQL of tile %r in document %s (dialect %s): %s",
                     tile.name,
                     document_id,
-                    query_hash,
                     dialect.value,
+                    parser.query_parsing_failure_reason,
                 )
             for source_table in source_tables:
                 parts = fqn.split(str(source_table))
@@ -849,10 +859,10 @@ class OmniSource(DashboardServiceSource):
             found = self.metadata.search_fqn_candidates(
                 entity_type=Table,
                 value=build_es_fqn_search_string(
-                    service_name=service_name,
-                    database_name=prefix_database or database_name,
-                    schema_name=prefix_schema or schema_name,
-                    table_name=prefix_table or table_name,
+                    service_name=_search_literal(service_name),
+                    database_name=_search_literal(prefix_database or database_name),
+                    schema_name=_search_literal(prefix_schema or schema_name),
+                    table_name=_search_literal(prefix_table or table_name),
                 ),
                 wildcard=True,
                 size=OMNI_SQL_TABLE_CANDIDATES + 1,
@@ -927,7 +937,7 @@ class OmniSource(DashboardServiceSource):
             if table is None:
                 unresolved += 1
                 continue
-            tables.setdefault(str(table.id.root), table)
+            tables.setdefault(model_str(table.id), table)
         return list(tables.values()), unresolved
 
     def _tile_topics(self, tile: QueryPresentation, dialect: Dialect | None = None) -> Iterable[OmniTopic]:

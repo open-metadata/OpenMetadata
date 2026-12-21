@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-07 (initial)
 - **Deciders:** Omni connector contributors, ingestion reviewers
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_omni.py` (`test_sql_tile_tables_*`, `test_lineage_reports_an_incomplete_sql_resolution_and_keeps_existing_edges_on_override`, `test_lineage_ignores_blank_and_wildcard_only_db_service_prefixes`)
+- **Guard:** `ingestion/tests/unit/topology/dashboard/test_omni.py` (`test_sql_tile_tables_*`, `test_sql_tile_lineage_*`, `test_lineage_reports_an_incomplete_sql_resolution_and_keeps_existing_edges_on_override`, `test_lineage_ignores_blank_and_wildcard_only_db_service_prefixes`)
 - **Related:** #38498, #38500
 
 ## Context
@@ -25,9 +25,14 @@ truncated or fail, and an `overrideLineage` run deletes the stored edges of ever
   Several matches skip the reference.
 - A reference that an eligible prefix could not check is unresolved. The document then yields a
   `StackTraceError`; with `overrideLineage` on it yields no lineage at all, so its stored edges stay.
-- Tile SQL reaches the lineage parser with comments removed and string and numeric literals masked. A
-  tile's dialect is the first usable prefix's service dialect; when that is unknown, `--`, `/* */` and
-  `//` comments are stripped and `#` is kept.
+- Tile SQL reaches the lineage parser as written, with only `${...}` references replaced by a placeholder
+  name, so table references keep their exact spelling. The parser logs no query text
+  (ADR:2026-12-21-lineage-parser-diagnostics-carry-the-query-hash-not-its-text). Omni's own messages name the
+  document, the tile, the query hash, the dialect and a failure category.
+- Every name part placed in a table search is escaped, so a configured or parsed name matches only itself; a
+  database the prefix and the SQL leave unspecified stays a `*` wildcard.
+- `${...}` references are read after stripping comments by the tile's dialect: the first usable prefix's
+  service dialect, or, when that is unknown, `--`, `/* */` and `//` stripped and `#` kept.
 
 ## Consequences
 A table that also exists in an unchecked or failing service gets no edge until that service answers, and a

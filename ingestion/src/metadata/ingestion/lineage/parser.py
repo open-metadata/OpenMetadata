@@ -14,7 +14,6 @@ Lineage Parser configuration
 
 import hashlib
 import time
-import traceback
 from collections import defaultdict
 from collections.abc import Mapping
 from copy import deepcopy
@@ -43,7 +42,7 @@ from metadata.generated.schema.metadataIngestion.parserconfig.queryParserConfig 
     QueryParserType,
 )
 from metadata.generated.schema.type.tableUsageCount import TableColumn, TableColumnJoin
-from metadata.ingestion.lineage.masker import mask_query
+from metadata.ingestion.lineage.masker import exception_frames, mask_query
 from metadata.ingestion.lineage.models import Dialect
 from metadata.ingestion.lineage.tsql import rewrite_switch_statements
 from metadata.utils.helpers import (
@@ -283,10 +282,9 @@ class LineageParser:
             return list(set(self.source_tables).union(set(self.intermediate_tables)).union(set(self.target_tables)))
 
         except SQLLineageException as exc:
-            logger.debug(f"[{self.query_hash}] {traceback.format_exc()}")
+            logger.debug(f"[{self.query_hash}] {exception_frames(exc)}")
             logger.warning(
-                f"[{self.query_hash}] Cannot extract source table information from query"
-                f" [{self.masked_query or self.query}]: {exc}"
+                f"[{self.query_hash}] Cannot extract source table information from query: {type(exc).__name__}"
             )
 
             return None
@@ -326,7 +324,7 @@ class LineageParser:
         try:
             return any(isinstance(node, SubQuery) for node in self.parser._sql_holder.graph.nodes)
         except Exception as err:
-            logger.debug("[%s] Cannot inspect the query for subqueries: %s", self.query_hash, err)
+            logger.debug("[%s] Cannot inspect the query for subqueries: %s", self.query_hash, type(err).__name__)
             return True
 
     @cached_property
@@ -342,7 +340,7 @@ class LineageParser:
         try:
             statements = timeout(seconds=self.timeout_seconds)(sqlglot.parse)(query, dialect=dialect)
         except Exception as err:
-            logger.debug("[%s] Cannot read the query's projections: %s", self.query_hash, err)
+            logger.debug("[%s] Cannot read the query's projections: %s", self.query_hash, type(err).__name__)
             return NOTHING_COPIED
         statements = [statement for statement in statements if statement is not None]
         if len(statements) != 1:
@@ -391,8 +389,8 @@ class LineageParser:
                 tgt_col._parent = tgt_column._parent  # pylint: disable=protected-access
                 column_lineage.append((src_col, tgt_col))
         except Exception as err:
-            logger.warning(f"[{self.query_hash}] Failed to fetch column level lineage due to: {err}")
-            logger.debug(f"[{self.query_hash}] {traceback.format_exc()}")
+            logger.warning(f"[{self.query_hash}] Failed to fetch column level lineage due to: {type(err).__name__}")
+            logger.debug(f"[{self.query_hash}] {exception_frames(err)}")
         return column_lineage
 
     @cached_property
@@ -491,30 +489,21 @@ class LineageParser:
         :param identifier: comparison identifier
         :return: table name and column name from the identifier
         """
-        logger.debug(f"[{self.query_hash}] [DEBUG] Raw identifier object: {identifier!r}")
         logger.debug(f"[{self.query_hash}] [DEBUG] Identifier type: {type(identifier)}")
-        logger.debug(f"[{self.query_hash}] [DEBUG] Identifier value: {getattr(identifier, 'value', None)}")
 
         aliases = self.table_aliases
         logger.debug(f"[{self.query_hash}] [DEBUG] Current table aliases: {aliases}")
 
         values = identifier.value.split(".")
-        logger.debug(f"[{self.query_hash}] [DEBUG] Split identifier values: {values}")
 
         if len(values) > 4:
-            logger.debug(f"[{self.query_hash}] Invalid comparison element from identifier: {identifier}")
+            logger.debug(f"[{self.query_hash}] Invalid comparison element with {len(values)} name parts")
             return None, None
 
         database_name, schema_name, table_or_alias, column_name = ([None] * (4 - len(values))) + values
 
-        logger.debug(
-            f"[{self.query_hash}] [DEBUG] Parsed components =>"
-            f" database_name={database_name}, schema_name={schema_name},"
-            f" table_or_alias={table_or_alias}, column_name={column_name}"
-        )
-
         if not table_or_alias or not column_name:
-            logger.debug(f"[{self.query_hash}] Cannot obtain comparison elements from identifier {identifier}")
+            logger.debug(f"[{self.query_hash}] Cannot obtain comparison elements from an identifier")
             return None, None
 
         alias_to_table = aliases.get(table_or_alias)
@@ -591,18 +580,14 @@ class LineageParser:
         for comparison in comparisons:
             try:
                 if "." not in comparison.left.value or "." not in comparison.right.value:
-                    logger.debug(f"Ignoring comparison {comparison}")
+                    logger.debug(f"[{self.query_hash}] Ignoring a comparison without qualified columns")
                     continue
 
                 table_left, column_left = self.get_comparison_elements(identifier=comparison.left)
                 table_right, column_right = self.get_comparison_elements(identifier=comparison.right)
 
                 if not table_left or not table_right:
-                    logger.debug(
-                        f"[{self.query_hash}] Cannot extract table names when parsing JOIN information"
-                        f" from {comparison}"
-                    )
-                    logger.debug(f"[{self.query_hash}] Query: {self.masked_query or self.query}")
+                    logger.debug(f"[{self.query_hash}] Cannot extract table names when parsing JOIN information")
                     continue
 
                 left_table_column = TableColumn(table=table_left, column=column_left)
@@ -612,8 +597,7 @@ class LineageParser:
                 # The backend will prepare the symmetric information.
                 self.stateful_add_table_joins(join_data, left_table_column, right_table_column)
             except Exception as exc:
-                logger.debug(f"[{self.query_hash}] Cannot process comparison {comparison}: {exc}")
-                logger.debug(f"[{self.query_hash}] {traceback.format_exc()}")
+                logger.debug(f"[{self.query_hash}] Cannot process a comparison: {exception_frames(exc)}")
 
     @cached_property
     def table_joins(self) -> dict[str, list[TableColumnJoin]]:
@@ -710,8 +694,7 @@ class LineageParser:
 
         logger.debug(
             f"[{self.query_hash}] Evaluating best parser (query length: {len(query)} chars)"
-            f" for query (dialect: {dialect.value}, parser_type: {parser_type}):"
-            f" {self.masked_query or self.query}"
+            f" for query (dialect: {dialect.value}, parser_type: {parser_type})"
         )
 
         @timeout(seconds=timeout_seconds)
@@ -752,10 +735,10 @@ class LineageParser:
             except Exception as err:
                 self.query_parsing_success = False
                 self.query_parsing_failure_reason = (
-                    f"[{self.query_hash}] Query parsing with SqlGlot failed with error: {err}"
+                    f"[{self.query_hash}] Query parsing with SqlGlot failed with error: {type(err).__name__}"
                 )
                 logger.debug(self.query_parsing_failure_reason)
-                logger.debug(f"[{self.query_hash}] {traceback.format_exc()}")
+                logger.debug(f"[{self.query_hash}] {exception_frames(err)}")
                 lr_sqlglot = None
 
             if lr_sqlglot:
@@ -801,10 +784,10 @@ class LineageParser:
             except Exception as err:
                 self.query_parsing_success = False
                 self.query_parsing_failure_reason = (
-                    f"[{self.query_hash}] Query parsing with SqlFluff failed with error: {err}"
+                    f"[{self.query_hash}] Query parsing with SqlFluff failed with error: {type(err).__name__}"
                 )
                 logger.debug(self.query_parsing_failure_reason)
-                logger.debug(f"[{self.query_hash}] {traceback.format_exc()}")
+                logger.debug(f"[{self.query_hash}] {exception_frames(err)}")
                 lr_sqlfluff = None
 
             if lr_sqlfluff:
@@ -849,10 +832,10 @@ class LineageParser:
         except Exception as err:
             self.query_parsing_success = False
             self.query_parsing_failure_reason = (
-                f"[{self.query_hash}] Query parsing with SqlParse failed with error: {err}"
+                f"[{self.query_hash}] Query parsing with SqlParse failed with error: {type(err).__name__}"
             )
             logger.debug(self.query_parsing_failure_reason)
-            logger.debug(f"[{self.query_hash}] {traceback.format_exc()}")
+            logger.debug(f"[{self.query_hash}] {exception_frames(err)}")
             # All parsers SqlGlot, SqlFluff, SqlParse have failed to parse the query
             lr_sqlparse = None
 

@@ -11,7 +11,9 @@
 """Unit tests for the Omni dashboard connector."""
 
 import logging
+import re
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -59,6 +61,7 @@ from metadata.ingestion.source.dashboard.omni.models import (
     QueryPresentation,
     ScimEmail,
 )
+from metadata.utils.logger import ingestion_logger, utils_logger
 
 MOCK_CONFIG = {
     "source": {
@@ -1376,6 +1379,20 @@ DASHBOARD_ENTITY = Dashboard(
 )
 
 
+def _search_pattern(value):
+    """Read a search value as the index does: backslash escapes, ``*`` and ``?`` wildcards."""
+    parts, index = [], 0
+    while index < len(value):
+        char = value[index]
+        if char == "\\" and index + 1 < len(value):
+            parts.append(re.escape(value[index + 1]))
+            index += 2
+            continue
+        parts.append({"*": ".*", "?": "."}.get(char, re.escape(char)))
+        index += 1
+    return re.compile("".join(parts), re.IGNORECASE)
+
+
 def _catalog(omni_source, prefixes, tables=None, failing=()):
     """Serve `tables` (prefix -> table FQNs) from the search index; prefixes in `failing` raise."""
     searched = []
@@ -1388,7 +1405,8 @@ def _catalog(omni_source, prefixes, tables=None, failing=()):
             raise ConnectionError("search unavailable")
         if tables is None:
             return FqnSearchResult(fqns=(value,), total=1, total_is_exact=True)
-        fqns = tuple(name for name in tables.get(service, ()) if name.lower().endswith(value.split(".")[-1].lower()))
+        pattern = _search_pattern(value)
+        fqns = tuple(name for names in tables.values() for name in names if pattern.fullmatch(name))
         return FqnSearchResult(fqns=fqns, total=len(fqns), total_is_exact=True)
 
     def get_by_name(entity, fqn, **_):
@@ -1403,6 +1421,15 @@ def _catalog(omni_source, prefixes, tables=None, failing=()):
     omni_source.metadata.get_by_name = get_by_name
     omni_source._sql_dialect = lambda _: Dialect.SNOWFLAKE
     return searched
+
+
+@contextmanager
+def _debug_logs(caplog):
+    with (
+        caplog.at_level(logging.DEBUG, logger=ingestion_logger().name),
+        caplog.at_level(logging.DEBUG, logger=utils_logger().name),
+    ):
+        yield
 
 
 def _tables(omni_source, details):
@@ -1469,32 +1496,16 @@ def test_scan_omni_sql_follows_the_dialect():
     assert "${Returns}" in scan_omni_sql(sql, Dialect.ANSI)
     assert "${Refunds}" not in scan_omni_sql(sql, Dialect.MYSQL)
     assert "${Orders}" in scan_omni_sql(sql, Dialect.SNOWFLAKE)
-    assert scan_omni_sql("select 'secret', $$body$$ from t", Dialect.SNOWFLAKE, mask_literals=True) == (
-        "select '?', '?' from t"
-    )
-    assert (
-        scan_omni_sql('select "secret", `col` from t', Dialect.MYSQL, mask_literals=True) == "select '?', `col` from t"
-    )
-    assert scan_omni_sql('select "col" from t', Dialect.SNOWFLAKE, mask_literals=True) == 'select "col" from t'
+    assert scan_omni_sql("select '--', $$--$$ from t", Dialect.SNOWFLAKE) == "select '--', $$--$$ from t"
 
 
-def test_scan_omni_sql_masks_numeric_literals_but_not_identifiers():
-    sql = "select 42, t1.c2, 0x1F from t1 where x > 1.5e3 and y = .25 and z in (${v_2024}, ${2024_v}) limit 10"
-    assert scan_omni_sql(sql, Dialect.SNOWFLAKE, mask_literals=True) == (
-        "select 0, t1.c2, 0 from t1 where x > 0 and y = 0 and z in (${v_2024}, ${2024_v}) limit 0"
-    )
-    assert scan_omni_sql(sql, Dialect.SNOWFLAKE) == sql
-
-
-def test_scan_omni_sql_masks_postgres_and_mysql_literal_forms():
-    postgres = "select E'it\\'s secret', e'a\\\\', 1_000_000, 0o17, 0b101, 0x_FF, 1_0.2_5e1_0 from t where name = 'x'"
-    assert scan_omni_sql(postgres, Dialect.POSTGRES, mask_literals=True) == (
-        "select E'?', e'?', 0, 0, 0, 0, 0 from t where name = '?'"
-    )
-    assert scan_omni_sql("select 0b1011, x'0A', b'01', _utf8mb4'v' from t", Dialect.MYSQL, mask_literals=True) == (
-        "select 0, x'?', b'?', _utf8mb4'?' from t"
-    )
-    assert scan_omni_sql("select type'it'", Dialect.POSTGRES, mask_literals=True) == "select type'?'"
+def test_scan_omni_sql_reads_escape_and_triple_quoted_strings_whole():
+    postgres = "select E'it\\'s -- not a comment' from ${Orders} -- ${Returns}"
+    assert "${Orders}" in scan_omni_sql(postgres, Dialect.POSTGRES)
+    assert "${Returns}" not in scan_omni_sql(postgres, Dialect.POSTGRES)
+    bigquery = "select '''it's -- not a comment''', \"\"\"a\"b # c\"\"\" from ${Orders} # ${Returns}"
+    assert "${Orders}" in scan_omni_sql(bigquery, Dialect.BIGQUERY)
+    assert "${Returns}" not in scan_omni_sql(bigquery, Dialect.BIGQUERY)
 
 
 def test_scan_omni_sql_nests_block_comments_in_postgres_only():
@@ -1599,6 +1610,32 @@ def test_sql_tile_tables_treats_an_unreadable_service_as_unresolved(omni_source)
 
     omni_source._sql_dialect = dialect
     assert _tables(omni_source, _sql_details("select * from a.sales.orders")) == ([], 1)
+
+
+def test_sql_tile_tables_keeps_bigquery_table_references_as_written(omni_source):
+    searched = _catalog(omni_source, ["Bq"], {"Bq": ["Bq.my-project-123.sales.orders_2024"]})
+    omni_source._sql_dialect = lambda _: Dialect.BIGQUERY
+    details = _sql_details("select * from `my-project-123.sales.orders_2024` where id = 42")
+    assert _tables(omni_source, details) == (["orders_2024"], 0)
+    assert searched == ["Bq.my-project-123.sales.orders_2024"]
+
+
+def test_sql_tile_tables_escapes_search_syntax_in_names(omni_source):
+    searched = _catalog(omni_source, ["Pr\\od"], {"similar": ["Prod.a.sales.orders"]})
+    details = _sql_details("select * from a.sales.orders")
+    assert _tables(omni_source, details) == ([], 0)
+    assert searched == ["Pr\\\\od.a.sales.orders"]
+    _catalog(omni_source, ["Pr\\od"], {"similar": ["Prod.a.sales.orders"], "exact": ["Pr\\od.a.sales.orders"]})
+    assert _tables(omni_source, details) == (["orders"], 0)
+
+
+def test_prefix_dialect_looks_up_a_missing_service_once(omni_source, caplog):
+    lookups = []
+    omni_source._sql_dialect = lookups.append
+    with caplog.at_level(logging.WARNING, logger=ingestion_logger().name):
+        assert [omni_source._prefix_dialect("Missing.a") for _ in range(3)] == [None, None, None]
+    assert lookups == ["Missing"]
+    assert caplog.text.count("was not found") == 1
 
 
 def test_sql_tile_tables_treats_a_missing_service_as_unresolved(omni_source):
@@ -1716,15 +1753,43 @@ def test_lineage_without_db_service_prefixes_skips_warehouse_tables_but_links_om
             "select * from a.sales.orders where pin = 0b1011011 and note = \"hunter6-secret\" # 'hunter7'",
             ("1011011", "hunter6-secret", "hunter7"),
         ),
+        (
+            Dialect.BIGQUERY,
+            "select * from `p.sales.orders` where note = '''customer's hunter8-secret''' and n = 8675309",
+            ("hunter8-secret", "8675309"),
+        ),
+        (
+            Dialect.SNOWFLAKE,
+            "selec ((( from a.sales.orders where token = 'hunter9-secret' and amount > 4242.17",
+            ("hunter9-secret", "4242.17"),
+        ),
     ],
 )
-def test_sql_tile_lineage_keeps_dialect_literals_out_of_the_logs(omni_source, caplog, dialect, sql, literals):
+def test_sql_tile_lineage_keeps_sql_out_of_the_parser_logs(omni_source, caplog, dialect, sql, literals):
     _catalog(omni_source, ["Prod"])
     omni_source._sql_dialect = lambda _: dialect
-    with caplog.at_level(logging.DEBUG):
+    with _debug_logs(caplog):
         _tables(omni_source, _sql_details(sql))
-    assert caplog.records
+    assert "Evaluating best parser" in caplog.text
     for literal in literals:
+        assert literal not in caplog.text
+    assert sql not in caplog.text
+
+
+def test_sql_tile_lineage_keeps_sql_out_of_the_logs_on_the_ansi_fallback(omni_source, caplog):
+    _catalog(omni_source, ["Broken", "Prod"])
+
+    def dialect(service_name):
+        if service_name == "Broken":
+            raise ConnectionError("service lookup failed")
+        return Dialect.POSTGRES
+
+    omni_source._sql_dialect = dialect
+    sql = "select * from a.sales.orders where note = E'hunter10\\'s-secret' and id = 31337"
+    with _debug_logs(caplog):
+        _tables(omni_source, _sql_details(sql))
+    assert "dialect: ansi" in caplog.text
+    for literal in ("hunter10", "s-secret", "31337"):
         assert literal not in caplog.text
 
 
@@ -1732,9 +1797,9 @@ def test_sql_tile_lineage_keeps_raw_sql_out_of_the_logs(omni_source, caplog):
     _catalog(omni_source, ["Prod"])
     secret_sql = "select * from a.sales.orders where token = 'hunter2-secret' and account_id = 8675309"
     broken_sql = "selec ((( from a.sales.orders where token = 'hunter3-secret' and amount > 4242.17"
-    with caplog.at_level(logging.DEBUG):
+    with _debug_logs(caplog):
         _tables(omni_source, _sql_details(secret_sql, broken_sql))
-    assert caplog.records
+    assert "Evaluating best parser" in caplog.text
     for literal in ("hunter2-secret", "hunter3-secret", "8675309", "4242.17"):
         assert literal not in caplog.text
     assert secret_sql not in caplog.text

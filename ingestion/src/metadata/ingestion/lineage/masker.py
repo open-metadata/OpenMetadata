@@ -39,6 +39,11 @@ SEQUENCE_FUNCTIONS = frozenset({"NEXTVAL", "CURRVAL", "SETVAL", "LASTVAL"})
 masked_query_cache = LRUCache(maxsize=128)
 
 
+def exception_frames(exc: BaseException) -> str:
+    """An exception's type and stack frames, without its message, which can quote the query."""
+    return type(exc).__name__ + "\n" + "".join(traceback.format_tb(exc.__traceback__))
+
+
 def mask_literals_with_sqlparse(query: str, parser: LineageRunner, query_hash: str | None = None):  # noqa: C901
     """
     Mask literals in a query using SqlParse.
@@ -122,8 +127,7 @@ def mask_literals_with_sqlparse(query: str, parser: LineageRunner, query_hash: s
         return str(parsed)
     except Exception as exc:
         hash_prefix = f"[{query_hash}] " if query_hash else ""
-        logger.debug(f"{hash_prefix}Failed to mask query with SqlParse: {exc}")
-        logger.debug(traceback.format_exc())
+        logger.debug(f"{hash_prefix}Failed to mask query with SqlParse: {exception_frames(exc)}")
 
     return query
 
@@ -191,8 +195,7 @@ def mask_literals_with_sqlfluff(query: str, parser: LineageRunner, query_hash: s
         return masked_query  # noqa: RET504, TRY300
     except Exception as exc:
         hash_prefix = f"[{query_hash}] " if query_hash else ""
-        logger.debug(f"{hash_prefix}Failed to mask query with SqlFluff: {exc}")
-        logger.debug(traceback.format_exc())
+        logger.debug(f"{hash_prefix}Failed to mask query with SqlFluff: {exception_frames(exc)}")
 
     return query
 
@@ -282,6 +285,5 @@ def mask_query_impl(
         masked_query_cache[(query, dialect)] = masked_query
         return masked_query  # noqa: TRY300
     except Exception as exc:
-        logger.debug(f"{hash_prefix}Failed to mask query: {exc}")
-        logger.debug(traceback.format_exc())
+        logger.debug(f"{hash_prefix}Failed to mask query: {exception_frames(exc)}")
     return None
