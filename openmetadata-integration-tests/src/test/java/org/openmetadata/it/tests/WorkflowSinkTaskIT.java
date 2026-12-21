@@ -295,6 +295,234 @@ public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
   }
 
   /**
+   * Only the server encrypts sink secrets. A request may carry ciphertext only where it is the value
+   * already stored for that node and field, as a definition read back unmasked from storage does;
+   * ciphertext taken from another workflow, or sent on create, is rejected.
+   */
+  @Test
+  void test_sinkSecretCiphertextFromARequestIsRejectedUnlessStored(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String sourceName = ns.prefix("gitSinkCiphertextSource");
+    String targetName = ns.prefix("gitSinkCiphertextTarget");
+    String targetToken = "ghp_itTargetToken_%s".formatted(UUID.randomUUID());
+    String mask = PasswordEntityMasker.PASSWORD_MASK;
+    JsonNode source =
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client,
+                HttpMethod.POST,
+                BASE_PATH,
+                buildGitSinkWorkflowRequest(
+                    sourceName,
+                    "ghp_itSourceToken_%s".formatted(UUID.randomUUID()),
+                    "itKey",
+                    "itPassphrase")));
+    trackWorkflowFromJson(source);
+    JsonNode target =
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client,
+                HttpMethod.POST,
+                BASE_PATH,
+                buildGitSinkWorkflowRequest(targetName, targetToken, "itKey", "itPassphrase")));
+    trackWorkflowFromJson(target);
+    String sourceCiphertext = storedGitToken(source.get("id").asText());
+    String targetCiphertext = storedGitToken(target.get("id").asText());
+
+    assertEncryptedValueRejected(
+        () ->
+            executeWorkflowRequest(
+                client,
+                HttpMethod.PUT,
+                BASE_PATH,
+                buildGitSinkWorkflowRequest(targetName, sourceCiphertext, mask, mask)));
+    assertEncryptedValueRejected(
+        () ->
+            executeWorkflowRequest(
+                client,
+                HttpMethod.POST,
+                BASE_PATH,
+                buildGitSinkWorkflowRequest(
+                    ns.prefix("gitSinkCiphertextCreate"), sourceCiphertext, "itKey", "itPass")));
+    assertEquals(targetCiphertext, storedGitToken(target.get("id").asText()));
+
+    Map<String, Object> storedValueSentBack =
+        buildGitSinkWorkflowRequest(targetName, targetCiphertext, mask, mask);
+    storedValueSentBack.put("description", "Stored ciphertext sent back");
+    executeWorkflowRequest(client, HttpMethod.PUT, BASE_PATH, storedValueSentBack);
+    assertDecryptsTo(targetToken, storedGitToken(target.get("id").asText()));
+  }
+
+  /**
+   * A stored secret that is still plaintext, as one stored without a Fernet key is, can be a short
+   * word that also names the user editing the definition. Only a copy or move patch can read a
+   * stored secret into another field, so only such a patch is checked for one.
+   */
+  @Test
+  void test_sinkSecretShortPlaintextDoesNotBlockUnrelatedEdits(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    JsonNode created =
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client,
+                HttpMethod.POST,
+                BASE_PATH,
+                buildGitSinkWorkflowRequest(
+                    ns.prefix("gitSinkShortSecret"), "ghp_itShortSecret", "itKey", "itPass")));
+    trackWorkflowFromJson(created);
+    String workflowPath = "%s/%s".formatted(BASE_PATH, created.get("id").asText());
+    storeGitTokenUnencrypted(created, created.get("updatedBy").asText());
+
+    OpenMetadataException copied =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                executeWorkflowRequest(
+                    client,
+                    HttpMethod.PATCH,
+                    workflowPath,
+                    MAPPER.readTree(
+                        """
+                        [{"op": "copy", "from": "%s", "path": "/description"}]
+                        """
+                            .formatted(
+                                "/nodes/%d/config/sinkConfig/credentials/token"
+                                    .formatted(gitSinkIndex(created))))));
+    assertEquals(400, copied.getStatusCode());
+    assertTrue(
+        copied.getMessage().contains("cannot be copied or moved out of its field"),
+        copied.getMessage());
+    assertTrue(copied.getMessage().contains("'/description'"), copied.getMessage());
+
+    JsonNode described =
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client,
+                HttpMethod.PATCH,
+                workflowPath,
+                MAPPER.readTree(
+                    """
+                    [{"op": "replace", "path": "/description", "value": "edited again"}]
+                    """)));
+    assertEquals("edited again", described.get("description").asText());
+  }
+
+  /**
+   * A trigger filter that cannot be parsed, as the legacy JSON-encoded empty string, fails open: the
+   * workflow still fires. Such a filter admits every glossary term on the server, so this check
+   * lives in this run-alone class and the workflow is deleted before the test ends.
+   */
+  @Test
+  void test_EventTriggerFilterThatCannotBeParsedFailsOpen(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = GlossaryTestFactory.createSimple(ns);
+    String workflowName = "failOpenFilter" + ns.uniqueShortId();
+    String ownTermsOnly =
+        JsonUtils.pojoToJson(
+            Map.of(
+                "!",
+                Map.of(
+                    "in",
+                    List.of(
+                        glossary.getFullyQualifiedName(), Map.of("var", "fullyQualifiedName")))));
+    ObjectNode workflow =
+        (ObjectNode)
+            MAPPER.readTree(
+                """
+                {
+                  "name": "%s",
+                  "description": "Marks each glossary term it fires for",
+                  "trigger": {
+                    "type": "eventBasedEntity",
+                    "config": {
+                      "entityTypes": ["glossaryTerm"],
+                      "events": ["Created"],
+                      "exclude": ["reviewers"],
+                      "filter": %s
+                    },
+                    "output": ["relatedEntity", "updatedBy"]
+                  },
+                  "nodes": [
+                    {"type": "startEvent", "subType": "startEvent", "name": "start"},
+                    {
+                      "type": "automatedTask",
+                      "subType": "setEntityAttributeTask",
+                      "name": "MarkTriggered",
+                      "config": {"fieldName": "displayName", "fieldValue": "[TRIGGERED]"},
+                      "input": ["relatedEntity", "updatedBy"],
+                      "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "global"},
+                      "output": []
+                    },
+                    {"type": "endEvent", "subType": "endEvent", "name": "end"}
+                  ],
+                  "edges": [
+                    {"from": "start", "to": "MarkTriggered"},
+                    {"from": "MarkTriggered", "to": "end"}
+                  ],
+                  "config": {"storeStageStatus": false}
+                }
+                """
+                    .formatted(
+                        workflowName,
+                        JsonUtils.pojoToJson(Map.of(Entity.GLOSSARY_TERM, ownTermsOnly))));
+    JsonNode created =
+        MAPPER.readTree(
+            executeWorkflowRequest(
+                client,
+                HttpMethod.POST,
+                BASE_PATH,
+                MAPPER.treeToValue(workflow, CreateWorkflowDefinition.class)));
+    trackWorkflowFromJson(created);
+    try {
+      waitForWorkflowDeployment(client, workflowName);
+      executeWorkflowRequest(
+          client,
+          HttpMethod.PATCH,
+          "%s/%s".formatted(BASE_PATH, created.get("id").asText()),
+          MAPPER.readTree(
+              """
+              [{"op": "replace", "path": "/trigger/config/filter",
+                "value": {"glossaryTerm": "\\"\\""}}]
+              """));
+
+      GlossaryTerm term = GlossaryTermTestFactory.createWithName(ns, glossary, "failOpenTerm");
+
+      await("glossary term " + term.getName() + " marked by the fail-open workflow")
+          .atMost(Duration.ofSeconds(60))
+          .pollInterval(Duration.ofSeconds(1))
+          .untilAsserted(
+              () ->
+                  assertTrue(
+                      String.valueOf(client.glossaryTerms().get(term.getId()).getDisplayName())
+                          .startsWith("[TRIGGERED]")));
+    } finally {
+      hardDeleteWorkflow(client, created.get("id").asText());
+    }
+  }
+
+  /** Query entities are not synced to a Git sink: creating a Git-sink workflow over them fails. */
+  @Test
+  void test_gitSinkWorkflowTriggeredByQueriesIsRejected(TestNamespace ns) throws Exception {
+    CreateWorkflowDefinition overQueries =
+        MAPPER.readValue(
+            GIT_SINK_WORKFLOW.formatted(ns.prefix("gitSinkQueries"), Entity.QUERY),
+            CreateWorkflowDefinition.class);
+
+    OpenMetadataException rejected =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                executeWorkflowRequest(
+                    SdkClients.adminClient(), HttpMethod.POST, BASE_PATH, overQueries));
+
+    assertEquals(400, rejected.getStatusCode());
+    assertTrue(
+        rejected.getMessage().contains(SinkEntityTypeRule.rejectionMessage(Set.of(Entity.QUERY))),
+        rejected.getMessage());
+  }
+
+  /**
    * The Git-sink query rule applies to new definitions and to updates of the graph or trigger. A
    * stored definition that breaks it, as one saved before the rule existed does, still takes an
    * edit of anything else, and keeps being refused an edit of its nodes until it is fixed.
