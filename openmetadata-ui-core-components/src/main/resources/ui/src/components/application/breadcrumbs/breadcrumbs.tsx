@@ -204,6 +204,10 @@ const CrumbLabel = ({
         title={maxItemWidth ? toText(item.label, '') || undefined : undefined}>
         {item.label}
       </span>
+      {/* A disabled crumb renders a span, which ignores aria-label. */}
+      {!item.label && item.ariaLabel && (
+        <span className="tw:sr-only">{item.ariaLabel}</span>
+      )}
     </span>
   );
 };

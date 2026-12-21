@@ -186,7 +186,7 @@ describe('IncidentGroupDetail', () => {
     });
 
     expect(mockList).toHaveBeenLastCalledWith(
-      expect.objectContaining({ page: 2 })
+      expect.objectContaining({ offset: 'cursor-2' })
     );
   });
 

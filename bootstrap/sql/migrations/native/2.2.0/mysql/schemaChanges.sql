@@ -166,3 +166,8 @@ CREATE TABLE IF NOT EXISTS ai_registry_skill_entity (
     INDEX name_index (name),
     INDEX deleted_index (deleted)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci COMMENT='AI Registry Skill entities';
+
+-- The display-name sort key of the entity lists (displayNameSort column and index on MySQL, an
+-- expression index on PostgreSQL) is added by the v220 Java data migration
+-- (migration/utils/v220/DisplayNameSortKeys), per
+-- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.

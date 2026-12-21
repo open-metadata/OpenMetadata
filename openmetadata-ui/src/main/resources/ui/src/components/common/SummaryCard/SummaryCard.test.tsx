@@ -44,6 +44,15 @@ describe('SummaryCard component', () => {
     expect(await screen.findByRole('progressbar')).toBeInTheDocument();
   });
 
+  it('renders a block-level value without nesting it in a paragraph', () => {
+    const { container } = render(
+      <SummaryCard {...mockProps} value={<div>block value</div>} />
+    );
+
+    expect(screen.getByText('block value')).toBeInTheDocument();
+    expect(container.querySelector('p div')).toBeNull();
+  });
+
   it('should not render progress bar, if showProgressBar is false', async () => {
     render(<SummaryCard {...mockProps} showProgressBar={false} />);
 

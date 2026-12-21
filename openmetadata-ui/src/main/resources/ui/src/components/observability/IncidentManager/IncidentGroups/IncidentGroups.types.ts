@@ -30,10 +30,17 @@ import { TestCaseResolutionStatus } from '../../../../generated/tests/testCaseRe
 import { Response as BulkResponse } from '../../../../generated/type/bulkOperationResult';
 import { EntityReference } from '../../../../generated/type/entityReference';
 import {
+  IncidentCursor,
   IncidentGroupSortField,
   IncidentSortType,
   OpenIncidentStatus,
 } from '../../../../rest/incidentManagerAPI';
+
+export interface IncidentPage {
+  number: number;
+  offset?: IncidentCursor;
+  previous?: IncidentPage;
+}
 
 export interface IncidentGroupByOption {
   key: IncidentGroupBy;
