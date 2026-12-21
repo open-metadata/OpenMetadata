@@ -57,6 +57,7 @@ import {
 } from '../../../../../utils/ExtensionPointTypes';
 import ontologyExplorerClassBase from '../../../../../utils/OntologyExplorerClassBase';
 import { getPermissionErrorText } from '../../../../../utils/StringUtils';
+import { isNewerTask } from '../../../../../utils/TaskListPureUtils';
 import {
   getTaskAboutPath,
   hasVotedInCurrentStage,
@@ -104,7 +105,6 @@ import TaskActionCommentModal from './TaskActionCommentModal';
 import TaskActivityTimeline from './TaskActivityTimeline';
 import TaskAgentEvidence from './TaskAgentEvidence';
 import TaskAssetCard from './TaskAssetCard';
-import { isNewerTask } from '../../../../../utils/TaskListPureUtils';
 import TaskDetailHeader from './TaskDetailHeader';
 import TaskDetailSkeleton from './TaskDetailSkeleton';
 import TaskDetailSummary from './TaskDetailSummary';
@@ -493,8 +493,12 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   useEffect(() => {
     if (hasNewerFallback && !isSyncingTransitions) {
       loadTask();
+      // The timeline reads the incident history from the about-entity query.
+      void queryClient.invalidateQueries({
+        queryKey: [TASK_ABOUT_ENTITY_QUERY_KEY],
+      });
     }
-  }, [hasNewerFallback, isSyncingTransitions, loadTask]);
+  }, [hasNewerFallback, isSyncingTransitions, loadTask, queryClient]);
 
   // The endpoint evaluates policy conditions (isTaskFiler) against this task, so
   // a requester who is also an assignee resolves false on their own request.

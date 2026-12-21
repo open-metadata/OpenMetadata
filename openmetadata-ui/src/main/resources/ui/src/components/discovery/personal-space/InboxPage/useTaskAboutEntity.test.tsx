@@ -15,6 +15,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { ReactNode } from 'react';
 import { Task } from '../../../../generated/entity/tasks/task';
+import { TaskEntityType } from '../../../../rest/tasksAPI';
 
 const mockGetTestCaseByFqn = jest.fn();
 const mockGetIncidents = jest.fn();
@@ -53,6 +54,7 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 
 const INCIDENT_TASK = {
   id: 't1',
+  type: TaskEntityType.TestCaseResolution,
   about: {
     id: 'tc1',
     type: 'testCase',

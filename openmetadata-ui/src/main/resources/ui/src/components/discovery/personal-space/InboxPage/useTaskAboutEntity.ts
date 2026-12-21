@@ -16,6 +16,7 @@ import { last, sortBy } from 'lodash';
 import { EntityType, TabSpecificField } from '../../../../enums/entity.enum';
 import { LineageDirection } from '../../../../generated/api/lineage/lineageDirection';
 import { Task } from '../../../../generated/entity/tasks/task';
+import { getIncidentStateId } from '../../../../hooks/useIncidentHistory';
 import { getListTestCaseIncidentByStateId } from '../../../../rest/incidentManagerAPI';
 import { getLineageByEntityCount } from '../../../../rest/lineageAPI';
 import { getTableDetailsByFQN } from '../../../../rest/tableAPI';
@@ -148,6 +149,9 @@ export const useTaskAboutEntity = (
 ): UseTaskAboutEntityResult => {
   const target = enabled ? getAboutTarget(task) : undefined;
 
+  // A migrated incident keeps its old thread id as the task id; its history is
+  // filed under the state id in the payload.
+  const incidentStateId = getIncidentStateId(task);
   const { data, isPending } = useQuery({
     // An incident's severity is per task, and two incidents can share a test
     // case, so the task keys those.
@@ -155,7 +159,7 @@ export const useTaskAboutEntity = (
       TASK_ABOUT_ENTITY_QUERY_KEY,
       target?.entityType,
       target?.fqn,
-      target?.entityType === EntityType.TEST_CASE ? task?.id : undefined,
+      target?.entityType === EntityType.TEST_CASE ? incidentStateId : undefined,
     ],
     enabled: Boolean(target),
     staleTime: ABOUT_STALE_TIME,
@@ -163,7 +167,7 @@ export const useTaskAboutEntity = (
       const { fqn, entityType } = target as TaskAboutTarget;
       // A test case has no lineage of its own; its tiles describe the test.
       if (entityType === EntityType.TEST_CASE) {
-        return fetchTestCaseContext(fqn, task?.id);
+        return fetchTestCaseContext(fqn, incidentStateId);
       }
       const fields =
         entityType === EntityType.TABLE ? TABLE_FIELDS : COMMON_FIELDS;

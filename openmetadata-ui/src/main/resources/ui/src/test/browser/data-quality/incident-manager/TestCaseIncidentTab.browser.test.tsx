@@ -82,10 +82,13 @@ const panel = () => page.getByTestId('task-detail-panel');
 const timeline = () => panel().getByTestId('task-activity-timeline');
 
 /** `serveMore` adds handlers that take precedence over the page's own. */
-const openIncidentTab = async (serveMore?: (tasks: TaskServer) => void) => {
+const openIncidentTab = async (
+  serveMore?: (tasks: TaskServer) => void,
+  incidentTask = INCIDENT_TASK
+) => {
   queryClient.clear();
   serveTestCasePage(TEST_CASE, { incident: INCIDENT });
-  const tasks = serveTasks([INCIDENT_TASK]);
+  const tasks = serveTasks([incidentTask]);
   serveMore?.(tasks);
   await renderApp(`/test-case/${TEST_CASE.fullyQualifiedName}/issues`);
 
@@ -262,6 +265,30 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
     expect(history?.has('after')).toBe(false);
   });
 
+  test('a migrated incident reads its history by the state id, not the task id', async () => {
+    let requests: URL[] = [];
+    const migratedTask = {
+      ...INCIDENT_TASK,
+      id: uid('7a5c0000', 9),
+      payload: { testCaseResolutionStatusId: STATE_ID },
+    };
+    await openIncidentTab(() => {
+      requests = serveHistory();
+    }, migratedTask);
+
+    await expect
+      .element(
+        timeline().getByText('History event 2 acknowledged the incident')
+      )
+      .toBeVisible();
+    expect(requests.map(({ pathname }) => pathname.split('/').at(-1))).toEqual(
+      expect.arrayContaining([STATE_ID])
+    );
+    expect(
+      requests.some(({ pathname }) => pathname.endsWith(migratedTask.id))
+    ).toBe(false);
+  });
+
   test('Resolve takes a root cause and a comment, then lists the incident as closed', async () => {
     let bodies: ResolveTask[] = [];
     const tasks = await openIncidentTab((server) => {
@@ -381,6 +408,9 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
     await expect
       .element(panel().getByTestId('task-transition-ack'))
       .not.toBeInTheDocument();
+    await expect
+      .element(timeline())
+      .toHaveTextContent('acknowledged the incident');
   });
 
   test('the resolved incident stays selected when the closed list is already loaded', async () => {
