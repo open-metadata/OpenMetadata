@@ -276,7 +276,10 @@ public class TestSuiteRepository extends EntityRepository<TestSuite> {
     if (entities == null || entities.isEmpty()) {
       return;
     }
-    var testsMap = batchFetchTestCases(entities);
+    var testsMap =
+        fields.contains(UPDATE_FIELDS)
+            ? batchFetchTestCases(entities)
+            : Map.<UUID, List<EntityReference>>of();
     entities.forEach(
         entity -> entity.setTests(testsMap.getOrDefault(entity.getId(), new ArrayList<>())));
     fetchAndSetFields(entities, fields);
