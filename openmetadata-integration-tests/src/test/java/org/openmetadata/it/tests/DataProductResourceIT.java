@@ -35,7 +35,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.it.bootstrap.SharedEntities;
+import org.openmetadata.it.factories.AIRegistryAssetTestFactory;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.util.EntityRulesUtil;
@@ -109,7 +112,7 @@ import org.openmetadata.service.Entity;
 public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataProduct> {
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("DataProductResourceIT");
-  private static Domain sharedDomain;
+  private static volatile Domain sharedDomain;
 
   @BeforeAll
   static void createSharedDomain() {
@@ -125,7 +128,15 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
   @AfterAll
   static void deleteSharedDomain() {
+    sharedDomain = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private Domain resolveDomain(final TestNamespace ns) {
+    final Domain domain = sharedDomain;
+    return domain != null && ns.belongsTo(DataProductResourceIT.class)
+        ? domain
+        : getOrCreateDomain(ns);
   }
 
   // DataProduct is itself a data product, so this field doesn't apply to it
@@ -147,7 +158,7 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     return new CreateDataProduct()
         .withName(ns.prefix("dataproduct"))
         .withDescription("Test data product created by integration test")
-        .withDomains(List.of(sharedDomain.getFullyQualifiedName()));
+        .withDomains(List.of(resolveDomain(ns).getFullyQualifiedName()));
   }
 
   @Override
@@ -155,7 +166,7 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     return new CreateDataProduct()
         .withName(name)
         .withDescription("Test data product")
-        .withDomains(List.of(sharedDomain.getFullyQualifiedName()));
+        .withDomains(List.of(resolveDomain(ns).getFullyQualifiedName()));
   }
 
   @Test
@@ -229,16 +240,18 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
 
   private Domain getOrCreateDomain(TestNamespace ns) {
     String domainName = ns.prefix("domain");
+    Domain domain;
     try {
-      return SdkClients.adminClient().domains().getByName(domainName);
+      domain = SdkClients.adminClient().domains().getByName(domainName);
     } catch (Exception e) {
       CreateDomain createDomain =
           new CreateDomain()
               .withName(domainName)
               .withDescription("Test domain for data products")
               .withDomainType(DomainType.AGGREGATE);
-      return SdkClients.adminClient().domains().create(createDomain);
+      domain = ns.trackRoot(Entity.DOMAIN, SdkClients.adminClient().domains().create(createDomain));
     }
+    return domain;
   }
 
   @Override
@@ -542,6 +555,76 @@ public class DataProductResourceIT extends BaseEntityIT<DataProduct, CreateDataP
     } finally {
       EntityRulesUtil.toggleRule(SdkClients.adminClient(), domainValidationRule, true);
     }
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+    "aiApplication, aiApplications, Copilot",
+    "aiApplication, aiApplications, Agent",
+    "llmModel, llmModels,",
+    "mcpServer, mcpServers,",
+    "promptTemplate, promptTemplates,",
+    "aiSkill, aiSkills,"
+  })
+  void registryAssetAppearsInExploreAndCanJoinAndLeaveDataProduct(
+      String type, String collection, String applicationType, TestNamespace ns) throws Exception {
+    final String domain =
+        ns.trackRoot(Entity.DOMAIN, createTestDomain(ns, ns.shortPrefix("domain")))
+            .getFullyQualifiedName();
+    final DataProduct product =
+        ns.trackRoot(
+            Entity.DATA_PRODUCT,
+            createEntity(
+                new CreateDataProduct()
+                    .withName(ns.shortPrefix("product"))
+                    .withDescription("Data product containing a registry asset")
+                    .withDomains(List.of(domain))));
+    final String name = "registry" + ns.shortPrefix();
+    final var request = AIRegistryAssetTestFactory.createRequest(type, name, ns);
+    request.put("domains", List.of(domain));
+    request.put("tags", List.of(new TagLabel().withTagFQN("PII.Sensitive")));
+    if (applicationType != null) {
+      request.put("applicationType", applicationType);
+    }
+    final var client = SdkClients.adminClient();
+    final String path = "/v1/" + collection;
+    final JsonNode created =
+        client.getHttpClient().execute(HttpMethod.POST, path, request, JsonNode.class);
+    final UUID id = UUID.fromString(created.path("id").asText());
+    ns.trackRoot(type, id);
+    final var asset = new EntityReference().withType(type).withId(id);
+    final BulkAssets selection = new BulkAssets().withAssets(List.of(asset));
+    for (String index :
+        List.of("all", "dataAsset", "aiApplication,llmModel,mcpServer,promptTemplate,aiSkill")) {
+      Awaitility.await("registry asset in " + index)
+          .atMost(Duration.ofSeconds(45))
+          .untilAsserted(
+              () -> {
+                String response = client.search().query(name).index(index).execute();
+                JsonNode hits = JsonUtils.readTree(response).path("hits").path("hits");
+                assertTrue(
+                    hits.valueStream()
+                        .anyMatch(
+                            hit -> id.toString().equals(hit.path("_source").path("id").asText())));
+              });
+    }
+
+    final String membershipPath = path + "/" + id + "?fields=dataProducts";
+    bulkAddAssets(product.getFullyQualifiedName(), selection);
+    awaitOnlyAsset(product.getId(), id);
+    JsonNode added =
+        client.getHttpClient().execute(HttpMethod.GET, membershipPath, null, JsonNode.class);
+    assertEquals(
+        List.of(product.getId().toString()), added.path("dataProducts").findValuesAsText("id"));
+
+    bulkRemoveAssets(product.getFullyQualifiedName(), selection);
+    Awaitility.await("registry asset removed from data product")
+        .atMost(Duration.ofSeconds(30))
+        .untilAsserted(
+            () -> assertEquals(0, getAssets(product.getId(), 10, 0).getPaging().getTotal()));
+    JsonNode removed =
+        client.getHttpClient().execute(HttpMethod.GET, membershipPath, null, JsonNode.class);
+    assertTrue(removed.path("dataProducts").findValuesAsText("id").isEmpty());
   }
 
   @Test

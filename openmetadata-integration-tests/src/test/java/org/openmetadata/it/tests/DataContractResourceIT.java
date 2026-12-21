@@ -220,8 +220,8 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
   }
 
   private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("DataContractResourceIT");
-  private static Database sharedDatabase;
-  private static DatabaseSchema sharedSchema;
+  private static volatile Database sharedDatabase;
+  private static volatile DatabaseSchema sharedSchema;
 
   @BeforeAll
   static void createSharedSchema() {
@@ -238,11 +238,28 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
 
   @AfterAll
   static void deleteSharedSchema() {
+    sharedSchema = null;
+    sharedDatabase = null;
     NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
   }
 
+  private DatabaseSchema resolveSchema(TestNamespace ns) {
+    DatabaseSchema schema = sharedSchema;
+    return schema != null && ns.belongsTo(DataContractResourceIT.class)
+        ? schema
+        : DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+  }
+
+  private Database resolveDatabase(TestNamespace ns) {
+    Database database = sharedDatabase;
+    return database != null && ns.belongsTo(DataContractResourceIT.class)
+        ? database
+        : DatabaseTestFactory.create(
+            ns, DatabaseServiceTestFactory.createPostgres(ns).getFullyQualifiedName());
+  }
+
   private Table createTestTable(TestNamespace ns, List<Column> columns) {
-    return createTestTableInSchema(ns, sharedSchema, columns);
+    return createTestTableInSchema(ns, resolveSchema(ns), columns);
   }
 
   // Schema-level contract tests attach a DataContract to the table's DatabaseSchema, so each one
@@ -251,7 +268,7 @@ public class DataContractResourceIT extends BaseEntityIT<DataContract, CreateDat
     String shortId = ns.uniqueShortId();
     CreateDatabaseSchema schemaReq = new CreateDatabaseSchema();
     schemaReq.setName("dc_iso_schema_" + shortId);
-    schemaReq.setDatabase(sharedDatabase.getFullyQualifiedName());
+    schemaReq.setDatabase(resolveDatabase(ns).getFullyQualifiedName());
     DatabaseSchema isolatedSchema = SdkClients.adminClient().databaseSchemas().create(schemaReq);
     return createTestTableInSchema(
         ns,

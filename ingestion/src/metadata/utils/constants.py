@@ -14,6 +14,7 @@ Define constants useful for the metadata ingestion
 """
 
 from metadata.generated.schema.entity.ai.aiApplication import AIApplication
+from metadata.generated.schema.entity.ai.aiSkill import AISkill
 from metadata.generated.schema.entity.ai.llmModel import LLMModel
 from metadata.generated.schema.entity.ai.mcpServer import McpServer
 from metadata.generated.schema.entity.data.apiCollection import APICollection
@@ -71,6 +72,9 @@ from metadata.generated.schema.entity.services.connections.database.salesforceCo
 )
 from metadata.generated.schema.entity.services.connections.database.sapErpConnection import (
     SapErpType,
+)
+from metadata.generated.schema.entity.services.connections.database.sapS4HanaApplicationConnection import (
+    SapS4HanaApplicationType,
 )
 from metadata.generated.schema.entity.services.connections.database.sasConnection import (
     SasType,
@@ -157,6 +161,7 @@ ENTITY_REFERENCE_CLASS_MAP = {
     "llmModel": LLMModel,
     "mcpServer": McpServer,
     "aiApplication": AIApplication,
+    "aiSkill": AISkill,
     # Drive Entities
     "directory": Directory,
     "file": File,
@@ -191,6 +196,7 @@ NON_SQA_DATABASE_CONNECTIONS = (
     Neo4jType.Neo4j.value,
     SalesforceType.Salesforce.value,
     SapErpType.SapErp.value,
+    SapS4HanaApplicationType.SapS4HanaApplication.value,
     SasType.SAS.value,
 )
 

@@ -118,6 +118,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.sdk.RunOptions;
+import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
 import org.openmetadata.service.jdbi3.BotRepository;
@@ -687,10 +688,30 @@ class K8sPipelineClientTest {
         .thenReturn(listCustomObjectsRequest);
     when(listCustomObjectsRequest.execute()).thenThrow(new ApiException(500, "list failure"));
 
-    PipelineServiceClientResponse response = clientWithOMJob.deletePipeline(pipeline);
+    IngestionRunnerUnavailableException failure =
+        assertThrows(
+            IngestionRunnerUnavailableException.class,
+            () -> clientWithOMJob.deletePipeline(pipeline));
 
-    assertEquals(500, response.getCode());
-    assertTrue(response.getReason().contains("Failed to delete omjobs"));
+    assertTrue(failure.getMessage().contains("Failed to delete omjobs"));
+    verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
+    verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
+  }
+
+  @Test
+  void testDeletePipelineRaisesTheRunnerUnavailableTheRepositoryHandlesWhenTheCronJobStays()
+      throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineJobSecretAndConfigMapDeletion();
+    when(batchApi.deleteNamespacedCronJob(any(), eq(NAMESPACE))).thenReturn(deleteCronJobRequest);
+    when(deleteCronJobRequest.execute())
+        .thenThrow(new ApiException(new ConnectException("Connection refused")));
+
+    IngestionRunnerUnavailableException failure =
+        assertThrows(
+            IngestionRunnerUnavailableException.class, () -> client.deletePipeline(pipeline));
+
+    assertTrue(failure.getMessage().contains("Failed to delete cronjob"));
     verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
     verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
   }

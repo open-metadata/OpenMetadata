@@ -118,10 +118,8 @@ class EntityRepositoryEntityStatusTest {
     }
 
     @Override
-    public Optional<String> owningStageOf(String entityType, EntityInterface<?> entity) {
-      return EXCLUDED_METRIC.equals(entity.getName())
-          ? Optional.empty()
-          : Optional.of(STAGE_WORKFLOW);
+    public List<String> owningStageOf(String entityType, EntityInterface<?> entity) {
+      return EXCLUDED_METRIC.equals(entity.getName()) ? List.of() : List.of(STAGE_WORKFLOW);
     }
   }
 
@@ -449,10 +447,11 @@ class EntityRepositoryEntityStatusTest {
         metric().withEntityStatus(EntityStatus.APPROVED).withReviewers(List.of(user(REVIEWER)));
 
     assertThrows(
-        AuthorizationException.class, () -> guarded.beginDeleteLifecycle(inReview, NON_REVIEWER));
-    assertDoesNotThrow(() -> guarded.beginDeleteLifecycle(inReview, REVIEWER));
-    assertDoesNotThrow(() -> guarded.beginDeleteLifecycle(approved, NON_REVIEWER));
-    assertDoesNotThrow(() -> unguarded.beginDeleteLifecycle(inReview, NON_REVIEWER));
+        AuthorizationException.class,
+        () -> guarded.beginDeleteLifecycle(inReview, NON_REVIEWER, true));
+    assertDoesNotThrow(() -> guarded.beginDeleteLifecycle(inReview, REVIEWER, true));
+    assertDoesNotThrow(() -> guarded.beginDeleteLifecycle(approved, NON_REVIEWER, true));
+    assertDoesNotThrow(() -> unguarded.beginDeleteLifecycle(inReview, NON_REVIEWER, true));
   }
 
   @Test

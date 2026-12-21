@@ -1,6 +1,7 @@
 package org.openmetadata.it.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -81,5 +82,13 @@ class TestNamespaceTest {
     assertTrue(
         PARAMETERIZED_PREFIXES.add(prefix),
         "Each parameterized invocation must get a distinct prefix, duplicate: " + prefix);
+  }
+
+  @Test
+  void belongsToMatchesOnlyOwningTestClass() {
+    final TestNamespace namespace = new TestNamespace("TestNamespaceTest");
+    assertTrue(namespace.belongsTo(TestNamespaceTest.class));
+    assertFalse(namespace.belongsTo(NamespaceCleanupTest.class));
+    assertFalse(namespace.belongsTo(null));
   }
 }

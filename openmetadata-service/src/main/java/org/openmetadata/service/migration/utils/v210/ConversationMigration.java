@@ -39,15 +39,35 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.util.FullyQualifiedName;
 
-/** Idempotently promotes legacy Conversation threads into Conversation V2 storage. */
+/**
+ * Promotes legacy Conversation threads into Conversation V2 storage.
+ *
+ * <p>The cutover reads the never-emptied legacy thread snapshot and re-inserts every legacy
+ * thread/reply/mention with {@code INSERT ... ON CONFLICT DO NOTHING}. That guards against
+ * duplicates but not against deletions a user made through the Conversation V2 API after the
+ * first run — a hard-deleted reply no longer conflicts and is inserted again. The step therefore
+ * runs at most once per database, through {@link
+ * org.openmetadata.service.migration.utils.DataMigrationStep#runOnce}.
+ *
+ * <p>Row failures are best-effort and not retried: {@link #migrateRow} catches each row's error,
+ * tallies it in {@link MigrationSummary#errors()}, and logs the cause, so one bad legacy row never
+ * blocks the rest of the cutover. Because {@code runOnce} records the marker as soon as the step
+ * returns, those failed rows are skipped on the next run rather than retried automatically. A safe
+ * recovery path for a partial copy would need durable per-row progress and is tracked as a
+ * follow-up; for now the logged error count is the signal to an operator.
+ */
 @Slf4j
 public final class ConversationMigration {
+  public static final String STEP_NAME = "conversation-cutover";
   static final List<String> LEGACY_THREAD_TABLES =
       List.of("thread_entity", "thread_entity_legacy", "thread_entity_archived");
   static final int BATCH_SIZE = 500;
   private static final int CACHE_MAX_SIZE = 1_000;
   private static final String ROOT_TARGET = "Root";
   private static final String REPLY_TARGET = "Reply";
+
+  /** The renamed snapshot of {@code thread_entity_legacy} left by {@code archiveLegacyThreadStorage}. */
+  private static final String ARCHIVED_TABLE = "thread_entity_archived";
 
   private final Handle handle;
   private final ConnectionType connectionType;
@@ -79,6 +99,14 @@ public final class ConversationMigration {
     MigrationSummary summary = MigrationSummary.empty();
     if (table == null) {
       LOG.info("No legacy thread table found, skipping Conversation V2 migration");
+    } else if (ARCHIVED_TABLE.equals(table)) {
+      // The legacy thread storage was already archived in an earlier release, so the cutover has
+      // already run on this database. Re-reading the never-emptied archived snapshot would
+      // re-insert threads, replies and mentions a user hard-deleted through the V2 API after that
+      // cutover. The runOnce marker guards databases that adopt it against future re-runs; this
+      // branch covers databases that ran the cutover before the marker existed, so the re-run a
+      // fingerprint change triggers records the marker instead of re-running the cutover.
+      LOG.info("Legacy thread storage already archived, skipping Conversation V2 cutover");
     } else {
       MigrationCounts counts = new MigrationCounts(table);
       counts.chatbotsSkipped = countChatbotThreads(table);
