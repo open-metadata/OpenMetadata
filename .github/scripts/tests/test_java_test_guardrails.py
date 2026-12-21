@@ -235,6 +235,40 @@ def test_it_scan_catches_shared_entities_base_entity_it_service_pkg_and_nested_i
     assert any("rdf_agent_sparql_requires_isolation" in err for err in errors)
 
 
+def test_it_lock_on_a_named_shared_resource_is_allowed_and_any_other_lock_is_not(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        "org/openmetadata/it/util/SharedResourceLocks.java",
+        """
+        package org.openmetadata.it.util;
+        public final class SharedResourceLocks {
+          public static final String ROLE_POLICIES = "role:policies";
+        }
+        """,
+    )
+    header = "package org.openmetadata.it.tests;\n"
+    classes = {
+        "NamedIT": "@ResourceLock(\n    value = SharedResourceLocks.ROLE_POLICIES,\n"
+        "    mode = ResourceAccessMode.READ)\nclass NamedIT {}",
+        "UnknownConstantIT": "@ResourceLock(SharedResourceLocks.NOT_DECLARED)\n"
+        "class UnknownConstantIT {}",
+        "RawKeyIT": '@ResourceLock("role:policies")\nclass RawKeyIT {}',
+        "GlobalIT": "@ResourceLock(Resources.GLOBAL)\nclass GlobalIT {}",
+        "IsolatedIT": "@Isolated\nclass IsolatedIT {}",
+        "SameThreadIT": "@Execution(ExecutionMode.SAME_THREAD)\nclass SameThreadIT {}",
+    }
+    for name, body in classes.items():
+        _write(tmp_path, f"org/openmetadata/it/tests/{name}.java", header + body)
+
+    findings, _ = guardrails.scan_it_tests(tmp_path, excluded=set())
+
+    assert findings["no_isolated_lock"] == {
+        f"org.openmetadata.it.tests.{name}" for name in classes if name != "NamedIT"
+    }
+
+
 def test_mutable_static_field_matcher_is_linear_on_adversarial_input() -> None:
     adversarial = "public" + "\t\tpublic" * 500 + "\n"
     start = time.monotonic()

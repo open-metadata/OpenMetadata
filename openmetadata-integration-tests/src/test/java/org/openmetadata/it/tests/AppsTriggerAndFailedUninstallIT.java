@@ -35,8 +35,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -92,7 +90,6 @@ import org.openmetadata.service.search.SearchRepository;
  * that no AutoPilot run started anywhere on the server meanwhile. None of these can be scoped to
  * one test's requests, so these tests run alone.
  */
-@Execution(ExecutionMode.SAME_THREAD)
 @Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class AppsTriggerAndFailedUninstallIT {

@@ -31,8 +31,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import org.awaitility.Awaitility;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -90,12 +90,12 @@ public class RdfMcpReindexColumnLineageIT extends McpTestBase {
   private static final String APP_NAME = RdfAccessFixtures.RDF_INDEX_APP;
   private static final String LATEST_RUN_PATH = "/v1/apps/name/" + APP_NAME + "/runs/latest";
 
-  private static RdfAccessFixtures access;
-  private static String grantedToken;
-  private static String queryTemplate;
+  private RdfAccessFixtures access;
+  private String grantedToken;
+  private String queryTemplate;
 
-  @BeforeAll
-  static void setUp() throws Exception {
+  @BeforeEach
+  void setUp() throws Exception {
     assumeTrue(RdfTestUtils.isRdfEnabled(), "Requires the RDF integration-test profile");
     access = new RdfAccessFixtures(FIXTURE_PREFIX);
     access.markProjectionReady();
@@ -104,8 +104,8 @@ public class RdfMcpReindexColumnLineageIT extends McpTestBase {
     queryTemplate = readPublishedTemplate(grantedToken);
   }
 
-  @AfterAll
-  static void tearDown() {
+  @AfterEach
+  void tearDown() {
     if (access != null) {
       access.close();
     }

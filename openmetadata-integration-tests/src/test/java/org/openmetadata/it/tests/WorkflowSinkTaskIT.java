@@ -35,8 +35,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
@@ -83,7 +81,6 @@ import org.openmetadata.service.util.EntityUtil;
  * validated, deployed and run, whoever created the workflow, and a second registration of the same
  * type would replace it. The registry has no per-test scope.
  */
-@Execution(ExecutionMode.SAME_THREAD)
 @Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {

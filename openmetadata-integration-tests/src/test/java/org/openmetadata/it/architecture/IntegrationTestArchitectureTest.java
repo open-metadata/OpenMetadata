@@ -16,18 +16,23 @@ package org.openmetadata.it.architecture;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import java.io.IOException;
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
 import java.util.function.Predicate;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.service.architecture.TestGuardrailSupport;
 
 /**
@@ -68,9 +73,7 @@ class IntegrationTestArchitectureTest {
   private static void collectConcurrencyRules(final Map<String, SortedSet<String>> current) {
     current.put(
         "no_thread_sleep", TestGuardrailSupport.classesCallingSleep(CLASSES, IT_NAMES, EXCLUDED));
-    current.put(
-        "no_isolated_lock",
-        TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, IT_NAMES, EXCLUDED));
+    current.put("no_isolated_lock", classesWithUnnamedLocks());
     current.put(
         "no_test_ordering",
         TestGuardrailSupport.classesWithTestOrdering(CLASSES, IT_NAMES, EXCLUDED));
@@ -104,9 +107,31 @@ class IntegrationTestArchitectureTest {
   void integrationTestsDoNotAddConcurrencyLocks() {
     TestGuardrailSupport.assertNoNewViolations(
         "no_isolated_lock",
-        TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, IT_NAMES, EXCLUDED),
+        classesWithUnnamedLocks(),
         BASELINE,
-        "Isolate data with TestNamespace instead of locking the shared IT server with @Isolated, @ResourceLock, or @Execution(SAME_THREAD).");
+        "Isolate data with TestNamespace. A class that must run alone carries its TestLane tag instead of @Isolated or @Execution(SAME_THREAD); a resource a few classes share takes a SharedResourceLocks constant, never another @ResourceLock key.");
+  }
+
+  // A lock on a SharedResourceLocks constant blocks only the classes that name that resource.
+  private static SortedSet<String> classesWithUnnamedLocks() {
+    return TestGuardrailSupport.classesWithConcurrencyLocks(
+        CLASSES, IT_NAMES, EXCLUDED, namedSharedResources());
+  }
+
+  private static Set<String> namedSharedResources() {
+    return Arrays.stream(SharedResourceLocks.class.getDeclaredFields())
+        .filter(field -> Modifier.isStatic(field.getModifiers()))
+        .filter(field -> field.getType() == String.class)
+        .map(IntegrationTestArchitectureTest::constantValue)
+        .collect(Collectors.toUnmodifiableSet());
+  }
+
+  private static String constantValue(final Field field) {
+    try {
+      return (String) field.get(null);
+    } catch (final IllegalAccessException e) {
+      throw new IllegalStateException("Cannot read SharedResourceLocks." + field.getName(), e);
+    }
   }
 
   @Test

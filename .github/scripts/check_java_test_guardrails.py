@@ -61,7 +61,9 @@ REMEDIATIONS = {
     "no_mock_static": "Prefer constructor injection or fakes over Mockito.mockStatic.",
     "no_isolated_lock": (
         "Isolate data with TestNamespace or stateless unit fixtures instead of adding "
-        "@Isolated, @ResourceLock, or @Execution(SAME_THREAD)."
+        "@Isolated, @ResourceLock, or @Execution(SAME_THREAD). An IT that must run alone "
+        "carries its TestLane tag; a resource a few ITs share takes a SharedResourceLocks "
+        "constant, never another @ResourceLock key."
     ),
     "no_test_ordering": (
         "Each test method must create its own data and run independently without "
@@ -120,6 +122,18 @@ RE_ISOLATED_LOCK = re.compile(
     r"|@(?:org\.junit\.jupiter\.api\.parallel\.)?Execution\s*\(\s*"
     r"(?:(?:org\.junit\.jupiter\.api\.parallel\.)?ExecutionMode\s*\.\s*)?SAME_THREAD\s*\)"
 )
+RE_RUNS_ALONE = re.compile(
+    r"@(?:org\.junit\.jupiter\.api\.parallel\.)?Isolated\b"
+    r"|@(?:org\.junit\.jupiter\.api\.parallel\.)?Execution\s*\(\s*"
+    r"(?:(?:org\.junit\.jupiter\.api\.parallel\.)?ExecutionMode\s*\.\s*)?SAME_THREAD\s*\)"
+)
+RE_RESOURCE_LOCK_KEY = re.compile(
+    r"@(?:org\.junit\.jupiter\.api\.parallel\.)?ResourceLock\s*\(\s*(?:value\s*=\s*)?"
+    r"(?P<key>[\w.]*)"
+)
+RE_SHARED_LOCK_KEY = re.compile(r"^(?:[\w.]*\.)?SharedResourceLocks\.(?P<name>\w+)$")
+RE_SHARED_LOCK_CONSTANT = re.compile(r"\bstatic\s+final\s+String\s+(\w+)\s*=")
+SHARED_LOCKS_FILE = "org/openmetadata/it/util/SharedResourceLocks.java"
 RE_ISOLATED_ONLY = re.compile(r"@(?:org\.junit\.jupiter\.api\.parallel\.)?Isolated\b")
 RE_ORDERING = re.compile(r"@(?:org\.junit\.jupiter\.api\.)?(?:TestMethodOrder|Order)\b")
 RE_SHARED_ENTITIES = re.compile(r"\bSharedEntities\b")
@@ -258,6 +272,27 @@ def has_global_metrics(stripped: str) -> bool:
     )
 
 
+def shared_lock_names(it_root: Path) -> frozenset[str]:
+    """The constants of SharedResourceLocks: the named resources an IT may lock."""
+    path = it_root / SHARED_LOCKS_FILE
+    source = path.read_text(encoding="utf-8") if path.is_file() else ""
+    return frozenset(RE_SHARED_LOCK_CONSTANT.findall(source))
+
+
+def has_unnamed_lock(stripped: str, named: frozenset[str]) -> bool:
+    """@Isolated, SAME_THREAD, or a @ResourceLock whose key is not a SharedResourceLocks constant.
+
+    A lock on a named shared resource blocks only the classes that share it, so it is allowed.
+    """
+    if RE_RUNS_ALONE.search(stripped):
+        return True
+    for match in RE_RESOURCE_LOCK_KEY.finditer(stripped):
+        shared = RE_SHARED_LOCK_KEY.match(match.group("key"))
+        if not shared or shared.group("name") not in named:
+            return True
+    return False
+
+
 def has_top_level_isolated_annotation(stripped: str, simple_name: str) -> bool:
     """Require @Isolated on the owning top-level class header, not on a @Nested class."""
     class_decl = re.search(rf"\bclass\s+{re.escape(simple_name)}\b", stripped)
@@ -351,6 +386,7 @@ def scan_it_tests(
     paths: dict[str, Path] = {}
     if not it_root.is_dir():
         return findings, paths
+    named_locks = shared_lock_names(it_root)
     for java_file in sorted(it_root.rglob("*.java")):
         if not is_it_test_name(java_file.stem):
             continue
@@ -362,7 +398,7 @@ def scan_it_tests(
         stripped = strip_comments_and_strings(raw)
         if has_sleep(stripped):
             findings["no_thread_sleep"].add(fqcn)
-        if RE_ISOLATED_LOCK.search(stripped):
+        if has_unnamed_lock(stripped, named_locks):
             findings["no_isolated_lock"].add(fqcn)
         if RE_ORDERING.search(stripped):
             findings["no_test_ordering"].add(fqcn)
