@@ -34,10 +34,10 @@ class HiveMapTypes(CommonMapTypes):
     the configured bounds. Preserve the catalog's ``precision``/``scale`` here.
     """
 
-    def return_custom_type(self, col: Column, table_service_type):
+    def return_custom_type(self, col: Column, _: object):
         if col.dataType == DataType.DECIMAL and (col.precision is not None or col.scale is not None):
             return sqlalchemy.DECIMAL(
                 precision=col.precision,
                 scale=col.scale,
             )
-        return super().return_custom_type(col, table_service_type)
+        return super().return_custom_type(col, _)
