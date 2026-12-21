@@ -23,7 +23,7 @@ from metadata.generated.schema.entity.data.table import Column, DataType, Table
 from metadata.generated.schema.type.entityLineage import ColumnLineage
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.ometa.utils import model_str
-from metadata.ingestion.source.dashboard.looker.columns import get_columns_from_model
+from metadata.ingestion.source.dashboard.looker.columns import DEFAULT_TIMEFRAMES, get_columns_from_model
 from metadata.ingestion.source.dashboard.looker.metadata import LookerSource
 from metadata.ingestion.source.dashboard.looker.models import LkmlFile, LookMlField, LookMlView
 
@@ -37,13 +37,15 @@ def _parse_view(lookml: str) -> LookMlView:
     return LkmlFile.model_validate(lkml.load(lookml)).views[0]
 
 
-def _data_model(name: str, columns: list[Column]) -> DashboardDataModel:
+def _data_model(
+    name: str, columns: list[Column], data_model_type: DataModelType = DataModelType.LookMlView
+) -> DashboardDataModel:
     return DashboardDataModel(
         id=uuid.uuid4(),
         name=name,
         displayName=name,
         service=EntityReference(id=uuid.uuid4(), type="dashboardService"),
-        dataModelType=DataModelType.LookMlView,
+        dataModelType=data_model_type,
         columns=[
             Column.model_validate(
                 {
@@ -175,6 +177,7 @@ view: orders {{
     ("lookml", "expected_columns", "expected_lineage"),
     [
         ('view: c { extends: [p] dimension_group: created { label: "Ordered" } }', [], set()),
+        ("view: c { extends: [p] dimension_group: created { type: time hidden: yes } }", [], set()),
         (
             "view: c { extends: [p] dimension: created { sql: ${TABLE}.created_flag ;; }"
             " dimension_group: created { hidden: yes } }",
@@ -182,14 +185,38 @@ view: orders {{
             {("created_flag", "created")},
         ),
         (
+            "view: c { extends: [p] dimension_group: created { type: time timeframes: [date, month]"
+            " sql: ${TABLE}.created_at ;; } }",
+            ["created_date", "created_month"],
+            {("created_at", "created_date"), ("created_at", "created_month")},
+        ),
+        (
+            "view: c { extends: [p] dimension_group: created { timeframes: [date] sql: ${TABLE}.created_at ;; } }",
+            ["created_date"],
+            {("created_at", "created_date")},
+        ),
+        (
+            "view: c { extends: [p] dimension_group: created { type: time timeframes: [] sql: ${TABLE}.created_at ;; } }",
+            [f"created_{timeframe}" for timeframe in DEFAULT_TIMEFRAMES],
+            {("created_at", f"created_{timeframe}") for timeframe in DEFAULT_TIMEFRAMES},
+        ),
+        (
             "view: c { extends: [] dimension_group: created { timeframes: [date] sql: ${TABLE}.created_at ;; } }",
             ["created_date"],
             {("created_at", "created_date")},
         ),
     ],
-    ids=["group-only", "dimension-of-the-same-name", "empty-extends"],
+    ids=[
+        "untyped-label-only",
+        "typed-hidden-only",
+        "dimension-of-the-same-name",
+        "typed-fully-stated",
+        "untyped-fully-stated",
+        "empty-timeframes-select-defaults",
+        "empty-extends",
+    ],
 )
-def test_untyped_group_in_an_extending_view_is_skipped(
+def test_group_that_may_inherit_its_definition_is_skipped(
     looker_source: LookerSource,
     lookml: str,
     expected_columns: list[str],
@@ -234,7 +261,11 @@ def test_a_label_naming_another_field_does_not_take_its_warehouse_lineage(looker
 
 def test_a_label_naming_another_field_does_not_take_its_explore_lineage(looker_source: LookerSource) -> None:
     looker_source._view_data_model = _data_model("orders", get_columns_from_model(_parse_view(LABEL_COLLISION_VIEW)))
-    explore = _data_model("orders_explore", [Column(name="orders.created_date", dataType=DataType.DATE)])
+    explore = _data_model(
+        "orders_explore",
+        [Column(name="orders.created_date", dataType=DataType.DATE)],
+        DataModelType.LookMlExplore,
+    )
 
     assert looker_source._get_explore_column_lineage(explore) == [
         ColumnLineage(fromColumns=["looker.orders.created_date"], toColumn="looker.orders_explore.orders.created_date")

@@ -114,8 +114,8 @@ DEFAULT_TIMEFRAMES = (
     "year",
 )
 
-# Timeframes Looker also offers at an interval, e.g. `hour6` or `minute15`.
-INTERVAL_TIMEFRAMES = {"date_hour", "date_minute", "date_millisecond"}
+# Types of the timeframes Looker also offers at an interval, e.g. `hour6` is typed `date_hour6`.
+INTERVAL_TIMEFRAME_TYPES = {"date_hour", "date_minute", "date_millisecond"}
 
 
 def field_references(sql: str | None) -> list[str]:
@@ -141,7 +141,7 @@ def get_columns_from_model(model: LookmlModelExplore | LookMlView) -> list[Colum
     for field in cast(Sequence[LookmlModelExploreField], all_fields):  # noqa: TC006
         type_ = LOOKER_TYPE_MAP.get(field.type, DataType.UNKNOWN)
         interval_base = (field.type or "").rstrip("0123456789")
-        if type_ == DataType.UNKNOWN and interval_base != field.type and interval_base in INTERVAL_TIMEFRAMES:
+        if type_ == DataType.UNKNOWN and interval_base != field.type and interval_base in INTERVAL_TIMEFRAME_TYPES:
             type_ = DataType.TIMESTAMP
         columns.append(
             Column(
@@ -173,8 +173,8 @@ def _(model: LookMlView) -> list[LookMlField]:
     fields = list(model.dimensions or [])
     extends_a_view = any(model.extends__all or [])
     for group in model.dimension_groups or []:
-        if group.type is None and extends_a_view:
-            # Its type and timeframes may be inherited through `extends`, which is not resolved here.
+        if extends_a_view and group.type in (None, "time") and (group.timeframes is None or not group.sql):
+            # Its type, timeframes or SQL may be inherited through `extends`, which is not resolved here.
             logger.debug("Skipping dimension group [%s] in view [%s]: may be inherited", group.name, model.name)
             continue
         if group.type not in (None, "time"):

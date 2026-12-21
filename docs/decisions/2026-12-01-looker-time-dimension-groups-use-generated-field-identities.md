@@ -39,9 +39,10 @@ the view → Explore edge.
   `DashboardServiceSource._get_data_model_column_fqn` is unchanged for other connectors.
 - A typed reference `${field::date}` resolves to `field`, the same as `${field}`, for both view
   column lineage and measure references.
-- A dimension group without `type` is expanded as a time group, unless its view `extends` another.
+- A dimension group without `type` is expanded as a time group, subject to the `extends` rule below.
   Looker's reference lists `time`, `duration` and `custom_calendar` without stating a default; the
-  other two cannot work without their own parameters, so `time` is the only valid reading. In a view
-  that `extends` another, the type and timeframes may be inherited, and the connector does not resolve
-  `extends`, so the group is skipped rather than guessed. A refinement that omits `type` keeps its base
-  group's.
+  other two cannot work without their own parameters, so `time` is the only valid reading. A
+  refinement that omits `type` keeps its base group's.
+- In a view that `extends` another, a time or untyped group that does not state its own `timeframes`
+  and `sql` may inherit them (and its type), and the connector does not resolve `extends`, so the group
+  is skipped rather than guessed. `timeframes: []` counts as stated: it selects Looker's defaults.
