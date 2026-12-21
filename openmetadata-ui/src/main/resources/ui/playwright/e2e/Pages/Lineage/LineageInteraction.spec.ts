@@ -177,8 +177,6 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       }
     );
 
-    // Stays in Playwright: writes through the UI and checks the result
-    // (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
     test('Verify edge delete button in drawer', async ({ page }) => {
       test.slow();
 
@@ -225,8 +223,6 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       }
     });
 
-    // Stays in Playwright: writes through the UI and checks the result
-    // (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
     test('Verify function data in edge drawer', async ({ page }) => {
       test.slow();
 
@@ -812,8 +808,6 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       await afterAction();
     });
 
-    // Stays in Playwright: writes through the UI and checks the result
-    // (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
     test('Node-to-node edge deletion persists across a page refresh', async ({
       page,
     }) => {
@@ -858,8 +852,6 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       }
     });
 
-    // Stays in Playwright: writes through the UI and checks the result
-    // (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
     test('Column-level edge deletion persists across a page refresh', async ({
       page,
     }) => {
@@ -901,8 +893,6 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     const getFirstColumnFqn = (entity: TableClass) =>
       `${getFqn(entity)}.${get(entity, 'entityResponseData.columns[0].name')}`;
 
-    // Stays in Playwright: writes through the UI and checks the result
-    // (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
     test('adds an upstream table from the node menu', async ({ page }) => {
       const { apiContext, afterAction } = await getApiContext(page);
       const root = new TableClass();
@@ -936,8 +926,6 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       }
     });
 
-    // Stays in Playwright: writes through the UI and checks the result
-    // (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
     test('adds a downstream table from the node menu', async ({ page }) => {
       const { apiContext, afterAction } = await getApiContext(page);
       const root = new TableClass();
@@ -971,8 +959,6 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       }
     });
 
-    // Stays in Playwright: writes through the UI and checks the result
-    // (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
     test('adds a column-level edge from the column menu', async ({ page }) => {
       const { apiContext, afterAction } = await getApiContext(page);
       const root = new TableClass();
@@ -1010,8 +996,6 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       }
     });
 
-    // Stays in Playwright: writes through the UI and checks the result
-    // (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
     test('deletes a node from the node menu only after confirmation', async ({
       page,
     }) => {
@@ -1155,8 +1139,6 @@ test.describe('Lineage Interactions', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
       }
     );
 
-    // Stays in Playwright: checks a shipped role
-    // (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
     test('a user without EditLineage gets no node menu', async ({
       dataConsumerPage,
     }) => {

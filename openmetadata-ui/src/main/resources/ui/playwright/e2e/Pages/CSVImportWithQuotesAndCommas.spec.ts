@@ -106,8 +106,6 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    // Stays in Playwright: writes through the UI and checks the result
-    // (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
     test('Create glossary with CSV, export it, create new glossary and import exported data', async ({
       isolatedUserPage: page,
     }) => {

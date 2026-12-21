@@ -722,8 +722,6 @@ test.describe(
      * Test import at database level (not service level).
      * This ensures the fix works when importing from database page.
      */
-    // Stays in Playwright: writes through the UI and checks the result
-    // (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
     test('Import at database level with dot in service name', async ({
       isolatedUserPage: page,
     }) => {

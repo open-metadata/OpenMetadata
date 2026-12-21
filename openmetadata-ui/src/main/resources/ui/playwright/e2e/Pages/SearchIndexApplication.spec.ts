@@ -226,8 +226,6 @@ const rerunSearchIndexApplicationForTable = async (
 };
 
 test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
-  // Stays in Playwright: writes through the UI and checks the result
-  // (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright).
   test('Search Index Application', async ({ page }) => {
     test.slow();
 
