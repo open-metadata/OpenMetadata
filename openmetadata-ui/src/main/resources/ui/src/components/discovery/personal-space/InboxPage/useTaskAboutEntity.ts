@@ -12,7 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { last, sortBy } from 'lodash';
+import { compact, last, sortBy, uniqBy } from 'lodash';
 import { EntityType, TabSpecificField } from '../../../../enums/entity.enum';
 import { LineageDirection } from '../../../../generated/api/lineage/lineageDirection';
 import { Task } from '../../../../generated/entity/tasks/task';
@@ -67,13 +67,25 @@ const getAboutTarget = (task?: Task): TaskAboutTarget | undefined => {
 };
 
 /** The test case's own context: what it tests, and against which table. */
-// The incident's status history, oldest first, keyed by the task id (a
-// task-first incident's state id). It drives the timeline and the severity
-// tile; a failed read just leaves both to what the task itself records.
-const fetchIncidentStatuses = (stateId: string) =>
-  getListTestCaseIncidentByStateId(stateId)
-    .then((response) => sortBy(response.data, 'timestamp'))
-    .catch(() => undefined);
+// The incident's status history, oldest first. It drives the timeline and the
+// severity tile; a failed read just leaves both to what the task itself records.
+// An incident migrated from a thread keeps its pre-upgrade records under the
+// payload's state id, while the workflow files later ones under the task id, so
+// both are read and merged. There are at most two ids, so one read each.
+const fetchIncidentStatuses = async (stateIds: string[]) => {
+  const reads = await Promise.all(
+    stateIds.map((stateId) =>
+      getListTestCaseIncidentByStateId(stateId)
+        .then((response) => response.data)
+        .catch(() => undefined)
+    )
+  );
+  const statuses = compact(reads);
+
+  return statuses.length
+    ? sortBy(uniqBy(statuses.flat(), 'id'), 'timestamp')
+    : undefined;
+};
 
 // A test case carries no tier of its own; the tier that matters is the tested
 // table's. Needs the test case's entity link, so it follows that fetch.
@@ -88,13 +100,13 @@ const fetchTableTier = (tableFqn?: string) =>
 // handler asks for owners only and so never returns the test definition.
 const fetchTestCaseContext = async (
   fqn: string,
-  stateId?: string
+  stateIds: string[]
 ): Promise<TaskAboutEntity> => {
   const [testCase, incidentStatuses] = await Promise.all([
     getTestCaseByFqn(fqn, {
       fields: [TabSpecificField.OWNERS, TabSpecificField.TEST_DEFINITION],
     }),
-    stateId ? fetchIncidentStatuses(stateId) : undefined,
+    stateIds.length ? fetchIncidentStatuses(stateIds) : undefined,
   ]);
   const testCaseTableFqn = testCase.entityLink
     ? EntityLink.getEntityFqn(testCase.entityLink)
@@ -149,9 +161,10 @@ export const useTaskAboutEntity = (
 ): UseTaskAboutEntityResult => {
   const target = enabled ? getAboutTarget(task) : undefined;
 
-  // A migrated incident keeps its old thread id as the task id; its history is
-  // filed under the state id in the payload.
   const incidentStateId = getIncidentStateId(task);
+  const historyIds = incidentStateId
+    ? [...new Set([incidentStateId, task?.id ?? incidentStateId])]
+    : [];
   const { data, isPending } = useQuery({
     // An incident's severity is per task, and two incidents can share a test
     // case, so the task keys those.
@@ -159,7 +172,9 @@ export const useTaskAboutEntity = (
       TASK_ABOUT_ENTITY_QUERY_KEY,
       target?.entityType,
       target?.fqn,
-      target?.entityType === EntityType.TEST_CASE ? incidentStateId : undefined,
+      target?.entityType === EntityType.TEST_CASE
+        ? historyIds.join()
+        : undefined,
     ],
     enabled: Boolean(target),
     staleTime: ABOUT_STALE_TIME,
@@ -167,7 +182,7 @@ export const useTaskAboutEntity = (
       const { fqn, entityType } = target as TaskAboutTarget;
       // A test case has no lineage of its own; its tiles describe the test.
       if (entityType === EntityType.TEST_CASE) {
-        return fetchTestCaseContext(fqn, incidentStateId);
+        return fetchTestCaseContext(fqn, historyIds);
       }
       const fields =
         entityType === EntityType.TABLE ? TABLE_FIELDS : COMMON_FIELDS;

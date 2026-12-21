@@ -13,6 +13,7 @@
 
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { ComponentProps, ComponentType, ReactNode } from 'react';
+import { Task } from '../../../../../generated/entity/tasks/task';
 import APIClient from '../../../../../rest/axiosClient';
 import {
   renderWithQueryClient,
@@ -22,9 +23,12 @@ import {
 jest.mock('../../../../../rest/axiosClient', () => ({ get: jest.fn() }));
 runQueryNotificationsSynchronously();
 
+// Stable like the real client, so effects keyed on it do not re-run per render.
+const mockQueryClient = { invalidateQueries: jest.fn() };
+
 jest.mock('@tanstack/react-query', () => ({
   ...jest.requireActual('@tanstack/react-query'),
-  useQueryClient: () => ({ invalidateQueries: jest.fn() }),
+  useQueryClient: () => mockQueryClient,
 }));
 
 const mockGetTaskById = jest.fn();
@@ -717,6 +721,47 @@ describe('TaskDetailPanel', () => {
       expect.objectContaining({ status: 'Rejected' })
     );
     expect(onLoaded).not.toHaveBeenCalledWith(listRow);
+  });
+
+  // Another surface (the incident page header) can change the open task and
+  // hand the panel a newer copy; the panel reloads the full record.
+  it('reloads the task when handed a newer copy of it', async () => {
+    const loaded = { ...TASK, updatedAt: 1 };
+    mockGetTaskById.mockResolvedValue({ data: loaded });
+    const { rerender } = await act(async () =>
+      render(<TaskDetailPanel fallbackTask={loaded as unknown as Task} taskId="task-1" />)
+    );
+
+    expect(mockGetTaskById).toHaveBeenCalledTimes(1);
+
+    const newer = { ...loaded, updatedAt: 2 };
+    mockGetTaskById.mockResolvedValue({ data: newer });
+    await act(async () =>
+      rerender(
+        <TaskDetailPanel
+          fallbackTask={newer as unknown as Task}
+          taskId="task-1"
+        />
+      )
+    );
+
+    expect(mockGetTaskById).toHaveBeenCalledTimes(2);
+  });
+
+  it('does not reload for a copy of the task it already has', async () => {
+    const loaded = { ...TASK, updatedAt: 1 };
+    mockGetTaskById.mockResolvedValue({ data: loaded });
+    const { rerender } = await act(async () =>
+      render(<TaskDetailPanel fallbackTask={loaded as unknown as Task} taskId="task-1" />)
+    );
+
+    await act(async () =>
+      rerender(
+        <TaskDetailPanel fallbackTask={{ ...loaded } as unknown as Task} taskId="task-1" />
+      )
+    );
+
+    expect(mockGetTaskById).toHaveBeenCalledTimes(1);
   });
 
   it('fetches the task with the full field set', async () => {

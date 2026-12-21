@@ -187,7 +187,7 @@ const TestCaseIncidentTab = () => {
     return [selectedTask, ...tasks];
   }, [isSelectionPinned, selectedTask, tasks]);
   const showTaskDetails =
-    !isLoadingLinkedTask && (!loading || isLinkedTaskSelected);
+    !isLoadingLinkedTask && (!loading || isSelectionPinned);
 
   const fetchCounts = useCallback(async () => {
     if (!decodedFqn) {

@@ -116,8 +116,8 @@ describe('useTaskAboutEntity', () => {
   it('reads the severity from the latest incident status', async () => {
     mockGetIncidents.mockResolvedValue({
       data: [
-        { timestamp: 2, severity: 'Severity1' },
-        { timestamp: 1, severity: 'Severity4' },
+        { id: 's2', timestamp: 2, severity: 'Severity1' },
+        { id: 's1', timestamp: 1, severity: 'Severity4' },
       ],
     });
 

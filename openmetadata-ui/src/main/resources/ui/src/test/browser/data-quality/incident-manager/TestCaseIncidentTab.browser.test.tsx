@@ -265,28 +265,45 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
     expect(history?.has('after')).toBe(false);
   });
 
-  test('a migrated incident reads its history by the state id, not the task id', async () => {
-    let requests: URL[] = [];
+  test('a migrated incident shows its history from before and after the upgrade', async () => {
     const migratedTask = {
       ...INCIDENT_TASK,
       id: uid('7a5c0000', 9),
       payload: { testCaseResolutionStatusId: STATE_ID },
     };
+    // Before the upgrade the chain lives under the old state id; the workflow
+    // files later records under the task id.
+    const byStateId: Record<string, TestCaseResolutionStatus[]> = {
+      [STATE_ID]: [
+        statusRecord(1, TestCaseResolutionStatusTypes.Assigned),
+        statusRecord(0, TestCaseResolutionStatusTypes.New),
+      ],
+      [migratedTask.id]: [statusRecord(2, TestCaseResolutionStatusTypes.ACK)],
+    };
     await openIncidentTab(() => {
-      requests = serveHistory();
+      worker.use(
+        http.get(
+          '/api/v1/dataQuality/testCases/testCaseIncidentStatus/stateId/:stateId',
+          ({ params }) => {
+            const data = byStateId[String(params.stateId)] ?? [];
+
+            return HttpResponse.json({ data, paging: { total: data.length } });
+          }
+        )
+      );
     }, migratedTask);
 
+    const events = timeline().getByTestId('task-timeline-event');
+
     await expect
-      .element(
-        timeline().getByText('History event 2 acknowledged the incident')
-      )
-      .toBeVisible();
-    expect(requests.map(({ pathname }) => pathname.split('/').at(-1))).toEqual(
-      expect.arrayContaining([STATE_ID])
-    );
-    expect(
-      requests.some(({ pathname }) => pathname.endsWith(migratedTask.id))
-    ).toBe(false);
+      .poll(() => events.elements().map((node) => node.textContent ?? ''))
+      .toEqual([
+        expect.stringContaining('History event 0 opened this incident'),
+        expect.stringContaining(
+          'History event 1 assigned the incident to Acme Cart and Checkout'
+        ),
+        expect.stringContaining('History event 2 acknowledged the incident'),
+      ]);
   });
 
   test('Resolve takes a root cause and a comment, then lists the incident as closed', async () => {
@@ -294,6 +311,8 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
     const tasks = await openIncidentTab((server) => {
       bodies = serveIncidentTransitions(server);
     });
+    // The closed list is not cached yet; loading it must not remount the panel.
+    const panelNode = panel().element();
 
     await resolveWithMissingData();
 
@@ -312,6 +331,7 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
       .element(page.getByTestId(`inbox-task-${STATE_ID}`))
       .toBeVisible();
     await expect.element(panel()).toBeVisible();
+    expect(panelNode.isConnected).toBe(true);
   });
 
   test('Acknowledge keeps the incident on the open list and updates the header', async () => {
