@@ -46,10 +46,14 @@ import metadata.ingestion.source.database.postgres.metrics
 
 # Importing the median module registers every ``@compiles(MedianFn, ...)`` hook.
 import metadata.profiler.orm.functions.median  # noqa: F401
+from metadata.generated.schema.entity.data.table import Column as OMColumn
+from metadata.generated.schema.entity.data.table import DataType
+from metadata.generated.schema.entity.services.databaseService import DatabaseServiceType
 from metadata.ingestion.source.database.informix.dialect import InformixDialect
 from metadata.ingestion.source.database.postgres.types.money import PostgresMoney
 from metadata.profiler.metrics.core import add_props
 from metadata.profiler.metrics.registry import Metrics
+from metadata.profiler.orm.converter.base import build_orm_col
 from metadata.profiler.orm.functions.median import (
     DimensionalMedianNotSupportedError,
     MedianFn,
@@ -601,3 +605,114 @@ def test_hive_scale_zero_decimal_grouped_regression_asserts_median_and_verdict()
     # rather than fail. The column value is referenced through the BIGINT cast
     # Hive uses for exact integral medians.
     assert Customers.decimal_integral.name in sql
+
+
+# ---------------------------------------------------------------------------
+# 11. Hive: preserve precision/scale from the catalog column entity
+#
+# ``build_orm_col`` builds the profiler's SQA column from the OpenMetadata
+# ``Column`` entity (whose ``precision``/``scale`` come straight from the Hive
+# catalog). ``CommonMapTypes.return_custom_type`` returned the bare ``DECIMAL``
+# class, so SQLAlchemy instantiated it with ``precision=None``/``scale=None``
+# regardless of the declared scale. That made ``exact_integral_decimal`` false
+# for every real Hive ``DECIMAL`` column -- so a ``DECIMAL(8, 0)`` column whose
+# true median ``2.0`` is in ``[1.5, 2.5]`` was routed through
+# ``percentile_approx`` (which samples and can return ``1.0``) and wrongly
+# marked the group Failed. The Hive converter now propagates the catalog's
+# ``precision``/``scale`` so the compiler branch above fires for real columns.
+# ---------------------------------------------------------------------------
+
+
+def _hive_orm_col(precision: int | None, scale: int | None) -> Column:
+    """Build a profiler SQA column the way the real Hive profiler does -- from
+    the OpenMetadata ``Column`` entity through ``build_orm_col`` -- rather than
+    hand-authoring ``Column(DECIMAL(p, s))``. This is the path that previously
+    lost ``precision``/``scale`` and is the one greptile flagged."""
+    col = OMColumn(
+        name="amount",
+        dataType=DataType.DECIMAL,
+        precision=precision,
+        scale=scale,
+        dataTypeDisplay=f"decimal({precision},{scale})",
+    )
+    return build_orm_col(0, col, DatabaseServiceType.Hive)
+
+
+def test_hive_converter_preserves_decimal_precision_and_scale():
+    """A Hive ``DECIMAL`` column built from catalog metadata must carry its
+    declared ``precision``/``scale`` so the median compiler can branch on them.
+    Before this fix ``CommonMapTypes`` returned bare ``DECIMAL`` (both
+    ``None``), which silently routed scale-zero decimals to
+    ``percentile_approx``.
+    """
+    from sqlalchemy.sql.sqltypes import DECIMAL as SQA_DECIMAL
+
+    integral = _hive_orm_col(8, 0).type
+    assert isinstance(integral, SQA_DECIMAL)
+    assert integral.precision == 8
+    assert integral.scale == 0
+
+    fractional = _hive_orm_col(10, 2).type
+    assert isinstance(fractional, SQA_DECIMAL)
+    assert fractional.precision == 10
+    assert fractional.scale == 2
+
+    oversized = _hive_orm_col(38, 0).type
+    assert isinstance(oversized, SQA_DECIMAL)
+    assert oversized.precision == 38
+    assert oversized.scale == 0
+
+
+@pytest.mark.parametrize(
+    "precision, scale, expected_form",
+    [
+        # Scale-zero DECIMAL(p, 0) with p <= 18 fits BIGINT: exact ``percentile``.
+        (8, 0, "percentile(cast("),
+        # Fractional DECIMAL(p, s>0): ``percentile_approx`` preserves the value.
+        (10, 2, "percentile_approx("),
+        # Scale-zero DECIMAL(p, 0) with p > 18 overflows BIGINT: fall back to
+        # ``percentile_approx`` so values past 9223372036854775807 are not nullified.
+        (38, 0, "percentile_approx("),
+    ],
+    ids=["scale-zero-fits-bigint", "fractional", "scale-zero-overflows-bigint"],
+)
+def test_hive_decimal_from_catalog_uses_correct_percentile(precision, scale, expected_form):
+    """A real Hive ``DECIMAL`` column (built through ``build_orm_col`` from the
+    catalog entity) must pick ``percentile`` or ``percentile_approx`` based on
+    its declared precision/scale. Before the converter preserved them, every
+    Hive ``DECIMAL`` column fell through to ``percentile_approx``.
+
+    This is a compilation test (no live Hive): it asserts the SQL form that
+    would compute the right median and verdict for the bounded group.
+    """
+    orm_col = _hive_orm_col(precision, scale)
+    sql = _compile("hive", orm_col, "customers", 0.5)
+    assert sql.startswith(expected_form)
+    if expected_form == "percentile(cast(":
+        assert "as BIGINT), 0.5)" in sql
+        assert "percentile_approx" not in sql
+    else:
+        assert "as BIGINT" not in sql
+
+
+def test_hive_scale_zero_decimal_from_catalog_grouped_regression():
+    """Grouped regression on a real Hive ``DECIMAL(8, 0)`` column built through
+    ``build_orm_col`` (the path the catalog-driven profiler uses). Asserts the
+    exact ``percentile(cast(... as BIGINT))`` form and a passing verdict: with
+    the catalog's precision/scale preserved, the median of ``[1, 3]`` is ``2.0``
+    (in ``[1.5, 2.5]``) rather than the ``1.0`` sample ``percentile_approx``
+    would return.
+
+    Before the converter preserved ``precision``/``scale``, this column had
+    ``scale=None`` and routed to ``percentile_approx``, breaking the verdict.
+    """
+    orm_col = _hive_orm_col(8, 0)
+    sql = _compile("hive", orm_col, "customers", 0.5, "normalized_dim")
+    assert "percentile(cast(" in sql
+    assert "as BIGINT)" in sql
+    assert "percentile_approx" not in sql
+    # Aggregate form respects the validator's outer GROUP BY (no window /
+    # correlated subquery), so each dimension group gets its own median.
+    assert "OVER()" not in sql
+    assert "median_inner" not in sql
+    assert orm_col.name in sql
