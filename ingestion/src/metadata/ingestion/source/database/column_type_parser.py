@@ -375,13 +375,19 @@ class ColumnTypeParser:
                 raise ValueError(f"expected '>' found: {data_type}")
             element_type = ColumnTypeParser._COMPLEX_KEYWORD.sub(r"\1<", data_type[6:-1].strip())
             arr_data_type = ColumnTypeParser._parse_primitive_datatype_string(element_type)["dataType"]
+            children = None
+            if arr_data_type == DataType.STRUCT.value:
+                struct_parsed = ColumnTypeParser._parse_struct_fields_string(element_type[7:-1])
+                element_display = ColumnTypeParser._display_from_parse(struct_parsed, element_type)
+                children = struct_parsed["children"]
+            else:
+                element_display = ColumnTypeParser._type_display(element_type)
             data_type_string = {
                 "dataType": "ARRAY",
                 "arrayDataType": arr_data_type,
-                "dataTypeDisplay": f"array<{ColumnTypeParser._type_display(element_type)}>",
+                "dataTypeDisplay": f"array<{element_display}>",
             }
-            if arr_data_type == DataType.STRUCT.value:
-                children = ColumnTypeParser._parse_struct_fields_string(element_type[7:-1])["children"]
+            if children is not None:
                 data_type_string["children"] = children
             return data_type_string
         if data_type.startswith("map<"):
@@ -409,6 +415,22 @@ class ColumnTypeParser:
         if ":" in data_type:
             return ColumnTypeParser._parse_struct_fields_string(data_type)
         return ColumnTypeParser._parse_primitive_datatype_string(data_type)
+
+    @staticmethod
+    def _display_from_parse(parsed: object, raw_type: str) -> str:
+        """Display for a type that was just parsed, without walking it again.
+
+        Only a complex parse (array</map</struct<, or bare struct fields)
+        built a display worth reusing; a primitive parse reports only the OM
+        type (varchar(255) and array(int) both lose their written form), so
+        its display still comes from normalizing the raw string.
+        """
+        raw = ColumnTypeParser._COMPLEX_KEYWORD.sub(r"\1<", raw_type.lower().strip())
+        if isinstance(parsed, dict) and (
+            raw.startswith(("array<", "map<")) or (parsed.get("dataType") == "STRUCT" and parsed.get("children"))
+        ):
+            return str(parsed["dataTypeDisplay"])
+        return ColumnTypeParser._type_display(raw_type)
 
     @staticmethod
     def _type_display(data_type: str) -> str:
@@ -490,7 +512,9 @@ class ColumnTypeParser:
             field_type = ColumnTypeParser._parse_datatype_string(field_type_string)
             field_type["name"] = field_name
             columns.append(field_type)
-            display_fields.append(f"{raw_field_name}:{ColumnTypeParser._type_display(field_type_string)}")
+            display_fields.append(
+                f"{raw_field_name}:{ColumnTypeParser._display_from_parse(field_type, field_type_string)}"
+            )
 
         return {
             "children": columns,

@@ -424,3 +424,15 @@ def test_tab_in_quoted_struct_field_name_stays_distinct_from_space():
     # deleted up front, and stays accepted.
     trailing = ColumnTypeParser._parse_datatype_string("struct<a:int, >")
     assert [c["name"] for c in trailing["children"]] == ["a"]
+
+
+def test_nested_display_keeps_written_primitive_forms():
+    # Child displays come from the parse itself; primitive lengths, an empty
+    # nested struct, and parenthesis-style array/map still display as written
+    # rather than as their OM type.
+    parsed = ColumnTypeParser._parse_datatype_string(
+        "struct<a:struct<b:varchar(255)>,c:array<struct<d:varchar(32)>>,e:struct<>,f:array(int),g:map(varchar,int)>"
+    )
+    assert parsed["dataTypeDisplay"] == (
+        "struct<a:struct<b:varchar(255)>,c:array<struct<d:varchar(32)>>,e:struct<>,f:array(int),g:map(varchar,int)>"
+    )
