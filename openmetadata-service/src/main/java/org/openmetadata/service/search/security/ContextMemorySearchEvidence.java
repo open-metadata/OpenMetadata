@@ -23,43 +23,53 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
+import java.util.function.BiFunction;
 import java.util.function.Supplier;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.context.ContextMemoryEvidenceAccess;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.CatalogPrincipal;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 /** Applies the memory evidence visibility rule to documents read by either search engine. */
 public final class ContextMemorySearchEvidence {
+  private static final String INDEX = "_index";
+  private static final String NESTED = "_nested";
   private static final String SOURCE = "_source";
   private static final String ENTITY_TYPE = "entityType";
 
-  private final Supplier<Authorizer> authorizer;
+  private final BiFunction<SecurityContext, List<EntityReference>, Set<UUID>> viewableIds;
 
   /** Search readers can outlive the authorizer installed at startup. */
   public ContextMemorySearchEvidence(Supplier<Authorizer> authorizer) {
-    this.authorizer = authorizer;
+    this(
+        (securityContext, references) ->
+            new ViewPermissionFilter(authorizer.get()).viewableIds(securityContext, references));
   }
 
+  ContextMemorySearchEvidence(
+      BiFunction<SecurityContext, List<EntityReference>, Set<UUID>> viewableIds) {
+    this.viewableIds = viewableIds;
+  }
+
+  /** Search hits arrive as JSON strings. Typed responses carry entity hierarchies. */
   public Response redact(Response response, SubjectContext subject) {
-    final Object body = response.getEntity();
     Response result = response;
     if (subject != null
         && !subject.isAdmin()
         && response.getStatus() == Response.Status.OK.getStatusCode()
-        && mayCarryReferences(body)) {
-      final JsonNode root =
-          body instanceof String json ? JsonUtils.readTree(json) : JsonUtils.valueToTree(body);
+        && response.getEntity() instanceof String json
+        && json.contains("\"" + RELATED_ENTITIES + "\"")) {
+      final JsonNode root = JsonUtils.readTree(json);
       final boolean removed = removeNestedEvidenceDetails(root);
       if (redact(groupsInResponse(root), subject) || removed) {
-        result =
-            Response.fromResponse(response)
-                .entity(body instanceof String ? root.toString() : root)
-                .build();
+        result = Response.fromResponse(response).entity(root.toString()).build();
       }
     }
     return result;
@@ -89,8 +99,7 @@ public final class ContextMemorySearchEvidence {
     final List<ArrayNode> groups = new ArrayList<>();
     for (final JsonNode hit : root.findParents(SOURCE)) {
       final JsonNode source = hit.path(SOURCE);
-      final String index =
-          SearchClusterFitnessAnalyzer.stripRebuildSuffix(hit.path("_index").asText());
+      final String index = normalizedIndex(hit);
       if (source.get(RELATED_ENTITIES) instanceof ArrayNode references
           && (Entity.CONTEXT_MEMORY.equals(source.path(ENTITY_TYPE).asText())
               || ContextMemorySearchVisibility.isMemoryListingIndex(index))) {
@@ -102,14 +111,14 @@ public final class ContextMemorySearchEvidence {
 
   private static boolean removeNestedEvidenceDetails(JsonNode root) {
     boolean changed = false;
-    for (final JsonNode candidate : root.findParents("_nested")) {
+    for (final JsonNode candidate : root.findParents(NESTED)) {
       if (candidate instanceof ObjectNode hit
-          && RELATED_ENTITIES.equals(hit.path("_nested").path("field").asText())
+          && RELATED_ENTITIES.equals(hit.path(NESTED).path("field").asText())
           && isMemoryNestedHit(hit)) {
         // Nested hit metadata can carry evidence separately from _source.
-        hit.retain("_index", "_id", "_nested", "_score", SOURCE);
+        hit.retain(INDEX, "_id", NESTED, "_score", SOURCE);
         if (hit.path(SOURCE) instanceof ObjectNode reference) {
-          reference.retain("id", "type");
+          ContextMemoryEvidenceAccess.retainSearchReferenceIdentity(reference);
         }
         changed = true;
       }
@@ -118,15 +127,12 @@ public final class ContextMemorySearchEvidence {
   }
 
   private static boolean isMemoryNestedHit(JsonNode hit) {
-    final String index =
-        SearchClusterFitnessAnalyzer.stripRebuildSuffix(hit.path("_index").asText());
+    final String index = normalizedIndex(hit);
     return index.isEmpty() || ContextMemorySearchVisibility.isMemoryListingIndex(index);
   }
 
-  private static boolean mayCarryReferences(Object body) {
-    return body instanceof String json
-        ? json.contains("\"" + RELATED_ENTITIES + "\"")
-        : body != null;
+  private static String normalizedIndex(JsonNode hit) {
+    return SearchClusterFitnessAnalyzer.stripRebuildSuffix(hit.path(INDEX).asText());
   }
 
   private boolean redact(List<ArrayNode> groups, SubjectContext subject) {
@@ -143,7 +149,7 @@ public final class ContextMemorySearchEvidence {
               subject.requestedPersona());
       changed =
           ContextMemoryEvidenceAccess.redactSearchReferences(
-              groups, authorizer.get(), securityContext);
+              groups, references -> viewableIds.apply(securityContext, references));
     }
     return changed;
   }

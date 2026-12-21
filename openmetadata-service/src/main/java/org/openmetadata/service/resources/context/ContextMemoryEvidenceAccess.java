@@ -40,7 +40,6 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.aicontext.AIContextFinderAccess;
 import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.security.Authorizer;
-import org.openmetadata.service.security.ViewPermissionFilter;
 
 /**
  * A memory's Query evidence reads in full only to a caller who may view that Query
@@ -53,10 +52,12 @@ import org.openmetadata.service.security.ViewPermissionFilter;
 @Slf4j
 public final class ContextMemoryEvidenceAccess {
 
-  /** Distinct Queries one response decides on; a page holds few memories, each citing a few. */
+  /** Caps the search batch and the per-response cache of read decisions. */
   private static final int MAX_QUERY_DECISIONS = 500;
 
   public static final String RELATED_ENTITIES = "relatedEntities";
+  private static final String ID = "id";
+  private static final String TYPE = "type";
   private static final String NAME = "name";
   private static final List<String> CHANGE_DESCRIPTIONS =
       List.of("changeDescription", "incrementalChangeDescription");
@@ -76,16 +77,8 @@ public final class ContextMemoryEvidenceAccess {
     redactUnviewableQueries(memories, callerAccess(authorizer, securityContext));
   }
 
-  /** Search pages decide their distinct evidence references in one authorization batch. */
+  /** Search pages check up to 500 distinct Query IDs in one ViewBasic batch. */
   public static boolean redactSearchReferences(
-      List<ArrayNode> groups, Authorizer authorizer, SecurityContext securityContext) {
-    return redactSearchReferences(
-        groups,
-        references ->
-            new ViewPermissionFilter(authorizer).viewableIds(securityContext, references));
-  }
-
-  static boolean redactSearchReferences(
       List<ArrayNode> groups, Function<List<EntityReference>, Set<UUID>> visible) {
     final List<EntityReference> references = distinctSearchQueries(groups);
     final Set<UUID> viewable = references.isEmpty() ? Set.of() : visible.apply(references);
@@ -93,7 +86,7 @@ public final class ContextMemoryEvidenceAccess {
     for (final ArrayNode group : groups) {
       for (final JsonNode ref : group) {
         if (ref instanceof ObjectNode reference && hidesSearchReference(reference, viewable)) {
-          reference.retain("id", "type");
+          retainSearchReferenceIdentity(reference);
           changed = true;
         }
       }
@@ -101,10 +94,14 @@ public final class ContextMemoryEvidenceAccess {
     return changed;
   }
 
+  public static void retainSearchReferenceIdentity(ObjectNode reference) {
+    reference.retain(ID, TYPE);
+  }
+
   private static List<EntityReference> distinctSearchQueries(List<ArrayNode> groups) {
     return groups.stream()
         .flatMap(ArrayNode::valueStream)
-        .filter(reference -> Entity.QUERY.equals(reference.path("type").asText()))
+        .filter(reference -> Entity.QUERY.equals(reference.path(TYPE).asText()))
         .map(ContextMemoryEvidenceAccess::searchReferenceId)
         .filter(Objects::nonNull)
         .distinct()
@@ -114,7 +111,7 @@ public final class ContextMemoryEvidenceAccess {
   }
 
   private static boolean hidesSearchReference(ObjectNode reference, Set<UUID> viewable) {
-    final String type = reference.path("type").asText("");
+    final String type = reference.path(TYPE).asText("");
     final UUID id = searchReferenceId(reference);
     // A source projection can omit the type or id needed for an authorization decision.
     return type.isEmpty() || (Entity.QUERY.equals(type) && (id == null || !viewable.contains(id)));
@@ -122,9 +119,10 @@ public final class ContextMemoryEvidenceAccess {
 
   private static UUID searchReferenceId(JsonNode reference) {
     UUID id = null;
-    if (reference.path("id").isTextual()) {
+    final JsonNode value = reference.path(ID);
+    if (value.isTextual()) {
       try {
-        id = UUID.fromString(reference.path("id").asText());
+        id = UUID.fromString(value.asText());
       } catch (IllegalArgumentException e) {
         LOG.debug("Malformed UUID in an indexed memory evidence reference");
       }
