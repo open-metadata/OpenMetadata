@@ -226,7 +226,8 @@ class RunLauncherTest {
     private final BatchV1Api.APIdeleteNamespacedJobRequest delete =
         mock(BatchV1Api.APIdeleteNamespacedJobRequest.class);
     private final JobRunKind kind =
-        new JobRunKind(() -> batch, NAMESPACE, DIRECT, new RunKind.Builders<>(null, null));
+        new JobRunKind(
+            () -> batch, NAMESPACE, DIRECT, new RunKind.Builders<>(null, null, null), null);
     private final V1Job run =
         new V1Job()
             .metadata(new V1ObjectMeta().name(RUN_NAME).labels(RUN_LABELS))
@@ -329,7 +330,7 @@ class RunLauncherTest {
         mock(CustomObjectsApi.APIdeleteNamespacedCustomObjectRequest.class);
     private final OMJobRunKind kind =
         new OMJobRunKind(
-            () -> customObjects, NAMESPACE, DIRECT, new RunKind.Builders<>(null, null));
+            () -> customObjects, NAMESPACE, DIRECT, new RunKind.Builders<>(null, null, null));
     private final OMJob run =
         OMJob.builder()
             .apiVersion(GROUP + "/v1")

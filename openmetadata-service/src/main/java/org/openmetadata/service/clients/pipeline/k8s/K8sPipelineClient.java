@@ -34,7 +34,6 @@ import io.kubernetes.client.openapi.models.V1CronJobSpec;
 import io.kubernetes.client.openapi.models.V1EnvVar;
 import io.kubernetes.client.openapi.models.V1EnvVarSource;
 import io.kubernetes.client.openapi.models.V1Job;
-import io.kubernetes.client.openapi.models.V1JobList;
 import io.kubernetes.client.openapi.models.V1JobSpec;
 import io.kubernetes.client.openapi.models.V1JobTemplateSpec;
 import io.kubernetes.client.openapi.models.V1ObjectFieldSelector;
@@ -60,8 +59,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
@@ -109,11 +106,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private static final String PLATFORM = "Kubernetes";
 
   // K8s resource naming prefixes
-  private static final String CONFIG_MAP_PREFIX = "om-config-";
   private static final String SECRET_PREFIX = "om-secret-";
   private static final String JOB_PREFIX = "om-job-";
-  private static final String CRONJOB_PREFIX = "om-cronjob-";
-  private static final String CRONOMJOB_PREFIX = "om-cronomjob-";
 
   // Labels
   private static final String LABEL_APP = "app.kubernetes.io/name";
@@ -129,8 +123,6 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
   private static final String OMJOB_GROUP = "pipelines.openmetadata.org";
   private static final String OMJOB_VERSION = "v1";
-  private static final String CRONOMJOB_PLURAL = "cronomjobs";
-  private static final String OMJOB_PLURAL = "omjobs";
 
   // Config keys for K8s client initialization
   private static final String IN_CLUSTER_KEY = "inCluster";
@@ -171,19 +163,21 @@ public class K8sPipelineClient extends PipelineServiceClient {
   // Placeholders for dynamic values - will be replaced by CronOMJobReconciler at runtime
   private static final String CRONOMJOB_DYNAMIC_RUN_ID = "{{ omjob.uid }}";
   private static final String CRONOMJOB_DYNAMIC_JOB_NAME = "{{ omjob.name }}";
+  private static final V1EnvVar CRONOMJOB_RUN_ID =
+      new V1EnvVar().name(ENV_PIPELINE_RUN_ID).value(CRONOMJOB_DYNAMIC_RUN_ID);
+  private static final V1EnvVar CRONJOB_POD_RUN_ID =
+      new V1EnvVar()
+          .name(ENV_PIPELINE_RUN_ID)
+          .valueFrom(
+              new V1EnvVarSource().fieldRef(new V1ObjectFieldSelector().fieldPath("metadata.uid")));
 
   // Kubernetes resource values
   private static final String RESTART_POLICY_NEVER = "Never";
-  private static final String PROPAGATION_POLICY_BACKGROUND = "Background";
   private static final String CONCURRENCY_POLICY_FORBID = "Forbid";
   private static final String OMJOB_KIND = "OMJob";
-  private static final Set<String> JOB_FINISHED_CONDITIONS = Set.of("Complete", "Failed");
-  private static final String CONDITION_TRUE = "True";
-  private static final Set<String> OMJOB_TERMINAL_PHASES = Set.of("Succeeded", "Failed");
   private static final String LABEL_SELECTOR_PARAM = "labelSelector";
   private static final String PODS_PATH = "/api/v1/namespaces/%s/pods";
   private static final String JOBS_PATH = "/apis/batch/v1/namespaces/%s/jobs";
-  private static final String CONFIG_MAP_KEY_REF = "configMapKeyRef";
 
   // Default values
   private static final String DEFAULT_CRON_SCHEDULE = "0 0 * * *";
@@ -279,13 +273,16 @@ public class K8sPipelineClient extends PipelineServiceClient {
   private final String metadataApiEndpoint;
   private final VerifySSL verifySSL;
   private final ValidateSSLClientConfig sslConfig;
-  private final boolean useOMJobOperator;
 
-  // One-off runs: their config Secrets, the two run kinds, and the kind this client starts
+  // Runs: their config Secrets, the launcher, Jobs, and the kind this client starts and schedules
   private final RunSecrets runSecrets;
   private final RunLauncher launcher;
   private final JobRunKind jobRuns;
   private final RunKind<?> runKind;
+  // The kinds whose runs a pipeline's deletion clears: Jobs always, as earlier releases started
+  // them
+  private final List<RunKind<?>> deletedRunKinds;
+  private final LegacyConfigMapCleanup legacyConfigMaps;
 
   public K8sPipelineClient(PipelineServiceClientConfiguration clientConfig) {
     super(clientConfig);
@@ -318,7 +315,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
         verifySSL == VerifySSL.VALIDATE
             ? JsonUtils.convertValue(clientConfig.getSslConfig(), ValidateSSLClientConfig.class)
             : null;
-    this.useOMJobOperator =
+    boolean useOMJobOperator =
         Boolean.parseBoolean(getStringParam(params, USE_OM_JOB_OPERATOR_KEY, "false"));
     String namespace = k8sConfig.getNamespace();
     this.runSecrets =
@@ -332,18 +329,23 @@ public class K8sPipelineClient extends PipelineServiceClient {
             this::executeWithRetry,
             new RunKind.Builders<>(
                 this::buildJob,
-                (app, runId) -> buildApplicationJob(app, runId, applicationRunName(app, runId))));
-    this.runKind =
-        useOMJobOperator
-            ? new OMJobRunKind(
-                () -> customObjectsApi,
-                namespace,
-                this::executeWithRetry,
-                new RunKind.Builders<>(
-                    this::buildOMJob,
-                    (app, runId) ->
-                        buildApplicationOMJob(app, runId, applicationRunName(app, runId))))
-            : jobRuns;
+                (app, runId) -> buildApplicationJob(app, runId, applicationRunName(app, runId)),
+                this::buildCronJob),
+            labelSelector -> fetchRaw(JOBS_PATH, LABEL_SELECTOR_PARAM, labelSelector, JSON_ACCEPT));
+    OMJobRunKind omJobRuns =
+        new OMJobRunKind(
+            () -> customObjectsApi,
+            namespace,
+            this::executeWithRetry,
+            new RunKind.Builders<>(
+                this::buildOMJob,
+                (app, runId) -> buildApplicationOMJob(app, runId, applicationRunName(app, runId)),
+                this::buildCronOMJob));
+    this.runKind = useOMJobOperator ? omJobRuns : jobRuns;
+    this.deletedRunKinds = useOMJobOperator ? List.of(jobRuns, omJobRuns) : List.of(jobRuns);
+    this.legacyConfigMaps =
+        new LegacyConfigMapCleanup(
+            () -> coreApi, namespace, runKind, useOMJobOperator ? jobRuns : omJobRuns);
 
     // Validate k8sConfig.getNamespace() exists
     if (!skipInit) {
@@ -462,41 +464,23 @@ public class K8sPipelineClient extends PipelineServiceClient {
           rollbacks.add(() -> safeDeleteSecret(secretName));
         }
 
-        // Create/Update CronJob or CronOMJob if scheduled
+        // Create or update the schedule if the pipeline has one
         if (hasSchedule(ingestionPipeline)) {
-          if (useOMJobOperator) {
-            CronOMJob cronOMJob = buildCronOMJob(ingestionPipeline);
-            created = createOrUpdateCronOMJob(cronOMJob);
-            if (created) {
-              final String cronOMJobName = cronOMJob.getMetadata().getName();
-              rollbacks.add(() -> safeDeleteCronOMJob(cronOMJobName));
-            }
-            LOG.info(
-                "Created CronOMJob for scheduled pipeline: {} (startingDeadlineSeconds={}s)",
-                pipelineName,
-                k8sConfig.getStartingDeadlineSeconds());
-          } else {
-            V1CronJob cronJob = buildCronJob(ingestionPipeline);
-            created = createOrUpdateCronJob(cronJob);
-            if (created) {
-              final String cronJobName = cronJob.getMetadata().getName();
-              rollbacks.add(() -> safeDeleteCronJob(cronJobName));
-            }
-            LOG.info(
-                "Created CronJob for scheduled pipeline: {} (startingDeadlineSeconds={}s)",
-                pipelineName,
-                k8sConfig.getStartingDeadlineSeconds());
-          }
+          runKind
+              .schedule(ingestionPipeline)
+              .ifPresent(scheduleName -> rollbacks.add(() -> safeUnschedule(scheduleName)));
+          LOG.info(
+              "Scheduled pipeline: {} (startingDeadlineSeconds={}s)",
+              pipelineName,
+              k8sConfig.getStartingDeadlineSeconds());
         } else {
-          if (useOMJobOperator) {
-            deleteCronOMJobIfExists(CRONOMJOB_PREFIX + pipelineName);
-          } else {
-            deleteCronJobIfExists(CRONJOB_PREFIX + pipelineName);
-          }
+          runKind.unschedule(runKind.scheduleName(pipelineName));
           LOG.info("Pipeline {} is on-demand only (no schedule)", pipelineName);
         }
 
-        deleteEarlierReleaseConfigMap(ingestionPipeline);
+        legacyConfigMaps.deleteUnlessRead(
+            buildKubernetesName(LegacyConfigMapCleanup.PREFIX, ingestionPipeline.getName()),
+            LABEL_PIPELINE + "=" + pipelineName);
         runSecrets.sweepIfDue();
 
         ingestionPipeline.setDeployed(true);
@@ -543,19 +527,11 @@ public class K8sPipelineClient extends PipelineServiceClient {
     }
   }
 
-  private void safeDeleteCronJob(String name) {
+  private void safeUnschedule(String scheduleName) {
     try {
-      deleteCronJobIfExists(name);
+      runKind.unschedule(scheduleName);
     } catch (Exception e) {
-      LOG.debug("Rollback: failed to delete CronJob {}: {}", name, e.getMessage());
-    }
-  }
-
-  private void safeDeleteCronOMJob(String name) {
-    try {
-      deleteCronOMJobIfExists(name);
-    } catch (Exception e) {
-      LOG.debug("Rollback: failed to delete CronOMJob {}: {}", name, e.getMessage());
+      LOG.debug("Rollback: failed to delete schedule {}: {}", scheduleName, e.getMessage());
     }
   }
 
@@ -674,30 +650,23 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
       List<String> errors = new ArrayList<>();
 
-      // Delete in order: Jobs -> CronJob/CronOMJob -> OMJobs -> Secret -> ConfigMap. OMJobs go
-      // after the CronOMJob, which would otherwise create a new one in between. The ConfigMap
-      // exists only for pipelines last deployed by an earlier release.
+      // Delete in order: schedule -> runs -> Secrets -> ConfigMap. Runs go after the schedule,
+      // which would otherwise start a new one in between. The ConfigMap exists only for
+      // pipelines last deployed by an earlier release.
       try {
-        deleteJobsForPipeline(pipelineName);
-      } catch (ApiException e) {
-        errors.add("Failed to delete jobs: " + parseK8sErrorMessage(e));
-      }
-
-      try {
-        if (useOMJobOperator) {
-          deleteCronOMJobIfExists(CRONOMJOB_PREFIX + pipelineName);
-        } else {
-          deleteCronJobIfExists(CRONJOB_PREFIX + pipelineName);
-        }
+        runKind.unschedule(runKind.scheduleName(pipelineName));
       } catch (ApiException e) {
         errors.add("Failed to delete cronjob: " + parseK8sErrorMessage(e));
       }
 
-      if (useOMJobOperator) {
+      String labelSelector = LABEL_PIPELINE + "=" + pipelineName;
+      for (RunKind<?> kind : deletedRunKinds) {
         try {
-          deleteOMJobsForPipeline(pipelineName);
+          for (String run : kind.runs(labelSelector)) {
+            kind.delete(run);
+          }
         } catch (ApiException e) {
-          errors.add("Failed to delete omjobs: " + parseK8sErrorMessage(e));
+          errors.add("Failed to delete runs: " + parseK8sErrorMessage(e));
         }
       }
 
@@ -714,7 +683,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
       }
 
       try {
-        deleteConfigMapIfExists(CONFIG_MAP_PREFIX + pipelineName);
+        legacyConfigMaps.delete(LegacyConfigMapCleanup.PREFIX + pipelineName);
       } catch (ApiException e) {
         errors.add("Failed to delete configmap: " + parseK8sErrorMessage(e));
       }
@@ -737,8 +706,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
   @Override
   public PipelineServiceClientResponse toggleIngestion(IngestionPipeline ingestionPipeline) {
     String pipelineName = sanitizeName(ingestionPipeline.getName());
-    String cronJobName =
-        useOMJobOperator ? CRONOMJOB_PREFIX + pipelineName : CRONJOB_PREFIX + pipelineName;
+    String scheduleName = runKind.scheduleName(pipelineName);
     String correlationId = UUID.randomUUID().toString().substring(0, 8);
 
     MDC.put(MDC_CORRELATION_ID, correlationId);
@@ -748,73 +716,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
     try {
       LOG.info("Toggling pipeline [correlationId={}]", correlationId);
 
-      if (useOMJobOperator) {
-        @SuppressWarnings("unchecked")
-        Map<String, Object> originalCronOMJob =
-            (Map<String, Object>)
-                executeWithRetry(
-                    () ->
-                        customObjectsApi
-                            .getNamespacedCustomObject(
-                                OMJOB_GROUP,
-                                OMJOB_VERSION,
-                                k8sConfig.getNamespace(),
-                                CRONOMJOB_PLURAL,
-                                cronJobName)
-                            .execute());
-
-        // Create a defensive copy to handle potentially unmodifiable maps from
-        // Kubernetes API
-        Map<String, Object> cronOMJob = new HashMap<>(originalCronOMJob);
-
-        @SuppressWarnings("unchecked")
-        Map<String, Object> spec = (Map<String, Object>) cronOMJob.get("spec");
-        if (spec == null) {
-          spec = new HashMap<>();
-          cronOMJob.put("spec", spec);
-        } else {
-          // Create a defensive copy of the spec map as well
-          spec = new HashMap<>(spec);
-          cronOMJob.put("spec", spec);
-        }
-        boolean currentlySuspended = Boolean.TRUE.equals(spec.getOrDefault("suspend", false));
-        spec.put("suspend", !currentlySuspended);
-
-        executeWithRetry(
-            () ->
-                customObjectsApi
-                    .replaceNamespacedCustomObject(
-                        OMJOB_GROUP,
-                        OMJOB_VERSION,
-                        k8sConfig.getNamespace(),
-                        CRONOMJOB_PLURAL,
-                        cronJobName,
-                        cronOMJob)
-                    .execute());
-
-        String newState = currentlySuspended ? "enabled" : "disabled";
-        ingestionPipeline.setEnabled(currentlySuspended);
-        LOG.info("Pipeline {} is now {} [correlationId={}]", pipelineName, newState, correlationId);
-
-        return buildSuccessResponse("Pipeline " + newState);
-      }
-
-      V1CronJob cronJob =
-          executeWithRetry(
-              () ->
-                  batchApi.readNamespacedCronJob(cronJobName, k8sConfig.getNamespace()).execute());
-
-      boolean currentlySuspended = Boolean.TRUE.equals(cronJob.getSpec().getSuspend());
-      cronJob.getSpec().setSuspend(!currentlySuspended);
-
-      executeWithRetry(
-          () ->
-              batchApi
-                  .replaceNamespacedCronJob(cronJobName, k8sConfig.getNamespace(), cronJob)
-                  .execute());
-
-      String newState = currentlySuspended ? "enabled" : "disabled";
-      ingestionPipeline.setEnabled(currentlySuspended);
+      boolean enabled = runKind.toggleSchedule(scheduleName);
+      String newState = enabled ? "enabled" : "disabled";
+      ingestionPipeline.setEnabled(enabled);
       LOG.info("Pipeline {} is now {} [correlationId={}]", pipelineName, newState, correlationId);
 
       return buildSuccessResponse("Pipeline " + newState);
@@ -840,7 +744,6 @@ public class K8sPipelineClient extends PipelineServiceClient {
     }
   }
 
-  @SuppressWarnings("unchecked")
   @Override
   public PipelineServiceClientResponse killIngestion(IngestionPipeline ingestionPipeline) {
     String pipelineName = sanitizeName(ingestionPipeline.getName());
@@ -854,80 +757,18 @@ public class K8sPipelineClient extends PipelineServiceClient {
       LOG.info("Killing pipeline [correlationId={}]", correlationId);
 
       String labelSelector = LABEL_PIPELINE + "=" + pipelineName;
-      int killedCount = 0;
-
-      if (useOMJobOperator) {
-        // Kill OMJobs
-        Map<String, Object> omJobs =
-            executeWithRetry(
-                () ->
-                    (Map<String, Object>)
-                        customObjectsApi
-                            .listNamespacedCustomObject(
-                                "pipelines.openmetadata.org",
-                                "v1",
-                                k8sConfig.getNamespace(),
-                                "omjobs")
-                            .labelSelector(labelSelector)
-                            .execute());
-
-        List<Map<String, Object>> items = (List<Map<String, Object>>) omJobs.get("items");
-        if (items != null) {
-          for (Map<String, Object> item : items) {
-            Map<String, Object> metadata = (Map<String, Object>) item.get("metadata");
-            if (metadata == null) {
-              LOG.warn("OMJob item missing metadata, skipping [correlationId={}]", correlationId);
-              continue;
-            }
-            String omJobName = (String) metadata.get("name");
-            if (omJobName == null || omJobName.isEmpty()) {
-              LOG.warn("OMJob metadata missing name, skipping [correlationId={}]", correlationId);
-              continue;
-            }
-
-            // Delete the OMJob - operator will handle pod cleanup
-            executeWithRetry(
-                () ->
-                    customObjectsApi
-                        .deleteNamespacedCustomObject(
-                            "pipelines.openmetadata.org",
-                            "v1",
-                            k8sConfig.getNamespace(),
-                            "omjobs",
-                            omJobName)
-                        .execute());
-            killedCount++;
-            LOG.info("Killed OMJob: {} [correlationId={}]", omJobName, correlationId);
-          }
-        }
-      } else {
-        // Kill regular Jobs
-        V1JobList jobs =
-            executeWithRetry(
-                () ->
-                    batchApi
-                        .listNamespacedJob(k8sConfig.getNamespace())
-                        .labelSelector(labelSelector)
-                        .execute());
-
-        for (V1Job job : jobs.getItems()) {
-          if (isJobActive(job)) {
-            String jobName = job.getMetadata().getName();
-
-            // Background deletes the run's pod and config Secret with the Job. An orphaned pod
-            // keeps running with no owner, so neither the Job TTL nor the garbage collector would
-            // ever remove it.
-            executeWithRetry(
-                () ->
-                    batchApi
-                        .deleteNamespacedJob(jobName, k8sConfig.getNamespace())
-                        .propagationPolicy(PROPAGATION_POLICY_BACKGROUND)
-                        .execute());
-            killedCount++;
-            LOG.info("Killed job: {} [correlationId={}]", jobName, correlationId);
-          }
-        }
+      List<String> running = executeWithRetry(() -> runKind.running(labelSelector));
+      for (String run : running) {
+        // Background deletes the run's pods and config Secret with it. An orphaned pod keeps
+        // running with no owner, so neither the Job TTL nor the garbage collector would remove it.
+        executeWithRetry(
+            () -> {
+              runKind.delete(run);
+              return null;
+            });
+        LOG.info("Killed run: {} [correlationId={}]", run, correlationId);
       }
+      int killedCount = running.size();
 
       LOG.info(
           "Killed {} running job(s) for pipeline {} [correlationId={}]",
@@ -1391,7 +1232,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
   }
 
   private V1CronJob buildCronJob(IngestionPipeline pipeline) {
-    String name = buildKubernetesName(CRONJOB_PREFIX, pipeline.getName());
+    String name = buildKubernetesName(JobRunKind.SCHEDULE_PREFIX, pipeline.getName());
     String schedule = convertToCronSchedule(pipeline.getAirflowConfig().getScheduleInterval());
 
     return new V1CronJob()
@@ -1421,7 +1262,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
   @VisibleForTesting
   CronOMJob buildCronOMJob(IngestionPipeline pipeline) {
-    String name = buildKubernetesName(CRONOMJOB_PREFIX, pipeline.getName());
+    String name = buildKubernetesName(OMJobRunKind.SCHEDULE_PREFIX, pipeline.getName());
     String schedule = convertToCronSchedule(pipeline.getAirflowConfig().getScheduleInterval());
     String secretName = pipelineSecretName(pipeline);
     Map<String, String> labels = buildLabels(pipeline, "scheduled");
@@ -1429,7 +1270,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
     // replaces at runtime
     OMJob.OMJobSpec omJobSpec =
         buildIngestionOMJobSpec(
-            buildEnvVarsForCronJob(pipeline, secretName),
+            buildEnvVarsForCronJob(pipeline, secretName, CRONOMJOB_RUN_ID),
             buildExitHandlerEnvVarsForCronOMJob(pipeline, secretName),
             labels);
 
@@ -1500,7 +1341,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                     .image(k8sConfig.getIngestionImage())
                                     .imagePullPolicy(k8sConfig.getImagePullPolicy())
                                     .command(List.of(PYTHON_MAIN_PY, MAIN_PY))
-                                    .env(buildEnvVarsForCronJob(pipeline, secretName))
+                                    .env(
+                                        buildEnvVarsForCronJob(
+                                            pipeline, secretName, CRONJOB_POD_RUN_ID))
                                     .securityContext(buildContainerSecurityContext())
                                     .resources(
                                         new V1ResourceRequirements()
@@ -1508,28 +1351,17 @@ public class K8sPipelineClient extends PipelineServiceClient {
                                             .limits(k8sConfig.getResourceLimits()))))));
   }
 
-  private List<V1EnvVar> buildEnvVarsForCronJob(IngestionPipeline pipeline, String secretName) {
+  /**
+   * The env of a scheduled run's pods. A CronJob's pod takes its own UID as the run ID (a valid
+   * UUID, unique per pod); a CronOMJob's carries a placeholder its reconciler replaces at runtime.
+   */
+  private List<V1EnvVar> buildEnvVarsForCronJob(
+      IngestionPipeline pipeline, String secretName, V1EnvVar runIdEnv) {
     List<V1EnvVar> envVars = new ArrayList<>();
 
     envVars.add(
         new V1EnvVar().name(ENV_PIPELINE_TYPE).value(pipeline.getPipelineType().toString()));
-
-    // Handle pipelineRunId differently for standard CronJobs vs CronOMJobs
-    if (useOMJobOperator) {
-      // For CronOMJobs: Use placeholder that CronOMJobReconciler will replace at
-      // runtime
-      envVars.add(new V1EnvVar().name(ENV_PIPELINE_RUN_ID).value(CRONOMJOB_DYNAMIC_RUN_ID));
-    } else {
-      // For standard K8s CronJobs: Use Downward API to inject pod's UID as runId
-      // Pod UIDs are valid UUIDs and unique per pod execution
-      envVars.add(
-          new V1EnvVar()
-              .name(ENV_PIPELINE_RUN_ID)
-              .valueFrom(
-                  new V1EnvVarSource()
-                      .fieldRef(new V1ObjectFieldSelector().fieldPath("metadata.uid"))));
-    }
-
+    envVars.add(runIdEnv);
     envVars.add(
         new V1EnvVar().name(ENV_INGESTION_PIPELINE_FQN).value(pipeline.getFullyQualifiedName()));
     envVars.add(configFromSecret(secretName));
@@ -1546,7 +1378,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
   private List<V1EnvVar> buildExitHandlerEnvVarsForCronOMJob(
       IngestionPipeline pipeline, String secretName) {
-    List<V1EnvVar> envVars = new ArrayList<>(buildEnvVarsForCronJob(pipeline, secretName));
+    List<V1EnvVar> envVars =
+        new ArrayList<>(buildEnvVarsForCronJob(pipeline, secretName, CRONOMJOB_RUN_ID));
     envVars.add(new V1EnvVar().name("jobName").value(CRONOMJOB_DYNAMIC_JOB_NAME));
     envVars.add(new V1EnvVar().name("namespace").value(k8sConfig.getNamespace()));
     return envVars;
@@ -2148,320 +1981,6 @@ public class K8sPipelineClient extends PipelineServiceClient {
     }
 
     return labels;
-  }
-
-  /**
-   * Create or update a CronJob with optimistic locking.
-   *
-   * @return true if a new resource was created, false if updated
-   */
-  private boolean createOrUpdateCronJob(V1CronJob cronJob) throws ApiException {
-    String name = cronJob.getMetadata().getName();
-    try {
-      V1CronJob existing = batchApi.readNamespacedCronJob(name, k8sConfig.getNamespace()).execute();
-      // Use resourceVersion for optimistic locking
-      cronJob.getMetadata().setResourceVersion(existing.getMetadata().getResourceVersion());
-      batchApi.replaceNamespacedCronJob(name, k8sConfig.getNamespace(), cronJob).execute();
-      LOG.debug("Updated CronJob: {}", name);
-      return false;
-    } catch (ApiException e) {
-      if (e.getCode() == 404) {
-        batchApi.createNamespacedCronJob(k8sConfig.getNamespace(), cronJob).execute();
-        LOG.debug("Created CronJob: {}", name);
-        return true;
-      } else {
-        throw e;
-      }
-    }
-  }
-
-  private boolean createOrUpdateCronOMJob(CronOMJob cronOMJob) throws ApiException {
-    String name = cronOMJob.getMetadata().getName();
-    try {
-      @SuppressWarnings("unchecked")
-      Map<String, Object> existing =
-          (Map<String, Object>)
-              customObjectsApi
-                  .getNamespacedCustomObject(
-                      OMJOB_GROUP, OMJOB_VERSION, k8sConfig.getNamespace(), CRONOMJOB_PLURAL, name)
-                  .execute();
-      @SuppressWarnings("unchecked")
-      Map<String, Object> metadata = (Map<String, Object>) existing.get("metadata");
-      if (metadata != null && metadata.get("resourceVersion") != null) {
-        cronOMJob.getMetadata().setResourceVersion(metadata.get("resourceVersion").toString());
-      }
-      customObjectsApi
-          .replaceNamespacedCustomObject(
-              OMJOB_GROUP,
-              OMJOB_VERSION,
-              k8sConfig.getNamespace(),
-              CRONOMJOB_PLURAL,
-              name,
-              cronOMJob.toMap())
-          .execute();
-      LOG.debug("Updated CronOMJob: {}", name);
-      return false;
-    } catch (ApiException e) {
-      if (e.getCode() == 404) {
-        customObjectsApi
-            .createNamespacedCustomObject(
-                OMJOB_GROUP,
-                OMJOB_VERSION,
-                k8sConfig.getNamespace(),
-                CRONOMJOB_PLURAL,
-                cronOMJob.toMap())
-            .execute();
-        LOG.debug("Created CronOMJob: {}", name);
-        return true;
-      }
-      throw e;
-    }
-  }
-
-  private void deleteJobsForPipeline(String pipelineName) throws ApiException {
-    String labelSelector = LABEL_PIPELINE + "=" + pipelineName;
-    V1JobList jobs =
-        batchApi.listNamespacedJob(k8sConfig.getNamespace()).labelSelector(labelSelector).execute();
-
-    for (V1Job job : jobs.getItems()) {
-      String jobName = job.getMetadata().getName();
-      batchApi
-          .deleteNamespacedJob(jobName, k8sConfig.getNamespace())
-          .propagationPolicy(PROPAGATION_POLICY_BACKGROUND)
-          .execute();
-      LOG.debug("Deleted Job: {}", jobName);
-    }
-  }
-
-  @SuppressWarnings("unchecked")
-  private void deleteOMJobsForPipeline(String pipelineName) throws ApiException {
-    Map<String, Object> omJobs =
-        (Map<String, Object>)
-            customObjectsApi
-                .listNamespacedCustomObject(
-                    OMJOB_GROUP, OMJOB_VERSION, k8sConfig.getNamespace(), OMJOB_PLURAL)
-                .labelSelector(LABEL_PIPELINE + "=" + pipelineName)
-                .execute();
-    for (String omJobName : customObjectNames(omJobs)) {
-      deleteOMJobIfExists(omJobName);
-    }
-  }
-
-  @SuppressWarnings("unchecked")
-  private static List<String> customObjectNames(Map<String, Object> list) {
-    List<Map<String, Object>> items = (List<Map<String, Object>>) list.get("items");
-    return items == null
-        ? List.of()
-        : items.stream()
-            .map(item -> (Map<String, Object>) item.get("metadata"))
-            .filter(Objects::nonNull)
-            .map(metadata -> (String) metadata.get("name"))
-            .filter(name -> name != null && !name.isEmpty())
-            .toList();
-  }
-
-  private void deleteOMJobIfExists(String name) throws ApiException {
-    try {
-      customObjectsApi
-          .deleteNamespacedCustomObject(
-              OMJOB_GROUP, OMJOB_VERSION, k8sConfig.getNamespace(), OMJOB_PLURAL, name)
-          .propagationPolicy(PROPAGATION_POLICY_BACKGROUND)
-          .execute();
-      LOG.debug("Deleted OMJob: {}", name);
-    } catch (ApiException e) {
-      if (e.getCode() != 404) {
-        throw e;
-      }
-    }
-  }
-
-  private void deleteJobIfExists(String name) throws ApiException {
-    try {
-      batchApi
-          .deleteNamespacedJob(name, k8sConfig.getNamespace())
-          .propagationPolicy(PROPAGATION_POLICY_BACKGROUND)
-          .execute();
-      LOG.debug("Deleted Job: {}", name);
-    } catch (ApiException e) {
-      if (e.getCode() != 404) {
-        throw e;
-      }
-    }
-  }
-
-  private void deleteCronJobIfExists(String name) throws ApiException {
-    try {
-      batchApi.deleteNamespacedCronJob(name, k8sConfig.getNamespace()).execute();
-      LOG.debug("Deleted CronJob: {}", name);
-    } catch (ApiException e) {
-      if (e.getCode() != 404) {
-        throw e;
-      }
-    }
-  }
-
-  private void deleteCronOMJobIfExists(String name) throws ApiException {
-    try {
-      customObjectsApi
-          .deleteNamespacedCustomObject(
-              OMJOB_GROUP, OMJOB_VERSION, k8sConfig.getNamespace(), CRONOMJOB_PLURAL, name)
-          .execute();
-      LOG.debug("Deleted CronOMJob: {}", name);
-    } catch (ApiException e) {
-      if (e.getCode() != 404) {
-        throw e;
-      }
-    }
-  }
-
-  private void deleteConfigMapIfExists(String name) throws ApiException {
-    try {
-      coreApi.deleteNamespacedConfigMap(name, k8sConfig.getNamespace()).execute();
-      LOG.debug("Deleted ConfigMap: {}", name);
-    } catch (ApiException e) {
-      if (e.getCode() != 404) {
-        throw e;
-      }
-    }
-  }
-
-  /**
-   * Deletes the ConfigMap earlier releases kept the config in. A run those releases started reads
-   * it each time one of its pods starts (a retry, an exit handler), so it stays while an
-   * unfinished run of the pipeline references it, for the next deploy or the pipeline's deletion.
-   * Runs are listed only while the ConfigMap exists, and runs that cannot be read count as using
-   * it. A cleanup that fails is logged and never fails the deploy.
-   */
-  private void deleteEarlierReleaseConfigMap(IngestionPipeline pipeline) {
-    String configMapName = buildKubernetesName(CONFIG_MAP_PREFIX, pipeline.getName());
-    try {
-      boolean exists = configMapExists(configMapName);
-      boolean inUse = exists && isReadByUnfinishedRun(pipeline, configMapName);
-      if (inUse) {
-        LOG.info("Keeping ConfigMap {} until the runs reading it end", configMapName);
-      }
-      if (exists && !inUse) {
-        deleteConfigMapIfExists(configMapName);
-      }
-    } catch (ApiException e) {
-      LOG.warn("Could not delete ConfigMap {}: {}", configMapName, parseK8sErrorMessage(e));
-    }
-  }
-
-  private boolean configMapExists(String name) throws ApiException {
-    boolean exists = true;
-    try {
-      coreApi.readNamespacedConfigMap(name, k8sConfig.getNamespace()).execute();
-    } catch (ApiException e) {
-      if (e.getCode() != 404) {
-        throw e;
-      }
-      exists = false;
-    }
-    return exists;
-  }
-
-  private static final Set<Integer> OMJOBS_ABSENT_OR_HIDDEN = Set.of(403, 404);
-
-  private boolean isReadByUnfinishedRun(IngestionPipeline pipeline, String configMapName)
-      throws ApiException {
-    String pipelineLabel = LABEL_PIPELINE + "=" + sanitizeName(pipeline.getName());
-    boolean inUse = true;
-    try {
-      inUse =
-          useOMJobOperator
-              ? isReadByUnfinishedOMJob(pipelineLabel, configMapName)
-              : isReadByUnfinishedJob(pipelineLabel, configMapName);
-    } catch (IOException e) {
-      LOG.warn("Could not read the runs using ConfigMap {}: {}", configMapName, e.getMessage());
-    }
-    return inUse || isReadByUnfinishedRunOfTheOtherKind(pipelineLabel, configMapName);
-  }
-
-  /**
-   * Whether a run of the kind this server does not start reads the ConfigMap: an upgrade may also
-   * switch between Jobs and OMJobs, and the earlier release's runs keep running. Runs that cannot
-   * be listed count as using it, as for the server's own kind.
-   */
-  private boolean isReadByUnfinishedRunOfTheOtherKind(String pipelineLabel, String configMapName) {
-    boolean inUse = true;
-    try {
-      inUse =
-          useOMJobOperator
-              ? isReadByUnfinishedJob(pipelineLabel, configMapName)
-              : isReadByUnfinishedOMJobIfServed(pipelineLabel, configMapName);
-    } catch (IOException e) {
-      LOG.warn("Could not read the runs using ConfigMap {}: {}", configMapName, e.getMessage());
-    }
-    return inUse;
-  }
-
-  /**
-   * {@link #isReadByUnfinishedOMJob}, for a server that starts Jobs: a cluster without the OMJob
-   * resource (404), or a server not allowed to list OMJobs (403), has none it could have started.
-   */
-  private boolean isReadByUnfinishedOMJobIfServed(String pipelineLabel, String configMapName) {
-    boolean inUse = true;
-    try {
-      inUse = isReadByUnfinishedOMJob(pipelineLabel, configMapName);
-    } catch (ApiException e) {
-      inUse = !OMJOBS_ABSENT_OR_HIDDEN.contains(e.getCode());
-      LOG.debug("Could not list the OMJobs reading ConfigMap {}", configMapName, e);
-    }
-    return inUse;
-  }
-
-  private boolean isReadByUnfinishedJob(String pipelineLabel, String configMapName)
-      throws IOException {
-    JsonNode jobs =
-        POD_SUMMARY_MAPPER
-            .readTree(fetchRaw(JOBS_PATH, LABEL_SELECTOR_PARAM, pipelineLabel, JSON_ACCEPT))
-            .path("items");
-    boolean inUse = false;
-    for (JsonNode job : jobs) {
-      inUse = inUse || (!isJobFinished(job) && readsConfigMap(job, configMapName));
-    }
-    return inUse;
-  }
-
-  private static boolean isJobFinished(JsonNode job) {
-    boolean finished = false;
-    for (JsonNode condition : job.path("status").path("conditions")) {
-      finished =
-          finished
-              || (JOB_FINISHED_CONDITIONS.contains(condition.path("type").asText())
-                  && CONDITION_TRUE.equals(condition.path("status").asText()));
-    }
-    return finished;
-  }
-
-  private boolean isReadByUnfinishedOMJob(String pipelineLabel, String configMapName)
-      throws ApiException {
-    Object omJobs =
-        customObjectsApi
-            .listNamespacedCustomObject(
-                OMJOB_GROUP, OMJOB_VERSION, k8sConfig.getNamespace(), OMJOB_PLURAL)
-            .labelSelector(pipelineLabel)
-            .execute();
-    boolean inUse = false;
-    for (JsonNode omJob : POD_SUMMARY_MAPPER.valueToTree(omJobs).path("items")) {
-      String phase = omJob.path("status").path("phase").asText();
-      inUse =
-          inUse || (!OMJOB_TERMINAL_PHASES.contains(phase) && readsConfigMap(omJob, configMapName));
-    }
-    return inUse;
-  }
-
-  /** Whether any env var in the run's spec is read from the named ConfigMap. */
-  private static boolean readsConfigMap(JsonNode run, String configMapName) {
-    return run.path("spec").findValues(CONFIG_MAP_KEY_REF).stream()
-        .anyMatch(reference -> configMapName.equals(reference.path("name").asText()));
-  }
-
-  private boolean isJobActive(V1Job job) {
-    return job.getStatus() != null
-        && job.getStatus().getActive() != null
-        && job.getStatus().getActive() > 0;
   }
 
   private boolean hasSchedule(IngestionPipeline pipeline) {

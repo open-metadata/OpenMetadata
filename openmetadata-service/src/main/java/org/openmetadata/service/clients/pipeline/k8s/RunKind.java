@@ -12,17 +12,23 @@
  */
 package org.openmetadata.service.clients.pipeline.k8s;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.models.V1OwnerReference;
+import java.io.IOException;
+import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.BiFunction;
+import java.util.function.Function;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 
 /**
- * The object a one-off run is: a Job, or an OMJob when the operator is used. The client picks one
- * kind when it is built; {@link RunLauncher} starts a run of either the same way. The objects are
- * built by the client's builders, which each kind is given.
+ * The objects a pipeline runs as: one-off runs are Jobs and the schedule a CronJob, or OMJobs and a
+ * CronOMJob when the operator is used. The client picks one kind when it is built and goes through
+ * it to start, schedule, list, kill and delete runs; {@link RunLauncher} starts a run of either the
+ * same way. The objects are built by the client's builders, which each kind is given.
  */
 interface RunKind<R> {
 
@@ -43,10 +49,49 @@ interface RunKind<R> {
   /** The owner reference that makes {@code run} own an object, which Kubernetes deletes with it. */
   V1OwnerReference ownerOf(RunHandle run);
 
+  /** The name of the scheduled object of the pipeline named {@code pipelineName}. */
+  String scheduleName(String pipelineName);
+
+  /**
+   * Creates the pipeline's scheduled object, or replaces the one there.
+   *
+   * @return the name of the object it created; empty when it replaced one
+   */
+  Optional<String> schedule(IngestionPipeline pipeline) throws ApiException;
+
+  /** Deletes the scheduled object named {@code scheduleName}; one already gone is fine. */
+  void unschedule(String scheduleName) throws ApiException;
+
+  /**
+   * Suspends the scheduled object named {@code scheduleName} if it starts runs, or resumes it.
+   *
+   * @return whether it starts runs now
+   */
+  boolean toggleSchedule(String scheduleName) throws ApiException;
+
+  /** The names of the runs matching {@code labelSelector}, for the pipeline's deletion. */
+  List<String> runs(String labelSelector) throws ApiException;
+
+  /** The names of the runs matching {@code labelSelector} a kill stops. */
+  List<String> running(String labelSelector) throws ApiException;
+
+  /** The runs matching {@code labelSelector} that have not finished, as the API returns them. */
+  List<JsonNode> unfinished(String labelSelector) throws ApiException, IOException;
+
+  /**
+   * {@link #unfinished}, for runs of a kind this server does not start: a cluster may not serve
+   * that kind at all.
+   */
+  default List<JsonNode> unfinishedIfServed(String labelSelector) throws ApiException, IOException {
+    return unfinished(labelSelector);
+  }
+
   /** A run that exists: its name and the uid the API server gave it. */
   record RunHandle(String name, String uid) {}
 
-  /** The client's builders of one kind's runs, keyed by what the run is for. */
-  record Builders<R>(
-      BiFunction<IngestionPipeline, String, R> ingestion, BiFunction<App, String, R> application) {}
+  /** The client's builders of one kind's runs, keyed by what the run is for, and its schedule. */
+  record Builders<R, S>(
+      BiFunction<IngestionPipeline, String, R> ingestion,
+      BiFunction<App, String, R> application,
+      Function<IngestionPipeline, S> schedule) {}
 }

@@ -675,61 +675,6 @@ class K8sPipelineClientTest {
     assertSecretPatchedToBeOwnedByTheOMJob(omJobName);
   }
 
-  @Test
-  void testRunPipelineWithOMJobOperatorDeletesTheSecretWhenTheOMJobCannotBeCreated()
-      throws Exception {
-    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
-    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
-    stubSecretCreation();
-    when(customObjectsApi.createNamespacedCustomObject(
-            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
-        .thenReturn(createCustomObjectRequest);
-    when(createCustomObjectRequest.execute()).thenThrow(new ApiException(403, "Forbidden"));
-    stubSecretDeletion();
-
-    assertThrows(
-        IngestionPipelineDeploymentException.class,
-        () -> clientWithOMJob.runPipeline(pipeline, testService));
-
-    String runName = capturedSecret().getMetadata().getName();
-    verify(coreApi).deleteNamespacedSecret(eq(runName), eq(NAMESPACE));
-    verify(coreApi, never()).patchNamespacedSecret(any(), any(), any());
-  }
-
-  /** The OMJob runs only with a Secret it owns; if it cannot own it, both are deleted. */
-  @Test
-  void testRunPipelineWithOMJobOperatorDeletesTheRunWhenItsSecretCannotBeOwned() throws Exception {
-    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
-    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
-    stubSecretCreation();
-    when(customObjectsApi.createNamespacedCustomObject(
-            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
-        .thenReturn(createCustomObjectRequest);
-    when(createCustomObjectRequest.execute())
-        .thenReturn(Map.of("metadata", Map.of("uid", OMJOB_UID)));
-    Call generated = generatedPatchCall();
-    when(coreApi.getApiClient()).thenReturn(apiClient);
-    when(coreApi.patchNamespacedSecret(any(), eq(NAMESPACE), any())).thenReturn(patchSecretRequest);
-    when(patchSecretRequest.buildCall(null)).thenReturn(generated);
-    Call sent = stubPatchTransport();
-    when(apiClient.<Object>execute(eq(sent), eq(Object.class)))
-        .thenThrow(new ApiException(403, "Forbidden"));
-    stubOMJobDeletion();
-    stubSecretDeletion();
-
-    IngestionPipelineDeploymentException failure =
-        assertThrows(
-            IngestionPipelineDeploymentException.class,
-            () -> clientWithOMJob.runPipeline(pipeline, testService));
-
-    assertEquals(400, failure.getResponse().getStatus());
-    String runName = capturedSecret().getMetadata().getName();
-    verify(customObjectsApi)
-        .deleteNamespacedCustomObject(
-            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), eq(runName));
-    verify(coreApi).deleteNamespacedSecret(eq(runName), eq(NAMESPACE));
-  }
-
   /**
    * A Secret create retried after a server error can find its first attempt written and get 409.
    * The Secret is named after the run, so it is this run's: the run is kept and the trigger works.
@@ -756,60 +701,6 @@ class K8sPipelineClientTest {
     verify(coreApi)
         .readNamespacedSecret(eq(jobCaptor.getValue().getMetadata().getName()), eq(NAMESPACE));
     verify(batchApi, never()).deleteNamespacedJob(any(), any());
-  }
-
-  /**
-   * A Job create retried after a server error can find its first attempt written and get 409. The
-   * Job is named after the run, so it is read back and adopts its Secret.
-   */
-  @Test
-  void testRunPipelineReadsBackTheJobARetriedCreateFindsWritten() throws Exception {
-    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
-    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
-    when(createJobRequest.execute())
-        .thenThrow(new ApiException(500, "Internal Server Error"))
-        .thenThrow(new ApiException(409, "AlreadyExists"));
-    when(batchApi.readNamespacedJob(any(), eq(NAMESPACE))).thenReturn(readJobRequest);
-    when(readJobRequest.execute()).thenReturn(createdJob());
-    stubSecretCreation();
-    stubSecretOwnerPatch();
-
-    PipelineServiceClientResponse response = client.runPipeline(pipeline, testService);
-
-    assertEquals(200, response.getCode());
-    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
-    verify(batchApi, times(2)).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
-    String jobName = jobCaptor.getValue().getMetadata().getName();
-    verify(batchApi).readNamespacedJob(eq(jobName), eq(NAMESPACE));
-    assertSecretOwnedByTheJob(jobName);
-  }
-
-  @Test
-  void testRunPipelineWithOMJobOperatorReadsBackTheOMJobARetriedCreateFindsWritten()
-      throws Exception {
-    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
-    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
-    when(customObjectsApi.createNamespacedCustomObject(
-            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
-        .thenReturn(createCustomObjectRequest);
-    when(createCustomObjectRequest.execute())
-        .thenThrow(new ApiException(503, "Service Unavailable"))
-        .thenThrow(new ApiException(409, "AlreadyExists"));
-    when(customObjectsApi.getNamespacedCustomObject(
-            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
-        .thenReturn(getCustomObjectRequest);
-    when(getCustomObjectRequest.execute()).thenReturn(Map.of("metadata", Map.of("uid", OMJOB_UID)));
-    stubSecretCreation();
-    stubSecretOwnerPatch();
-
-    PipelineServiceClientResponse response = clientWithOMJob.runPipeline(pipeline, testService);
-
-    assertEquals(200, response.getCode());
-    String omJobName = capturedSecret().getMetadata().getName();
-    verify(customObjectsApi)
-        .getNamespacedCustomObject(
-            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), eq(omJobName));
-    assertSecretPatchedToBeOwnedByTheOMJob(omJobName);
   }
 
   /**
@@ -858,28 +749,6 @@ class K8sPipelineClientTest {
 
     verify(customObjectsApi, never())
         .createNamespacedCustomObject(any(), any(), any(), any(), any());
-  }
-
-  /** An application run's Job is read back the same way, so it still adopts its Secret. */
-  @Test
-  void testRunApplicationFlowReadsBackTheJobWhoseCreateGotNoAnswer() throws Exception {
-    when(batchApi.createNamespacedJob(eq(NAMESPACE), any())).thenReturn(createJobRequest);
-    when(createJobRequest.execute())
-        .thenThrow(new ApiException(new IOException("Connection reset")));
-    when(batchApi.readNamespacedJob(any(), eq(NAMESPACE))).thenReturn(readJobRequest);
-    when(readJobRequest.execute()).thenReturn(createdJob());
-    stubSecretCreation();
-    stubSecretOwnerPatch();
-
-    PipelineServiceClientResponse response =
-        client.runApplicationFlow(createTestApplication("Query Runner"));
-
-    assertEquals(200, response.getCode());
-    ArgumentCaptor<V1Job> jobCaptor = ArgumentCaptor.forClass(V1Job.class);
-    verify(batchApi).createNamespacedJob(eq(NAMESPACE), jobCaptor.capture());
-    String jobName = jobCaptor.getValue().getMetadata().getName();
-    verify(batchApi).readNamespacedJob(eq(jobName), eq(NAMESPACE));
-    assertSecretOwnedByTheJob(jobName);
   }
 
   @Test
@@ -1384,7 +1253,7 @@ class K8sPipelineClientTest {
             IngestionRunnerUnavailableException.class,
             () -> clientWithOMJob.deletePipeline(pipeline));
 
-    assertTrue(failure.getMessage().contains("Failed to delete omjobs"));
+    assertTrue(failure.getMessage().contains("Failed to delete runs"));
     verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
     verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
   }
@@ -2620,6 +2489,8 @@ class K8sPipelineClientTest {
             eq("omjobs"),
             eq("om-job-test-pipeline-1")))
         .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.propagationPolicy("Background"))
+        .thenReturn(deleteCustomObjectRequest);
     when(deleteCustomObjectRequest.execute()).thenReturn(Map.of("status", "deleted"));
 
     PipelineServiceClientResponse response = clientWithOMJob.killIngestion(pipeline);
@@ -2832,25 +2703,12 @@ class K8sPipelineClientTest {
         .thenReturn(deleteConfigMapRequest);
     when(deleteConfigMapRequest.execute()).thenThrow(new ApiException(404, "Not found"));
 
-    assertDoesNotThrow(
-        () ->
-            invokePrivate(
-                client, "deleteCronJobIfExists", new Class<?>[] {String.class}, "missing-cron"));
-    assertDoesNotThrow(
-        () ->
-            invokePrivate(
-                client,
-                "deleteCronOMJobIfExists",
-                new Class<?>[] {String.class},
-                "missing-cron-omjob"));
+    RunKind<?> omJobRuns = field(createClientWithUseOMJobOperator(true), "runKind");
+
+    assertDoesNotThrow(() -> this.<RunKind<?>>field(client, "jobRuns").unschedule("missing-cron"));
+    assertDoesNotThrow(() -> omJobRuns.unschedule("missing-cron-omjob"));
     assertDoesNotThrow(() -> runSecrets().delete("missing-secret"));
-    assertDoesNotThrow(
-        () ->
-            invokePrivate(
-                client,
-                "deleteConfigMapIfExists",
-                new Class<?>[] {String.class},
-                "missing-config"));
+    assertDoesNotThrow(() -> legacyConfigMaps().delete("missing-config"));
   }
 
   @Test
@@ -2873,28 +2731,14 @@ class K8sPipelineClientTest {
         .thenReturn(deleteConfigMapRequest);
     when(deleteConfigMapRequest.execute()).thenThrow(new ApiException(500, "config failure"));
 
+    RunKind<?> omJobRuns = field(createClientWithUseOMJobOperator(true), "runKind");
+
     assertThrows(
         ApiException.class,
-        () ->
-            invokePrivate(
-                client, "deleteCronJobIfExists", new Class<?>[] {String.class}, "failing-cron"));
-    assertThrows(
-        ApiException.class,
-        () ->
-            invokePrivate(
-                client,
-                "deleteCronOMJobIfExists",
-                new Class<?>[] {String.class},
-                "failing-cron-omjob"));
+        () -> this.<RunKind<?>>field(client, "jobRuns").unschedule("failing-cron"));
+    assertThrows(ApiException.class, () -> omJobRuns.unschedule("failing-cron-omjob"));
     assertThrows(ApiException.class, () -> runSecrets().delete("failing-secret"));
-    assertThrows(
-        ApiException.class,
-        () ->
-            invokePrivate(
-                client,
-                "deleteConfigMapIfExists",
-                new Class<?>[] {String.class},
-                "failing-config"));
+    assertThrows(ApiException.class, () -> legacyConfigMaps().delete("failing-config"));
   }
 
   private void resetAllMocks() {
@@ -3086,15 +2930,6 @@ class K8sPipelineClientTest {
   private void stubSecretDeletion() throws ApiException {
     when(coreApi.deleteNamespacedSecret(any(), eq(NAMESPACE))).thenReturn(deleteSecretRequest);
     when(deleteSecretRequest.execute()).thenReturn(new V1Status());
-  }
-
-  private void stubOMJobDeletion() throws ApiException {
-    when(customObjectsApi.deleteNamespacedCustomObject(
-            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
-        .thenReturn(deleteCustomObjectRequest);
-    when(deleteCustomObjectRequest.propagationPolicy(eq("Background")))
-        .thenReturn(deleteCustomObjectRequest);
-    when(deleteCustomObjectRequest.execute()).thenReturn(Map.of("status", "deleted"));
   }
 
   private void stubSecretCreation() throws ApiException {
@@ -3409,10 +3244,19 @@ class K8sPipelineClientTest {
   }
 
   private RunSecrets runSecrets() {
+    return field(client, "runSecrets");
+  }
+
+  private LegacyConfigMapCleanup legacyConfigMaps() {
+    return field(client, "legacyConfigMaps");
+  }
+
+  @SuppressWarnings("unchecked")
+  private <T> T field(K8sPipelineClient target, String name) {
     try {
-      Field field = K8sPipelineClient.class.getDeclaredField("runSecrets");
+      Field field = K8sPipelineClient.class.getDeclaredField(name);
       field.setAccessible(true);
-      return (RunSecrets) field.get(client);
+      return (T) field.get(target);
     } catch (ReflectiveOperationException e) {
       throw new RuntimeException(e);
     }

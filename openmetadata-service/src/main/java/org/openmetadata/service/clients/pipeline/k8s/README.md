@@ -29,6 +29,7 @@ Deployment Flow (deployPipeline)
    - Ensure any existing CronJob/CronOMJob for that pipeline is deleted.
 5. If an earlier release left an `om-config-<pipelineName>` ConfigMap, delete it unless an unfinished Job or OMJob of
    the pipeline still references it (a run an earlier release started). Best effort: never fails the deploy.
+   `LegacyConfigMapCleanup` does this, and goes in the release after the one that moved the config into Secrets.
 6. On failure, rollback any newly-created resources (Secret, CronJob/CronOMJob).
 
 Secrets: role and usage
@@ -141,9 +142,15 @@ Logs, Status, and Control
 - Toggle ingestion:
   - CronJob path: updates `spec.suspend`.
   - CronOMJob path: updates `spec.suspend` via custom object.
-- Kill ingestion:
-  - CronJob path: deletes active Jobs with Background propagation, so their pods and run Secrets go with them.
-  - OMJob path: deletes OMJob custom resources (operator cleans pods).
+- Kill ingestion: deletes the pipeline's running runs with Background propagation, so their pods and run Secrets go
+  with them.
+  - CronJob path: the Jobs with an active pod.
+  - OMJob path: every OMJob of the pipeline.
+- Delete pipeline: deletes the schedule first, which could otherwise start a run in between, then the runs (Jobs
+  always, OMJobs on the OMJob path), the Secrets and any earlier release's ConfigMap.
+
+The useOMJobOperator setting is read once: the client builds a `JobRunKind` or an `OMJobRunKind` and goes through it
+to start, schedule, toggle, kill and delete runs.
 - Queue status: uses Kubernetes Jobs to detect queued runs (not OMJob CRs).
 
 Configuration Notes
