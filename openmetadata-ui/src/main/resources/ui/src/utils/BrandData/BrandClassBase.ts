@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import {
-  AppModeOmd,
   LogoMonogramOmd,
   LogoOmd,
 } from '@openmetadata/ui-core-components/icons';
@@ -84,7 +83,7 @@ class BrandClassBase {
    * See ADR:2026-12-21-app-mode-switcher-icons-are-a-brand-class-hook.
    */
   public getAppModeIcons() {
-    return { classic: AppModeOmd, ai: AppModeOmd };
+    return { classic: LogoMonogramOmd, ai: LogoMonogramOmd };
   }
 
   public getReleaseLink(version: string) {

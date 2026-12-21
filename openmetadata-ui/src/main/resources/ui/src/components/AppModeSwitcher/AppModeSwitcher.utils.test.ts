@@ -10,14 +10,14 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { AppModeOmd } from '@openmetadata/ui-core-components/icons';
+import { LogoMonogramOmd } from '@openmetadata/ui-core-components/icons';
 import { getAppModeIcons } from './AppModeSwitcher.utils';
 
 describe('getAppModeIcons', () => {
   it('returns the OpenMetadata mark for both modes from the brand class', () => {
     expect(getAppModeIcons()).toEqual({
-      classic: AppModeOmd,
-      ai: AppModeOmd,
+      classic: LogoMonogramOmd,
+      ai: LogoMonogramOmd,
     });
   });
 

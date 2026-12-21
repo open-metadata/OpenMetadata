@@ -180,7 +180,7 @@ describe('AppModeSwitcher', () => {
     expect(
       screen
         .getByTestId('app-mode-trigger-icon-classic')
-        .querySelector('[id^="app-mode-omd"]')
+        .querySelector('[id^="logo-monogram-omd"]')
     ).toBeInTheDocument();
   });
 
@@ -192,17 +192,17 @@ describe('AppModeSwitcher', () => {
     expect(
       screen
         .getByTestId('app-mode-trigger-icon-ai')
-        .querySelector('[id^="app-mode-omd"]')
+        .querySelector('[id^="logo-monogram-omd"]')
     ).toBeInTheDocument();
     expect(
       screen
         .getByTestId('app-mode-option-classic')
-        .querySelector('[id^="app-mode-omd"]')
+        .querySelector('[id^="logo-monogram-omd"]')
     ).toBeInTheDocument();
     expect(
       screen
         .getByTestId('app-mode-option-ai')
-        .querySelector('[id^="app-mode-omd"]')
+        .querySelector('[id^="logo-monogram-omd"]')
     ).toBeInTheDocument();
   });
 

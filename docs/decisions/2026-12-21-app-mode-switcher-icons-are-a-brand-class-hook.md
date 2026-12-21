@@ -19,7 +19,7 @@ OpenMetadata does not exist in Collate until Collate adds it.
 
 `BrandClassBase.getAppModeIcons()` returns `{ classic, ai }`: icon components that take a `size`
 prop and are sized by the switcher (`OPTION_ICON_SIZE` for the options, `TRIGGER_STYLES` for the
-trigger). OpenMetadata returns its monogram (`AppModeOmd`) for both modes.
+trigger). OpenMetadata returns its existing monogram (`LogoMonogramOmd`, the sign-in and sidebar mark) for both modes; no switcher-specific artwork.
 
 The switcher reads the icons only through `getAppModeIcons()` in `AppModeSwitcher.utils.ts`, which
 calls the method optionally and falls back to Collate's `AppModeClassic` / `AppModeAi` when the
