@@ -47,6 +47,15 @@ public interface ResourceContextInterface {
   List<EntityReference> getDomains();
 
   /**
+   * The labels the write being authorized adds or removes, compared as the write stores them. Empty
+   * for a read, and for a write authorized before the entity it stores is built. See
+   * ADR:2026-12-21-tag-conditions-on-a-write-see-the-labels-it-changes.
+   */
+  default List<TagLabel> getChangedTags() {
+    return List.of();
+  }
+
+  /**
    * True when the request concerns the entity type itself rather than any asset of it, so no
    * owners, domains or tags exist to evaluate conditions against.
    */

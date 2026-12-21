@@ -2012,8 +2012,8 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       entity.setId(original.getId());
       staged = repository.admit(hydrated, entity, actor, Edit.importRow());
     } else if (original != null && Boolean.TRUE.equals(importResult.getDryRun())) {
-      // A dry run stores nothing, so the domain check the batched write makes runs here.
-      repository.authorizeImportedDomains(List.of(original), List.of(entity), actor);
+      // A dry run stores nothing, so the checks the batched write makes run here.
+      repository.authorizeImportedRow(original, entity, actor);
     }
     return staged;
   }
@@ -2109,6 +2109,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       List<EntityInterface<?>> toCreate = new ArrayList<>();
       List<EntityInterface<?>> toUpdate = new ArrayList<>();
       List<EntityInterface<?>> originals = new ArrayList<>();
+      List<PendingEntityOperation> updateOps = new ArrayList<>();
 
       for (PendingEntityOperation op : ops) {
         if (op.isCreate) {
@@ -2118,6 +2119,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
           if (op.originalEntity != null) {
             toUpdate.add(op.entity);
             originals.add(op.originalEntity);
+            updateOps.add(op);
           } else {
             // Should not happen if createEntity logic is correct, but fallback safely
             LOG.warn(
@@ -2129,6 +2131,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         }
       }
 
+      failRefusedUpdates(repository, originals, toUpdate, updateOps);
       try {
         // Batch create
         if (!toCreate.isEmpty()) {
@@ -2839,9 +2842,11 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       }
       final JsonPatch jsonPatch =
           JsonUtils.getJsonPatch(context.originalTable, context.updatedTable);
+      boolean held = false;
       if (!jsonPatch.toJsonArray().isEmpty()) {
         try {
           authorizeColumnPatch(context, () -> jsonPatch);
+          held = previewColumnPatch(tableRepo, context, jsonPatch);
         } catch (Exception ex) {
           failTableRows(context, ex.getMessage());
           continue;
@@ -2850,8 +2855,36 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       tableRepo.setFullyQualifiedName(context.updatedTable);
       dryRunCreatedEntities.put(
           context.updatedTable.getFullyQualifiedName(), (T) context.updatedTable);
-      if (!jsonPatch.toJsonArray().isEmpty() && wouldBeHeld(tableRepo, context)) {
+      if (held) {
         markPendingApproval(context.csvRecords, ENTITY_PENDING_APPROVAL);
+      }
+    }
+  }
+
+  /**
+   * Fails the queued updates whose label changes the importer may not make, and takes them out of
+   * the batch: a refusal inside the batch would fail it, and the per-row fallback writes the rest
+   * as PUTs, which keep tags the import removes.
+   */
+  @SuppressWarnings({"unchecked", "rawtypes"})
+  private void failRefusedUpdates(
+      EntityRepository repository,
+      List<EntityInterface<?>> originals,
+      List<EntityInterface<?>> toUpdate,
+      List<PendingEntityOperation> updateOps) {
+    final Map<Integer, String> refused =
+        repository.refusedImportedTagRows(
+            originals,
+            toUpdate,
+            ChangeActor.recorded(importedBy, ImpersonationContext.getImpersonatedBy()));
+    if (refused != null && !refused.isEmpty()) {
+      for (int row = toUpdate.size() - 1; row >= 0; row--) {
+        if (refused.containsKey(row)) {
+          pendingCsvResults.put(updateOps.get(row).csvRecord, refused.get(row));
+          importResult.withNumberOfRowsFailed(importResult.getNumberOfRowsFailed() + 1);
+          originals.remove(row);
+          toUpdate.remove(row);
+        }
       }
     }
   }
@@ -2882,8 +2915,27 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     }
   }
 
-  private boolean wouldBeHeld(TableRepository tableRepo, TableUpdateContext context) {
-    return wouldBeHeld(tableRepo, context.originalTable, context.updatedTable);
+  /**
+   * Runs every check the column patch would meet, the label check included, on a preview that
+   * saves nothing, and answers whether it would be held for approval. A refusal fails the rows; a
+   * table the preview cannot load (one this dry run creates) is checked when it is written.
+   */
+  private boolean previewColumnPatch(
+      TableRepository tableRepo, TableUpdateContext context, JsonPatch jsonPatch) {
+    boolean held = false;
+    if (context.originalTable.getId() != null) {
+      try {
+        held =
+            tableRepo
+                .previewPatch(context.originalTable.getId(), importedBy, jsonPatch)
+                .isPresent();
+      } catch (AuthorizationException e) {
+        throw e;
+      } catch (RuntimeException e) {
+        LOG.debug("Could not preview {}: {}", context.originalTable.getId(), e.getMessage());
+      }
+    }
+    return held;
   }
 
   /**

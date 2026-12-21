@@ -192,6 +192,8 @@ final class ConditionTranslator {
           ? unknown(UNTRANSLATED_CONDITION)
           : new TaggedAll(Set.copyOf(arguments));
       case MATCH_ANY_CERTIFICATION -> RowPredicate.certifiedAny(Set.copyOf(arguments));
+        // A read changes no labels.
+      case CHANGES_ANY_TAG_IN -> FALSE;
       case MATCH_ANY_SERVICE_TAG -> RowPredicate.serviceTaggedAny(Set.copyOf(arguments));
       case MATCH_ANY_SERVICE_TYPE -> RowPredicate.serviceTypeAny(Set.copyOf(arguments));
       case MATCH_ANY_SERVICE_ENVIRONMENT -> RowPredicate.serviceEnvironmentAny(
@@ -271,6 +273,7 @@ final class ConditionTranslator {
     MATCH_ANY_TAG("matchAnyTag", false),
     MATCH_ALL_TAGS("matchAllTags", false),
     MATCH_ANY_CERTIFICATION("matchAnyCertification", false),
+    CHANGES_ANY_TAG_IN("changesAnyTagIn", false),
     MATCH_ANY_SERVICE_TAG("matchAnyServiceTag", false),
     MATCH_ANY_SERVICE_TYPE("matchAnyServiceType", false),
     MATCH_ANY_SERVICE_ENVIRONMENT("matchAnyServiceEnvironment", false),

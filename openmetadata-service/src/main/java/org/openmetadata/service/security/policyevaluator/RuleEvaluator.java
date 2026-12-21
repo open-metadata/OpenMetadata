@@ -23,6 +23,7 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.resources.tags.TagLabelUtil;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext.PolicyContext;
 
@@ -547,6 +548,45 @@ public class RuleEvaluator {
       return Arrays.stream(tagFQNs)
           .anyMatch(tagFQN -> tagFQN.equals(certification.getTagLabel().getTagFQN()));
     }
+  }
+
+  @Function(
+      name = "changesAnyTagIn",
+      input = "List of comma separated classification fully qualified names",
+      description =
+          "Returns true if the write being authorized adds or removes a tag of any of the given "
+              + "classifications, including tags created in them later. Tags that a parent or a "
+              + "glossary term implies are not counted. False for reads and for writes that "
+              + "change no tags. The changed tags are known only once the write is built, so use "
+              + "it in a Deny rule on the operation that edits those tags (EditTags; EditTier "
+              + "for Tier): an Allow rule with it grants nothing.",
+      examples = {
+        "changesAnyTagIn('PersonalData')",
+        "changesAnyTagIn('PersonalData') && !hasAnyRole('DataSteward')"
+      })
+  @SuppressWarnings("unused")
+  public boolean changesAnyTagIn(String... classificationFQNs) {
+    boolean changes = false;
+    if (expressionValidation) {
+      for (String classificationFqn : classificationFQNs) {
+        validateEntityReference(Entity.CLASSIFICATION, classificationFqn);
+      }
+    } else if (resourceContext != null) {
+      List<String> classifications = List.of(classificationFQNs);
+      changes =
+          resourceContext.getChangedTags().stream()
+              .anyMatch(label -> isAppliedTagOfAny(label, classifications));
+    }
+    return changes;
+  }
+
+  // A DERIVED label is never stored: it comes from a parent or a glossary term, not the write.
+  private static boolean isAppliedTagOfAny(TagLabel label, List<String> classificationFQNs) {
+    return label.getSource() == TagLabel.TagSource.CLASSIFICATION
+        && !TagLabelUtil.isSystemGenerated(label)
+        && label.getTagFQN() != null
+        && classificationFQNs.stream()
+            .anyMatch(classificationFqn -> label.getTagFQN().startsWith(classificationFqn + "."));
   }
 
   @Function(
