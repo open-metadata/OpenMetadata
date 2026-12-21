@@ -23,11 +23,7 @@ import org.quartz.TriggerKey;
  * alert's next slot restarts the timetable from its own end, so the trigger never stays behind.
  * The test leaves its trigger paused and behind its slot on purpose, the kind of state reconcile
  * rounds look for, so it does not run beside them.
- *
- * <p>Its alerts send while it runs, and the webhook secrets migration encrypts their endpoints
- * again, so the class holds {@link SharedResourceLocks#WEBHOOK_SECRETS_MIGRATION} for reading.
  */
-@ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
 @ResourceLock(value = SharedResourceLocks.ALERT_RECONCILER, mode = ResourceAccessMode.READ)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertTimetableIT {

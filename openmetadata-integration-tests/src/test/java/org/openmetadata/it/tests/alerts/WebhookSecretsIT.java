@@ -24,11 +24,8 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.ResourceAccessMode;
-import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
@@ -48,12 +45,8 @@ import org.openmetadata.service.fernet.Fernet;
  * A webhook is sent the secrets it stores, decrypted with the server's Fernet keys, by a real send
  * and by a test send. A value no configured key decrypts is refused with a reason until it is
  * entered again, and the alert stays editable. A destination's status is the server's: one sent
- * with the alert is never stored, and a list of alerts reads it as a single alert does. The 2.1.0
- * data step reads the alert rows this class writes behind the server, so the two do not overlap.
+ * with the alert is never stored, and a list of alerts reads it as a single alert does.
  */
-@ResourceLock(
-    value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION,
-    mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 class WebhookSecretsIT {
   private static final String TABLE_FQN = "golden_service.golden_db.golden_schema.orders";

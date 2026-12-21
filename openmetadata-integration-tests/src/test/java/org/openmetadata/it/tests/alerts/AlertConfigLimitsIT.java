@@ -13,10 +13,7 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.ResourceAccessMode;
-import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.events.CreateEventSubscription;
@@ -31,11 +28,7 @@ import org.openmetadata.service.alerting.AlertLimits;
 
 /**
  * An alert can be saved only within its bounds, and one already stored past them stays editable.
- *
- * <p>Some tests store alert rows behind the server, which the webhook secrets migration reads and
- * may rewrite, so the class holds {@link SharedResourceLocks#WEBHOOK_SECRETS_MIGRATION} for reading.
  */
-@ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertConfigLimitsIT {
 

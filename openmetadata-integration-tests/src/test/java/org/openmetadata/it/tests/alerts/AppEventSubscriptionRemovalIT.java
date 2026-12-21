@@ -13,12 +13,9 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
-import org.junit.jupiter.api.parallel.ResourceAccessMode;
-import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.app.App;
@@ -49,11 +46,7 @@ import org.openmetadata.service.jdbi3.AppRepository;
  * server records them on the app (ADR:2026-10-26-an-apps-alerts-come-from-its-code). An admin can
  * make a signed-up user the owner of an app and its definition, so whatever the app or its
  * definition holds was theirs to decide.
- *
- * <p>Its alerts send while it runs, and the webhook secrets migration encrypts their endpoints
- * again, so the class holds {@link SharedResourceLocks#WEBHOOK_SECRETS_MIGRATION} for reading.
  */
-@ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
 @ExtendWith(TestNamespaceExtension.class)
 class AppEventSubscriptionRemovalIT {
 

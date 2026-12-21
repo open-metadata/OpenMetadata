@@ -11,10 +11,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.ResourceAccessMode;
-import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.events.AlertSchedulingInfo;
@@ -37,11 +34,7 @@ import org.openmetadata.service.events.consumer.schedule.EventSubscriptionSchedu
  * test's own table, so what it records is about the test's own events. The cases that depend on
  * the very next events after an alert's position live in {@link InterruptedTickIT}, and the count
  * of every unread event in {@link DiagnosticBacklogIT}.
- *
- * <p>Its alerts send while it runs, and the webhook secrets migration encrypts their endpoints
- * again, so the class holds {@link SharedResourceLocks#WEBHOOK_SECRETS_MIGRATION} for reading.
  */
-@ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertTickOutcomesIT {
 
