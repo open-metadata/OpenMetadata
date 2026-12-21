@@ -13,6 +13,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
@@ -39,6 +40,8 @@ import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.MockedStatic;
@@ -46,6 +49,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.service.configuration.elasticsearch.ElasticSearchConfiguration;
 import org.openmetadata.schema.system.StepStats;
 import org.openmetadata.schema.tests.TestSuite;
@@ -337,8 +341,9 @@ class SearchRepositoryTest {
     mixedEntities.add(new MockEntityWithType("databaseSchema", "schema2"));
     mixedEntities.add(new MockEntityWithType("database", "db1"));
 
-    // Call the method
-    realSearchRepository.updateEntitiesBulk(mixedEntities);
+    try (MockedStatic<Entity> ignored = entityRepositoriesLoadingUnsetFields()) {
+      realSearchRepository.updateEntitiesBulk(mixedEntities);
+    }
 
     // Capture the arguments passed to BulkSink.write
     ArgumentCaptor<List<EntityInterface<?>>> entitiesCaptor = ArgumentCaptor.forClass(List.class);
@@ -414,7 +419,9 @@ class SearchRepositoryTest {
     entities.add(new MockEntityWithType("table", "table2"));
     entities.add(new MockEntityWithType("table", "table3"));
 
-    realSearchRepository.updateEntitiesBulk(entities);
+    try (MockedStatic<Entity> ignored = entityRepositoriesLoadingUnsetFields()) {
+      realSearchRepository.updateEntitiesBulk(entities);
+    }
 
     // Capture the arguments
     ArgumentCaptor<List<EntityInterface<?>>> entitiesCaptor = ArgumentCaptor.forClass(List.class);
@@ -640,7 +647,8 @@ class SearchRepositoryTest {
 
     List<EntityInterface<?>> entities = List.of(new MockEntityWithType("table", "table1"));
 
-    try (MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class)) {
+    try (MockedStatic<Entity> ignored = entityRepositoriesLoadingUnsetFields();
+        MockedStatic<SearchIndexRetryQueue> retryQueue = mockStatic(SearchIndexRetryQueue.class)) {
       realSearchRepository.updateEntitiesBulk(entities);
 
       verify(realSearchRepository, never()).updateEntityIndex(any());
@@ -659,7 +667,7 @@ class SearchRepositoryTest {
   void testUpdateEntitiesBulkQueuesRetryWhenFieldsLoadedOnWriteFail() throws Exception {
     SearchRepository realSearchRepository = mock(SearchRepository.class);
     realSearchRepository.searchIndexFactory = mock(SearchIndexFactory.class);
-    when(realSearchRepository.searchIndexFactory.getFieldsLoadedOnWriteFor(Entity.METRIC))
+    when(realSearchRepository.searchIndexFactory.getReindexFieldsFor(Entity.METRIC))
         .thenReturn(Set.of("childrenCount"));
     BulkSink mockBulkSink = mock(BulkSink.class);
     doCallRealMethod().when(realSearchRepository).updateEntitiesBulk(any());
@@ -683,6 +691,43 @@ class SearchRepositoryTest {
           () ->
               SearchIndexRetryQueue.enqueue(
                   entities.getFirst(), "updateEntitiesBulk", loadFailure));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  @SuppressWarnings("unchecked")
+  void testUpdateEntitiesBulkReloadsEveryFieldOnlyWhenTheUnsetOnesCannotBeLoaded(boolean loadable)
+      throws Exception {
+    SearchRepository realSearchRepository = mock(SearchRepository.class);
+    realSearchRepository.searchIndexFactory = mock(SearchIndexFactory.class);
+    when(realSearchRepository.searchIndexFactory.getFieldsLoadedOnWriteFor(Entity.TABLE))
+        .thenReturn(Set.of());
+    BulkSink mockBulkSink = mock(BulkSink.class);
+    when(mockBulkSink.flushAndAwait(anyInt())).thenReturn(true);
+    when(realSearchRepository.createBulkSink(anyInt(), anyInt(), anyLong()))
+        .thenReturn(mockBulkSink);
+    when(realSearchRepository.getSearchClient()).thenReturn(elasticSearchClient);
+    when(realSearchRepository.checkIfIndexingIsSupported(any())).thenReturn(true);
+    doCallRealMethod().when(realSearchRepository).updateEntitiesBulk(any());
+    EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+    when(repository.loadUnsetFieldsForSearchIndex(any(), any())).thenReturn(loadable);
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.putIfAbsent("table", Entity.TABLE);
+    Table table =
+        new Table()
+            .withId(UUID.randomUUID())
+            .withName("orders")
+            .withFullyQualifiedName("svc.db.schema.orders");
+
+    try (MockedStatic<Entity> entityStatic = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      entityStatic.when(() -> Entity.isSearchIndexable(any())).thenReturn(true);
+      entityStatic.when(() -> Entity.getEntityRepository(Entity.TABLE)).thenReturn(repository);
+
+      realSearchRepository.updateEntitiesBulk(List.of(table));
+
+      verify(repository).loadUnsetFieldsForSearchIndex(any(), eq(Set.of()));
+      verify(repository, times(loadable ? 0 : 1)).hydrateForSearchIndex(any());
+      verify(mockBulkSink).write(any(), any());
     }
   }
 
@@ -802,6 +847,16 @@ class SearchRepositoryTest {
             .toList();
 
     assertEquals(List.of("team_search_index", "user_search_index"), selected);
+  }
+
+  /** Entity repositories that can load every indexed field a bulk update's entities lack. */
+  @SuppressWarnings("unchecked")
+  private static MockedStatic<Entity> entityRepositoriesLoadingUnsetFields() {
+    EntityRepository<EntityInterface<?>> repository = mock(EntityRepository.class);
+    when(repository.loadUnsetFieldsForSearchIndex(any(), any())).thenReturn(true);
+    MockedStatic<Entity> entityStatic = mockStatic(Entity.class, CALLS_REAL_METHODS);
+    entityStatic.when(() -> Entity.getEntityRepository(anyString())).thenReturn(repository);
+    return entityStatic;
   }
 
   private static IndexMapping mapping(String indexName, List<String> parentAliases) {
