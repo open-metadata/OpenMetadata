@@ -503,11 +503,13 @@ describe(
       await expect.poll(() => xOf(DOWN_2) < xOf(ROOT)).toBe(true);
       expect(xOf(ROOT)).toBeLessThan(xOf(UP_2));
 
-      for (const index of [0, 1, 2]) {
-        await expect
-          .element(page.getByTestId(`architecture-layer-band-${index}`))
-          .toBeVisible();
-      }
+      // The edge canvas draws a column for each layer, under the edges.
+      const edgeCanvas = () =>
+        document.querySelector('.lineage-canvas-container canvas');
+
+      await expect
+        .poll(() => edgeCanvas()?.getAttribute('data-architecture-layer-bands'))
+        .toBe('bronze,silver,gold');
 
       // A node with no layer stays without a tag, in its upstream node's column.
       expect(
@@ -518,9 +520,9 @@ describe(
 
       await expect.element(groupByLayer).not.toBeChecked();
       await expect.poll(() => xOf(UP_2) < xOf(DOWN_2)).toBe(true);
-      await expect
-        .element(page.getByTestId('architecture-layer-bands'))
-        .not.toBeInTheDocument();
+      expect(edgeCanvas()?.hasAttribute('data-architecture-layer-bands')).toBe(
+        false
+      );
     });
 
     test('the time filter sends its window, and switching views reuses the loaded graph', async () => {

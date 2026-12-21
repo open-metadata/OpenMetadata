@@ -105,6 +105,7 @@ const createMockCanvas = () => {
     lineTo: jest.fn(),
     closePath: jest.fn(),
     fill: jest.fn(),
+    arc: jest.fn(),
   } as unknown as CanvasRenderingContext2D;
 
   jest.spyOn(canvas, 'getContext').mockReturnValue(ctx);
@@ -258,6 +259,51 @@ describe('useCanvasEdgeRenderer', () => {
     );
 
     expect(mockCtx.stroke).toHaveBeenCalled();
+  });
+
+  it('draws the architecture layer columns before the edges', () => {
+    const edge = createMockEdge();
+    const nodes: Record<string, Node> = {
+      'node-1': createMockNode('node-1'),
+      'node-2': createMockNode('node-2'),
+    };
+    mockGetNode.mockImplementation((id: string) => nodes[id]);
+
+    renderHook(() =>
+      useCanvasEdgeRenderer({
+        canvasRef,
+        edges: [edge],
+        dqHighlightedEdges: new Set(),
+        colors: createMockColors(),
+        containerWidth: 800,
+        containerHeight: 600,
+        theme: 'light',
+        architectureLayerBands: [
+          {
+            index: 0,
+            layer: { name: 'bronze', color: 'rgb(1, 2, 3)' },
+            x: 0,
+            y: 0,
+            width: 480,
+            height: 180,
+          },
+        ],
+      })
+    );
+
+    expect(mockCtx.roundRect).toHaveBeenCalledWith(0, 0, 480, 180, 16);
+    expect(mockCtx.fillText).toHaveBeenCalledWith(
+      'bronze',
+      expect.any(Number),
+      expect.any(Number)
+    );
+
+    // The column is drawn first, so the edges sit on top of it.
+    const strokeOrder = (mockCtx.stroke as jest.Mock).mock.invocationCallOrder;
+
+    expect(
+      (mockCtx.roundRect as jest.Mock).mock.invocationCallOrder[0]
+    ).toBeLessThan(strokeOrder[strokeOrder.length - 1]);
   });
 
   it('uses the base stroke width for invalid rollup weights', () => {

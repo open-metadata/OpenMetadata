@@ -43,7 +43,6 @@ import {
 } from '../../../utils/Lineage/handlers/edgeMutations';
 import { onPaneClick } from '../../../utils/Lineage/handlers/nodeMutations';
 import { showErrorToast } from '../../../utils/ToastUtils';
-import { ArchitectureLayerBands } from '../../Entity/EntityLineage/ArchitectureLayerBands/ArchitectureLayerBands';
 import { ArchitectureLayerLegend } from '../../Entity/EntityLineage/ArchitectureLayerLegend/ArchitectureLayerLegend';
 import LineageControlButtons from '../../Entity/EntityLineage/LineageControlButtons/LineageControlButtons';
 import LineageLayers from '../../Entity/EntityLineage/LineageLayers/LineageLayers';
@@ -331,8 +330,8 @@ const EntityLineageCanvas = ({
         onPaneClick={onPaneClick}>
         <Background gap={12} size={1} />
         {showMiniMap && <MiniMap pannable zoomable position="bottom-right" />}
-        <ArchitectureLayerBands />
         <CanvasLayerWrapper
+          showArchitectureLayerBands
           dqHighlightedEdges={highlightedDqEdges}
           hoverEdge={hoveredEdge}
           onEdgeClick={handleCanvasEdgeClick}

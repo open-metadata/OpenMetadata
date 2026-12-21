@@ -8,6 +8,8 @@
   downstream node, else the first, the lower column on a tie; columns are drawn only for layers
   with nodes); `ElkLayoutUtils.integration.test.ts` (layers run left to right in layer order with
   the toggle on; the layout is unchanged with the toggle or the overlay off);
+  `useCanvasEdgeRenderer.test.ts` (the columns are drawn before the edges);
+  `architectureLayerCanvas.utils.test.ts` (the PNG export draws the same columns under the edges);
   `LineageSettings.browser.test.tsx` (the legend, the toggle and the columns on the canvas)
 - **Related:** #35872, #40236, #41165,
   ADR:2026-12-02-lineage-architecture-layers-are-ordered-groups-matched-by-fqn-or-tag
@@ -36,9 +38,16 @@ lays out with ELK's `layered` algorithm (`ELKUtil.ts`), with `elk.partitioning.a
   Column-level edges are not followed: their table edge joins the same nodes.
 - Each column that holds a node of its own layer is drawn behind the nodes and edges: a light tint
   of the layer color, a dashed border and the layer name. Columns span the full height of the
-  graph. A column holding only unlayered nodes, or no nodes, gets no band.
+  graph. A column holding only unlayered nodes, or no nodes, gets no band. The edge canvas draws
+  the columns before the edges, with the same function the PNG export uses, so there is no extra
+  overlay to keep in step with the viewport, and the export matches the screen.
 - Edges are not changed. An edge that goes backward runs right to left between columns, and it keeps
   the layer-order warning style of the overlay.
+- Partitions make ELK's default layering and crossing minimization much slower on large graphs.
+  The grouped layout therefore uses longest-path layering and thoroughness 2. Measured with real
+  ELK on generated lineage graphs (mostly layer-to-layer edges): 250 nodes 0.8 s plain, 3.9 s
+  grouped with the default options, 1.3 s with these; 500 nodes 2.0 s, 13.9 s and 4.0 s. The plain
+  layout keeps its options.
 - The graph is laid out again when the toggle changes, when the overlay is turned off while grouped,
   and when the configured layers change while grouped.
 

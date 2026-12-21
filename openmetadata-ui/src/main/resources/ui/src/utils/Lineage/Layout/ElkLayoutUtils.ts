@@ -93,9 +93,16 @@ const getGroupingPartitions = (nodes: Node[], edges: Edge[]) => {
   );
 };
 
-/** ELK options for a grouped layout: partitions run left to right. */
+// ELK options for a grouped layout: partitions run left to right.
+// Partitions make ELK's default network-simplex layering and its crossing
+// minimization much slower: on a 500-node lineage graph the grouped layout
+// took about 7 times as long as the plain one. Longest-path layering and a
+// lower thoroughness bring it to about 2 times; partitions still keep the
+// layers in order.
 const GROUPED_LAYOUT_OPTIONS: LayoutOptions = {
   'elk.partitioning.activate': 'true',
+  'elk.layered.layering.strategy': 'LONGEST_PATH',
+  'elk.layered.thoroughness': '2',
 };
 
 export const getELKLayoutedElements = async (

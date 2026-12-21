@@ -47,6 +47,8 @@ import {
 } from '../utils/EdgeStyleUtils';
 import { getEdgePathData } from '../utils/EntityLineageEdgeUtils';
 import { getEntityName } from '../utils/EntityNameUtils';
+import { drawArchitectureLayerBands } from '../utils/Lineage/architectureLayerCanvas.utils';
+import type { ArchitectureLayerBand } from '../utils/Lineage/architectureLayerLayout.utils';
 import { findClosestCanvasEdge } from '../utils/Lineage/CanvasHitTest.utils';
 import { useLineageStore } from './useLineageStore';
 
@@ -64,6 +66,8 @@ interface UseCanvasEdgeRendererProps {
   containerHeight: number;
   theme: Theme;
   onButtonsDrawn?: (buttons: CanvasButtonHitData[]) => void;
+  /** Architecture layer columns, drawn under the edges. */
+  architectureLayerBands?: ArchitectureLayerBand[];
 }
 
 interface EdgeHitEntry {
@@ -272,6 +276,7 @@ export function useCanvasEdgeRenderer({
   containerHeight,
   theme,
   onButtonsDrawn,
+  architectureLayerBands,
 }: UseCanvasEdgeRendererProps) {
   const rafIdRef = useRef<number>();
   const isDirtyRef = useRef(false);
@@ -429,6 +434,10 @@ export function useCanvasEdgeRenderer({
     ctx.translate(viewport.x, viewport.y);
     ctx.scale(viewport.zoom, viewport.zoom);
 
+    if (architectureLayerBands) {
+      drawArchitectureLayerBands(ctx, architectureLayerBands);
+    }
+
     const isEdgeTraced = (edge: Edge, tracedColumns: Set<string>) => {
       return (
         edge.data?.isColumnLineage &&
@@ -516,6 +525,7 @@ export function useCanvasEdgeRenderer({
     isDQEnabled,
     onButtonsDrawn,
     getNode,
+    architectureLayerBands,
   ]);
 
   const getButtonAtPoint = useCallback(
@@ -636,6 +646,7 @@ export function useCanvasEdgeRenderer({
     isDQEnabled,
     scheduleRedraw,
     theme,
+    architectureLayerBands,
   ]);
 
   useEffect(() => {

@@ -31,7 +31,7 @@ import { getEntityChildrenAndLabel } from './EntityLineageNodeUtils';
 import {
   drawArchitectureLayerBandsUnder,
   getArchitectureLayerBandsForExport,
-} from './Lineage/architectureLayerExport.utils';
+} from './Lineage/architectureLayerCanvas.utils';
 
 export interface BoundingBox {
   minX: number;

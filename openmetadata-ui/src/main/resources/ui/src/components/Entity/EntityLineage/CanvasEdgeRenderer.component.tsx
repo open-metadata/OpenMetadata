@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next';
 import type { Edge, Node } from 'reactflow';
 import { useNodes, useReactFlow, useViewport } from 'reactflow';
 import { useTheme } from '../../../context/UntitledUIThemeProvider/theme-provider';
+import { useArchitectureLayerBands } from '../../../hooks/lineage/useArchitectureLayerBands';
 import { useArchitectureLayers } from '../../../hooks/lineage/useArchitectureLayers';
 import { useCanvasEdgeRenderer } from '../../../hooks/useCanvasEdgeRenderer';
 import { useCanvasMouseEvents } from '../../../hooks/useCanvasMouseEvents';
@@ -49,6 +50,8 @@ export interface CanvasEdgeRendererProps {
   isPathHighlightActive?: boolean;
   onEdgeClick?: (edge: Edge, event: MouseEvent) => void;
   onEdgeHover?: (edge: Edge | null) => void;
+  /** Draw the architecture layer columns while the canvas is grouped by layer. */
+  showArchitectureLayerBands?: boolean;
 }
 
 interface PipelineAnchor {
@@ -65,6 +68,7 @@ export const CanvasEdgeRenderer: React.FC<CanvasEdgeRendererProps> = ({
   onEdgeClick,
   onEdgeHover,
   hoverEdge,
+  showArchitectureLayerBands = false,
 }) => {
   const { t } = useTranslation();
   const { theme } = useTheme();
@@ -91,6 +95,10 @@ export const CanvasEdgeRenderer: React.FC<CanvasEdgeRendererProps> = ({
   const { getNode } = useReactFlow();
   const flowNodes = useNodes();
   const viewport = useViewport();
+  const architectureLayerBands = useArchitectureLayerBands(
+    flowNodes,
+    showArchitectureLayerBands
+  );
 
   // Keep stable refs for callbacks and getEdgeAtPoint so the pane event listener effect
   // doesn't re-run on every render.
@@ -196,6 +204,7 @@ export const CanvasEdgeRenderer: React.FC<CanvasEdgeRendererProps> = ({
       containerHeight: containerSize.height,
       theme,
       onButtonsDrawn,
+      architectureLayerBands,
     });
 
   useEffect(() => {
@@ -311,6 +320,10 @@ export const CanvasEdgeRenderer: React.FC<CanvasEdgeRendererProps> = ({
       style={{ pointerEvents: 'none' }}>
       <canvas
         aria-hidden
+        data-architecture-layer-bands={
+          architectureLayerBands.map((band) => band.layer.name).join(',') ||
+          undefined
+        }
         ref={canvasRef}
         style={{ position: 'absolute', top: 0, left: 0 }}
       />

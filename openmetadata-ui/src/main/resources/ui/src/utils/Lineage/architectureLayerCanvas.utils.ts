@@ -24,7 +24,8 @@ import {
   getArchitectureLayerBands,
 } from './architectureLayerLayout.utils';
 
-// The same look as the bands on the canvas (ArchitectureLayerBands).
+// Each layer column: a light tint of the layer colour, a dashed border, and
+// a label with a dot in the layer colour and the layer name.
 const BAND_RADIUS = 16;
 const BAND_FILL_ALPHA = 0.08;
 const BAND_BORDER_ALPHA = 0.4;
@@ -77,6 +78,7 @@ const drawBand = (
   fontFamily: string,
   textColor: string
 ) => {
+  ctx.save();
   const color = resolveCssColor(
     getArchitectureLayerColor(band),
     LAYER_COLOR_FALLBACK
@@ -106,6 +108,25 @@ const drawBand = (
   ctx.textBaseline = 'middle';
   ctx.fillStyle = textColor;
   ctx.fillText(band.layer.name, dotX + LABEL_DOT_RADIUS + LABEL_GAP, centerY);
+  ctx.restore();
+};
+
+/**
+ * Draws the layer columns in canvas coordinates: the caller has already set
+ * the viewport transform. The lineage canvas calls it before the edges, so
+ * the columns sit under the edges and nodes; the PNG export uses it too.
+ */
+export const drawArchitectureLayerBands = (
+  ctx: CanvasRenderingContext2D,
+  bands: ArchitectureLayerBand[]
+) => {
+  if (bands.length === 0) {
+    return;
+  }
+
+  const fontFamily = getComputedStyle(document.body).fontFamily;
+  const textColor = resolveCssColor(LABEL_TEXT_COLOR, LABEL_TEXT_FALLBACK);
+  bands.forEach((band) => drawBand(ctx, band, fontFamily, textColor));
 };
 
 /**
@@ -131,14 +152,11 @@ export const drawArchitectureLayerBandsUnder = (
     return edgesCanvas;
   }
 
-  const fontFamily = getComputedStyle(document.body).fontFamily;
-  const textColor = resolveCssColor(LABEL_TEXT_COLOR, LABEL_TEXT_FALLBACK);
-
   ctx.save();
   ctx.scale(pixelRatio, pixelRatio);
   ctx.translate(viewport.x + padding, viewport.y + padding);
   ctx.scale(viewport.zoom, viewport.zoom);
-  bands.forEach((band) => drawBand(ctx, band, fontFamily, textColor));
+  drawArchitectureLayerBands(ctx, bands);
   ctx.restore();
 
   ctx.drawImage(edgesCanvas, 0, 0);

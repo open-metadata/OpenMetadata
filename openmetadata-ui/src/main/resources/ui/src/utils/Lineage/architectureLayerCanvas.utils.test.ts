@@ -20,7 +20,7 @@ import { useLineageStore } from '../../hooks/useLineageStore';
 import {
   drawArchitectureLayerBandsUnder,
   getArchitectureLayerBandsForExport,
-} from './architectureLayerExport.utils';
+} from './architectureLayerCanvas.utils';
 import type { ArchitectureLayerBand } from './architectureLayerLayout.utils';
 
 const LAYERS: ArchitectureLayer[] = [
