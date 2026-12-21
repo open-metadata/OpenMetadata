@@ -36,6 +36,14 @@ public abstract class EntityTimeSeriesResource<
     Entity.registerTimeSeriesResourcePermissions(entityType);
   }
 
+  protected EntityTimeSeriesResource(
+      String entityType, Class<T> entityClass, K repository, Authorizer authorizer) {
+    this.entityType = entityType;
+    this.entityClass = entityClass;
+    this.repository = repository;
+    this.authorizer = authorizer;
+  }
+
   public void initialize(OpenMetadataApplicationConfig config) {
     // Nothing to do in the default implementation
   }
