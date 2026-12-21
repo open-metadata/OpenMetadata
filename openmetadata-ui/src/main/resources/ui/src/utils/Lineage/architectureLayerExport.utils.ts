@@ -14,6 +14,7 @@ import type { Node, Viewport } from 'reactflow';
 import { LineageLayer } from '../../generated/configuration/lineageSettings';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useLineageStore } from '../../hooks/useLineageStore';
+import { resolveCssColor } from '../common/cssColor.utils';
 import {
   getArchitectureLayerColor,
   getArchitectureLayerMatcher,
@@ -34,7 +35,9 @@ const LABEL_LINE_HEIGHT = 18;
 const LABEL_DOT_RADIUS = 4;
 const LABEL_GAP = 8;
 const LABEL_FONT_SIZE = 12;
-const LABEL_TEXT_COLOR = 'var(--tw-color-text-secondary)';
+const LABEL_TEXT_COLOR = 'var(--tw-text-color-secondary)';
+const LABEL_TEXT_FALLBACK = '#414651'; // style-guard-allow: canvas needs a literal fallback
+const LAYER_COLOR_FALLBACK = '#717680'; // style-guard-allow: canvas needs a literal fallback
 
 /**
  * The bands the canvas draws for the PNG export: none unless the canvas is
@@ -68,27 +71,16 @@ export const getArchitectureLayerBandsForExport = (
   );
 };
 
-/**
- * Resolves a CSS colour, such as a `var(...)` theme token, to a value the
- * canvas can paint. A layer colour can be either a token or a hex value.
- */
-export const resolveCssColor = (color: string): string => {
-  const probe = document.createElement('span');
-  probe.style.color = color;
-  document.body.appendChild(probe);
-  const resolved = getComputedStyle(probe).color;
-  probe.remove();
-
-  return resolved || color;
-};
-
 const drawBand = (
   ctx: CanvasRenderingContext2D,
   band: ArchitectureLayerBand,
   fontFamily: string,
   textColor: string
 ) => {
-  const color = resolveCssColor(getArchitectureLayerColor(band));
+  const color = resolveCssColor(
+    getArchitectureLayerColor(band),
+    LAYER_COLOR_FALLBACK
+  );
 
   ctx.beginPath();
   ctx.roundRect(band.x, band.y, band.width, band.height, BAND_RADIUS);
@@ -140,7 +132,7 @@ export const drawArchitectureLayerBandsUnder = (
   }
 
   const fontFamily = getComputedStyle(document.body).fontFamily;
-  const textColor = resolveCssColor(LABEL_TEXT_COLOR);
+  const textColor = resolveCssColor(LABEL_TEXT_COLOR, LABEL_TEXT_FALLBACK);
 
   ctx.save();
   ctx.scale(pixelRatio, pixelRatio);
