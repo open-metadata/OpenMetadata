@@ -1,9 +1,10 @@
 # Looker time groups use generated field names for columns and lineage
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-01 (initial)
+- **Revisions:** v1 2026-12-01 (initial) · v2 2026-12-21 (lineage matches field names only; typed references)
 - **Deciders:** Looker connector contributors (open-metadata/OpenMetadata#39496)
-- **Guard:** `ingestion/tests/unit/topology/dashboard/test_looker_column_lineage.py`
+- **Guard:** `ingestion/tests/unit/topology/dashboard/test_looker_column_lineage.py`,
+  `ingestion/tests/unit/topology/dashboard/test_looker_measures.py`
 - **Related:** open-metadata/OpenMetadata#39495,
   ADR:2026-11-27-looker-view-column-lineage-reaches-the-fields-reading-each-column
 
@@ -25,3 +26,16 @@ causing the view data model to be rejected and its lineage skipped.
 
 Reingestion changes column FQNs for previously synthetic time-group columns. No annotation migration
 is provided; annotation retention across those changes has not been validated through live ingestion.
+
+## Amendment (v2, 2026-12-21)
+
+Generated timeframe names made a label collision reachable: a dimension `created` labelled
+`created_date` was matched before the generated `created_date`, because column matching accepted a
+label or a name and took the first column that fit. That misrouted both the warehouse → view edge and
+the view → Explore edge.
+
+- Looker matches lineage columns by field name only, never by label. LookML lineage targets are
+  always field names, so a label match can only pick the wrong column. The shared
+  `DashboardServiceSource._get_data_model_column_fqn` is unchanged for other connectors.
+- A typed reference `${field::date}` resolves to `field`, the same as `${field}`, for both view
+  column lineage and measure references.

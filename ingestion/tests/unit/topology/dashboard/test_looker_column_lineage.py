@@ -33,6 +33,29 @@ def looker_source() -> LookerSource:
     return object.__new__(LookerSource)
 
 
+def _parse_view(lookml: str) -> LookMlView:
+    return LkmlFile.model_validate(lkml.load(lookml)).views[0]
+
+
+def _data_model(name: str, columns: list[Column]) -> DashboardDataModel:
+    return DashboardDataModel(
+        id=uuid.uuid4(),
+        name=name,
+        displayName=name,
+        service=EntityReference(id=uuid.uuid4(), type="dashboardService"),
+        dataModelType=DataModelType.LookMlView,
+        columns=[
+            Column.model_validate(
+                {
+                    **column.model_dump(exclude_none=True),
+                    "fullyQualifiedName": f"looker.{name}.{model_str(column.name)}",
+                }
+            )
+            for column in columns
+        ],
+    )
+
+
 @pytest.mark.parametrize(
     ("sql", "expected_source_column"),
     [
@@ -114,23 +137,23 @@ def test_maps_source_column_to_looker_field(looker_source: LookerSource) -> None
     ]
 
 
+@pytest.mark.parametrize("reference", ["${published_date}", "${published_date::date}"])
 def test_time_group_and_dimension_with_the_same_name_have_distinct_columns(
     looker_source: LookerSource,
+    reference: str,
 ) -> None:
-    view = LkmlFile.model_validate(
-        lkml.load(
-            """
-view: orders {
-  dimension: published { type: date sql: ${published_date} ;; }
-  dimension_group: published {
+    view = _parse_view(
+        f"""
+view: orders {{
+  dimension: published {{ type: date sql: {reference} ;; }}
+  dimension_group: published {{
     type: time
     timeframes: [date, month]
-    sql: ${TABLE}.published_at ;;
-  }
-}
+    sql: ${{TABLE}}.published_at ;;
+  }}
+}}
 """
-        )
-    ).views[0]
+    )
 
     columns = get_columns_from_model(view)
 
@@ -144,6 +167,46 @@ view: orders {
         ("published_at", "published_date"),
         ("published_at", "published_month"),
     }
+
+
+LABEL_COLLISION_VIEW = """
+view: orders {
+  dimension: created { label: "created_date" sql: ${TABLE}.created_flag ;; }
+  dimension_group: created { type: time timeframes: [date] sql: ${TABLE}.created_at ;; }
+}
+"""
+
+
+def test_a_label_naming_another_field_does_not_take_its_warehouse_lineage(looker_source: LookerSource) -> None:
+    view = _parse_view(LABEL_COLLISION_VIEW)
+    view_data_model = _data_model("orders", get_columns_from_model(view))
+    warehouse_table = Table(
+        id=uuid.uuid4(),
+        name="orders",
+        databaseSchema=EntityReference(id=uuid.uuid4(), type="databaseSchema"),
+        columns=[
+            Column(name=name, dataType=DataType.STRING, fullyQualifiedName=f"bq.db.s.orders.{name}")
+            for name in ("created_flag", "created_at")
+        ],
+    )
+
+    warehouse_edges = looker_source._process_and_validate_column_lineage(
+        looker_source._extract_column_lineage(view), warehouse_table, view_data_model
+    )
+
+    assert sorted(warehouse_edges, key=lambda edge: model_str(edge.toColumn)) == [
+        ColumnLineage(fromColumns=["bq.db.s.orders.created_flag"], toColumn="looker.orders.created"),
+        ColumnLineage(fromColumns=["bq.db.s.orders.created_at"], toColumn="looker.orders.created_date"),
+    ]
+
+
+def test_a_label_naming_another_field_does_not_take_its_explore_lineage(looker_source: LookerSource) -> None:
+    looker_source._view_data_model = _data_model("orders", get_columns_from_model(_parse_view(LABEL_COLLISION_VIEW)))
+    explore = _data_model("orders_explore", [Column(name="orders.created_date", dataType=DataType.DATE)])
+
+    assert looker_source._get_explore_column_lineage(explore) == [
+        ColumnLineage(fromColumns=["looker.orders.created_date"], toColumn="looker.orders_explore.orders.created_date")
+    ]
 
 
 @pytest.mark.parametrize("timeframes", [None, []])

@@ -12,7 +12,6 @@
 Looker general utilities
 """
 
-import re
 from collections.abc import Sequence
 from functools import singledispatch
 from typing import cast
@@ -112,6 +111,23 @@ DEFAULT_TIMEFRAMES = (
     "year",
 )
 
+# Timeframes Looker also offers at an interval, e.g. `hour6` or `minute15`.
+INTERVAL_TIMEFRAMES = {"date_hour", "date_minute", "date_millisecond"}
+
+
+def field_references(sql: str | None) -> list[str]:
+    """The fields a LookML SQL block references, in order, without duplicates.
+
+    ``${field::date}`` is a typed reference to ``field``. ``${TABLE}`` is the view's own table, not a field.
+    """
+    references: dict[str, None] = {}
+    for chunk in (sql or "").split("${")[1:]:
+        reference, closed, _ = chunk.partition("}")
+        name = reference.partition("::")[0]
+        if closed and name != "TABLE" and name.isidentifier():
+            references.setdefault(name, None)
+    return list(references)
+
 
 def get_columns_from_model(model: LookmlModelExplore | LookMlView) -> list[Column]:
     """
@@ -121,7 +137,8 @@ def get_columns_from_model(model: LookmlModelExplore | LookMlView) -> list[Colum
     all_fields = get_model_fields(model)
     for field in cast(Sequence[LookmlModelExploreField], all_fields):  # noqa: TC006
         type_ = LOOKER_TYPE_MAP.get(field.type, DataType.UNKNOWN)
-        if type_ == DataType.UNKNOWN and re.fullmatch(r"date_(?:hour|minute|millisecond)\d+", field.type or ""):
+        interval_base = (field.type or "").rstrip("0123456789")
+        if type_ == DataType.UNKNOWN and interval_base != field.type and interval_base in INTERVAL_TIMEFRAMES:
             type_ = DataType.TIMESTAMP
         columns.append(
             Column(
