@@ -70,7 +70,7 @@ const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
   };
 
   const renderMainContent = useMemo(() => {
-    if (isEmpty(displayName)) {
+    if (isEmpty(isString(displayName) ? displayName.trim() : displayName)) {
       return renderNameWithOptionalLink(name);
     }
 

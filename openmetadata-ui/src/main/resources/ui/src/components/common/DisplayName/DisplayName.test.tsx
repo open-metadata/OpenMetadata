@@ -95,6 +95,19 @@ describe('Test DisplayName Component', () => {
     expect(screen.queryByText('Sample Entity')).not.toBeInTheDocument();
   });
 
+  it('Should render the name when display name is only whitespace', () => {
+    render(
+      <MemoryRouter>
+        <DisplayName {...mockProps} displayName="   " />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('column-name')).toHaveTextContent(
+      'Sample Entity'
+    );
+    expect(screen.queryByTestId('column-display-name')).not.toBeInTheDocument();
+  });
+
   it('Should render only the name when display name is empty', () => {
     render(
       <MemoryRouter>
