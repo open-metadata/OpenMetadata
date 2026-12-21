@@ -10,6 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.ws.rs.core.Response;
@@ -104,6 +105,7 @@ import org.openmetadata.service.context.center.SemanticMemoryDuplicateFinder;
 import org.openmetadata.service.jdbi3.ContextFileRepository;
 import org.openmetadata.service.jdbi3.ContextMemoryRepository;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
+import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.jobs.BackgroundJobException;
 import org.openmetadata.service.jobs.BackgroundJobTypes;
 import org.openmetadata.service.jobs.GenericBackgroundWorker;
@@ -251,6 +253,40 @@ class ContextMemoryExtractionIT {
     assertEquals(original.getId(), revised.getId());
     assertEquals("Revised definition", revised.getAnswer());
     assertEquals(PageProcessingStatus.Processed, readPage(page).getProcessingStatus());
+  }
+
+  /** An install whose admin principals are SSO accounts has no user named admin. */
+  @Test
+  void extractionSavesAMemoryWithoutOwnerWhenNoAdminUserExists(TestNamespace ns) throws Exception {
+    Page page = page(ns, "Definition extracted without an admin user");
+    Long job =
+        Entity.getJobDAO()
+            .findPendingMemoryJobId(
+                ContextMemoryExtractionJobHandler.Args.page(page.getId()).jobKey());
+
+    withoutAdminUser(() -> runPage(job));
+
+    assertEquals(PageProcessingStatus.Processed, readPage(page).getProcessingStatus());
+    ContextMemory saved = extracted(page.getEntityReference()).getFirst();
+    assertTrue(
+        listOrEmpty(
+                RestClient.admin()
+                    .getById(MEMORIES, saved.getId(), "owners", ContextMemory.class)
+                    .getOwners())
+            .isEmpty());
+  }
+
+  private static void withoutAdminUser(Runnable action) {
+    UserRepository users = (UserRepository) Entity.getEntityRepository(Entity.USER);
+    UUID admin =
+        Entity.getEntityReferenceByName(Entity.USER, Entity.ADMIN_USER_NAME, Include.NON_DELETED)
+            .getId();
+    users.delete(Entity.ADMIN_USER_NAME, admin, false, false);
+    try {
+      action.run();
+    } finally {
+      users.restoreEntity(Entity.ADMIN_USER_NAME, admin);
+    }
   }
 
   @Test

@@ -774,8 +774,9 @@ public class ContextMemoryRepository extends EntityRepository<ContextMemory> {
   }
 
   /**
-   * Whether {@code writer} reads every memory. The system does; once an account holds its name,
-   * that account's own rights decide, so naming a non-admin {@code admin} grants nothing.
+   * Whether {@code writer} may name any memory in {@code disputes} or {@code supersededBy}. The
+   * system may, as when Memory Reconciliation records a dispute. Once an account holds its name,
+   * that account's own admin flag decides.
    */
   private static boolean readsAsAdmin(String writer) {
     boolean systemWithoutAccount = isSystemWriter(writer) && systemWriterAccount() == null;

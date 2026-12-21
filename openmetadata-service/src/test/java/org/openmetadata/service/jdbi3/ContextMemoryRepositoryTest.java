@@ -253,8 +253,8 @@ class ContextMemoryRepositoryTest {
   }
 
   /**
-   * Issue 39725: extraction writes as admin, and an install whose admin principals are SSO accounts
-   * has no user of that name. Every extracted memory failed to save, so the page ended Failed.
+   * Extraction writes as admin, and an install whose admin principals are SSO accounts has no user
+   * of that name (issue 39725).
    */
   @Test
   void theSystemWriterCreatesAMemoryWithoutOwnerWhenNoAdminUserExists() {
@@ -270,7 +270,7 @@ class ContextMemoryRepositoryTest {
         });
   }
 
-  /** The same install: an extracted memory that disputes another must still resolve it. */
+  /** Memory Reconciliation records disputes as admin, on such an install too. */
   @Test
   void theSystemWriterResolvesTheMemoryItDisputesWhenNoAdminUserExists() {
     ContextMemory someonesPrivateMemory = memory(MemoryVisibility.PRIVATE);
@@ -287,7 +287,7 @@ class ContextMemoryRepositoryTest {
         });
   }
 
-  /** The name is trusted only while nobody holds it: an account named admin has its own rights. */
+  /** The name is trusted only while nobody holds it: an account's own admin flag decides. */
   @Test
   void anAccountNamedAdminWithoutAdminRightsResolvesNoPrivateMemory() {
     ContextMemory someonesPrivateMemory = memory(MemoryVisibility.PRIVATE);
@@ -317,7 +317,7 @@ class ContextMemoryRepositoryTest {
         });
   }
 
-  /** Only the system may write without a user: any other name must belong to one. */
+  /** Only the system may write without a user: the create refuses any other unknown name. */
   @Test
   void aWriterWhoIsNeitherTheSystemNorAUserCreatesNoMemory() {
     EntityNotFoundException noSuchUser = userNotFound("ghost");
