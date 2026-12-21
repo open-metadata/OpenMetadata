@@ -107,7 +107,7 @@ const addNavigationItemToMap = (
   item: NavigationItem
 ): void => {
   map.set(item.id, item);
-  item.children?.forEach((child) => addNavigationItemToMap(map, child));
+  item.children?.forEach((child) => map.set(child.id, child));
 };
 
 const createNavigationMap = (
@@ -149,54 +149,70 @@ const collectNavigationKeys = (
 ): Set<string> => {
   const keys = new Set<string>();
 
-  const collect = (items: NavigationItem[]): void => {
-    items.forEach((item) => {
-      keys.add(item.id);
-      if (item.children?.length) {
-        collect(item.children);
-      }
-    });
-  };
-
-  collect(navigationItems);
+  navigationItems.forEach((item) => {
+    keys.add(item.id);
+    item.children?.forEach((child) => keys.add(child.id));
+  });
 
   return keys;
 };
 
-/**
- * Recursively rebuild a saved navigation item as a tree node, walking the
- * full depth of `navItem.children` (so saved grandchildren are preserved
- * instead of being dropped on reload). Saved children not present in the
- * sidebar map are skipped; default sidebar children that are absent from
- * the saved document are appended after the saved children.
- */
-const buildSavedTreeNode = (
+const convertNavigationChildToTreeNode = (
+  navChild: NavigationItem,
+  sidebarMap: Map<string, LeftSidebarItem>
+): NavigationTreeNode | null => {
+  const sidebarChild = sidebarMap.get(navChild.id);
+
+  return sidebarChild
+    ? {
+        title: navChild.title,
+        key: navChild.id,
+        icon: sidebarChild.icon as NavigationTreeNode['icon'],
+      }
+    : null;
+};
+
+const buildChildrenForSavedItem = (
   navItem: NavigationItem,
+  sidebarItem: LeftSidebarItem | undefined,
   sidebarMap: Map<string, LeftSidebarItem>,
   savedKeys: Set<string>
-): NavigationTreeNode | null => {
-  const sidebarItem = sidebarMap.get(navItem.id);
-  if (!sidebarItem) {
-    return null;
+): NavigationTreeNode[] | undefined => {
+  const defaultChildren = sidebarItem?.children ?? [];
+
+  if (isEmpty(navItem.children) && isEmpty(defaultChildren)) {
+    return undefined;
   }
 
-  const defaultChildren = sidebarItem.children ?? [];
   const savedChildNodes = (navItem.children ?? [])
-    .map((child) => buildSavedTreeNode(child, sidebarMap, savedKeys))
+    .map((child) => convertNavigationChildToTreeNode(child, sidebarMap))
     .filter((node): node is NavigationTreeNode => node !== null);
+
   const newDefaultChildNodes = collectNewDefaultChildNodes(
     defaultChildren,
     savedKeys
   );
 
+  return [...savedChildNodes, ...newDefaultChildNodes];
+};
+
+const buildTreeNodeFromSavedItem = (
+  navItem: NavigationItem,
+  sidebarMap: Map<string, LeftSidebarItem>,
+  savedKeys: Set<string>
+): NavigationTreeNode => {
+  const sidebarItem = sidebarMap.get(navItem.id);
+
   return {
     title: navItem.title,
     key: navItem.id,
-    icon: sidebarItem.icon as NavigationTreeNode['icon'],
-    children:
-      isEmpty(savedChildNodes) && isEmpty(newDefaultChildNodes)
-        ? undefined
-        : [...savedChildNodes, ...newDefaultChildNodes],
+    icon: sidebarItem?.icon as NavigationTreeNode['icon'],
+    children: buildChildrenForSavedItem(
+      navItem,
+      sidebarItem,
+      sidebarMap,
+      savedKeys
+    ),
   };
 };
 
@@ -227,8 +243,10 @@ export const getTreeDataForNavigationItems = (
   const savedKeys = collectNavigationKeys(navigationItems);
 
   const savedNodes = navigationItems
-    .map((navItem) => buildSavedTreeNode(navItem, sidebarMap, savedKeys))
-    .filter((node): node is NavigationTreeNode => node !== null);
+    .filter((navItem) => sidebarMap.has(navItem.id))
+    .map((navItem) =>
+      buildTreeNodeFromSavedItem(navItem, sidebarMap, savedKeys)
+    );
 
   const newDefaultNodes = sidebarItemsWithPlugins
     .filter((sidebarItem) => !savedKeys.has(sidebarItem.key))
@@ -241,19 +259,7 @@ export const getTreeDataForNavigationItems = (
 
 const collectSidebarKeys = (sidebarItem: LeftSidebarItem): string[] => {
   const keys = [sidebarItem.key];
-
-  const collect = (items: LeftSidebarItem[]): void => {
-    items.forEach((child) => {
-      keys.push(child.key);
-      if (child.children?.length) {
-        collect(child.children);
-      }
-    });
-  };
-
-  if (sidebarItem.children?.length) {
-    collect(sidebarItem.children);
-  }
+  sidebarItem.children?.forEach((child) => keys.push(child.key));
 
   return keys;
 };
