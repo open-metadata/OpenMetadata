@@ -237,7 +237,7 @@ public class DirectoryRepository extends EntityRepository<Directory> {
         UUID fromId = UUID.fromString(record.getFromId());
         EntityReference ref =
             refById.computeIfAbsent(
-                fromId, id -> getEntityReferenceById(fromType, id, Include.NON_DELETED));
+                fromId, id -> getEntityReferenceById(fromType, id, Include.ALL));
         target.put(directoryId, ref);
       }
     }

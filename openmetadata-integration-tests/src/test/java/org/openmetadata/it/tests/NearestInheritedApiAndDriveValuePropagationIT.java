@@ -14,6 +14,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createDomain;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createOwner;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.ids;
@@ -25,6 +26,7 @@ import static org.openmetadata.it.tests.NearestInheritedSearchAssertions.awaitEn
 
 import java.net.URI;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -292,6 +294,70 @@ public class NearestInheritedApiAndDriveValuePropagationIT {
     awaitEntry(Entity.WORKSHEET, protectedSheet.getId(), DOMAINS, ids(serviceDomain));
     awaitEntry(Entity.DIRECTORY, nested.getId(), DOMAINS, ids(serviceDomain));
     awaitEntry(Entity.FILE, file.getId(), DOMAINS, ids(serviceDomain));
+  }
+
+  @Test
+  void aDeletedDirectoryTreeDoesNotKeepLiveDriveAssetsFromTheNewServiceDomain(
+      final TestNamespace ns) throws Exception {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final DriveService service =
+        ns.trackRoot(Entity.DRIVE_SERVICE, DriveServiceTestFactory.createGoogleDrive(ns, "drive"));
+    final Domain serviceDomain = createDomain(client, ns, "deleted_tree_domain");
+    final Directory removed =
+        client
+            .directories()
+            .create(
+                new CreateDirectory()
+                    .withName("removed")
+                    .withService(service.getFullyQualifiedName()));
+    client
+        .directories()
+        .create(
+            new CreateDirectory()
+                .withName("removed_child")
+                .withService(service.getFullyQualifiedName())
+                .withParent(removed.getFullyQualifiedName()));
+    final Directory liveParent =
+        client
+            .directories()
+            .create(
+                new CreateDirectory()
+                    .withName("live_parent")
+                    .withService(service.getFullyQualifiedName()));
+    final Directory liveChild =
+        client
+            .directories()
+            .create(
+                new CreateDirectory()
+                    .withName("live_child")
+                    .withService(service.getFullyQualifiedName())
+                    .withParent(liveParent.getFullyQualifiedName()));
+    final Spreadsheet live =
+        client
+            .spreadsheets()
+            .create(
+                new CreateSpreadsheet()
+                    .withName("live")
+                    .withService(service.getFullyQualifiedName())
+                    .withParent(liveChild.getEntityReference()));
+    client.directories().delete(removed.getId().toString(), Map.of("recursive", "true"));
+
+    final String serviceId = service.getId().toString();
+    client
+        .driveServices()
+        .update(
+            serviceId,
+            client
+                .driveServices()
+                .get(serviceId, DOMAINS)
+                .withDomains(List.of(serviceDomain.getEntityReference())));
+
+    awaitEntry(Entity.SPREADSHEET, live.getId(), DOMAINS, ids(serviceDomain));
+    assertNull(
+        Entity.getCollectionDAO()
+            .searchIndexRetryQueueDAO()
+            .findByEntity(serviceId, service.getFullyQualifiedName()),
+        "the reconcile of the service finished without being sent to the retry queue");
   }
 
   private static Worksheet createWorksheet(
