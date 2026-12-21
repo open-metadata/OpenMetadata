@@ -119,6 +119,7 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.security.policyevaluator.TaskResourceContext;
 import org.openmetadata.service.tasks.IncidentWorkflowStages;
 import org.openmetadata.service.tasks.TableConstraintSuggestion;
+import org.openmetadata.service.tasks.TaskWorkflowHandler;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -1678,15 +1679,16 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     requireReassignForPayloadAssignees(task, transitionId, resolvedPayload, securityContext);
 
     Task resolvedTask =
-        repository.resolveTaskWithWorkflow(
-            task,
-            transitionId,
-            resolveTask.getResolutionType(),
-            newValue,
-            resolvedPayload,
-            comment,
-            userName,
-            ChangeRequestReview.of(resolveTask));
+        TaskWorkflowHandler.getInstance()
+            .resolveTaskWithWorkflow(
+                task,
+                transitionId,
+                resolveTask.getResolutionType(),
+                newValue,
+                resolvedPayload,
+                comment,
+                userName,
+                ChangeRequestReview.of(resolveTask));
     final boolean restrictedRegistryTarget =
         task.getAbout() != null
             && AIAssetApprovalWorkflow.ASSET_TYPES.contains(task.getAbout().getType())
@@ -2017,14 +2019,15 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
     }
     validateTransitionComment(task, suggestionApproveTransitionId, comment);
     Task resolvedTask =
-        repository.resolveTaskWithWorkflow(
-            task,
-            suggestionApproveTransitionId,
-            TaskResolutionType.Approved,
-            null,
-            null,
-            comment,
-            userName);
+        TaskWorkflowHandler.getInstance()
+            .resolveTaskWithWorkflow(
+                task,
+                suggestionApproveTransitionId,
+                TaskResolutionType.Approved,
+                null,
+                null,
+                comment,
+                userName);
     return Response.ok(resolvedTask).build();
   }
 
@@ -2127,8 +2130,15 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
           validateTransition(task, approveTransitionId, TaskResolutionType.Approved);
         }
         validateTransitionComment(task, approveTransitionId, comment);
-        repository.resolveTaskWithWorkflow(
-            task, approveTransitionId, TaskResolutionType.Approved, null, null, comment, userName);
+        TaskWorkflowHandler.getInstance()
+            .resolveTaskWithWorkflow(
+                task,
+                approveTransitionId,
+                TaskResolutionType.Approved,
+                null,
+                null,
+                comment,
+                userName);
       }
       case Reject -> {
         repository.checkPermissionsForResolveTask(authorizer, task, false, securityContext);
@@ -2139,8 +2149,15 @@ public class TaskResource extends EntityResource<Task, TaskRepository> {
           validateTransition(task, rejectTransitionId, TaskResolutionType.Rejected);
         }
         validateTransitionComment(task, rejectTransitionId, comment);
-        repository.resolveTaskWithWorkflow(
-            task, rejectTransitionId, TaskResolutionType.Rejected, null, null, comment, userName);
+        TaskWorkflowHandler.getInstance()
+            .resolveTaskWithWorkflow(
+                task,
+                rejectTransitionId,
+                TaskResolutionType.Rejected,
+                null,
+                null,
+                comment,
+                userName);
       }
       case Assign -> {
         if (params == null || params.getAssignees() == null || params.getAssignees().isEmpty()) {

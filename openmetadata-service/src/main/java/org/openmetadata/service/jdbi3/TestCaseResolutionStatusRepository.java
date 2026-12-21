@@ -63,6 +63,7 @@ import org.openmetadata.service.resources.dqtests.TestCaseResolutionStatusResour
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.search.SearchListFilter;
 import org.openmetadata.service.tasks.IncidentWorkflowStages;
+import org.openmetadata.service.tasks.TaskWorkflowHandler;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -806,8 +807,9 @@ public class TestCaseResolutionStatusRepository
     Object resolvedPayload = buildLegacyResolvedPayload(recordEntity);
     String comment = extractLegacyResolutionComment(recordEntity);
 
-    taskRepository.resolveTaskWithWorkflow(
-        task, transitionId, resolutionType, null, resolvedPayload, comment, user);
+    TaskWorkflowHandler.getInstance()
+        .resolveTaskWithWorkflow(
+            task, transitionId, resolutionType, null, resolvedPayload, comment, user);
 
     LOG.info(
         "Applied legacy incident status {} to task {} using transition {}",
@@ -1006,14 +1008,15 @@ public class TestCaseResolutionStatusRepository
       try {
         Task current = taskRepository.get(null, taskId, taskRepository.getFields("*"));
         if (canAdvanceToAssignedStage(current)) {
-          taskRepository.resolveTaskWithWorkflow(
-              current,
-              IncidentWorkflowStages.ASSIGN_TRANSITION_ID,
-              null,
-              null,
-              null,
-              null,
-              updatedBy);
+          TaskWorkflowHandler.getInstance()
+              .resolveTaskWithWorkflow(
+                  current,
+                  IncidentWorkflowStages.ASSIGN_TRANSITION_ID,
+                  null,
+                  null,
+                  null,
+                  null,
+                  updatedBy);
           LOG.info("Incident task {} auto-advanced to the assigned stage", taskId);
         } else {
           LOG.warn(

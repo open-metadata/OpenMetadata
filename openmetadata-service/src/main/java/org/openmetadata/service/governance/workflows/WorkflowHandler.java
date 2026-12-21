@@ -445,6 +445,7 @@ public class WorkflowHandler {
     } else {
       LOG.info("WorkflowHandler already initialized in correct mode.");
     }
+    TaskRepository.useWriteHooks(WorkflowTaskHooks.INSTANCE);
   }
 
   public static WorkflowHandler getInstance() {

@@ -44,6 +44,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.resources.ai.AISkillVisibility;
 import org.openmetadata.service.secrets.masker.McpServerMasker;
+import org.openmetadata.service.tasks.TaskKinds;
 
 /**
  * Builds and merges structured change-preview data stored under the {@code proposedChanges} key in
@@ -55,7 +56,7 @@ import org.openmetadata.service.secrets.masker.McpServerMasker;
 public final class ChangePreviewUtils {
 
   public static final String PROPOSED_CHANGES_KEY = "proposedChanges";
-  public static final String CHANGE_REQUEST_ID_KEY = "changeRequestId";
+  public static final String CHANGE_REQUEST_ID_KEY = TaskKinds.CHANGE_REQUEST_ID_KEY;
   public static final String CHANGE_REQUEST_REVISION_KEY = "changeRequestRevision";
   public static final String PROPOSED_CHANGES_BASE_VERSION_KEY = "proposedChangesBaseVersion";
   public static final String PROPOSED_CHANGES_INCOMPLETE_KEY = "proposedChangesIncomplete";

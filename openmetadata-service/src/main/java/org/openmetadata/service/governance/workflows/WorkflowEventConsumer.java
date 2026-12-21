@@ -51,7 +51,7 @@ import org.openmetadata.service.util.Registry;
 
 @Slf4j
 public class WorkflowEventConsumer implements Destination<ChangeEvent> {
-  public static final String GOVERNANCE_BOT = "governance-bot";
+  public static final String GOVERNANCE_BOT = Entity.GOVERNANCE_BOT_NAME;
   private static final String PROVIDER_FIELD = "provider";
 
   private final SubscriptionDestination subscriptionDestination;

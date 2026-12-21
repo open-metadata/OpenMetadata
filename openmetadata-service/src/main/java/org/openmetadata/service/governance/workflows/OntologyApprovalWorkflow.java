@@ -22,21 +22,19 @@ import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.jdbi3.OntologyEntityRepository;
 import org.openmetadata.service.jdbi3.OntologyReleaseRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.tasks.TaskKinds;
 import org.openmetadata.service.tasks.TaskReviewVotes;
 import org.openmetadata.service.tasks.TaskWorkflowLifecycleResolver.WorkflowStartVariables;
 import org.openmetadata.service.util.FreshReadScope;
 
 /** Binds ontology revisions to the existing approval-task lifecycle. */
 public final class OntologyApprovalWorkflow {
-  private static final Set<String> ENTITY_TYPES = Set.of(Entity.ONTOLOGY_RELEASE);
+  private static final Set<String> ENTITY_TYPES = TaskKinds.ONTOLOGY_REVIEW_TYPES;
 
   private OntologyApprovalWorkflow() {}
 
   public static boolean isReview(final Task task) {
-    return task.getOntologyReview() != null
-        || (task.getType() == TaskEntityType.RequestApproval
-            && task.getAbout() != null
-            && ENTITY_TYPES.contains(task.getAbout().getType()));
+    return TaskKinds.isOntologyReview(task);
   }
 
   public static void prepare(final Task task, final boolean update) {

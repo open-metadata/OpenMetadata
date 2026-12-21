@@ -25,6 +25,7 @@ import static org.openmetadata.service.tasks.TaskFieldTarget.FIELD_PATH;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.json.JsonPatch;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
@@ -34,6 +35,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -282,6 +284,95 @@ public class TaskWorkflowHandler {
       resolved = resolveTaskInScope(task, request);
     }
     return resolved;
+  }
+
+  /**
+   * Resolve a task with workflow integration.
+   *
+   * <p>Checks the resolution against the task's form and request first, then resolves it with
+   * {@link #resolveTask}.
+   *
+   * @param task The task to resolve
+   * @param transitionId ID of the transition to follow (from availableTransitions)
+   * @param resolutionType The resolution type (Approved, Rejected, etc.)
+   * @param newValue Optional new value to apply (for update tasks)
+   * @param resolvedPayload Optional structured payload for the resolution
+   * @param comment Optional comment from the resolver
+   * @param user The user resolving the task
+   * @return The updated task, or null if still waiting for more approvals
+   */
+  public Task resolveTaskWithWorkflow(
+      Task task,
+      String transitionId,
+      TaskResolutionType resolutionType,
+      String newValue,
+      Object resolvedPayload,
+      String comment,
+      String user) {
+    return resolveTaskWithWorkflow(
+        task, transitionId, resolutionType, newValue, resolvedPayload, comment, user, null);
+  }
+
+  public Task resolveTaskWithWorkflow(
+      Task task,
+      String transitionId,
+      TaskResolutionType resolutionType,
+      String newValue,
+      Object resolvedPayload,
+      String comment,
+      String user,
+      ChangeRequestReview review) {
+    TaskFieldValidator.validateResolutionPayloadAgainstFormSchema(
+        task, transitionId, resolvedPayload, newValue);
+    StatusUpdateTasks.requireUnchangedRequest(task, resolvedPayload);
+    if (resolutionType == TaskResolutionType.Approved || "approve".equals(transitionId)) {
+      StatusUpdateTasks.requireStillOffered(task);
+    }
+    boolean clearingIncidentAssignment =
+        task.getType() == TaskEntityType.TestCaseResolution
+            && (IncidentWorkflowStages.NEW_TRANSITION_ID.equals(transitionId)
+                || (IncidentWorkflowStages.ACK_TRANSITION_ID.equals(transitionId)
+                    && IncidentWorkflowStages.ASSIGNED_STAGE_ID.equals(task.getWorkflowStageId())));
+    List<EntityReference> previousAssignees = List.of();
+    if (clearingIncidentAssignment) {
+      Task current = currentTask(task.getId());
+      TaskRepository.requireIncidentReturnTransition(current, transitionId);
+      previousAssignees = listOrEmpty(current.getAssignees());
+      ObjectNode payload =
+          resolvedPayload == null
+              ? JsonUtils.getObjectMapper().createObjectNode()
+              : (ObjectNode) JsonUtils.valueToTree(resolvedPayload);
+      payload.putArray("assignees");
+      resolvedPayload = payload;
+      task = current;
+    }
+    try {
+      return resolveTask(
+          task, transitionId, resolutionType, newValue, resolvedPayload, comment, user, review);
+    } catch (RuntimeException failure) {
+      // The stage callback clears assignment in the same write as the stage change. If it never
+      // commits, restore only the process variables; the persisted assignment is still intact.
+      if (clearingIncidentAssignment) {
+        Task current = currentTask(task.getId());
+        if (Objects.equals(current.getWorkflowStageId(), task.getWorkflowStageId())) {
+          WorkflowHandler handler = WorkflowHandler.getInstance();
+          handler.setProcessVariable(
+              task.getId(),
+              WorkflowStartVariables.TASK_ASSIGNEES,
+              JsonUtils.pojoToJson(previousAssignees));
+          handler.setProcessVariable(
+              task.getId(),
+              WorkflowStartVariables.INCIDENT_ASSIGNEES_CLEARED,
+              previousAssignees.isEmpty());
+        }
+      }
+      throw failure;
+    }
+  }
+
+  private static Task currentTask(UUID taskId) {
+    TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    return taskRepository.get(null, taskId, taskRepository.getFields("*"));
   }
 
   private record ResolutionRequest(

@@ -222,7 +222,7 @@ public final class DerivedAssigneeRefresh {
       final TaskRepository repository, final Task task, final ApprovalStep step) {
     if (unchangedSinceRead(repository, task)) {
       LOG.info("Task {} has nobody left to ask; its workflow approves it", task.getId());
-      resolveAutomatically(repository, task, step);
+      resolveAutomatically(task, step);
     }
   }
 
@@ -235,8 +235,7 @@ public final class DerivedAssigneeRefresh {
         && sameAssignees(current.getAssignees(), read.getAssignees());
   }
 
-  private static void resolveAutomatically(
-      final TaskRepository repository, final Task task, final ApprovalStep step) {
+  private static void resolveAutomatically(final Task task, final ApprovalStep step) {
     // A change request is decided by its recorded decisions, not by the task: record the automatic
     // approval as the step does when it opens with nobody to ask, so the commit publishes it.
     if (step.reviewsChangeRequest()) {
@@ -245,14 +244,15 @@ public final class DerivedAssigneeRefresh {
     }
     ApprovalStepRuntime.prepareAutomaticApproval(step);
     try {
-      repository.resolveTaskWithWorkflow(
-          task,
-          TaskWorkflowLifecycleResolver.defaultTransitionId(task, TaskResolutionType.Approved),
-          TaskResolutionType.AutoApproved,
-          null,
-          null,
-          "Approved automatically: nobody is left to ask after the owners or reviewers changed",
-          WorkflowEventConsumer.GOVERNANCE_BOT);
+      TaskWorkflowHandler.getInstance()
+          .resolveTaskWithWorkflow(
+              task,
+              TaskWorkflowLifecycleResolver.defaultTransitionId(task, TaskResolutionType.Approved),
+              TaskResolutionType.AutoApproved,
+              null,
+              null,
+              "Approved automatically: nobody is left to ask after the owners or reviewers changed",
+              WorkflowEventConsumer.GOVERNANCE_BOT);
     } catch (RuntimeException e) {
       undoAutomaticApproval(step, e);
       throw e;

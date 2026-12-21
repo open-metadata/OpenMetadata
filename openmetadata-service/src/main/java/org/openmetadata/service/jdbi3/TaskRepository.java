@@ -18,13 +18,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.schema.type.Include.NON_DELETED;
 import static org.openmetadata.service.Entity.DOMAIN;
 import static org.openmetadata.service.Entity.FIELD_DOMAINS;
-import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
-import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
-import static org.openmetadata.service.governance.workflows.Workflow.UPDATED_BY_VARIABLE;
-import static org.openmetadata.service.governance.workflows.WorkflowVariableHandler.getNamespacedVariableName;
-import static org.openmetadata.service.governance.workflows.elements.TriggerFactory.getTriggerWorkflowId;
 
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.ws.rs.core.SecurityContext;
 import jakarta.ws.rs.core.UriInfo;
 import java.util.ArrayList;
@@ -41,14 +35,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
-import org.flowable.common.engine.impl.cfg.TransactionContext;
-import org.flowable.common.engine.impl.cfg.TransactionListener;
-import org.flowable.common.engine.impl.cfg.TransactionState;
-import org.flowable.common.engine.impl.context.Context;
 import org.jdbi.v3.core.Jdbi;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.tasks.Task;
@@ -81,16 +70,6 @@ import org.openmetadata.service.events.lifecycle.handlers.IncidentTcrsSyncHandle
 import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
-import org.openmetadata.service.exception.TaskStateConflictException;
-import org.openmetadata.service.governance.approval.ChangeRequestReview;
-import org.openmetadata.service.governance.approval.ChangeRequestTasks;
-import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
-import org.openmetadata.service.governance.workflows.StatusUpdateTasks;
-import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
-import org.openmetadata.service.governance.workflows.WorkflowHandler;
-import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator;
-import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TaskCloseRequest;
-import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipObject;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.FieldRelationshipDAO.FieldRelationship;
@@ -106,13 +85,12 @@ import org.openmetadata.service.security.policyevaluator.ResourceContextInterfac
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.security.policyevaluator.TaskResourceContext;
 import org.openmetadata.service.security.policyevaluator.TestCaseResourceContext;
-import org.openmetadata.service.tasks.IncidentWorkflowStages;
 import org.openmetadata.service.tasks.TableConstraintSuggestion;
 import org.openmetadata.service.tasks.TaskFieldTarget;
 import org.openmetadata.service.tasks.TaskFieldValidator;
 import org.openmetadata.service.tasks.TaskFormExecutionResolver;
 import org.openmetadata.service.tasks.TaskIdGenerator;
-import org.openmetadata.service.tasks.TaskResolutionScope;
+import org.openmetadata.service.tasks.TaskKinds;
 import org.openmetadata.service.tasks.TaskReviewVotes;
 import org.openmetadata.service.tasks.TaskTargetOperations;
 import org.openmetadata.service.tasks.TaskWorkflowHandler;
@@ -147,6 +125,8 @@ public class TaskRepository extends EntityRepository<Task> {
   public static final String FIELD_RESOLUTION = "resolution";
   public static final String FIELD_CREATED_BY = "createdBy";
   public static final String FIELD_PAYLOAD = "payload";
+
+  private static volatile TaskWriteHooks writeHooks = TaskWriteHooks.NONE;
 
   public static final List<TaskEntityStatus> OPEN_TASK_STATUSES =
       List.of(TaskEntityStatus.Open, TaskEntityStatus.InProgress, TaskEntityStatus.Pending);
@@ -635,9 +615,9 @@ public class TaskRepository extends EntityRepository<Task> {
     // Compute aboutFqnHash for efficient querying by target entity FQN
     computeAboutFqnHash(task);
 
-    StatusUpdateTasks.prepare(task, update);
+    writeHooks().prepare(task, update);
     initializeWorkflowManagedTask(task, update);
-    OntologyApprovalWorkflow.prepare(task, update);
+    writeHooks().prepareBound(task, update);
 
     // Task domains MUST be inherited from the target entity (about field)
     // This ensures tasks follow domain-based data isolation policies
@@ -860,9 +840,7 @@ public class TaskRepository extends EntityRepository<Task> {
 
   @Override
   public void storeEntity(Task task, boolean update) {
-    if (!update && OntologyApprovalWorkflow.isReview(task)) {
-      OntologyApprovalWorkflow.lockTarget(task);
-    }
+    writeHooks().beforeStore(task, update);
     List<EntityReference> domains = task.getDomains();
     EntityReference about = task.getAbout();
     EntityReference createdBy = task.getCreatedBy();
@@ -931,12 +909,12 @@ public class TaskRepository extends EntityRepository<Task> {
           Entity.TASK,
           Relationship.MENTIONED_IN);
     }
-    OntologyApprovalWorkflow.start(task);
+    writeHooks().afterStore(task);
   }
 
   @Override
   protected void preDelete(Task task, String deletedBy, boolean hardDelete) {
-    OntologyApprovalWorkflow.requireDeletable(task);
+    writeHooks().requireDeletable(task);
   }
 
   private void storeAssignees(Task task) {
@@ -1193,91 +1171,10 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   /**
-   * Resolve a task with workflow integration.
-   *
-   * <p>This method handles both workflow-managed tasks (Flowable) and standalone tasks.
-   * For workflow-managed tasks, it coordinates with WorkflowHandler for multi-approval.
-   *
-   * @param task The task to resolve
-   * @param transitionId ID of the transition to follow (from availableTransitions)
-   * @param resolutionType The resolution type (Approved, Rejected, etc.)
-   * @param newValue Optional new value to apply (for update tasks)
-   * @param resolvedPayload Optional structured payload for the resolution
-   * @param comment Optional comment from the resolver
-   * @param user The user resolving the task
-   * @return The updated task, or null if still waiting for more approvals
+   * Refuses moving an incident back to New or Acknowledged when it is closed or its workflow has no
+   * such transition from its current stage.
    */
-  public Task resolveTaskWithWorkflow(
-      Task task,
-      String transitionId,
-      TaskResolutionType resolutionType,
-      String newValue,
-      Object resolvedPayload,
-      String comment,
-      String user) {
-    return resolveTaskWithWorkflow(
-        task, transitionId, resolutionType, newValue, resolvedPayload, comment, user, null);
-  }
-
-  public Task resolveTaskWithWorkflow(
-      Task task,
-      String transitionId,
-      TaskResolutionType resolutionType,
-      String newValue,
-      Object resolvedPayload,
-      String comment,
-      String user,
-      ChangeRequestReview review) {
-    TaskFieldValidator.validateResolutionPayloadAgainstFormSchema(
-        task, transitionId, resolvedPayload, newValue);
-    StatusUpdateTasks.requireUnchangedRequest(task, resolvedPayload);
-    if (resolutionType == TaskResolutionType.Approved || "approve".equals(transitionId)) {
-      StatusUpdateTasks.requireStillOffered(task);
-    }
-    boolean clearingIncidentAssignment =
-        task.getType() == TaskEntityType.TestCaseResolution
-            && (IncidentWorkflowStages.NEW_TRANSITION_ID.equals(transitionId)
-                || (IncidentWorkflowStages.ACK_TRANSITION_ID.equals(transitionId)
-                    && IncidentWorkflowStages.ASSIGNED_STAGE_ID.equals(task.getWorkflowStageId())));
-    List<EntityReference> previousAssignees = List.of();
-    if (clearingIncidentAssignment) {
-      Task current = get(null, task.getId(), getFields("*"));
-      requireIncidentReturnTransition(current, transitionId);
-      previousAssignees = listOrEmpty(current.getAssignees());
-      ObjectNode payload =
-          resolvedPayload == null
-              ? JsonUtils.getObjectMapper().createObjectNode()
-              : (ObjectNode) JsonUtils.valueToTree(resolvedPayload);
-      payload.putArray("assignees");
-      resolvedPayload = payload;
-      task = current;
-    }
-    try {
-      return TaskWorkflowHandler.getInstance()
-          .resolveTask(
-              task, transitionId, resolutionType, newValue, resolvedPayload, comment, user, review);
-    } catch (RuntimeException failure) {
-      // The stage callback clears assignment in the same write as the stage change. If it never
-      // commits, restore only the process variables; the persisted assignment is still intact.
-      if (clearingIncidentAssignment) {
-        Task current = get(null, task.getId(), getFields("*"));
-        if (Objects.equals(current.getWorkflowStageId(), task.getWorkflowStageId())) {
-          WorkflowHandler handler = WorkflowHandler.getInstance();
-          handler.setProcessVariable(
-              task.getId(),
-              WorkflowStartVariables.TASK_ASSIGNEES,
-              JsonUtils.pojoToJson(previousAssignees));
-          handler.setProcessVariable(
-              task.getId(),
-              WorkflowStartVariables.INCIDENT_ASSIGNEES_CLEARED,
-              previousAssignees.isEmpty());
-        }
-      }
-      throw failure;
-    }
-  }
-
-  private static void requireIncidentReturnTransition(Task task, String transitionId) {
+  public static void requireIncidentReturnTransition(Task task, String transitionId) {
     if (isTerminalStatus(task.getStatus())) {
       rejectReopeningIncident(task);
     }
@@ -1383,65 +1280,7 @@ public class TaskRepository extends EntityRepository<Task> {
    * is executing.
    */
   public Task closeTaskAndCancelWorkflowRun(Task task, String user, String comment) {
-    AtomicReference<Task> closed = new AtomicReference<>();
-    boolean held =
-        TaskResolutionScope.holdExclusively(
-            task.getId(), () -> closed.set(closeUndecidedTaskAndItsRun(task, user, comment)));
-    if (!held) {
-      throw TaskStateConflictException.of(
-          "Task '%s' is being resolved; retry the close".formatted(task.getId()));
-    }
-    return closed.get();
-  }
-
-  // Runs holding the task against resolutions: one a reviewer decided since the caller read it
-  // keeps the decision and the run that carries it. Only an open task is closed: Approved, Granted
-  // and ManualRevoke are not terminal, but a close would erase the decision they carry.
-  private Task closeUndecidedTaskAndItsRun(Task task, String user, String comment) {
-    Task committed = findCommittedTask(task.getId());
-    if (committed != null && !OPEN_TASK_STATUSES.contains(committed.getStatus())) {
-      throw TaskStateConflictException.of(
-          "Task '%s' is already in status '%s'".formatted(task.getId(), committed.getStatus()));
-    }
-    Task closed = closeTask(task, user, comment);
-    if (closed.getWorkflowInstanceId() != null) {
-      endWorkflowProcess(closed, user);
-    }
-    return closed;
-  }
-
-  /**
-   * Best effort: the task is already closed, so a failure leaves its process running and is logged
-   * rather than failing the close.
-   */
-  private void endWorkflowProcess(Task closed, String user) {
-    try {
-      boolean endedRun =
-          WorkflowInstanceTerminator.forCurrentEngine(
-                  (WorkflowInstanceRepository)
-                      Entity.getEntityTimeSeriesRepository(Entity.WORKFLOW_INSTANCE))
-              .endClosedTaskProcess(
-                  new TaskCloseRequest(closed.getId(), closed.getWorkflowInstanceId(), user));
-      if (endedRun) {
-        closeOtherOpenTasksOfRun(closed, user);
-      }
-    } catch (RuntimeException e) {
-      LOG.warn(
-          "Closed task {} but could not end its workflow process: {}",
-          closed.getId(),
-          e.getMessage(),
-          e);
-    }
-  }
-
-  /**
-   * Closes the tasks the ended run still had open about the same entity, such as an approval in a
-   * parallel branch. Each is held and closed only while still open, so a reviewer's decision on it
-   * stands.
-   */
-  private void closeOtherOpenTasksOfRun(Task closed, String user) {
-    String comment = "Task %s was closed by %s".formatted(closed.getId(), user);
-    listOtherOpenTasksOfRun(closed).forEach(task -> closeIfStillOpen(task.getId(), user, comment));
+    return writeHooks().closeAndCancelRun(task, user, comment);
   }
 
   /**
@@ -1570,12 +1409,12 @@ public class TaskRepository extends EntityRepository<Task> {
     return isStatusRequest(task)
         || (task.getWorkflowInstanceId() != null
             && (task.getType() == TaskEntityType.RequestApproval
-                || ChangeRequestTasks.reviewsChangeRequest(task)));
+                || TaskKinds.reviewsChangeRequest(task)));
   }
 
   /**
-   * A requested lifecycle move, decided by the approvers its transition names; {@link
-   * StatusUpdateTasks#prepare} assigns them when the request is raised.
+   * A requested lifecycle move, decided by the approvers its transition names, which are assigned
+   * when the request is raised.
    */
   private static boolean isStatusRequest(Task task) {
     return task.getType() == TaskEntityType.StatusUpdate;
@@ -1614,9 +1453,7 @@ public class TaskRepository extends EntityRepository<Task> {
   private void enforceReviewerForApprovalStatusTask(Task task, SecurityContext securityContext) {
     // A change request's review task approves the held edit, not a status transition; its
     // reviewers (including the admin fallback) are decided by the review workflow.
-    if (task.getAbout() == null
-        || !isApprovalTask(task)
-        || ChangeRequestTasks.reviewsChangeRequest(task)) {
+    if (task.getAbout() == null || !isApprovalTask(task) || TaskKinds.reviewsChangeRequest(task)) {
       return;
     }
     // Entity types with no reviewers field (e.g. a table) can never be reviewer-gated, so skip them
@@ -1901,7 +1738,7 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   private static boolean isCancelledReviewCancelledAgain(Task task, TaskResolution resolution) {
-    return OntologyApprovalWorkflow.isReview(task)
+    return TaskKinds.isOntologyReview(task)
         && task.getStatus() == TaskEntityStatus.Cancelled
         && resolution.getType() == TaskResolutionType.Cancelled;
   }
@@ -1943,7 +1780,7 @@ public class TaskRepository extends EntityRepository<Task> {
         || nullOrEmpty(note)
         || note.equals(previousNote)
         || (TestCaseResultRepository.AUTO_RESOLVED_COMMENT.equals(note)
-            && WorkflowEventConsumer.GOVERNANCE_BOT.equals(updatedBy))) {
+            && Entity.GOVERNANCE_BOT_NAME.equals(updatedBy))) {
       return resolved;
     }
     Task commented =
@@ -1955,7 +1792,7 @@ public class TaskRepository extends EntityRepository<Task> {
                 .withAuthor(resolution.getResolvedBy())
                 .withCreatedAt(resolution.getResolvedAt()));
     // Resolution has no response-header event: publish the normal comment delta for mentions.
-    if (!WorkflowHandler.isMigrationContext()) {
+    if (!writeHooks().inMigration()) {
       storeChangeEventForAsyncOperation(commented, EventType.ENTITY_UPDATED, false, updatedBy);
     }
     return commented;
@@ -2043,7 +1880,7 @@ public class TaskRepository extends EntityRepository<Task> {
    * migration write.
    */
   private void recordTaskChangeEvent(PutResponse<Task> response, String user) {
-    if (!WorkflowHandler.isMigrationContext()) {
+    if (!writeHooks().inMigration()) {
       storeChangeEventForAsyncOperation(
           response.getEntity(), response.getChangeType(), false, user);
     }
@@ -2187,14 +2024,8 @@ public class TaskRepository extends EntityRepository<Task> {
    */
   public Task writeDerivedAssignees(Task original, Task updated) {
     PutResponse<Task> response =
-        update(
-            null,
-            original,
-            updated,
-            WorkflowEventConsumer.GOVERNANCE_BOT,
-            null,
-            Set.of(FIELD_ASSIGNEES));
-    recordTaskChangeEvent(response, WorkflowEventConsumer.GOVERNANCE_BOT);
+        update(null, original, updated, Entity.GOVERNANCE_BOT_NAME, null, Set.of(FIELD_ASSIGNEES));
+    recordTaskChangeEvent(response, Entity.GOVERNANCE_BOT_NAME);
     return response.getEntity();
   }
 
@@ -2209,6 +2040,15 @@ public class TaskRepository extends EntityRepository<Task> {
         getFields("assignees,reviewers,watchers,about,domains,createdBy,payload,resolution"));
   }
 
+  /** The workflow engine's answers to what a task write asks of it; see {@link TaskWriteHooks}. */
+  public static void useWriteHooks(TaskWriteHooks hooks) {
+    writeHooks = hooks;
+  }
+
+  TaskWriteHooks writeHooks() {
+    return writeHooks;
+  }
+
   /** Close the entity's status reviews when its stage leaves review. */
   public void closeApprovalTasksForEntity(EntityReference about, String user, String comment) {
     List<String> statuses = OPEN_TASK_STATUSES.stream().map(TaskEntityStatus::value).toList();
@@ -2218,7 +2058,7 @@ public class TaskRepository extends EntityRepository<Task> {
             task ->
                 task.getAbout() != null
                     && EntityUtil.entityReferenceMatch.test(about, task.getAbout()))
-        .filter(task -> !ChangeRequestTasks.reviewsChangeRequest(task))
+        .filter(task -> !TaskKinds.reviewsChangeRequest(task))
         .forEach(task -> closeIfStillOpen(task.getId(), user, comment, true));
   }
 
@@ -2237,26 +2077,7 @@ public class TaskRepository extends EntityRepository<Task> {
 
   private boolean closeIfStillOpen(
       UUID taskId, String user, String comment, boolean endStatusReview) {
-    return WorkflowUnit.forTask(taskId)
-        .ifUndecided(
-            current -> {
-              Task closed = closeTask(current, user, comment);
-              if (endStatusReview && closed.getWorkflowInstanceId() != null) {
-                PostCommitActionQueue.runOrDefer(() -> endStatusReviewProcess(closed, user));
-              }
-            });
-  }
-
-  /** The catalog cancellation has committed even if the surrounding Flowable command rolls back. */
-  private void endStatusReviewProcess(Task closed, String user) {
-    TransactionContext transaction = Context.getTransactionContext();
-    if (transaction == null) {
-      endWorkflowProcess(closed, user);
-    } else {
-      TransactionListener endWaitingProcess = ignored -> endWorkflowProcess(closed, user);
-      transaction.addTransactionListener(TransactionState.COMMITTED, endWaitingProcess);
-      transaction.addTransactionListener(TransactionState.ROLLED_BACK, endWaitingProcess);
-    }
+    return writeHooks().closeIfStillOpen(taskId, user, comment, endStatusReview);
   }
 
   @Override
@@ -2283,7 +2104,7 @@ public class TaskRepository extends EntityRepository<Task> {
 
   @Override
   protected void flushInOneTransaction(final List<Task> tasks, final Runnable work) {
-    if (tasks.stream().anyMatch(OntologyApprovalWorkflow::isReview)) {
+    if (tasks.stream().anyMatch(TaskKinds::isOntologyReview)) {
       executeInTransaction(
           () -> {
             work.run();
@@ -2346,15 +2167,6 @@ public class TaskRepository extends EntityRepository<Task> {
 
       Map<String, Object> variables = new LinkedHashMap<>();
       variables.putAll(TaskWorkflowLifecycleResolver.buildWorkflowStartVariables(task));
-      variables.putAll(OntologyApprovalWorkflow.startVariables(task));
-      if (task.getAbout() != null && !nullOrEmpty(task.getAbout().getFullyQualifiedName())) {
-        variables.put(
-            getNamespacedVariableName(GLOBAL_NAMESPACE, RELATED_ENTITY_VARIABLE),
-            EntityUtil.buildEntityLink(
-                task.getAbout().getType(), task.getAbout().getFullyQualifiedName()));
-      }
-      variables.put(
-          getNamespacedVariableName(GLOBAL_NAMESPACE, UPDATED_BY_VARIABLE), task.getUpdatedBy());
       variables.put(
           WorkflowStartVariables.TASK_FORM_SCHEMA_ID,
           task.getTaskFormSchemaId() != null ? task.getTaskFormSchemaId().toString() : null);
@@ -2366,11 +2178,7 @@ public class TaskRepository extends EntityRepository<Task> {
           WorkflowStartVariables.AUTO_ASSIGN_OWNERS,
           TaskWorkflowLifecycleResolver.isOwnerAutoAssignmentEnabled(workflowDefinition));
 
-      WorkflowHandler.getInstance()
-          .triggerByKey(
-              getTriggerWorkflowId(workflowDefinition.getFullyQualifiedName()),
-              task.getId().toString(),
-              variables);
+      writeHooks().startRun(task, workflowDefinition.getFullyQualifiedName(), variables);
       return true;
     } catch (Exception e) {
       LOG.error(
@@ -2492,14 +2300,13 @@ public class TaskRepository extends EntityRepository<Task> {
         org.openmetadata.schema.type.change.ChangeSource changeSource) {
       super(original, updated, operation, changeSource);
       setUseOptimisticLocking(
-          OntologyApprovalWorkflow.isReview(original)
+          TaskKinds.isOntologyReview(original)
               || !Objects.equals(original.getReviewVotes(), updated.getReviewVotes()));
     }
 
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
-      OntologyApprovalWorkflow.requireUnchangedTarget(original, updated);
-      OntologyApprovalWorkflow.cancel(updated);
+      writeHooks().beforeUpdate(original, updated);
       preserveComments();
       updateAssignees();
       updateTaskReviewers();

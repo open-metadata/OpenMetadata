@@ -21,7 +21,6 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.withSettings;
@@ -31,13 +30,11 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
-import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskResolution;
 import org.openmetadata.schema.type.TaskResolutionType;
-import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.RestUtil.PutResponse;
 
@@ -99,11 +96,15 @@ class TaskRepositoryLifecycleEventTest {
   }
 
   private static void resolve(TaskRepository repository, Task task, boolean inMigration) {
-    try (MockedStatic<WorkflowHandler> workflowHandler = mockStatic(WorkflowHandler.class)) {
-      workflowHandler.when(WorkflowHandler::isMigrationContext).thenReturn(inMigration);
-      repository.resolveTask(
-          task, new TaskResolution().withType(TaskResolutionType.Cancelled), USER);
-    }
+    TaskWriteHooks hooks =
+        new TaskWriteHooks() {
+          @Override
+          public boolean inMigration() {
+            return inMigration;
+          }
+        };
+    doReturn(hooks).when(repository).writeHooks();
+    repository.resolveTask(task, new TaskResolution().withType(TaskResolutionType.Cancelled), USER);
   }
 
   private static Task openTask() {

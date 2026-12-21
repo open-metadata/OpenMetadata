@@ -34,6 +34,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.tasks.TaskKinds;
 import org.openmetadata.service.tasks.TaskResolutionScope;
 
 /** Post-commit updates to the review task of a change request: closing it, or explaining a hold. */
@@ -43,9 +44,7 @@ public final class ChangeRequestTasks {
 
   /** A task that reviews a change request names the request in its payload. */
   public static boolean reviewsChangeRequest(Task task) {
-    return task.getPayload() != null
-        && JsonUtils.getMap(task.getPayload()).get(ChangePreviewUtils.CHANGE_REQUEST_ID_KEY)
-            != null;
+    return TaskKinds.reviewsChangeRequest(task);
   }
 
   /** Adds a governance-bot comment to the review task, so its reviewers and requester see it. */

@@ -332,6 +332,7 @@ public final class Entity {
   public static final String ORGANIZATION_NAME = "Organization";
   public static final String ORGANIZATION_POLICY_NAME = "OrganizationPolicy";
   public static final String INGESTION_BOT_NAME = "ingestion-bot";
+  public static final String GOVERNANCE_BOT_NAME = "governance-bot";
   public static final String ALL_RESOURCES = "All";
 
   public static final String DOCUMENT = "document";
