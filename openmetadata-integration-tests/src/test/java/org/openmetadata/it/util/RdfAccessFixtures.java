@@ -251,7 +251,10 @@ public final class RdfAccessFixtures implements AutoCloseable {
             Entity.getCollectionDAO().appExtensionTimeSeriesDao().delete(appId.toString(), STATUS));
   }
 
-  /** The test class must be {@code @Isolated}: the policy is shared and edited while {@code body} runs. */
+  /**
+   * The test class must run alone ({@code @Tag(TestLane.SERIAL)}): the policy is shared and edited
+   * while {@code body} runs.
+   */
   public void withoutDefaultSparqlGrant(final ThrowingRunnable body) throws Exception {
     final Optional<Rule> removed = removeDefaultGrant();
     try {

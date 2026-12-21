@@ -85,8 +85,8 @@ import org.openmetadata.sdk.network.RequestOptions;
  * entities of its target type (dataProduct/domain/glossaryTerm), so while these tests seed
  * forms, any parallel test class that creates a governance entity (e.g. {@code
  * DataInsightAggregationIT} creating GlossaryTerms) would be rejected mid-flight by the
- * server-side validator. {@code @Isolated} ensures no other class runs concurrently with this
- * one. Within this class the tests also run {@code SAME_THREAD} because IntakeForm is
+ * server-side validator. {@link TestLane#SERIAL} ensures no other class runs concurrently with
+ * this one. Within this class the tests also run {@code SAME_THREAD} because IntakeForm is
  * singleton-per-entityType — parallel methods would collide on the uniqueness constraint.
  */
 // IntakeForms apply server-wide per entity type; serialize with all other ITs

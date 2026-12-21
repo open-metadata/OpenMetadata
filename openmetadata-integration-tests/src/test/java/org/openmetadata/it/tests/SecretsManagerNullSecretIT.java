@@ -106,8 +106,8 @@ import org.openmetadata.service.util.RequestEntityCache;
  * (the Snowflake driver, for one) would happily use as a real password.
  *
  * <p>The suite's server runs the {@code db} secrets manager, so the class swaps in the in-memory
- * external manager for the duration of the test and restores the original afterwards. {@code
- * @Isolated} keeps any other test class from observing the swapped singleton.
+ * external manager for the duration of the test and restores the original afterwards. {@link
+ * TestLane#SERIAL} keeps any other test class from observing the swapped singleton.
  */
 // swaps the process-wide secrets manager singleton
 @Tag(TestLane.SERIAL)

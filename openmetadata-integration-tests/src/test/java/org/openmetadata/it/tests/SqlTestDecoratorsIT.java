@@ -25,7 +25,8 @@ import org.openmetadata.service.Entity;
  *
  * <p>These three classes are the measuring instruments: if the counter miscounts or the probe fires
  * twice, every assertion made with them is quietly wrong. Each decorator installs itself into the
- * application's live Jdbi, so this class is {@code @Isolated} and every use is try-with-resources.
+ * application's live Jdbi, so this class runs alone ({@link TestLane#SERIAL}) and every use is
+ * try-with-resources.
  */
 // Temporarily decorates the application's SQL logger and transaction handler
 @Tag(TestLane.SERIAL)
