@@ -63,7 +63,7 @@ class TaskRepositoryRecordReviewVotesTest {
 
   @BeforeEach
   void setUp() {
-    CollectionDAO daoCollection = mock(CollectionDAO.class);
+    final CollectionDAO daoCollection = mock(CollectionDAO.class);
     taskDAO = mock(CollectionDAO.TaskDAO.class);
     when(daoCollection.taskDAO()).thenReturn(taskDAO);
     when(daoCollection.relationshipDAO())
@@ -87,18 +87,18 @@ class TaskRepositoryRecordReviewVotesTest {
     RequestEntityCache.clear();
     EntityRepository.CACHE_WITH_ID.invalidateAll();
     EntityRepository.CACHE_WITH_NAME.invalidateAll();
-    Entity.setEntityRelationshipRepository(null);
-    Entity.setCollectionDAO(null);
+    Entity.cleanup();
   }
 
   @Test
   void recordReviewVotesIgnoresStaleRequestCacheEntry() {
-    UUID taskId = UUID.randomUUID();
+    final UUID taskId = UUID.randomUUID();
     seedCommitted(task(taskId, VERSION_ONE, List.of()));
     repository.get(null, taskId, repository.getFields("*"));
     committed.set(task(taskId, VERSION_TWO, List.of()));
 
-    Task result = repository.recordReviewVotes(taskId, List.of(vote(VOTER_ALICE)), VOTER_ALICE);
+    final Task result =
+        repository.recordReviewVotes(taskId, List.of(vote(VOTER_ALICE)), VOTER_ALICE);
 
     assertEquals(1, writeAttempts.get());
     assertEquals(1, result.getReviewVotes().size());
@@ -107,11 +107,12 @@ class TaskRepositoryRecordReviewVotesTest {
 
   @Test
   void recordReviewVotesRetriesWithFreshReadAfterConflict() {
-    UUID taskId = UUID.randomUUID();
+    final UUID taskId = UUID.randomUUID();
     seedCommitted(task(taskId, VERSION_TWO, List.of()));
     conflictNextWrite.set(true);
 
-    Task result = repository.recordReviewVotes(taskId, List.of(vote(VOTER_ALICE)), VOTER_ALICE);
+    final Task result =
+        repository.recordReviewVotes(taskId, List.of(vote(VOTER_ALICE)), VOTER_ALICE);
 
     assertEquals(2, writeAttempts.get());
     assertEquals(2, result.getReviewVotes().size());
@@ -121,7 +122,7 @@ class TaskRepositoryRecordReviewVotesTest {
 
   @Test
   void recordReviewVotesRethrowsAfterMaxConflictAttempts() {
-    UUID taskId = UUID.randomUUID();
+    final UUID taskId = UUID.randomUUID();
     seedCommitted(task(taskId, VERSION_ONE, List.of()));
     alwaysConflict.set(true);
 
@@ -133,10 +134,10 @@ class TaskRepositoryRecordReviewVotesTest {
 
   @Test
   void storeWithVersionInvalidatesRequestCacheOnConflict() {
-    UUID taskId = UUID.randomUUID();
-    Task initial = task(taskId, VERSION_ONE, List.of());
+    final UUID taskId = UUID.randomUUID();
+    final Task initial = task(taskId, VERSION_ONE, List.of());
     seedCommitted(initial);
-    Fields allFields = repository.getFields("*");
+    final Fields allFields = repository.getFields("*");
     repository.get(null, taskId, allFields);
     when(taskDAO.updateWithVersion(
             eq(TABLE_NAME), eq(NAME_HASH_COLUMN), any(), any(), any(), any()))
@@ -156,10 +157,10 @@ class TaskRepositoryRecordReviewVotesTest {
 
   @Test
   void lockAndValidateVersionInvalidatesRequestCacheOnConflict() {
-    UUID taskId = UUID.randomUUID();
-    Task initial = task(taskId, VERSION_ONE, List.of());
+    final UUID taskId = UUID.randomUUID();
+    final Task initial = task(taskId, VERSION_ONE, List.of());
     seedCommitted(initial);
-    Fields allFields = repository.getFields("*");
+    final Fields allFields = repository.getFields("*");
     repository.get(null, taskId, allFields);
     sideEffectingStorage.set(true);
     when(taskDAO.findVersionByIdForUpdate(TABLE_NAME, taskId))
@@ -177,13 +178,13 @@ class TaskRepositoryRecordReviewVotesTest {
             Task.class));
   }
 
-  private void seedCommitted(Task task) {
+  private void seedCommitted(final Task task) {
     committed.set(task);
     when(taskDAO.findEntityById(task.getId(), Include.NON_DELETED))
         .thenAnswer(invocation -> JsonUtils.deepCopy(committed.get(), Task.class));
   }
 
-  private static Task task(UUID id, double version, List<TaskReviewVote> votes) {
+  private static Task task(final UUID id, final double version, final List<TaskReviewVote> votes) {
     return new Task()
         .withId(id)
         .withName("TASK-" + id)
@@ -194,7 +195,7 @@ class TaskRepositoryRecordReviewVotesTest {
         .withReviewVotes(votes);
   }
 
-  private static TaskReviewVote vote(String voterName) {
+  private static TaskReviewVote vote(final String voterName) {
     return new TaskReviewVote()
         .withStage(STAGE_REVIEW)
         .withDecision(TaskReviewVoteDecision.Approved)
@@ -204,10 +205,11 @@ class TaskRepositoryRecordReviewVotesTest {
   private final class OptimisticTaskRepository extends TaskRepository {
 
     @Override
-    public void setFields(Task entity, Fields fields, RelationIncludes relationIncludes) {}
+    public void setFields(
+        final Task entity, final Fields fields, final RelationIncludes relationIncludes) {}
 
     @Override
-    protected void setInheritedFields(Task entity, Fields fields) {}
+    protected void setInheritedFields(final Task entity, final Fields fields) {}
 
     @Override
     protected boolean isStoragePreparationSideEffecting() {
@@ -215,7 +217,7 @@ class TaskRepositoryRecordReviewVotesTest {
     }
 
     @Override
-    Task persistLifecycleChange(Task original, Task updated, String user) {
+    Task persistLifecycleChange(final Task original, final Task updated, final String user) {
       writeAttempts.incrementAndGet();
       if (alwaysConflict.get()) {
         throw new PreconditionFailedException("Concurrent update");
@@ -224,11 +226,11 @@ class TaskRepositoryRecordReviewVotesTest {
         committed.set(task(original.getId(), VERSION_THREE, List.of(vote(VOTER_BOB))));
         throw new PreconditionFailedException("Concurrent update");
       }
-      Task current = committed.get();
+      final Task current = committed.get();
       if (!original.getVersion().equals(current.getVersion())) {
         throw new PreconditionFailedException("Version mismatch");
       }
-      Task saved = JsonUtils.deepCopy(updated, Task.class);
+      final Task saved = JsonUtils.deepCopy(updated, Task.class);
       saved.setVersion(current.getVersion() + 0.1);
       committed.set(saved);
       return saved;

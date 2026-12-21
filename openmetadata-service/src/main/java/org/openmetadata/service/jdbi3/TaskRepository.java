@@ -1957,13 +1957,14 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   /** Project durable workflow votes, retrying when a concurrent task update wins. */
-  public Task recordReviewVotes(UUID taskId, List<TaskReviewVote> votes, String updatedBy) {
+  public Task recordReviewVotes(
+      final UUID taskId, final List<TaskReviewVote> votes, final String updatedBy) {
     Task persisted = null;
     int attempt = 1;
     while (persisted == null) {
       try {
         persisted = tryRecordReviewVotes(taskId, votes, updatedBy);
-      } catch (PreconditionFailedException conflict) {
+      } catch (final PreconditionFailedException conflict) {
         if (attempt >= REVIEW_VOTE_WRITE_ATTEMPTS) {
           throw conflict;
         }
@@ -1973,7 +1974,8 @@ public class TaskRepository extends EntityRepository<Task> {
     return persisted;
   }
 
-  private Task tryRecordReviewVotes(UUID taskId, List<TaskReviewVote> votes, String updatedBy) {
+  private Task tryRecordReviewVotes(
+      final UUID taskId, final List<TaskReviewVote> votes, final String updatedBy) {
     final Task result;
     // Enter a fresh scope per attempt so a Task cached earlier in the HTTP request (or by a
     // conflicted attempt) cannot feed a stale version into optimistic locking.
@@ -2010,8 +2012,8 @@ public class TaskRepository extends EntityRepository<Task> {
    * version and a changeDescription that describes exactly this change, and record its change
    * event.
    */
-  Task persistLifecycleChange(Task original, Task updated, String user) {
-    PutResponse<Task> response = update(null, original, updated, user);
+  Task persistLifecycleChange(final Task original, final Task updated, final String user) {
+    final PutResponse<Task> response = update(null, original, updated, user);
     recordTaskChangeEvent(response, user);
     return response.getEntity();
   }
