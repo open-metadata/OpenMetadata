@@ -18,6 +18,7 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
@@ -54,6 +55,7 @@ class TermRelationMetadataCodecTest {
     assertEquals(TermRelationMetadataCodec.DEFAULT_RELATION_TYPE, metadata.getRelationType());
     assertEquals(RelationProvenance.MANUAL, metadata.getProvenance());
     assertEquals(EntityStatus.UNPROCESSED, metadata.getStatus());
+    assertNull(metadata.getAuthoredRelationType());
   }
 
   @Test
