@@ -20,7 +20,7 @@ import { useTestCaseStore } from '../../components/DataQuality/IncidentManager/u
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
 import { DetailPageWidgetKeys } from '../../enums/CustomizeDetailPage.enum';
-import { EntityTabs } from '../../enums/entity.enum';
+import { EntityTabs, EntityType } from '../../enums/entity.enum';
 import { ResourceEntity } from '../../enums/permissions.enum';
 import { TableType } from '../../generated/entity/data/table';
 import {
@@ -1143,7 +1143,12 @@ describe('TableDetailsPageV1 data quality indicator', () => {
 
     await renderPage();
 
-    await waitFor(() => expect(getDataQualityLineage).toHaveBeenCalled());
+    await waitFor(() =>
+      expect(getDataQualityLineage).toHaveBeenCalledWith(expect.any(String), {
+        upstreamDepth: 1,
+        type: EntityType.TABLE,
+      })
+    );
 
     expect(getListTestCaseIncidentStatus).not.toHaveBeenCalled();
     expect(screen.queryByTestId('dq-indicator')).not.toBeInTheDocument();

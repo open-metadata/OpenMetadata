@@ -480,7 +480,8 @@ public class OpenSearchClient implements SearchClient {
       boolean includeDeleted,
       String entityType,
       Long startTime,
-      Long endTime)
+      Long endTime,
+      UUID rootId)
       throws IOException {
     return ensureLineageBuilder()
         .getLineagePaginationInfo(
@@ -491,7 +492,8 @@ public class OpenSearchClient implements SearchClient {
             includeDeleted,
             entityType,
             startTime,
-            endTime);
+            endTime,
+            rootId);
   }
 
   @Override
@@ -547,13 +549,14 @@ public class OpenSearchClient implements SearchClient {
   @Override
   public Response searchDataQualityLineage(
       String fqn,
+      UUID rootId,
       int upstreamDepth,
       String queryFilter,
       boolean deleted,
       SubjectContext subjectContext)
       throws IOException {
     return searchManager.searchDataQualityLineage(
-        fqn, upstreamDepth, queryFilter, deleted, subjectContext);
+        fqn, rootId, upstreamDepth, queryFilter, deleted, subjectContext);
   }
 
   @Override

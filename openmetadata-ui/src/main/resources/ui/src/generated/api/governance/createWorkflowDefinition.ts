@@ -70,7 +70,12 @@ export interface WorkflowConfiguration {
 export interface LifecycleConfiguration {
     entityType: EntityType;
     gates:      LifecycleGate[];
-    version:    number;
+    /**
+     * Moves besides the onboarding path, from the stages each one lists or from any stage, to
+     * any stage, made when a user requests them and their approvers approve.
+     */
+    transitions?: LifecycleTransition[];
+    version:      number;
 }
 
 export enum EntityType {
@@ -128,7 +133,10 @@ export enum ValueType {
  * entityStatus property have no lifecycle. When a create request omits the stage, the
  * server assigns the entity type's initial stage.
  *
- * Stage the asset is in while the approval is pending.
+ * The stage the asset moves to.
+ *
+ * Stage the asset is in while the approval is pending. Left out for a move made from any
+ * stage, whose task names the stage the asset is in when it is asked.
  *
  * Stage the asset moves to once approved.
  *
@@ -219,6 +227,72 @@ export interface EntityReference {
      * `dashboardService`...
      */
     type: string;
+}
+
+/**
+ * A move the lifecycle makes between two of its stages: a step of its onboarding path made
+ * on request, or a move besides that path such as In Review to Rejected, Rejected back to
+ * Draft, or any stage to Deprecated.
+ */
+export interface LifecycleTransition {
+    /**
+     * Who approves the move. A transition always names approvers, and its request is a status
+     * update task assigned to them.
+     */
+    approval?: Approval;
+    /**
+     * JSON Logic condition the asset must meet: a request for the move is refused until it
+     * holds.
+     */
+    conditions?: string;
+    /**
+     * Stages the move is made from. Empty or absent means any stage other than the one it moves
+     * to.
+     */
+    from?: EntityStatus[];
+    /**
+     * This transition is a step of the onboarding path that the lifecycle makes on request
+     * instead of automatically. The path's own stage holds the asset until the request is
+     * approved.
+     */
+    onPath?: boolean;
+    /**
+     * The stage the asset moves to.
+     */
+    to: EntityStatus;
+    /**
+     * onRequest waits until a user requests the move, which its conditions must allow and its
+     * approvers approve. Moves made once conditions are met are steps of the onboarding path.
+     */
+    trigger: Trigger;
+}
+
+/**
+ * Who approves the move. A transition always names approvers, and its request is a status
+ * update task assigned to them.
+ */
+export interface Approval {
+    /**
+     * Groups of the asset asked to approve.
+     */
+    assignees?: Assignee[];
+    /**
+     * Specific users and teams asked in addition to the groups.
+     */
+    candidates?: EntityReference[];
+}
+
+export enum Assignee {
+    Owners = "owners",
+    Reviewers = "reviewers",
+}
+
+/**
+ * onRequest waits until a user requests the move, which its conditions must allow and its
+ * approvers approve. Moves made once conditions are met are steps of the onboarding path.
+ */
+export enum Trigger {
+    OnRequest = "onRequest",
 }
 
 /**
@@ -595,9 +669,10 @@ export interface RequiredField {
  */
 export interface LifecycleMove {
     /**
-     * Stage the asset is in while the approval is pending.
+     * Stage the asset is in while the approval is pending. Left out for a move made from any
+     * stage, whose task names the stage the asset is in when it is asked.
      */
-    stage: EntityStatus;
+    stage?: EntityStatus;
     /**
      * Stage the asset moves to once approved.
      */

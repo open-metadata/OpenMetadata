@@ -18,6 +18,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
@@ -190,8 +191,9 @@ class LineageRepositoryTest {
   void columnImpactExportAsksForEveryNodeOfALayerThatOneSearchCanReturn() throws Exception {
     ArgumentCaptor<SearchLineageRequest> request =
         ArgumentCaptor.forClass(SearchLineageRequest.class);
-    when(searchRepository.searchLineageWithDirection(request.capture(), any()))
-        .thenThrow(new IllegalStateException("request captured"));
+    doThrow(new IllegalStateException("request captured"))
+        .when(searchRepository)
+        .searchLineageWithDirection(request.capture(), any());
     ColumnImpactExportArgs args =
         new ColumnImpactExportArgs()
             .setFqn("service.db.schema.shared_name")
@@ -201,7 +203,7 @@ class LineageRepositoryTest {
 
     assertThrows(
         IllegalStateException.class,
-        () -> new LineageRepository().exportColumnImpactCsvAsync(args, null));
+        () -> new LineageRepository().exportColumnImpactCsvAsync(args, null, null));
     assertEquals(AbstractLineageGraphBuilder.MAX_SEARCH_HITS, request.getValue().getLayerSize());
     assertEquals(1, request.getValue().getDownstreamDepth());
     assertEquals(0, request.getValue().getUpstreamDepth());
@@ -224,6 +226,28 @@ class LineageRepositoryTest {
         .forEach(
             exported ->
                 assertEquals(AbstractLineageGraphBuilder.MAX_SEARCH_HITS, exported.getLayerSize()));
+  }
+
+  @Test
+  void columnImpactExportStartsAtTheResolvedRoot() throws Exception {
+    UUID rootId = UUID.randomUUID();
+    ArgumentCaptor<SearchLineageRequest> request =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    doThrow(new IllegalStateException("request captured"))
+        .when(searchRepository)
+        .searchLineageWithDirection(request.capture(), any());
+    ColumnImpactExportArgs args =
+        new ColumnImpactExportArgs()
+            .setFqn("service.db.schema.shared_name")
+            .setEntityType(Entity.TABLE)
+            .setDirection(LineageDirection.DOWNSTREAM)
+            .setDepth(1);
+
+    assertThrows(
+        IllegalStateException.class,
+        () -> new LineageRepository().exportColumnImpactCsvAsync(args, rootId, null));
+    assertEquals(Entity.TABLE, request.getValue().getEntityType());
+    assertEquals(rootId, request.getValue().getRootId());
   }
 
   private static SearchClient lineageSearchClient() {
