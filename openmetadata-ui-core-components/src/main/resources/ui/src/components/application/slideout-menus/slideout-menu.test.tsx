@@ -100,6 +100,14 @@ describe('SlideoutMenu', () => {
       ).toBeTruthy();
     });
 
+    it('renders a node title as given, without wrapping it in a second heading', () => {
+      renderHeader({ title: <h3 data-testid="own-title">Custom</h3> });
+
+      expect(screen.getAllByRole('heading')).toHaveLength(1);
+      expect(screen.getByTestId('own-title').tagName).toBe('H3');
+      expect(screen.queryByTestId('form-heading')).not.toBeInTheDocument();
+    });
+
     it('renders no heading block without a title, subtitle or icon', () => {
       renderHeader({ title: undefined, subtitle: undefined, icon: undefined });
 

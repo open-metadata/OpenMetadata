@@ -270,13 +270,16 @@ Content.displayName = 'SlideoutContent';
 
 interface SlideoutHeaderProps
   extends Omit<ComponentPropsWithRef<'header'>, 'title'> {
-  /** 16/500 on one line, and it names the dialog when the menu has no `aria-label`. */
+  /**
+   * A string renders as the 16/500 one-line heading, which names the dialog when the menu has no
+   * `aria-label`. A node renders as given, for a caller that brings its own heading.
+   */
   title?: ReactNode;
   /** One 14/400 line under the title, cut with an ellipsis. */
   subtitle?: ReactNode;
   /** Shown before the title, such as a `FeaturedIcon`. */
   icon?: ReactNode;
-  /** `data-testid` for the title. */
+  /** `data-testid` for a string title's heading. */
   titleTestId?: string;
   onClose?: () => void;
   /** Omit the built-in close control when the caller already supplies one. */
@@ -298,7 +301,7 @@ const SlideoutHeading = ({
   <div className="tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-3">
     {icon}
     <div className="tw:flex tw:min-w-0 tw:flex-col">
-      {title && (
+      {typeof title === 'string' ? (
         <AriaHeading
           // `m-0`: the app's legacy base CSS gives every heading a 0.5em bottom margin.
           className="tw:m-0 tw:truncate tw:text-md tw:font-medium tw:text-primary"
@@ -307,6 +310,9 @@ const SlideoutHeading = ({
           slot="title">
           {title}
         </AriaHeading>
+      ) : (
+        // A node is the caller's own heading: wrapping it would nest headings.
+        title
       )}
       {subtitle && (
         // A div, so a rich subtitle (a path, inline badges) stays valid markup.
