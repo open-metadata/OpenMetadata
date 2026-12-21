@@ -59,7 +59,9 @@ final class ScrolledChildPages implements ChildChunkAccessRefresh.ChildPages {
     }
     final String chunkIndex = service.getChunkIndexName();
     // Chunk writes are not refreshed, and a scroll lists only what was searchable when it opened.
-    service.executeGenericRequest("POST", "/" + chunkIndex + "/_refresh", null);
+    // A missing chunk index lists nothing, as the scroll does, rather than failing the listing.
+    service.executeGenericRequest(
+        "POST", "/" + chunkIndex + "/_refresh?ignore_unavailable=true&allow_no_indices=true", null);
     scroll(
         endpoint(List.of(chunkIndex)),
         holderPage(heldName, pageSize),

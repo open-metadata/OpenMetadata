@@ -123,7 +123,10 @@ class ScrolledChildPagesTest {
     ArgumentCaptor<String> bodies = ArgumentCaptor.forClass(String.class);
     verify(chunks, times(3))
         .executeGenericRequest(eq("POST"), endpoints.capture(), bodies.capture());
-    assertEquals("/vector_chunks/_refresh", endpoints.getAllValues().getFirst());
+    assertEquals(
+        "/vector_chunks/_refresh?ignore_unavailable=true&allow_no_indices=true",
+        endpoints.getAllValues().getFirst(),
+        "a chunk index that does not exist yet lists nothing instead of failing the listing");
     assertEquals(
         "/vector_chunks/_search?scroll=15m&ignore_unavailable=true",
         endpoints.getAllValues().get(1));
@@ -153,7 +156,7 @@ class ScrolledChildPagesTest {
             call -> {
               String endpoint = call.getArgument(1);
               String answer = page("scroll-end");
-              if (endpoint.endsWith("/_refresh")) {
+              if (endpoint.contains("/_refresh")) {
                 refreshed[0] = true;
                 answer = "{}";
               } else if (endpoint.contains("/_search?scroll=") && refreshed[0]) {
