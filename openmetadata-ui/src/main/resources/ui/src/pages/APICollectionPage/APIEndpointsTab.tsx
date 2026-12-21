@@ -162,6 +162,7 @@ function APIEndpointsTab({
       setAPIEndpointsLoading(true);
       try {
         const res = await getApiEndPoints({
+          ...params,
           paging: { ...params?.paging, ...getNameSortParams(nameSort) },
           fields: TabSpecificField.OWNERS,
           apiCollection: decodedAPICollectionFQN,
