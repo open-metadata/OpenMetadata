@@ -16,8 +16,9 @@ environment is locked. The SDK and managed Airflow APIs have independent depende
 - Build each package with the repository-pinned uv frontend and hash-checked PEP 517 isolation.
   Export build constraints from the package's own committed `uv.lock`.
 - Build the SDK wheel once and validate it with `[all]` on each supported Python minor. Validate
-  the managed API artifact with the Airflow lock alongside the tested SDK wheel. For source
-  installs, the standalone SDK check builds the SDK sdist under the SDK lock.
+  the two release wheels together through the SDK-owned Airflow runtime composition described
+  in ADR:2026-12-18-airflow-runtime-pins-follow-the-sdk-lock. The explicit source-install check
+  validates the SDK sdist under the SDK lock and the managed API sdist under the Airflow lock.
 - Use Twine from the SDK lock to check both wheels and both source distributions before either
   upload.
 

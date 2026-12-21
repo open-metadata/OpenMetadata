@@ -350,9 +350,17 @@ def smoke(uv, directory, destination):
             python,
             "-I",
             "-c",
+            "from importlib.metadata import version\n"
+            "from importlib.resources import files\n"
             "from airflow.plugins_manager import get_plugin_info\n"
             "from metadata.generated.schema.entity.services.ingestionPipelines.ingestionPipeline import IngestionPipeline\n"
             "from openmetadata_managed_apis.plugin import RestApiPlugin\n"
+            "from presidio_analyzer import AnalyzerEngine\n"
+            "assert version('openmetadata-ingestion') == version('openmetadata-managed-apis'), "
+            "'SDK and managed API versions differ'\n"
+            "resources = files('openmetadata_managed_apis')\n"
+            "assert resources.joinpath('resources/dag_runner.j2').is_file(), 'Missing dag_runner.j2'\n"
+            "assert resources.joinpath('views/templates/rest_api/index.html').is_file(), 'Missing REST API index.html'\n"
             "assert any(p['name'] == RestApiPlugin.name and p['flask_blueprints'] for p in get_plugin_info())\n"
             "print(IngestionPipeline.__name__, RestApiPlugin.name)\n",
         ],

@@ -132,7 +132,6 @@ def distribution(project, pattern):
 def check(uv, pattern, sdk_interpreters):
     sdk = distribution(SDK, pattern)
     airflow = distribution(AIRFLOW, pattern)
-    sdk_wheel = distribution(SDK, "*.whl")
     for interpreter in sdk_interpreters:
         with tempfile.TemporaryDirectory() as temporary:
             validate(
@@ -148,6 +147,15 @@ def check(uv, pattern, sdk_interpreters):
                 "assert any(files('metadata.examples').joinpath('workflows').iterdir())",
                 interpreter=interpreter,
             )
+    if pattern == "*.whl":
+        subprocess.run(
+            ["make", "validate_apis", f"SDK_WHEEL={sdk}", f"APIS_WHEEL={airflow}", f"PYTHON={sys.executable}", "ARGS="],
+            check=True,
+            cwd=ROOT,
+        )
+        return
+
+    sdk_wheel = distribution(SDK, "*.whl")
     with tempfile.TemporaryDirectory() as temporary:
         validate(
             uv,
