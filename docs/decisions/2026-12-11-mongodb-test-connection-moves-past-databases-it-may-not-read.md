@@ -8,7 +8,7 @@
   `test_get_collections_moves_past_a_database_the_user_may_not_read`,
   `test_get_collections_fails_when_every_probed_database_refuses`)
 - **Related:** ADR:2026-12-10-test-connection-probes-what-ingestion-reads,
-  open-metadata/OpenMetadata#28142, open-metadata/openmetadata-collate#8110
+  open-metadata/OpenMetadata#28142, open-metadata/openmetadata-collate#8016
 
 ## Context
 `GetCollections` listed collections in the first database the server returned, usually `admin`.
