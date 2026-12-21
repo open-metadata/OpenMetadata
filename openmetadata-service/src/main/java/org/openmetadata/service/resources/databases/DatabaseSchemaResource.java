@@ -75,7 +75,9 @@ import org.openmetadata.service.resources.EntityListSortParams;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.search.EntityRelationshipPermissionFilter;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.CSVExportResponse;
 
 @Path("/v1/databaseSchemas")
@@ -1044,12 +1046,21 @@ public class DatabaseSchemaResource
         securityContext,
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
         getResourceContextByName(fqn, deleted ? Include.ALL : Include.NON_DELETED));
+    SubjectContext subject = getSubjectContext(securityContext);
     SearchSchemaEntityRelationshipResult page =
         Entity.getSearchRepository()
             .getSchemaEntityRelationship(
-                fqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted);
+                fqn,
+                queryFilter,
+                includeSourceFields,
+                offset,
+                limit,
+                from,
+                size,
+                deleted,
+                AccessScope.forUser(subject));
     return new EntityRelationshipPermissionFilter(authorizer)
-        .filterSchema(securityContext, getSubjectContext(securityContext), page, fqn);
+        .filterSchema(securityContext, subject, page, fqn);
   }
 
   @Override

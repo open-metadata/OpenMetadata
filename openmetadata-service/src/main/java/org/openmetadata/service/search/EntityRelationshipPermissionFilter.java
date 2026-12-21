@@ -85,9 +85,10 @@ public class EntityRelationshipPermissionFilter {
   }
 
   /**
-   * A schema's graph starts from every table of the schema, none of which has been authorized, so
-   * a table the caller cannot view is removed as well, and the total drops by the tables removed
-   * from this page.
+   * A schema's graph starts from every table of the page, none of which has been authorized, so a
+   * table the caller cannot view is removed as well. The page was searched with the caller's search
+   * access, which also sets its offset and total; those are left as the search counted them, so
+   * they stay the same from page to page.
    */
   public SearchSchemaEntityRelationshipResult filterSchema(
       SecurityContext securityContext,
@@ -97,20 +98,9 @@ public class EntityRelationshipPermissionFilter {
     if (needsFiltering(subjectContext) && page != null && page.getData() != null) {
       SearchEntityRelationshipResult graph = page.getData();
       Set<String> tables = tablesOf(graph, schemaFqn);
-      Visibility visibility = decide(securityContext, graph, tables, false);
-      int before = tables.size();
-      Set<String> kept = new HashSet<>(tables);
-      kept.removeIf(fqn -> !visibility.isViewable(fqn));
-      retainOnly(graph, visibility);
-      reduceTotal(page, before - kept.size());
+      retainOnly(graph, decide(securityContext, graph, tables, false));
     }
     return page;
-  }
-
-  private static void reduceTotal(SearchSchemaEntityRelationshipResult page, int removedTables) {
-    if (page.getPaging() != null && page.getPaging().getTotal() != null) {
-      page.getPaging().setTotal(Math.max(0, page.getPaging().getTotal() - removedTables));
-    }
   }
 
   private static Set<String> tablesOf(SearchEntityRelationshipResult graph, String schemaFqn) {
@@ -133,11 +123,6 @@ public class EntityRelationshipPermissionFilter {
     /** A node of this graph is kept by reachability; any other asset by its own view decision. */
     boolean keepsEntryEnd(UUID id) {
       return graphIds.contains(id) ? reachable.contains(id) : viewable.contains(id);
-    }
-
-    boolean isViewable(String fqn) {
-      UUID id = nodeIds.get(fqn);
-      return id != null && viewable.contains(id);
     }
 
     boolean keeps(String fqn) {

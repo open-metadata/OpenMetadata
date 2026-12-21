@@ -23,6 +23,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -40,6 +41,8 @@ import org.openmetadata.service.search.lineage.MissingLineageEntityException;
 import org.openmetadata.service.search.vector.client.EmbeddingClient;
 import os.org.opensearch.client.json.JsonData;
 import os.org.opensearch.client.opensearch.OpenSearchClient;
+import os.org.opensearch.client.opensearch._types.FieldValue;
+import os.org.opensearch.client.opensearch._types.query_dsl.Query;
 import os.org.opensearch.client.opensearch.core.SearchRequest;
 import os.org.opensearch.client.opensearch.core.SearchResponse;
 import os.org.opensearch.client.opensearch.core.search.Hit;
@@ -410,7 +413,8 @@ class OsUtilsTest {
             "{\"query\":{\"term\":{\"owner\":\"bot\"}}}",
             5,
             10,
-            true);
+            true,
+            UnaryOperator.identity());
 
     assertSame(searchResponse, result);
     SearchRequest request = requestCaptor.getValue();
@@ -427,10 +431,61 @@ class OsUtilsTest {
 
     SearchResponse<JsonData> result =
         OsUtils.searchEntitiesWithLimitOffset(
-            client, "table_search_index", "{invalid", 0, 2, false);
+            client, "table_search_index", "{invalid", 0, 2, false, UnaryOperator.identity());
 
     assertSame(searchResponse, result);
     assertNotNull(requestCaptor.getValue().query());
+  }
+
+  @Test
+  void testSearchEntitiesWithLimitOffsetWrapsTheWholeQueryInTheCallersAccess() throws Exception {
+    ArgumentCaptor<SearchRequest> requestCaptor = ArgumentCaptor.forClass(SearchRequest.class);
+    when(client.search(requestCaptor.capture(), eq(JsonData.class))).thenReturn(searchResponse);
+
+    OsUtils.searchEntitiesWithLimitOffset(
+        client,
+        "table_search_index",
+        "{\"query\":{\"term\":{\"owner\":\"bot\"}}}",
+        0,
+        2,
+        false,
+        EntitiesWithLimitOffsetAccess::restrict);
+
+    Query query = requestCaptor.getValue().query();
+    assertEquals(List.of(EntitiesWithLimitOffsetAccess.CALLER), query.bool().filter());
+    Query searched = query.bool().must().get(0);
+    assertEquals("deleted", searched.bool().must().get(0).term().field());
+    assertEquals(1, searched.bool().filter().size());
+  }
+
+  @Test
+  void testSearchEntitiesWithLimitOffsetKeepsTheCallersAccessWhenTheFilterCannotBeParsed()
+      throws Exception {
+    ArgumentCaptor<SearchRequest> requestCaptor = ArgumentCaptor.forClass(SearchRequest.class);
+    when(client.search(requestCaptor.capture(), eq(JsonData.class))).thenReturn(searchResponse);
+
+    OsUtils.searchEntitiesWithLimitOffset(
+        client,
+        "table_search_index",
+        "{invalid",
+        0,
+        2,
+        false,
+        EntitiesWithLimitOffsetAccess::restrict);
+
+    Query query = requestCaptor.getValue().query();
+    assertEquals(List.of(EntitiesWithLimitOffsetAccess.CALLER), query.bool().filter());
+    assertEquals("deleted", query.bool().must().get(0).term().field());
+  }
+
+  /** Stands in for the caller's search access: a filter only it adds. */
+  private static final class EntitiesWithLimitOffsetAccess {
+    static final Query CALLER =
+        Query.of(q -> q.term(t -> t.field("callerAccess").value(FieldValue.of(true))));
+
+    static Query restrict(Query query) {
+      return Query.of(q -> q.bool(b -> b.must(query).filter(CALLER)));
+    }
   }
 
   @Test

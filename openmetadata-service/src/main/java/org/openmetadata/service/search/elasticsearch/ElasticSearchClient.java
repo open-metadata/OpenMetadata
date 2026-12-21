@@ -176,7 +176,7 @@ public class ElasticSearchClient implements SearchClient {
     entityRelationshipGraphBuilder = new ESEntityRelationshipGraphBuilder(newClient);
     this.nlqService = nlqService;
     indexManager = new ElasticSearchIndexManager(newClient, clusterAlias);
-    entityManager = new ElasticSearchEntityManager(newClient);
+    entityManager = new ElasticSearchEntityManager(newClient, rbacConditionEvaluator);
     genericManager = new ElasticSearchGenericManager(newClient);
     aggregationManager = new ElasticSearchAggregationManager(newClient, rbacConditionEvaluator);
     dataInsightAggregatorManager =
@@ -1210,10 +1210,11 @@ public class ElasticSearchClient implements SearchClient {
       int limit,
       int from,
       int size,
-      boolean deleted)
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
     return entityManager.getSchemaEntityRelationship(
-        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted);
+        schemaFqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted, scope);
   }
 
   @Override

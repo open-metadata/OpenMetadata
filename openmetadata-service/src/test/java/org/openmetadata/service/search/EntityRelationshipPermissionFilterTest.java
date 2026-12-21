@@ -145,19 +145,24 @@ class EntityRelationshipPermissionFilterTest {
     verify(viewFilter, never()).viewableIds(any(SecurityContext.class), any(List.class));
   }
 
+  /**
+   * The schema's tables are searched with the caller's access, so the total already counts only
+   * tables it may view; a table the view check still removes does not change the total page by
+   * page.
+   */
   @Test
-  void aSchemaTotalDropsByTheDeniedTablesOfThePage() {
+  void aSchemaTotalIsTheTotalTheCallersSearchCounted() {
     SearchEntityRelationshipResult graph = graph();
     SearchSchemaEntityRelationshipResult page =
         new SearchSchemaEntityRelationshipResult()
             .withData(graph)
-            .withPaging(new Paging().withTotal(4));
+            .withPaging(new Paging().withOffset(2).withLimit(2).withTotal(4));
     viewableAre(rootId, viewableId, behindDeniedId);
 
     filter.filterSchema(securityContext, subject(false), page, SCHEMA);
 
     assertEquals(Set.of(fqn("root"), fqn("viewable"), fqn("behind")), graph.getNodes().keySet());
-    assertEquals(3, page.getPaging().getTotal());
+    assertEquals(new Paging().withOffset(2).withLimit(2).withTotal(4), page.getPaging());
   }
 
   @Test

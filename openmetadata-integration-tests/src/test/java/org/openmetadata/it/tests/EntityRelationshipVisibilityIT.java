@@ -17,10 +17,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.RestrictedCallers;
 import org.openmetadata.it.util.RestrictedCallers.Caller;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateTable;
@@ -34,6 +38,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 
@@ -49,15 +54,22 @@ import org.openmetadata.service.Entity;
  * behindUp <- deniedUp <- root <- deniedDown <- behindDown ... (root refers to deniedUp)
  * viewableUp <- root <- viewableDown
  * </pre>
+ *
+ * <p>The schema route searches the schema's tables with the caller's search access, which follows
+ * the Search enforcement switch, so the class holds that switch.
  */
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.CONCURRENT)
+@ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
 class EntityRelationshipVisibilityIT {
 
   private static final String PII_SENSITIVE = "PII.Sensitive";
   private static final String TAG_DENY = "matchAnyTag('" + PII_SENSITIVE + "')";
   private static final String TABLE_ROUTE = "/v1/tables/entityRelationship";
   private static final Duration INDEXING_TIMEOUT = Duration.ofSeconds(120);
+  private static final int SCHEMA_PAGE_LIMIT = 2;
+  private static final int SCHEMA_DENIED_TABLES = 4;
+  private static final int SCHEMA_VIEWABLE_TABLES = 3;
 
   private record Fixture(
       DatabaseSchema schema,
@@ -91,9 +103,13 @@ class EntityRelationshipVisibilityIT {
             RestrictedCallers.restrictedBot(ns, Entity.TABLE, TAG_DENY),
             RestrictedCallers.impersonating(ns, impersonated));
 
-    limited.forEach(caller -> assertRestricted(caller, f));
-    List.of(RestrictedCallers.ordinary(ns), RestrictedCallers.admin())
-        .forEach(caller -> assertSeesEverything(caller, f));
+    List<Caller> unrestricted = List.of(RestrictedCallers.ordinary(ns), RestrictedCallers.admin());
+    whileSearchEnforced(
+        true,
+        () -> {
+          limited.forEach(caller -> assertRestricted(caller, f));
+          unrestricted.forEach(caller -> assertSeesEverything(caller, f));
+        });
   }
 
   @Test
@@ -102,8 +118,12 @@ class EntityRelationshipVisibilityIT {
     EntityReference owner = restricted.getEntityReference();
     Fixture f = fixture(ns, x -> x, create -> create.withOwners(List.of(owner)));
 
-    assertRestricted(RestrictedCallers.of(restricted), f);
-    assertSeesEverything(RestrictedCallers.admin(), f);
+    whileSearchEnforced(
+        true,
+        () -> {
+          assertRestricted(RestrictedCallers.of(restricted), f);
+          assertSeesEverything(RestrictedCallers.admin(), f);
+        });
   }
 
   @Test
@@ -117,8 +137,121 @@ class EntityRelationshipVisibilityIT {
             create -> create.withDomains(List.of(other.getFullyQualifiedName())),
             create -> create.withDomains(List.of(own.getFullyQualifiedName())));
 
-    assertRestricted(RestrictedCallers.of(restricted), f);
-    assertSeesEverything(RestrictedCallers.admin(), f);
+    whileSearchEnforced(
+        true,
+        () -> {
+          assertRestricted(RestrictedCallers.of(restricted), f);
+          assertSeesEverything(RestrictedCallers.admin(), f);
+        });
+  }
+
+  /**
+   * Tables the caller may not view sort ahead of those it may, so a page counted over every table
+   * of the schema would come back empty and a client paging up to the total would stop early. With
+   * Search enforced, the pages and the total count only the tables the caller may view. With it
+   * off, the caller's search reaches every table, as {@code /v1/search/query} does: the total
+   * counts them all, the tables it may not view are still left out, and paging up to the total
+   * still reaches every table it may view.
+   */
+  @Test
+  void schemaPages_countOnlyTablesTheCallerMayView(TestNamespace ns) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    UnaryOperator<CreateTable> tagged = create -> create.withTags(List.of(piiSensitive()));
+    Set<String> viewable = new TreeSet<>();
+    Set<String> all = new TreeSet<>();
+    for (int i = 1; i <= SCHEMA_DENIED_TABLES; i++) {
+      all.add(table(ns, schema, "er_page_a_denied_" + i, tagged).getFullyQualifiedName());
+    }
+    for (int i = 1; i <= SCHEMA_VIEWABLE_TABLES; i++) {
+      String fqn = table(ns, schema, "er_page_b_viewable_" + i, x -> x).getFullyQualifiedName();
+      viewable.add(fqn);
+      all.add(fqn);
+    }
+    awaitSchemaIndexed(schema, all.size());
+    User restricted = RestrictedCallers.userDenied(ns, "erpage", Entity.TABLE, TAG_DENY);
+
+    List<Caller> limited =
+        List.of(
+            RestrictedCallers.of(restricted),
+            RestrictedCallers.restrictedBot(ns, Entity.TABLE, TAG_DENY),
+            RestrictedCallers.impersonating(ns, restricted));
+    List<Caller> unrestricted = List.of(RestrictedCallers.ordinary(ns), RestrictedCallers.admin());
+
+    whileSearchEnforced(
+        true,
+        () -> {
+          limited.forEach(caller -> assertPages(caller, schema, viewable, viewable.size(), true));
+          unrestricted.forEach(caller -> assertPages(caller, schema, all, all.size(), true));
+        });
+    whileSearchEnforced(
+        false,
+        () -> {
+          limited.forEach(caller -> assertPages(caller, schema, viewable, all.size(), false));
+          unrestricted.forEach(caller -> assertPages(caller, schema, all, all.size(), true));
+        });
+  }
+
+  private static void whileSearchEnforced(boolean enforced, Runnable assertions) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    boolean previous =
+        RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, enforced);
+    try {
+      assertions.run();
+    } finally {
+      RbacPreferencesFixture.enforce(admin, RbacPreferencesFixture.Surface.SEARCH, previous);
+    }
+  }
+
+  /**
+   * Pages the schema route up to its total: the total is {@code total} on every page, the tables
+   * reached are exactly {@code expected}, and, when {@code fullPages}, every page but the last is
+   * full.
+   */
+  private static void assertPages(
+      Caller caller, DatabaseSchema schema, Set<String> expected, int total, boolean fullPages) {
+    String label = caller.label();
+    Set<String> reached = new TreeSet<>();
+    List<Integer> pageSizes = new ArrayList<>();
+    Set<Integer> totals = new TreeSet<>();
+    int offset = 0;
+    int pageTotal = Integer.MAX_VALUE;
+    while (offset < pageTotal && pageSizes.size() <= total) {
+      JsonNode page = get(caller, schemaPage(schema, offset));
+      Set<String> tables = nodes(page.path("data"));
+      pageTotal = page.path("paging").path("total").asInt();
+      totals.add(pageTotal);
+      pageSizes.add(tables.size());
+      reached.addAll(tables);
+      offset += SCHEMA_PAGE_LIMIT;
+    }
+    assertThat(totals).as(label + " totals").containsExactly(total);
+    assertThat(reached).as(label + " tables").isEqualTo(expected);
+    if (fullPages) {
+      assertThat(pageSizes.subList(0, pageSizes.size() - 1))
+          .as(label + " page sizes " + pageSizes)
+          .allMatch(size -> size == SCHEMA_PAGE_LIMIT);
+    }
+  }
+
+  private static String schemaPage(DatabaseSchema schema, int offset) {
+    return "/v1/databaseSchemas/entityRelationship?fqn="
+        + encodeURIComponent(schema.getFullyQualifiedName())
+        + "&limit="
+        + SCHEMA_PAGE_LIMIT
+        + "&offset="
+        + offset;
+  }
+
+  private static void awaitSchemaIndexed(DatabaseSchema schema, int tables) {
+    Caller admin = RestrictedCallers.admin();
+    await()
+        .atMost(INDEXING_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .untilAsserted(
+            () ->
+                assertThat(get(admin, schemaPage(schema, 0)).path("paging").path("total").asInt())
+                    .isEqualTo(tables));
   }
 
   /** The graph an admin gets, which shows the fixture is indexed and what the others are cut from. */
