@@ -514,11 +514,13 @@ export const PaginationCardWithControls = ({
       <div
         className={cx(
           'tw:m-0 tw:w-full tw:max-w-full tw:items-center tw:gap-x-5 tw:gap-y-3',
-          // Three columns keep the page buttons centred whether or not the
-          // size picker fills the right column.
-          minimal
-            ? 'tw:flex tw:flex-wrap tw:justify-center'
-            : 'tw:grid tw:grid-cols-[1fr_auto_1fr]'
+          minimal && 'tw:flex tw:flex-wrap tw:justify-center',
+          !minimal &&
+            onPageSizeChange &&
+            'tw:flex tw:flex-wrap tw:justify-between',
+          // Without the size picker justify-between would push the page
+          // buttons to the right edge; an empty third column keeps them centred.
+          !minimal && !onPageSizeChange && 'tw:grid tw:grid-cols-[1fr_auto_1fr]'
         )}>
         {!minimal && (
           <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-[5px] tw:justify-self-start">

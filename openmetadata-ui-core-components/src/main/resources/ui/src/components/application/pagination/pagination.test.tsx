@@ -40,4 +40,19 @@ describe('PaginationCardWithControls theme roles', () => {
       'tw:grid-cols-[1fr_auto_1fr]'
     );
   });
+
+  it('keeps the spread flex layout when the size picker is shown', () => {
+    const { getByTestId } = render(
+      <PaginationCardWithControls
+        page={1}
+        total={3}
+        onPageSizeChange={() => undefined}
+      />
+    );
+    const row = getByTestId('next').parentElement?.parentElement;
+
+    expect(getByTestId('rows-per-page-dropdown')).toBeInTheDocument();
+    expect(row).toHaveClass('tw:flex', 'tw:flex-wrap', 'tw:justify-between');
+    expect(row).not.toHaveClass('tw:grid');
+  });
 });
