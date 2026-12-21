@@ -251,7 +251,10 @@ const expectOnlyExternalDestinationsTested = async (
     name: 'Advanced Configuration',
     exact: true,
   });
+
   // The classic form opens it collapsed; the AI form may already show it.
+  await expect.element(advanced).toBeVisible();
+
   if (advanced.element().getAttribute('aria-expanded') !== 'true') {
     await userEvent.click(advanced);
   }
