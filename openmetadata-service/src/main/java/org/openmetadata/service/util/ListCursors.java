@@ -5,10 +5,11 @@ import java.util.Base64;
 import org.openmetadata.service.fernet.Fernet;
 
 /**
- * Cursors of a listing whose rows are filtered per caller. Such a cursor can point at a row the
- * caller may not read, and a plain cursor spells out that row's name and id, so it is sealed with
- * the server's Fernet key. Where no key is configured cursors stay plain
- * (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read).
+ * Cursors of a listing whose rows are filtered per caller. They are sealed with the server's
+ * Fernet key; where no key is configured they stay plain. A listing checked row by row builds its
+ * cursors from the rows it returns and takes back only sealed cursors; a listing that is not
+ * checked row by row, such as an exact scope or a registry listing, keeps plain cursors and
+ * accepts them (ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies).
  */
 public final class ListCursors {
   private static final String SEALED_PREFIX = "s.";
@@ -37,9 +38,8 @@ public final class ListCursors {
   }
 
   /**
-   * The plain cursor a sealed one stands for, for a listing that seals its cursors: a cursor the
-   * server did not issue is refused while sealing is on, since only a sealed cursor is known not
-   * to name a row the caller may not read.
+   * The plain cursor a sealed one stands for. While cursors are sealed, a listing that seals its
+   * cursors takes back only sealed ones; a plain cursor is refused.
    */
   public static String unsealIssued(String cursor) {
     if (cursor != null && !cursor.isEmpty() && sealsCursors() && !isSealed(cursor)) {

@@ -20,6 +20,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.util.ImpersonatingClients;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -60,6 +61,9 @@ public class ListCursorReadableRowsIT {
   private static final String LAYOUT =
       "hid hid hid vis hid hid hid hid hid hid hid vis vis hid vis vis hid hid hid hid hid hid hid";
 
+  /** Nothing in the listing is readable. */
+  private static final String ALL_UNREADABLE = "hid hid hid hid hid hid";
+
   /** Readable rows to the end of the listing, so the last page is cut to the limit. */
   private static final String READABLE_TAIL = "hid vis vis hid vis vis vis vis";
 
@@ -73,6 +77,63 @@ public class ListCursorReadableRowsIT {
   @Test
   void aLastPageCutToTheLimitStillOffersTheRowsLeftOut(TestNamespace ns) throws Exception {
     assertCursorsOfLayout(fixture(ns, READABLE_TAIL));
+  }
+
+  @Test
+  void aBotActingAsTheRestrictedUserSeesTheCursorsOfTheRestrictedUser(TestNamespace ns)
+      throws Exception {
+    Fixture fixture = fixture(ns, LAYOUT);
+    Fixture impersonated =
+        fixture.withClient(ImpersonatingClients.actingAs(ns, fixture.restrictedUserName()));
+
+    assertCursorsOfLayout(impersonated);
+    String plain = plainCursorOfFirstPage(impersonated);
+    assertEquals(
+        400,
+        assertThrows(
+                InvalidRequestException.class,
+                () ->
+                    listTables(
+                        impersonated.client, impersonated.schema, "&limit=2&after=" + enc(plain)))
+            .getStatusCode());
+  }
+
+  @Test
+  void theIngestionBotPagesEveryRowInBothDirections(TestNamespace ns) throws Exception {
+    Fixture fixture = fixture(ns, LAYOUT).withClient(SdkClients.ingestionBotClient());
+    List<JsonNode> pages = walkForward(fixture, 5);
+    assertEquals(allRows(), rows(pages));
+    String before = pages.get(2).path("paging").path("before").asText(null);
+    assertNotNull(before, pages.get(2).toString());
+    assertEquals(
+        names(pages.get(1)),
+        names(listTables(fixture.client, fixture.schema, "&limit=5&before=" + enc(before))));
+  }
+
+  @Test
+  void aListingWithNothingReadableEndsWithNoCursor(TestNamespace ns) throws Exception {
+    Fixture fixture = fixture(ns, ALL_UNREADABLE);
+
+    JsonNode page = listTables(fixture.client, fixture.schema, "&limit=2");
+
+    assertEquals(List.of(), names(page));
+    assertFalse(page.path("paging").hasNonNull("after"), page.toString());
+  }
+
+  private static String plainCursorOfFirstPage(Fixture fixture) throws Exception {
+    JsonNode first = listTables(fixture.client, fixture.schema, "&limit=2");
+    String sealed = first.path("paging").path("after").asText(null);
+    assertNotNull(sealed, first.toString());
+    return ListCursors.unseal(sealed);
+  }
+
+  private static List<String> allRows() {
+    String[] kinds = LAYOUT.split(" ");
+    List<String> every = new ArrayList<>();
+    for (int i = 0; i < kinds.length; i++) {
+      every.add(rowName(i, kinds[i]));
+    }
+    return every;
   }
 
   private static void assertCursorsOfLayout(Fixture fixture) throws Exception {
@@ -119,17 +180,17 @@ public class ListCursorReadableRowsIT {
   @Test
   void anAdminAndAnUnrestrictedUserPageEveryRow(TestNamespace ns) throws Exception {
     Fixture fixture = fixture(ns, LAYOUT);
-    String[] kinds = LAYOUT.split(" ");
-    List<String> every = new ArrayList<>();
-    for (int i = 0; i < kinds.length; i++) {
-      every.add(rowName(i, kinds[i]));
-    }
-    for (OpenMetadataClient client : List.of(SdkClients.adminClient(), unrestrictedUser(ns))) {
+    List<String> every = allRows();
+    OpenMetadataClient admin = SdkClients.adminClient();
+    for (OpenMetadataClient client : List.of(admin, unrestrictedUser(ns))) {
       List<JsonNode> pages = walkForward(fixture.withClient(client), 5);
       assertEquals(every, rows(pages));
       JsonNode secondPage = pages.get(1);
       String before = secondPage.path("paging").path("before").asText(null);
       assertNotNull(before, secondPage.toString());
+      if (client == admin) {
+        assertFalse(ListCursors.isSealed(before), "an exact listing keeps plain cursors");
+      }
       JsonNode back = listTables(client, fixture.schema, "&limit=5&before=" + enc(before));
       assertEquals(names(pages.get(0)), names(back));
     }
@@ -196,8 +257,8 @@ public class ListCursorReadableRowsIT {
 
   private static Fixture fixture(TestNamespace ns, String layout) {
     OpenMetadataClient admin = SdkClients.adminClient();
-    String secret = secretTag(ns);
-    OpenMetadataClient restricted = restrictedUser(ns, secret);
+    String tagFqn = restrictedTag(ns);
+    TestUser restricted = restrictedUser(ns, tagFqn);
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
     String[] kinds = layout.split(" ");
     List<String> visible = new ArrayList<>();
@@ -210,27 +271,33 @@ public class ListCursorReadableRowsIT {
               new CreateTable()
                   .withName(name)
                   .withDatabaseSchema(schema.getFullyQualifiedName())
-                  .withTags(hidden ? List.of(tag(secret)) : List.of())
+                  .withTags(hidden ? List.of(tag(tagFqn)) : List.of())
                   .withColumns(
                       List.of(new Column().withName("id").withDataType(ColumnDataType.INT))));
       if (!hidden) {
         visible.add(name);
       }
     }
-    return new Fixture(restricted, schema, visible);
+    return new Fixture(restricted.client(), schema, visible, restricted.name());
   }
 
   private static String rowName(int index, String kind) {
     return String.format("t%02d_%s", index, kind);
   }
 
-  private record Fixture(OpenMetadataClient client, DatabaseSchema schema, List<String> visible) {
+  private record Fixture(
+      OpenMetadataClient client,
+      DatabaseSchema schema,
+      List<String> visible,
+      String restrictedUserName) {
     Fixture withClient(OpenMetadataClient other) {
-      return new Fixture(other, schema, visible);
+      return new Fixture(other, schema, visible, restrictedUserName);
     }
   }
 
-  private static String secretTag(TestNamespace ns) {
+  private record TestUser(String name, OpenMetadataClient client) {}
+
+  private static String restrictedTag(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Classification classification =
         admin
@@ -245,47 +312,47 @@ public class ListCursorReadableRowsIT {
             .tags()
             .create(
                 new CreateTag()
-                    .withName("secret")
-                    .withDescription("Tag a deny rule hides")
+                    .withName("restricted")
+                    .withDescription("Tag a deny rule denies")
                     .withClassification(classification.getFullyQualifiedName()));
     return tag.getFullyQualifiedName();
   }
 
-  private static OpenMetadataClient restrictedUser(TestNamespace ns, String secretTag) {
+  private static TestUser restrictedUser(TestNamespace ns, String restrictedTag) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Policy policy =
         admin
             .policies()
             .create(
                 new CreatePolicy()
-                    .withName(ns.prefix("lcrDenySecret"))
-                    .withDescription("Hides what carries the secret tag")
+                    .withName(ns.prefix("lcrDenyRestricted"))
+                    .withDescription("Denies tables with the restricted tag")
                     .withRules(
                         List.of(
                             new Rule()
-                                .withName("denySecret")
+                                .withName("denyRestricted")
                                 .withResources(List.of(Entity.TABLE))
                                 .withOperations(List.of(MetadataOperation.ALL))
                                 .withEffect(Rule.Effect.DENY)
-                                .withCondition("matchAnyTag('" + secretTag + "')"))));
+                                .withCondition("matchAnyTag('" + restrictedTag + "')"))));
     ns.trackRoot(Entity.POLICY, policy);
     Role role =
         admin
             .roles()
             .create(
                 new CreateRole()
-                    .withName(ns.prefix("lcrDenySecretRole"))
-                    .withDescription("Role hiding the secret tag")
+                    .withName(ns.prefix("lcrDenyRestrictedRole"))
+                    .withDescription("Role denying tables with the restricted tag")
                     .withPolicies(List.of(policy.getFullyQualifiedName())));
     ns.trackRoot(Entity.ROLE, role);
     return user(ns, "restricted", List.of(role.getId()));
   }
 
   private static OpenMetadataClient unrestrictedUser(TestNamespace ns) {
-    return user(ns, "unrestricted", List.of());
+    return user(ns, "unrestricted", List.of()).client();
   }
 
-  private static OpenMetadataClient user(TestNamespace ns, String suffix, List<UUID> roles) {
+  private static TestUser user(TestNamespace ns, String suffix, List<UUID> roles) {
     String name = "lcr_" + suffix + "_" + UUID.randomUUID().toString().substring(0, 8);
     String email = name + "@test.openmetadata.org";
     ns.trackRoot(
@@ -293,7 +360,7 @@ public class ListCursorReadableRowsIT {
         SdkClients.adminClient()
             .users()
             .create(new CreateUser().withName(name).withEmail(email).withRoles(roles)));
-    return SdkClients.createClient(email, email, new String[] {});
+    return new TestUser(name, SdkClients.createClient(email, email, new String[] {}));
   }
 
   private static TagLabel tag(String fqn) {
