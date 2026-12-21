@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeFalse;
 import static org.openmetadata.service.secrets.masker.PasswordEntityMasker.PASSWORD_MASK;
 
 import java.util.ArrayList;
@@ -25,14 +26,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
+import lombok.extern.slf4j.Slf4j;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -70,11 +74,11 @@ import org.openmetadata.service.resources.apps.PasswordTestApp;
  * edited configuration. People read the secrets masked and bots read them as stored
  * (ADR:2026-12-03-application-configuration-secrets-are-returned-masked-to-people).
  *
- * <p>Each save reschedules its app, so the tests run one at a time and apart from other classes, as
- * {@code AppsResourceIT} does.
+ * <p>Each test installs its own app to run only on demand, so a save never creates or removes a
+ * scheduled job: installing a scheduled app removes the jobs of other apps of the same class.
  */
-@Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@Slf4j
+@Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 public class AppConfigurationSecretsIT {
   private static final String SECRETS_REQUIRED = "enter its secrets again";
@@ -104,6 +108,12 @@ public class AppConfigurationSecretsIT {
     public String toString() {
       return name;
     }
+  }
+
+  /** The test app and the stored rows these tests write live in the embedded server only. */
+  @BeforeAll
+  static void embeddedServerOnly() {
+    assumeFalse(OssTestServer.isExternalMode(), "Installs an app class from the server's tests");
   }
 
   static Stream<Save> saves() {
@@ -220,6 +230,8 @@ public class AppConfigurationSecretsIT {
    */
   @Test
   void anEditorSchedulesConfiguresAndRunsAnApp(TestNamespace ns) {
+    assumeFalse(
+        TestSuiteBootstrap.isK8sEnabled(), "App trigger not compatible with K8s pipeline backend");
     OpenMetadataClient editor =
         userClient(ns, "editor", MetadataOperation.EDIT_ALL, MetadataOperation.TRIGGER);
     String appName = install(ns, "lifecycle");
@@ -358,7 +370,7 @@ public class AppConfigurationSecretsIT {
             .withSupportEmail("support@example.com")
             .withClassName(PasswordTestApp.class.getName())
             .withAppType(AppType.Internal)
-            .withScheduleType(ScheduleType.ScheduledOrManual)
+            .withScheduleType(ScheduleType.OnlyManual)
             .withRuntime(new ScheduledExecutionContext().withEnabled(true))
             .withAppConfiguration(new LinkedHashMap<>())
             .withPermission(NativeAppPermission.All);
@@ -382,8 +394,8 @@ public class AppConfigurationSecretsIT {
           .getHttpClient()
           .executeForString(
               HttpMethod.DELETE, "/v1/apps/name/" + appName + "?hardDelete=true", null);
-    } catch (Exception ignored) {
-      // The test result does not depend on the cleanup.
+    } catch (OpenMetadataException e) {
+      log.warn("Could not uninstall test app {}", appName, e);
     }
   }
 
