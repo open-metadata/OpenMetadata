@@ -898,7 +898,7 @@ const TestCaseFormBody: FC<TestCaseFormBodyProps> = ({
       form.setValue('selectedTable', {
         id: table.fullyQualifiedName,
         label: table.fullyQualifiedName,
-      } as never);
+      });
     }
   }, [table, form]);
 

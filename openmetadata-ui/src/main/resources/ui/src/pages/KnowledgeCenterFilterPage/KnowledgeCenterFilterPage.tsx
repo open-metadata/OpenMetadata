@@ -24,7 +24,7 @@ import { getLayoutGutter } from '../../utils/common/layout.utils';
 
 import { AxiosError } from 'axios';
 import { isEmpty, map, uniqBy, uniqueId } from 'lodash';
-import { RefObject, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import Loader from '../../components/common/Loader/Loader';
 import KnowledgeCard from '../../components/KnowledgeCenter/KnowledgeCard/KnowledgeCard';
@@ -291,7 +291,7 @@ const KnowledgeCenterFilterPage = () => {
           className="w-full"
           data-testid="observer-element"
           id="observer-element"
-          ref={elementRef as RefObject<HTMLDivElement>}
+          ref={elementRef}
           style={{ height: '2px' }}
         />
       </div>

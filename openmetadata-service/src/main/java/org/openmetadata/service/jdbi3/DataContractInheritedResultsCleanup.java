@@ -2,7 +2,7 @@ package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
-import java.util.List;
+import java.io.IOException;
 import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
@@ -114,18 +114,20 @@ public final class DataContractInheritedResultsCleanup {
   }
 
   private static void forEachAssetOf(
-      EntityReference dataProductRef, Consumer<EntityInterface<?>> action) {
-    DataProductRepository dataProducts =
+      final EntityReference dataProductRef, final Consumer<EntityInterface<?>> action) {
+    final DataProductRepository dataProducts =
         (DataProductRepository) Entity.getEntityRepository(Entity.DATA_PRODUCT);
-    int offset = 0;
-    List<EntityReference> page;
-    do {
-      page = dataProducts.getDataProductAssets(dataProductRef.getId(), PAGE_SIZE, offset).getData();
-      if (!nullOrEmpty(page)) {
-        page.stream().map(DataContractInheritedResultsCleanup::loadAsset).forEach(action);
-      }
-      offset += PAGE_SIZE;
-    } while (page != null && page.size() == PAGE_SIZE);
+    try {
+      dataProducts.forEachAssetPage(
+          dataProductRef.getId(),
+          page ->
+              page.stream().map(DataContractInheritedResultsCleanup::loadAsset).forEach(action));
+    } catch (IOException e) {
+      LOG.error(
+          "Failed to finish contract cleanup for Data Product {}",
+          dataProductRef.getFullyQualifiedName(),
+          e);
+    }
   }
 
   private static EntityInterface<?> loadAsset(EntityReference ref) {
