@@ -447,10 +447,11 @@ class EntityRepositoryEntityStatusTest {
         metric().withEntityStatus(EntityStatus.APPROVED).withReviewers(List.of(user(REVIEWER)));
 
     assertThrows(
-        AuthorizationException.class, () -> guarded.beginDeleteLifecycle(inReview, NON_REVIEWER));
-    assertDoesNotThrow(() -> guarded.beginDeleteLifecycle(inReview, REVIEWER));
-    assertDoesNotThrow(() -> guarded.beginDeleteLifecycle(approved, NON_REVIEWER));
-    assertDoesNotThrow(() -> unguarded.beginDeleteLifecycle(inReview, NON_REVIEWER));
+        AuthorizationException.class,
+        () -> guarded.beginDeleteLifecycle(inReview, NON_REVIEWER, true));
+    assertDoesNotThrow(() -> guarded.beginDeleteLifecycle(inReview, REVIEWER, true));
+    assertDoesNotThrow(() -> guarded.beginDeleteLifecycle(approved, NON_REVIEWER, true));
+    assertDoesNotThrow(() -> unguarded.beginDeleteLifecycle(inReview, NON_REVIEWER, true));
   }
 
   @Test

@@ -81,14 +81,12 @@ describe(
         .element(page.getByTestId('notification-heading'))
         .toBeVisible();
       await expect
-        .element(
-          page.getByRole('link', { name: '#1 Description Update', exact: true })
-        )
+        .element(page.getByRole('link', { name: /#1 Description Update/ }))
         .toBeVisible();
 
       await networkIdle();
 
-      expect(page.getByRole('link', { name: /^#2 / }).query()).toBeNull();
+      expect(page.getByRole('link', { name: /#2 / }).query()).toBeNull();
       expect(
         server.lists.some((params) => params.get('status') === 'Open')
       ).toBe(true);

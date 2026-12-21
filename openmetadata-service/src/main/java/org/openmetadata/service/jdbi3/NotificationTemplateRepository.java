@@ -101,7 +101,7 @@ public class NotificationTemplateRepository extends EntityRepository<Notificatio
   public void storeRelationships(NotificationTemplate entity) {}
 
   @Override
-  protected void preDelete(NotificationTemplate template, String deletedBy) {
+  protected void preDelete(NotificationTemplate template, String deletedBy, boolean hardDelete) {
     if (ProviderType.SYSTEM.equals(template.getProvider())) {
       throw new IllegalArgumentException(
           String.format(
@@ -145,7 +145,7 @@ public class NotificationTemplateRepository extends EntityRepository<Notificatio
       }
     }
 
-    super.preDelete(template, deletedBy);
+    super.preDelete(template, deletedBy, hardDelete);
   }
 
   @Override
