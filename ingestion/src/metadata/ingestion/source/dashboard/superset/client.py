@@ -12,12 +12,9 @@
 REST Auth & Client for Apache Superset
 """
 
-import io
 import json
 import traceback
-import zipfile
 
-import yaml
 from cachetools import LRUCache
 
 from metadata.generated.schema.entity.services.connections.dashboard.supersetConnection import (
@@ -109,7 +106,6 @@ class SupersetAPIClient:
         self.client = TrackedREST(client_config, source_name="superset")
         self._datasource_cache = LRUCache(maxsize=512)
         self._database_cache = LRUCache(maxsize=512)
-        self._dashboard_export_disabled = False
 
     def get_dashboard_count(self) -> int:
         resp_dashboards = self.client.get("/dashboard/?q=(page:0,page_size:1)")
@@ -269,45 +265,3 @@ class SupersetAPIClient:
             logger.debug(traceback.format_exc())
             logger.warning("Failed to fetch the database list")
         return ListDatabaseResult()
-
-    def fetch_dashboard_description(self, dashboard_id: int) -> str | None:
-        """
-        Read a dashboard description from its export bundle.
-
-        The dashboard REST endpoints do not return the description; only the
-        export bundle (dashboards/*.yaml) carries it. Any failure (missing
-        export permission, unexpected bundle) returns None so dashboard
-        ingestion continues without a description.
-        """
-        if getattr(self, "_dashboard_export_disabled", False):
-            return None
-        try:
-            # No retries: a description is optional, and the default retry
-            # budget would stall ingestion minutes per dashboard on a 503/504.
-            response = self.client.get_raw(f"/dashboard/export/?q=!({dashboard_id})", retries=0)
-            if response is None or response.status_code != 200:
-                if response is not None and response.status_code in (401, 403):
-                    self._dashboard_export_disabled = True
-                    logger.warning(
-                        "Superset dashboard export was refused (%s); ingesting dashboards without descriptions",
-                        response.status_code,
-                    )
-                else:
-                    logger.warning(
-                        "Could not export Superset dashboard %s for its description; ingesting it without one",
-                        dashboard_id,
-                    )
-                return None
-            with zipfile.ZipFile(io.BytesIO(response.content)) as bundle:
-                for name in bundle.namelist():
-                    # Real bundles nest files under dashboard_export_<ts>/
-                    if "/dashboards/" in f"/{name}" and name.endswith((".yaml", ".yml")):
-                        if bundle.getinfo(name).file_size > 1_000_000:
-                            return None
-                        parsed = yaml.safe_load(bundle.read(name)) or {}
-                        description = parsed.get("description")
-                        return description.strip() if isinstance(description, str) and description.strip() else None
-        except Exception:
-            logger.debug(traceback.format_exc())
-            logger.warning("Failed to read description for Superset dashboard %s from export bundle", dashboard_id)
-        return None
