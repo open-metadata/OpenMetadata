@@ -22,15 +22,11 @@ import java.util.Optional;
 import lombok.SneakyThrows;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
-import org.openmetadata.schema.entity.app.App;
-import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
-import org.openmetadata.service.apps.AppConfigurationSecrets;
-import org.openmetadata.service.secrets.IngestionPipelineSecrets;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.SecurityUtil;
 import org.openmetadata.service.util.WebsocketNotificationHandler;
@@ -111,16 +107,19 @@ public class ChangeEventHandler implements EventHandler {
 
   private static ChangeEvent withMaskedEntity(ChangeEvent changeEvent) {
     ChangeEvent stored = copyChangeEvent(changeEvent);
-    stored.setEntity(JsonUtils.pojoToMaskedJson(recordedEntity(changeEvent.getEntity())));
+    stored.setEntity(
+        JsonUtils.pojoToMaskedJson(
+            recordedEntity(changeEvent.getEntityType(), changeEvent.getEntity())));
     return stored;
   }
 
-  private static Object recordedEntity(Object entity) {
-    return switch (entity) {
-      case IngestionPipeline pipeline -> IngestionPipelineSecrets.asPerson(pipeline);
-      case App app -> AppConfigurationSecrets.asPerson(JsonUtils.deepCopy(app, App.class));
-      default -> entity;
-    };
+  /** The entity as its repository records it in a change event, as an asynchronous write does. */
+  private static Object recordedEntity(String entityType, Object entity) {
+    return entity instanceof EntityInterface<?> written
+            && entityType != null
+            && Entity.hasEntityRepository(entityType)
+        ? Entity.getEntityRepository(entityType).changeEventCopy(written)
+        : entity;
   }
 
   public static ChangeEvent copyChangeEvent(ChangeEvent changeEvent) {

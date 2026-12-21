@@ -17322,6 +17322,14 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return entity;
   }
 
+  /**
+   * {@code entity} as every change event of this repository's type records it, whichever path
+   * writes the event: {@link #forChangeEvent} for an entity of this type, the entity otherwise.
+   */
+  public final EntityInterface<?> changeEventCopy(EntityInterface<?> entity) {
+    return entityClass.isInstance(entity) ? forChangeEvent(entityClass.cast(entity)) : entity;
+  }
+
   private void createChangeEventForBulkOperation(T entity, EventType eventType, String userName) {
     buildChangeEventJsonForBulkOperation(entity, eventType, userName)
         .ifPresent(this::insertChangeEvent);
