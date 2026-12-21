@@ -65,20 +65,30 @@ public final class AppConfigurationSecrets {
   /**
    * Refuses a write that keeps one of {@code stored}'s secrets while changing anything else in the
    * configuration, so the secret is entered again with the change. For callers who cannot read the
-   * stored secrets. ADR:2026-10-24-a-masked-connection-secret-is-kept-only-while-the-endpoint-is-unchanged
+   * stored secrets. {@code incoming} is the app as the caller sent it, before {@link
+   * #restoreMasked}: a secret is kept where it is the mask or an encrypted value, and entered where
+   * it was typed, even when the stored value is the same text.
+   * ADR:2026-10-24-a-masked-connection-secret-is-kept-only-while-the-endpoint-is-unchanged
    */
   public static void requireSecretsReenteredOnChange(App incoming, App stored) {
     if (stored != null && stored.getAppConfiguration() != null) {
-      Map<String, Object> storedConfig = JsonUtils.getMap(stored.getAppConfiguration());
-      Map<String, Object> maskedStored = masked(storedConfig, encrypted(stored));
+      Map<String, Object> maskedStored =
+          masked(JsonUtils.getMap(stored.getAppConfiguration()), encrypted(stored));
       Map<String, Object> incomingConfig = JsonUtils.getMap(incoming.getAppConfiguration());
-      boolean changed =
-          incomingConfig == null
-              || !maskedStored.equals(masked(incomingConfig, encrypted(incoming)));
-      if (changed && keepsAStoredSecret(maskedStored, storedConfig, incomingConfig)) {
+      if (changesConfiguration(incoming, stored, maskedStored)
+          && keepsAStoredSecret(maskedStored, incomingConfig)) {
         throw new BadRequestException(SECRETS_REQUIRED);
       }
     }
+  }
+
+  /** Whether {@code incoming}, once its masks are restored, differs from {@code stored}. */
+  private static boolean changesConfiguration(
+      App incoming, App stored, Map<String, Object> maskedStored) {
+    App restored = JsonUtils.deepCopy(incoming, App.class);
+    restoreMasked(restored, stored);
+    Map<String, Object> config = JsonUtils.getMap(restored.getAppConfiguration());
+    return config == null || !maskedStored.equals(masked(config, encrypted(restored)));
   }
 
   /**
@@ -162,15 +172,15 @@ public final class AppConfigurationSecrets {
     return stored;
   }
 
-  /** Whether {@code incoming} holds, where {@code maskedStored} has a mask, the stored secret. */
-  static boolean keepsAStoredSecret(Object maskedStored, Object stored, Object incoming) {
+  /** Whether {@code incoming} keeps, where {@code maskedStored} has a mask, the stored secret. */
+  static boolean keepsAStoredSecret(Object maskedStored, Object incoming) {
     return switch (maskedStored) {
       case Map<?, ?> map -> map.keySet().stream()
-          .anyMatch(key -> keepsAStoredSecret(map.get(key), at(stored, key), at(incoming, key)));
+          .anyMatch(key -> keepsAStoredSecret(map.get(key), at(incoming, key)));
       case List<?> list -> IntStream.range(0, list.size())
-          .anyMatch(i -> keepsAStoredSecret(list.get(i), at(stored, i), at(incoming, i)));
+          .anyMatch(i -> keepsAStoredSecret(list.get(i), at(incoming, i)));
       case null -> false;
-      default -> PASSWORD_MASK.equals(maskedStored) && sameSecret(stored, incoming);
+      default -> PASSWORD_MASK.equals(maskedStored) && keepsSecret(incoming);
     };
   }
 
@@ -185,14 +195,10 @@ public final class AppConfigurationSecrets {
   }
 
   /**
-   * Whether {@code incoming} keeps the stored secret rather than entering one: the mask, the stored
-   * value itself (which a mask sent back is restored to) or any encrypted value, which only the
-   * server writes. A value typed in is entered, even when it is the one stored.
+   * Whether a value as sent keeps the stored secret rather than entering one: the mask, or an
+   * encrypted value, which only the server writes.
    */
-  private static boolean sameSecret(Object stored, Object incoming) {
-    return incoming instanceof String incomingValue
-        && (PASSWORD_MASK.equals(incomingValue)
-            || isEncrypted(incomingValue)
-            || incomingValue.equals(stored));
+  private static boolean keepsSecret(Object incoming) {
+    return PASSWORD_MASK.equals(incoming) || isEncrypted(incoming);
   }
 }

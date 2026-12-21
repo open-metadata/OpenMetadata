@@ -288,16 +288,17 @@ public class AppResource extends EntityResource<App, AppRepository> {
    * read the stored secrets to enter them again with any other change to the configuration.
    */
   private void keepStoredSecrets(SecurityContext securityContext, App app, App stored) {
-    AppConfigurationSecrets.restoreMasked(app, stored);
     if (!ConnectionSecretsGuard.readsStoredSecrets(securityContext)) {
       AppConfigurationSecrets.requireSecretsReenteredOnChange(app, stored);
     }
+    AppConfigurationSecrets.restoreMasked(app, stored);
   }
 
   /**
-   * {@link #keepStoredSecrets} for a patch, checked on a patched copy before anything is stored.
-   * People read the configuration's secrets masked, so their patch cannot copy or move a value out
-   * of it: placed in another field, a stored secret would be returned as stored.
+   * {@link #keepStoredSecrets} for a patch, checked before anything is stored on the app as the
+   * caller read it, secrets masked, with the patch applied: that is what the caller sent. People
+   * read the configuration's secrets masked, so their patch cannot copy or move a value out of it:
+   * placed in another field, a stored secret would be returned as stored.
    */
   private void requireAcceptedPatch(SecurityContext securityContext, App stored, JsonPatch patch) {
     if (authorizer.shouldMaskPasswords(securityContext)
@@ -306,7 +307,9 @@ public class AppResource extends EntityResource<App, AppRepository> {
     }
     if (!ConnectionSecretsGuard.readsStoredSecrets(securityContext)
         && touchesScheduleOrConfig(patch)) {
-      keepStoredSecrets(securityContext, JsonUtils.applyPatch(stored, patch, App.class), stored);
+      App asRead = AppConfigurationSecrets.masked(JsonUtils.deepCopy(stored, App.class));
+      AppConfigurationSecrets.requireSecretsReenteredOnChange(
+          JsonUtils.applyPatch(asRead, patch, App.class), stored);
     }
   }
 
@@ -1100,10 +1103,15 @@ public class AppResource extends EntityResource<App, AppRepository> {
         || JsonUtils.extractPatchedFields(patch).contains(APP_CONFIGURATION_FIELD);
   }
 
-  /** Check the configuration a patch would store, before the patch is applied to the stored app. */
+  /**
+   * Check the configuration a patch would store, before the patch is applied to the stored app. A
+   * mask the patch sends back is checked as the stored secret it keeps.
+   */
   private void validatePatchedConfiguration(App stored, JsonPatch patch) {
     if (touchesConfiguration(patch)) {
-      validateConfigurationBeforeSave(JsonUtils.applyPatch(stored, patch, App.class));
+      App patched = JsonUtils.applyPatch(stored, patch, App.class);
+      AppConfigurationSecrets.restoreMasked(patched, stored);
+      validateConfigurationBeforeSave(patched);
     }
   }
 
