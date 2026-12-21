@@ -15,6 +15,7 @@ without having an import mess
 """
 
 import math
+from decimal import Decimal
 from enum import Enum
 
 import sqlalchemy
@@ -233,7 +234,9 @@ def is_concatenable(_type) -> bool:
 
 def is_value_non_numeric(value) -> bool:
     try:
-        if isinstance(value, float) and (math.isnan(value) or math.isinf(value)):  # noqa: SIM103
+        if (isinstance(value, float) and (math.isnan(value) or math.isinf(value))) or (  # noqa: SIM103
+            isinstance(value, Decimal) and (value.is_nan() or value.is_infinite())
+        ):
             return True
         return False  # noqa: TRY300
     except Exception:
