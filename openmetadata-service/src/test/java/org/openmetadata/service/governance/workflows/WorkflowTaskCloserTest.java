@@ -2,8 +2,6 @@ package org.openmetadata.service.governance.workflows;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTimeout;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.RETURNS_SELF;
@@ -13,14 +11,9 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import org.awaitility.Awaitility;
 import org.flowable.engine.TaskService;
 import org.flowable.task.api.TaskQuery;
 import org.junit.jupiter.api.BeforeEach;
@@ -31,7 +24,6 @@ import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.service.jdbi3.TaskRepository;
-import org.openmetadata.service.tasks.TaskResolutionScope;
 
 class WorkflowTaskCloserTest {
 
@@ -42,7 +34,10 @@ class WorkflowTaskCloserTest {
   private final TaskService taskService = mock(TaskService.class);
   private final TaskQuery taskQuery = mock(TaskQuery.class, RETURNS_SELF);
   private final TaskRepository taskRepository = mock(TaskRepository.class);
-  private final WorkflowTaskCloser closer = new WorkflowTaskCloser(taskService, taskRepository);
+  private final RecordingRows rows = new RecordingRows();
+  private final WorkflowUnit workflowUnit = new WorkflowUnit(new FakeUnits(), rows);
+  private final WorkflowTaskCloser closer =
+      new WorkflowTaskCloser(taskService, taskRepository, workflowUnit);
 
   @BeforeEach
   void setUp() {
@@ -166,63 +161,41 @@ class WorkflowTaskCloserTest {
   }
 
   @Test
-  void aTaskBeingResolvedIsClosedOnlyOnceItsResolutionEndsAndKeepsTheDecision() throws Exception {
+  void aTaskBeingResolvedOnThisThreadIsClosedOnlyOnceItsResolutionEnds() {
     Task task = storedTask(TaskEntityStatus.Open).withCategory(TaskCategory.Approval);
-    CompletableFuture<Void> close;
-    try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
-      close =
-          CompletableFuture.runAsync(
-              () -> closer.closeTasks(List.of(task.getId()), CLOSED_BY, COMMENT));
-      Awaitility.await()
-          .during(Duration.ofMillis(300))
-          .atMost(Duration.ofSeconds(5))
-          .until(() -> !close.isDone());
-      task.setStatus(TaskEntityStatus.Approved);
-    }
-    close.get(10, TimeUnit.SECONDS);
 
-    verify(taskRepository, never()).closeTask(any(), anyString(), anyString());
-  }
-
-  @Test
-  void aThreadResolvingAnotherTaskClosesATaskBeingResolvedWhenItsResolutionLeavesItOpen()
-      throws Exception {
-    Task task = storedTask(TaskEntityStatus.Open).withCategory(TaskCategory.Approval);
-    CountDownLatch holding = new CountDownLatch(1);
-    CountDownLatch release = new CountDownLatch(1);
-    CompletableFuture<Void> resolution =
-        CompletableFuture.runAsync(
-            () -> {
-              try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
-                holding.countDown();
-                awaitQuietly(release);
-              }
+    workflowUnit
+        .task(task.getId(), task)
+        .requireUndecided(
+            resolving -> {
+              closer.closeTasks(List.of(task.getId()), CLOSED_BY, COMMENT);
+              verify(taskRepository, never()).closeIfStillOpen(any(), anyString(), anyString());
+              return resolving;
             });
-    assertTrue(holding.await(5, TimeUnit.SECONDS));
-
-    try (TaskResolutionScope ignored = TaskResolutionScope.open(UUID.randomUUID())) {
-      assertTimeout(
-          Duration.ofSeconds(5),
-          () -> closer.closeTasks(List.of(task.getId()), CLOSED_BY, COMMENT));
-    }
-    verify(taskRepository, never()).closeIfStillOpen(any(), anyString(), anyString());
-    release.countDown();
-    resolution.get(10, TimeUnit.SECONDS);
 
     verify(taskRepository).closeIfStillOpen(task.getId(), CLOSED_BY, COMMENT);
   }
 
-  private static void awaitQuietly(CountDownLatch latch) {
-    try {
-      latch.await(10, TimeUnit.SECONDS);
-    } catch (InterruptedException e) {
-      Thread.currentThread().interrupt();
-    }
+  @Test
+  void aTaskItsResolutionDecidedKeepsTheDecision() {
+    Task task = storedTask(TaskEntityStatus.Open).withCategory(TaskCategory.Incident);
+
+    workflowUnit
+        .task(task.getId(), task)
+        .requireUndecided(
+            resolving -> {
+              closer.closeTasks(List.of(task.getId()), CLOSED_BY, COMMENT);
+              task.setStatus(TaskEntityStatus.Completed);
+              return resolving;
+            });
+
+    verify(taskRepository, never()).closeTask(any(), anyString(), anyString());
   }
 
   private Task storedTask(TaskEntityStatus status) {
     Task task = new Task().withId(UUID.randomUUID()).withStatus(status);
     when(taskRepository.findCommittedTask(task.getId())).thenReturn(task);
+    rows.tasks.put(task.getId(), task);
     return task;
   }
 

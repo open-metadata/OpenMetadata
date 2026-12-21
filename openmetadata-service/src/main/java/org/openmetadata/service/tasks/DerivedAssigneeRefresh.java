@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
@@ -37,6 +38,7 @@ import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.Approva
 import org.openmetadata.service.governance.workflows.ApprovalStepRuntime.Votes;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowRerun;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
@@ -280,30 +282,34 @@ public final class DerivedAssigneeRefresh {
   /** Writes the assignees unless the task already has them; true when they were written. */
   private static boolean write(
       final TaskRepository repository, final Task task, final List<EntityReference> assignees) {
-    return !sameAssignees(task.getAssignees(), assignees)
-        && repository.executeInTransaction(() -> writeLocked(repository, task, assignees));
+    final AtomicBoolean written = new AtomicBoolean();
+    if (!sameAssignees(task.getAssignees(), assignees)) {
+      WorkflowUnit.forTask(task.getId())
+          .locked(locked -> written.set(writeLocked(repository, task, locked, assignees)));
+    }
+    return written.get();
   }
 
   /**
-   * Writes under the task's row lock, and only while the task is as the refresh read it: still open
+   * Writes under the task's lock, and only while the task is as the refresh read it: still open
    * and with the assignees the new ones were derived against. A concurrent reassignment wins.
    */
   private static boolean writeLocked(
-      final TaskRepository repository, final Task snapshot, final List<EntityReference> assignees) {
-    final UUID taskId = snapshot.getId();
-    final String lockedJson =
-        repository.getDao().findJsonByIdForUpdate(taskId, Include.NON_DELETED);
-    return lockedJson != null
+      final TaskRepository repository,
+      final Task snapshot,
+      final Task locked,
+      final List<EntityReference> assignees) {
+    return locked != null
+        && !Boolean.TRUE.equals(locked.getDeleted())
         && repository.runWithLockingAssigneeRead(
-            () -> writeIfUnchanged(repository, snapshot, lockedJson, assignees));
+            () -> writeIfUnchanged(repository, snapshot, locked, assignees));
   }
 
   private static boolean writeIfUnchanged(
       final TaskRepository repository,
       final Task snapshot,
-      final String lockedJson,
+      final Task original,
       final List<EntityReference> assignees) {
-    final Task original = repository.getDao().jsonToEntity(lockedJson, snapshot.getId());
     repository.setFieldsInternal(original, repository.getFields(TASK_FIELDS));
     final boolean unchanged =
         !TaskRepository.isTerminalStatus(original.getStatus())

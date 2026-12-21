@@ -17,7 +17,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -42,7 +44,7 @@ import org.openmetadata.service.tasks.TaskStatusRules;
  * committed.
  */
 public final class WorkflowUnit {
-  private static final WorkflowUnit OM = new WorkflowUnit(Units.OM, WorkflowRows.OM);
+  static final WorkflowUnit OM = new WorkflowUnit(Units.OM, WorkflowRows.OM);
 
   private final Units units;
   private final WorkflowRows rows;
@@ -73,13 +75,29 @@ public final class WorkflowUnit {
     return OM.subject(subject, fields);
   }
 
+  /**
+   * The open tasks of a run, as {@code openTasks} lists them. Outside a unit of work its method
+   * opens one, on the thread's pool.
+   */
+  public static RunUnit forRun(Supplier<List<UUID>> openTasks) {
+    return OM.run(openTasks);
+  }
+
   /** Whether this thread is resolving the task now. */
   public static boolean isResolving(UUID taskId) {
-    return OM.resolving.get().containsKey(taskId);
+    return OM.resolves(taskId);
+  }
+
+  boolean resolves(UUID taskId) {
+    return resolving.get().containsKey(taskId);
   }
 
   TaskUnit task(UUID taskId, Task asRead) {
     return new TaskUnit(taskId, asRead);
+  }
+
+  RunUnit run(Supplier<List<UUID>> openTasks) {
+    return new RunUnit(openTasks);
   }
 
   <T> T subject(EntityLink link, String fields) {
@@ -94,6 +112,12 @@ public final class WorkflowUnit {
         new LockPlan(subject == null ? List.of() : List.of(subject), List.of(taskId))
             .take(openUnit(), rows);
     return locked.isEmpty() ? null : locked.get(0);
+  }
+
+  private void lockTasks(List<UUID> taskIds) {
+    List<EntityReference> subjects =
+        taskIds.stream().map(rows::subjectOf).filter(Objects::nonNull).toList();
+    new LockPlan(subjects, taskIds).take(openUnit(), rows);
   }
 
   private <R> R whileResolving(UUID taskId, Supplier<R> resolution) {
@@ -139,23 +163,33 @@ public final class WorkflowUnit {
      * this thread, it runs once the resolution ends instead, and returns false.
      */
     public boolean ifUndecided(Consumer<Task> work) {
-      List<Runnable> deferred = resolving.get().get(taskId);
-      if (deferred != null) {
-        deferred.add(() -> ifUndecided(work));
-      }
-      return deferred == null && closeIfUndecided(work);
+      AtomicBoolean ran = new AtomicBoolean();
+      locked(
+          current -> {
+            if (TaskStatusRules.isUndecided(current)) {
+              work.accept(current);
+              ran.set(true);
+            }
+          });
+      return ran.get();
     }
 
-    private boolean closeIfUndecided(Consumer<Task> work) {
-      return units.run(
-          () -> {
-            Task current = lockTask(taskId);
-            boolean undecided = TaskStatusRules.isUndecided(current);
-            if (undecided) {
-              work.accept(current);
-            }
-            return undecided;
-          });
+    /**
+     * Runs {@code work} on the task as committed now, null when it does not exist, for a caller
+     * whose rule for acting on it is its own. Asked during the task's resolution on this thread, it
+     * runs once the resolution ends instead.
+     */
+    public void locked(Consumer<Task> work) {
+      List<Runnable> deferred = resolving.get().get(taskId);
+      if (deferred == null) {
+        units.run(
+            () -> {
+              work.accept(lockTask(taskId));
+              return null;
+            });
+      } else {
+        deferred.add(() -> locked(work));
+      }
     }
 
     /**
@@ -181,6 +215,32 @@ public final class WorkflowUnit {
         throw TaskStateConflictException.of(
             "Task '%s' is already in status '%s'".formatted(taskId, current.getStatus()));
       }
+    }
+  }
+
+  /** The open tasks of one run, each locked after the entity it is about. */
+  public final class RunUnit {
+    private final Supplier<List<UUID>> openTasks;
+
+    private RunUnit(Supplier<List<UUID>> openTasks) {
+      this.openTasks = openTasks;
+    }
+
+    /**
+     * Locks the tasks listed, then lists them again and locks any new one: a resolution this waited
+     * for may have opened the next task of the run, and has committed it by then. Runs {@code work}
+     * with the tasks as listed once held.
+     */
+    public void run(Consumer<List<UUID>> work) {
+      units.run(
+          () -> {
+            List<UUID> listed = openTasks.get();
+            lockTasks(listed);
+            List<UUID> held = openTasks.get();
+            lockTasks(held.stream().filter(id -> !listed.contains(id)).toList());
+            work.accept(held);
+            return null;
+          });
     }
   }
 }

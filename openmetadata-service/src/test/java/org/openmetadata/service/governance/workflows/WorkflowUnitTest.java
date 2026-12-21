@@ -21,9 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
-import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EntityReference;
@@ -31,7 +29,6 @@ import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.TaskStateConflictException;
 import org.openmetadata.service.governance.workflows.WorkflowUnit.TaskUnit;
-import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
 
 class WorkflowUnitTest {
@@ -168,6 +165,38 @@ class WorkflowUnitTest {
   }
 
   @Test
+  void aLockedTaskIsHandedOverWhateverItsStatus() {
+    Task stored = storedTask(TaskEntityStatus.Granted);
+    List<Task> handed = new ArrayList<>();
+
+    workflowUnit.task(TASK, null).locked(handed::add);
+
+    assertEquals(List.of(stored), handed, "the caller applies its own rule to a decided task");
+  }
+
+  @Test
+  void aRunLocksATaskOpenedWhileItWaitedForTheOthers() {
+    storedTask(TaskEntityStatus.Open);
+    UUID opened = UUID.fromString("00000000-0000-0000-0000-000000000012");
+    rows.subjects.put(opened, rows.subjects.get(TASK));
+    List<List<UUID>> listings = new ArrayList<>(List.of(List.of(TASK), List.of(TASK, opened)));
+    List<List<UUID>> held = new ArrayList<>();
+
+    workflowUnit
+        .run(() -> listings.size() > 1 ? listings.remove(0) : listings.get(0))
+        .run(held::add);
+
+    assertEquals(List.of(List.of(TASK, opened)), held);
+    assertEquals(
+        List.of(
+            "lock glossaryTerm [%s]".formatted(TERM),
+            "lock task [%s]".formatted(TASK),
+            "lock task [%s]".formatted(opened)),
+        rows.statements,
+        "the new task's subject is already held, so only its row is locked");
+  }
+
+  @Test
   void aSubjectIsLockedOnlyInsideAUnit() {
     EntityLink link = new EntityLink(Entity.GLOSSARY_TERM, "glossary.term");
 
@@ -193,33 +222,5 @@ class WorkflowUnitTest {
 
   private static Task task(TaskEntityStatus status) {
     return new Task().withId(TASK).withStatus(status);
-  }
-
-  /** Joins the unit the test opened, or opens one for the call as UnitOfWork.run does. */
-  private static final class FakeUnits implements Units {
-    UnitOfWork open;
-    int opened;
-
-    @Override
-    public Optional<UnitOfWork> current() {
-      return Optional.ofNullable(open);
-    }
-
-    @Override
-    public <T> T run(Supplier<T> body) {
-      T result;
-      if (open == null) {
-        opened++;
-        open = RecordingRows.unitHolding();
-        try {
-          result = body.get();
-        } finally {
-          open = null;
-        }
-      } else {
-        result = body.get();
-      }
-      return result;
-    }
   }
 }

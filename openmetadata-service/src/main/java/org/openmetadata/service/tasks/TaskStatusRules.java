@@ -26,8 +26,8 @@ public final class TaskStatusRules {
 
   /**
    * Whether no one has decided the task yet. Approved, Granted and ManualRevoke are not terminal,
-   * since a data access workflow goes on from them, but each carries a decision that a close or an
-   * expiry must not erase.
+   * since a data access workflow goes on from them, but each carries a decision that a close must
+   * not erase. An expiry still acts on them: it ends access that was granted.
    */
   public static boolean isUndecided(Task task) {
     return task != null

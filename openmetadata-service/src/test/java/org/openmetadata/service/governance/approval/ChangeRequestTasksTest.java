@@ -20,7 +20,9 @@ import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskResolution;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.FakeWorkflowUnit;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.jdbi3.TaskRepository;
 
 class ChangeRequestTasksTest {
@@ -30,6 +32,7 @@ class ChangeRequestTasksTest {
   private final WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
   private MockedStatic<Entity> entity;
   private MockedStatic<WorkflowHandler> workflowHandlerInstance;
+  private MockedStatic<WorkflowUnit> workflowUnit;
 
   @BeforeEach
   void setUp() {
@@ -37,10 +40,16 @@ class ChangeRequestTasksTest {
     entity.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(tasks);
     workflowHandlerInstance = mockStatic(WorkflowHandler.class);
     workflowHandlerInstance.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
+    FakeWorkflowUnit fake = new FakeWorkflowUnit(tasks::findCommittedTask);
+    workflowUnit = mockStatic(WorkflowUnit.class);
+    workflowUnit
+        .when(() -> WorkflowUnit.forTask(any(UUID.class)))
+        .thenAnswer(call -> fake.forTask(call.<UUID>getArgument(0)));
   }
 
   @AfterEach
   void tearDown() {
+    workflowUnit.close();
     workflowHandlerInstance.close();
     entity.close();
   }
