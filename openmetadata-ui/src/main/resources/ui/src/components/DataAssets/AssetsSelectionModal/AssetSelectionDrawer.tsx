@@ -78,6 +78,7 @@ export const AssetSelectionDrawer = ({
       <SlideoutMenu.Content className="tw:overflow-hidden">
         {open && (
           <AssetSelectionContentBody
+            activeFilter={state.activeFilter}
             aggregations={state.aggregations}
             assetJobResponse={state.assetJobResponse}
             assetsFilter={state.assetsFilter}
