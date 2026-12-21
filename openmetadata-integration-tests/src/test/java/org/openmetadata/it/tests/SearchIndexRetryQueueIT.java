@@ -6,12 +6,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.HashSet;
@@ -30,6 +32,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -1243,6 +1246,83 @@ class SearchIndexRetryQueueIT {
                 Collectors.toMap(
                     ref -> ref.getId().toString(), EntityReference::getFullyQualifiedName)),
         queued);
+  }
+
+  /**
+   * A column document carries its table's owners without the inherited mark. A replayed owner
+   * change of a table with no test suite, which the worker reindexes alone, writes the table's
+   * owners onto its column documents, so they follow the table.
+   */
+  @Test
+  void aReplayedTableOwnerChangeHasItsColumnsFollowTheTable(final TestNamespace ns)
+      throws Exception {
+    assumeTrue(searchRepository.isColumnIndexingEnabled(), "column indexing is off");
+    final EntityReference previous = SharedEntities.get().USER1_REF;
+    final EntityReference current = SharedEntities.get().USER2_REF;
+    final Table created = createTestTable(ns);
+    final Table table =
+        SdkClients.adminClient()
+            .tables()
+            .update(created.getId().toString(), created.withOwners(List.of(current)));
+    final var search = new SearchClient(OssTestServer.defaultHandle());
+    awaitColumnOwners(search, table, current);
+    setColumnOwners(search, table, previous);
+    awaitColumnOwners(search, table, previous);
+
+    SearchIndexRetryQueue.enqueueWithPropagation(
+        table.getEntityReference(), addedFields(Entity.FIELD_OWNERS), "simulated failure");
+    final var worker = new SearchIndexRetryWorker(collectionDAO, searchRepository);
+    worker.start();
+    try {
+      awaitColumnOwners(search, table, current);
+    } finally {
+      worker.stop();
+    }
+  }
+
+  private static String columnIndex() {
+    return searchRepository
+        .getIndexMapping(Entity.TABLE_COLUMN)
+        .getIndexName(searchRepository.getClusterAlias());
+  }
+
+  private static void setColumnOwners(
+      final SearchClient search, final Table table, final EntityReference owner) {
+    final var body = MAPPER.createObjectNode();
+    body.putObject("query").putObject("term").put("table.id", table.getId().toString());
+    final var script = body.putObject("script");
+    script.put("source", "ctx._source.owners = params.owners");
+    script
+        .putObject("params")
+        .putArray("owners")
+        .addObject()
+        .put("id", owner.getId().toString())
+        .put("type", owner.getType())
+        .put("name", owner.getName())
+        .put("displayName", owner.getName())
+        .put("fullyQualifiedName", owner.getFullyQualifiedName());
+    search.post(
+        "/" + columnIndex() + "/_update_by_query?refresh=true&conflicts=proceed", body.toString());
+  }
+
+  private static void awaitColumnOwners(
+      final SearchClient search, final Table table, final EntityReference owner) {
+    final String query =
+        "{\"size\":100,\"query\":{\"term\":{\"table.id\":\"%s\"}}}".formatted(table.getId());
+    Awaitility.await("the column documents carry the owner " + owner.getName())
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              final JsonNode hits = search.search(columnIndex(), query).path("hits").path("hits");
+              assertFalse(hits.isEmpty(), "the table has column documents");
+              for (final JsonNode hit : hits) {
+                final List<String> owners = new ArrayList<>();
+                hit.path("_source").path("owners").forEach(o -> owners.add(o.path("id").asText()));
+                assertEquals(List.of(owner.getId().toString()), owners, hit.path("_id").asText());
+              }
+            });
   }
 
   @Test
