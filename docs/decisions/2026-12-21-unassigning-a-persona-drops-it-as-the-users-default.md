@@ -9,6 +9,7 @@
   `test_removingTheUserFromAPersonaTheTeamStillGivesKeepsTheDefault`,
   `test_unassigningTheOwnDefaultAfterAnotherSessionEditKeepsTheTeamFallback`,
   `test_addingAnotherUserToThePersonaInTheSameSessionKeepsTheDefault`,
+  `test_aDefaultChosenAfterAnUnassignmentSurvivesALaterUserEdit`,
   `test_unassigningTheOwnDefaultPersonaStaysDroppedAcrossSessionEdits`,
   `test_unassigningAPersonaTheTeamStillGivesKeepsTheDefault`,
   `test_unassigningAnotherPersonaKeepsTheOwnDefault`,
@@ -35,9 +36,11 @@ so the stale default became visible and applied.
 - The same holds when the user is removed from the persona's `users` (the persona's Users tab):
   the persona update removes that user's stored default unless a team gives it. That change is on
   the persona, so the user gets no change record of their own, as with the assignment itself.
-- Only a request's own diff unassigns. When session consolidation replays the pre-session version
-  of the user or the persona, that pass neither drops a default nor compares the dropped one, so a
-  replayed older list is not an unassignment and the team fallback is never stored as a choice.
+- Only a request's own diff unassigns. Session consolidation also replays the pre-session version
+  and then compares from it; those passes repeat the session's earlier changes, so they neither drop
+  a default nor compare the dropped one. A replayed older list is not an unassignment, a default
+  chosen after an earlier unassignment in the session is kept, and the team fallback is never
+  stored as a choice.
 - A request that names a different `defaultPersona` alongside the removal keeps that choice.
 - Removing any other persona leaves the default alone. A default an admin set without assigning
   the persona is not affected, because nothing was unassigned.
