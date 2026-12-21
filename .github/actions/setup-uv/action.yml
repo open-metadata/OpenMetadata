@@ -5,10 +5,14 @@ runs:
   steps:
     - name: Install uv
       if: env.OM_UV_EXECUTABLE == ''
-      uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
-      with:
-        version-file: ingestion/pyproject.toml
-        enable-cache: false
+      shell: bash
+      run: |
+        python_ci_uv="$(python3 scripts/python_tools.py install-uv "$RUNNER_TEMP/openmetadata-uv/venv")"
+        uv_bin="$RUNNER_TEMP/openmetadata-uv/bin"
+        mkdir -p "$uv_bin"
+        ln -sfn "$python_ci_uv" "$uv_bin/uv"
+        printf '%s\n' "$uv_bin" >> "$GITHUB_PATH"
+        printf 'OM_UV_EXECUTABLE=%s\n' "$python_ci_uv" >> "$GITHUB_ENV"
     - name: Select uv
       run: |
         python_ci_uv="$(python3 scripts/python_tools.py uv-path)"

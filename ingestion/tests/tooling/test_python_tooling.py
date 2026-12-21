@@ -836,10 +836,10 @@ def test_local_bootstrap_installs_and_reuses_pinned_uv(nox_repo: Path, monkeypat
     assert bool(shutil.which("uv")) == wrong_uv
     assert shutil.which("nox") is None
     assert_success(run("make", "install_test", f"PYTHON={sys.executable}", cwd=nox_repo))
-    result = run(str(nox_repo / "ingestion/.nox/bootstrap/bin/uv"), "--version", cwd=nox_repo)
+    managed = nox_repo / "ingestion/.nox/uv/bin/uv"
+    result = run(str(managed), "--version", cwd=nox_repo)
     assert_success(result)
     assert result.stdout.split()[:2] == ["uv", UV_VERSION]
-    managed = nox_repo / "ingestion/.nox/bootstrap/bin/uv"
     installed = managed.stat().st_mtime_ns
     assert_success(run("make", "install_test", f"PYTHON={sys.executable}", cwd=nox_repo))
     assert managed.stat().st_mtime_ns == installed
@@ -878,6 +878,41 @@ def test_ci_bootstrap_rejects_missing_or_wrong_uv_without_installing(
     assert not (tooling_repo / "ingestion/.nox/bootstrap").exists()
 
 
+@pytest.mark.parametrize("valid_hashes", [True, False])
+def test_ci_uv_setup_verifies_the_wheel(tooling_repo: Path, monkeypatch, valid_hashes: bool) -> None:
+    runner_temp = tooling_repo / "runner"
+    github_env = tooling_repo / "github-env"
+    github_path = tooling_repo / "github-path"
+    monkeypatch.setenv("RUNNER_TEMP", str(runner_temp))
+    monkeypatch.setenv("GITHUB_ENV", str(github_env))
+    monkeypatch.setenv("GITHUB_PATH", str(github_path))
+    monkeypatch.setenv("GITHUB_ACTIONS", "true")
+    if not valid_hashes:
+        pins = tooling_repo / "ingestion/requirements-uv.txt"
+        pins.write_text(f"uv=={UV_VERSION} --hash=sha256:{'0' * 64}\n")
+    action = yaml.safe_load((REPO_ROOT / ".github/actions/setup-uv/action.yml").read_text())
+    [install] = [step["run"] for step in action["runs"]["steps"] if step["name"] == "Install uv"]
+
+    result = run("bash", "-e", "-o", "pipefail", "-c", install, cwd=tooling_repo)
+
+    if not valid_hashes:
+        assert result.returncode != 0
+        assert "DO NOT MATCH THE HASHES" in result.stderr, result.stderr
+        assert not github_env.exists()
+        assert not github_path.exists()
+        return
+    assert_success(result)
+    variable, executable = github_env.read_text().strip().split("=", 1)
+    assert variable == "OM_UV_EXECUTABLE"
+    assert Path(executable).is_relative_to(runner_temp)
+    bin_dir = Path(github_path.read_text().strip())
+    assert sorted(path.name for path in bin_dir.iterdir()) == ["uv"]
+    assert (bin_dir / "uv").resolve() == Path(executable)
+    version = run(executable, "--version", cwd=tooling_repo)
+    assert_success(version)
+    assert version.stdout.split()[:2] == ["uv", UV_VERSION]
+
+
 def test_ci_profiles_reuse_external_uv_without_installing_environment_copies(nox_repo: Path, monkeypatch) -> None:
     uv = Path(shutil.which("uv")).resolve()
     installed = uv.stat().st_mtime_ns
@@ -902,6 +937,7 @@ def test_ci_profiles_reuse_external_uv_without_installing_environment_copies(nox
             )
         )
     assert uv.stat().st_mtime_ns == installed
+    assert not (nox_repo / "ingestion/.nox/uv").exists()
 
 
 def test_explicit_uv_version_is_checked_before_nox_bootstrap(tooling_repo: Path, monkeypatch) -> None:

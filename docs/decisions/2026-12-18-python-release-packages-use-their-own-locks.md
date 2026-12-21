@@ -14,13 +14,13 @@ environment is locked. The SDK and managed Airflow APIs have independent depende
 ## Decision
 
 - Build both packages with the repository-pinned uv frontend and hash-checked PEP 517 isolation.
+  Bootstrap uv from the wheels pinned in `ingestion/requirements-uv.txt`.
   Export build constraints from the `release-build` group in `ingestion/uv.lock`.
 - Build the SDK wheel once and validate it with `[all]` on each supported Python minor. Validate
   the two release wheels together through the SDK-owned Airflow runtime composition described
   in ADR:2026-12-18-airflow-runtime-pins-follow-the-sdk-lock. Airflow validation uses
-  `ingestion/uv.lock` and `openmetadata-airflow-apis/runtime-constraints.txt`. The source-install
-  check installs the SDK sdist separately and uses the release SDK wheel alongside the managed
-  API sdist.
+  `ingestion/uv.lock` and `openmetadata-airflow-apis/runtime-constraints.txt`. Before upload,
+  install the SDK sdist separately and validate the managed API sdist with the release SDK wheel.
 - Use Twine from the SDK lock to check both wheels and both source distributions before either
   upload.
 

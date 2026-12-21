@@ -114,6 +114,7 @@ install-project = {str(name in ("runtime", "dev", "test", "test-classification",
         + tools
     )
     for name in [
+        "ingestion/requirements-uv.txt",
         "scripts/check_generated_models.py",
         "scripts/generate_ingestion_models.py",
         "scripts/datamodel_generation.py",

@@ -105,6 +105,7 @@ python:
   - ingestion/Makefile
   - ingestion/pyproject.toml
   - ingestion/uv.lock
+  - ingestion/requirements-uv.txt
   - ingestion/.basedpyright/**
   - ingestion/.ruff-g004-baseline.json
   - ingestion/.importlinter
@@ -176,6 +177,7 @@ airflow-apis:
   - ingestion/setup.py
   - ingestion/pyproject.toml
   - ingestion/uv.lock
+  - ingestion/requirements-uv.txt
   - ingestion/Makefile
   - scripts/airflow_runtime.py
   - scripts/python_tools.py
