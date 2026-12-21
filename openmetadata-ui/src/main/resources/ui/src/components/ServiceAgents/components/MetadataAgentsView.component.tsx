@@ -24,7 +24,6 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { DISABLED } from '../../../constants/constants';
-import { PIPELINE_SERVICE_PLATFORM } from '../../../constants/ServiceType.constant';
 import { useAirflowStatus } from '../../../context/AirflowStatusProvider/AirflowStatusProvider';
 import { ServiceCategory } from '../../../enums/service.enum';
 import {
@@ -59,7 +58,7 @@ import { Agent, AgentRun, RenderRunAction } from '../AgentsPage.interface';
 import { useAgentActions } from '../hooks/useAgentActions';
 import { useAgentLogs } from '../hooks/useAgentLogs';
 import { useAgentPermissions } from '../hooks/useAgentPermissions';
-import { isAgentActive } from '../utils/agents.utils';
+import { doesRunNeedDeploy, isAgentActive } from '../utils/agents.utils';
 import AgentGroup from './AgentGroup.component';
 import RunHistoryDrawer from './RunHistoryDrawer.component';
 
@@ -166,14 +165,7 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
 
     return driftFields;
   }, [connectionConfig, ingestionPipelineList, serviceCategory]);
-  // Only Airflow runs a pipeline from what deploy put there. Other platforms
-  // (Kubernetes runs a Job with the saved config inline) can run an undeployed
-  // agent, so their deploy state must not hide Run or show the badge. Until the
-  // status request names the platform it is 'unknown', and Airflow's rule holds,
-  // so Run never shows on an agent that might not be able to run.
-  const isPlatformKnown = Boolean(platform) && platform !== 'unknown';
-  const runNeedsDeploy =
-    !isPlatformKnown || platform === PIPELINE_SERVICE_PLATFORM;
+  const runNeedsDeploy = doesRunNeedDeploy(platform);
   const withRunState = useCallback(
     (agent: Agent): Agent =>
       runNeedsDeploy || agent.deployed === undefined

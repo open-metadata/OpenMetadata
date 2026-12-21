@@ -23,6 +23,7 @@ import {
   Zap,
 } from '@openmetadata/ui-core-components/icons';
 import { TFunction } from 'i18next';
+import { PIPELINE_SERVICE_PLATFORM } from '../../../constants/ServiceType.constant';
 import { convertSecondsToHumanReadableFormat } from '../../../utils/date-time/DateTimeUtils';
 import {
   Agent,
@@ -64,6 +65,14 @@ export const canRunAgent = (
   agent.enabled !== false &&
   agent.deployed !== false &&
   !isAgentActive(agent.status);
+
+// Only Airflow runs a pipeline from what deploy put there. Other platforms
+// (Kubernetes runs a Job with the saved config inline) can run an undeployed
+// agent, so their deploy state must not hide Run or show the badge. Until the
+// status request names the platform it is 'unknown', and Airflow's rule holds,
+// so Run never shows on an agent that might not be able to run.
+export const doesRunNeedDeploy = (platform?: string): boolean =>
+  !platform || platform === 'unknown' || platform === PIPELINE_SERVICE_PLATFORM;
 
 // Deploy takes Run's place on an agent that was never deployed.
 export const canDeployAgent = (

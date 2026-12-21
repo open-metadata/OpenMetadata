@@ -17,6 +17,7 @@ import {
   ALL_AGENT_PERMISSIONS,
   canDeployAgent,
   canRunAgent,
+  doesRunNeedDeploy,
   formatEtaLong,
   formatEtaShort,
   getEtaInfo,
@@ -102,6 +103,19 @@ describe('canRunAgent', () => {
     expect(
       canRunAgent({ ...baseAgent, deployed: false }, ALL_AGENT_PERMISSIONS)
     ).toBe(false);
+  });
+});
+
+describe('doesRunNeedDeploy', () => {
+  it.each([['Airflow'], ['unknown'], [undefined]])(
+    'should need a deploy before a run on %s',
+    (platform) => {
+      expect(doesRunNeedDeploy(platform)).toBe(true);
+    }
+  );
+
+  it('should not need a deploy on Kubernetes', () => {
+    expect(doesRunNeedDeploy('Kubernetes')).toBe(false);
   });
 });
 
