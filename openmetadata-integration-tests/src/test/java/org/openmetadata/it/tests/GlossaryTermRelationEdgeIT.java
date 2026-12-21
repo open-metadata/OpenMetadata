@@ -258,6 +258,86 @@ public class GlossaryTermRelationEdgeIT {
   }
 
   @Test
+  void approvalFromTargetKeepsOneWayInverseDirection(TestNamespace ns) throws Exception {
+    RelationshipType producedBy =
+        RelationshipTypeTestSupport.createType(
+            RelationshipTypeTestSupport.relationTypeName(ns, "producedBy"), null);
+    RelationshipType produces =
+        RelationshipTypeTestSupport.createType(
+            RelationshipTypeTestSupport.relationTypeName(ns, "produces"), producedBy.getName());
+    String messagingService = MessagingServiceTestFactory.createKafka(ns).getFullyQualifiedName();
+    try {
+      GlossaryTerm first = createTerm("OneWay");
+      GlossaryTerm second = createTerm("OneWay");
+      GlossaryTerm source = first.getId().compareTo(second.getId()) > 0 ? first : second;
+      GlossaryTerm target = source == first ? second : first;
+      OntologyResourceIT.taggedTopic(ns, messagingService, source);
+      OntologyResourceIT.taggedTopic(ns, messagingService, target);
+      postRelation(source.getId(), target.getId(), produces.getName(), RelationProvenance.MANUAL);
+      try {
+        assertOntologyEdge(target, source, producedBy.getName(), "as authored");
+        TermRelation incoming = findEdge(target, source.getId(), producedBy.getName());
+        assertNotNull(incoming);
+        HttpResponse<String> response =
+            updateRelationById(
+                target.getId(),
+                incoming.getId(),
+                new UpdateTermRelation().withStatus(EntityStatus.APPROVED));
+        assertEquals(200, response.statusCode(), response.body());
+        assertOntologyEdge(target, source, producedBy.getName(), "after target approval");
+        TermRelation approved = findEdge(target, source.getId(), producedBy.getName());
+        assertEquals(incoming.getId(), approved.getId());
+        assertEquals(EntityStatus.APPROVED, approved.getStatus());
+      } finally {
+        deleteRelationResponse(source.getId(), target.getId(), produces.getName());
+      }
+    } finally {
+      RelationshipTypeTestSupport.deleteType(produces.getId(), true);
+      RelationshipTypeTestSupport.deleteType(producedBy.getId(), true);
+    }
+  }
+
+  @Test
+  void idlessStatusEditFromTargetKeepsAuthoredDirection(TestNamespace ns) throws Exception {
+    RelationshipType directed =
+        RelationshipTypeTestSupport.createType(
+            RelationshipTypeTestSupport.relationTypeName(ns, "produces"), null);
+    String messagingService = MessagingServiceTestFactory.createKafka(ns).getFullyQualifiedName();
+    try {
+      GlossaryTerm first = createTerm("Idless");
+      GlossaryTerm second = createTerm("Idless");
+      GlossaryTerm source = first.getId().compareTo(second.getId()) > 0 ? first : second;
+      GlossaryTerm target = source == first ? second : first;
+      OntologyResourceIT.taggedTopic(ns, messagingService, source);
+      OntologyResourceIT.taggedTopic(ns, messagingService, target);
+      postRelation(source.getId(), target.getId(), directed.getName(), RelationProvenance.MANUAL);
+      try {
+        assertOntologyEdge(source, target, directed.getName(), "as authored");
+        TermRelation incoming = findEdge(target, source.getId(), directed.getName());
+        assertNotNull(incoming);
+        GlossaryTerm fetched =
+            client.glossaryTerms().getByName(target.getFullyQualifiedName(), "relatedTerms");
+        fetched.setRelatedTerms(
+            List.of(
+                new TermRelation()
+                    .withTerm(source.getEntityReference())
+                    .withRelationType(directed.getName())
+                    .withProvenance(RelationProvenance.MANUAL)
+                    .withStatus(EntityStatus.APPROVED)));
+        client.glossaryTerms().update(target.getId().toString(), fetched);
+        assertOntologyEdge(source, target, directed.getName(), "after id-less target edit");
+        TermRelation approved = findEdge(target, source.getId(), directed.getName());
+        assertEquals(incoming.getId(), approved.getId());
+        assertEquals(EntityStatus.APPROVED, approved.getStatus());
+      } finally {
+        deleteRelationResponse(source.getId(), target.getId(), directed.getName());
+      }
+    } finally {
+      RelationshipTypeTestSupport.deleteType(directed.getId(), true);
+    }
+  }
+
+  @Test
   void deleteByStableIdLeavesOtherRelationshipTypesUntouched() throws Exception {
     GlossaryTerm from = createTerm("StableDeleteFrom");
     GlossaryTerm to = createTerm("StableDeleteTo");

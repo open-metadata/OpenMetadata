@@ -4,7 +4,9 @@
 - **Revisions:** v1 2026-12-21 (initial)
 - **Deciders:** Ontology / Governance
 - **Guard:** `GlossaryTermRepositoryOntologyTest`, `TermRelationMetadataCodecTest`,
-  `GlossaryTermRelationEdgeIT#ontologyEdgeKeepsAuthoredDirectionOfTypeWithoutInverse`
+  `GlossaryTermRelationEdgeIT#ontologyEdgeKeepsAuthoredDirectionOfTypeWithoutInverse`,
+  `#approvalFromTargetKeepsOneWayInverseDirection`,
+  `#idlessStatusEditFromTargetKeepsAuthoredDirection`
 - **Related:** #40842, #40843, ADR:2026-11-19-relationship-type-references-carry-their-name
 
 ## Context
@@ -24,8 +26,11 @@ from the wrong side.
 - An ontology edge starts at `sourceTermId` when the stored row put that term second and storage
   kept the authored type. A row without `authoredRelationType` decides from the type's current
   inverse configuration.
-- An update that deletes and re-adds a relation under the same id stores it again from the term
-  that authored it, under the inverse of the label the editing term saw, when there is one.
+- A metadata-only update (status or provenance, same presented type towards the same term)
+  restores the stored row exactly, with only the edited metadata changed. It is matched by term
+  and presented type, not by relation id, and never rebuilt from the presented label: a one-way
+  inverse makes that label lossy, so rebuilding can reverse the edge. A type change is authored
+  afresh from the editing term.
 - Rows the 2.1.0 migration backfilled have `sourceTermId` equal to `fromId`, so they read as stored.
 
 ## Consequences
