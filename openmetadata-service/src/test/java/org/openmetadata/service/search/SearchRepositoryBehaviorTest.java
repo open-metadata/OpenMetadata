@@ -51,6 +51,7 @@ import java.lang.reflect.Method;
 import java.net.URI;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -126,8 +127,11 @@ import org.openmetadata.service.apps.bundles.searchIndex.IndexingFailureRecorder
 import org.openmetadata.service.apps.bundles.searchIndex.OpenSearchBulkSink;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
+import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.EsUtils;
@@ -1412,7 +1416,8 @@ class SearchRepositoryBehaviorTest {
   /**
    * A deleted domain, tag or glossary term leaves the database but not the chunks: the chunks that
    * hold its name exactly are listed once the delete commits. A name below it belongs to a child
-   * whose own delete lists it, and a domain created again under the name must not match it.
+   * whose own delete lists it; the holders of a domain created again under the name are listed too,
+   * and the database read gives them the value they hold now.
    */
   @Test
   void aDeleteRefreshesTheChunksThatHoldTheDeletedNameOnceItCommits() throws Exception {
@@ -1552,6 +1557,285 @@ class SearchRepositoryBehaviorTest {
     assertEquals(
         scheduled.getAllValues().getFirst().heldNames(),
         scheduled.getAllValues().getLast().heldNames());
+  }
+
+  private static final List<String> DOMAIN_NAME_FIELDS = List.of("domains.fullyQualifiedName");
+
+  /**
+   * A queued domain delete is replayed for the domain's fields even when another entity, here a
+   * team, now carries the deleted domain's name.
+   */
+  @Test
+  void aQueuedDomainDeleteIsReplayedForTheDomainWhenATeamHasItsName() throws Exception {
+    final SearchRepository withTeams = repositoryWithTeams();
+    final QueueFullChunkRefresh chunkAccess = new QueueFullChunkRefresh(withTeams);
+    final UpsertedRetryRows rows = new UpsertedRetryRows();
+    final EntityReference team =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.TEAM)
+            .withFullyQualifiedName("Finance");
+
+    rows.recordWhile(
+        () -> withTeams.refreshChunkAccessAfterDelete(namedEntity(Entity.DOMAIN, "Finance")));
+    final List<ChildChunkAccessRefresh.Refresh> replayed =
+        chunkAccess.scheduledWhile(() -> rows.processWith(withTeams, team));
+
+    assertEquals(
+        List.of(
+            List.of(
+                ChildChunkAccessRefresh.HeldName.exactly(
+                    DOMAIN_NAME_FIELDS, "Finance", List.of()))),
+        replayed.stream().map(ChildChunkAccessRefresh.Refresh::heldNames).toList());
+  }
+
+  /**
+   * A delete whose search write fails as well is queued again without an entity type; the queued
+   * chunk refresh still lists the deleted domain's fields.
+   */
+  @Test
+  void aQueuedDomainDeleteKeepsItsFieldsWhenItsSearchDeleteIsQueuedWithoutAType() throws Exception {
+    final QueueFullChunkRefresh chunkAccess = new QueueFullChunkRefresh(repository);
+    final UpsertedRetryRows rows = new UpsertedRetryRows();
+    doThrow(new IOException("search unavailable"))
+        .when(searchClient)
+        .deleteEntity(anyString(), anyString());
+
+    rows.recordWhile(() -> repository.deleteEntityIndex(namedEntity(Entity.DOMAIN, "Finance")));
+    final List<ChildChunkAccessRefresh.Refresh> replayed =
+        chunkAccess.scheduledWhile(() -> rows.processWith(repository, null));
+
+    assertEquals(
+        List.of(
+            List.of(
+                ChildChunkAccessRefresh.HeldName.exactly(
+                    DOMAIN_NAME_FIELDS, "Finance", List.of()))),
+        replayed.stream().map(ChildChunkAccessRefresh.Refresh::heldNames).toList());
+  }
+
+  /**
+   * A refresh of the same domain queued after its delete, such as that of an earlier change of it,
+   * does not replace the queued delete refresh.
+   */
+  @Test
+  void aQueuedDomainDeleteIsNotReplacedByALaterChangeOfTheDomainQueuedAfterIt() throws Exception {
+    final QueueFullChunkRefresh chunkAccess = new QueueFullChunkRefresh(repository);
+    final UpsertedRetryRows rows = new UpsertedRetryRows();
+    final EntityInterface<?> domain = namedEntity(Entity.DOMAIN, "Finance");
+    final ChangeDescription ownersChanged =
+        changeDescription(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_OWNERS)
+                    .withNewValue(
+                        List.of(
+                            new EntityReference()
+                                .withId(UUID.randomUUID())
+                                .withType(Entity.USER)))),
+            List.of(),
+            List.of());
+
+    rows.recordWhile(
+        () -> {
+          repository.refreshChunkAccessAfterDelete(domain);
+          SearchIndexRetryQueue.enqueueWithPropagation(
+              domain, ownersChanged, ChildChunkAccessRefresh.REQUEUE_REASON);
+        });
+    final List<ChildChunkAccessRefresh.Refresh> replayed =
+        chunkAccess.scheduledWhile(() -> rows.processWith(repository, null));
+
+    assertTrue(
+        replayed.stream()
+            .map(ChildChunkAccessRefresh.Refresh::heldNames)
+            .toList()
+            .contains(
+                List.of(
+                    ChildChunkAccessRefresh.HeldName.exactly(
+                        DOMAIN_NAME_FIELDS, "Finance", List.of()))),
+        "the queued delete refresh was replayed");
+  }
+
+  /** A queued rename is replayed after the renamed domain is deleted: it needs only the names. */
+  @Test
+  void aQueuedRenameIsReplayedAfterTheRenamedDomainIsDeleted() throws Exception {
+    final QueueFullChunkRefresh chunkAccess = new QueueFullChunkRefresh(repository);
+    final UpsertedRetryRows rows = new UpsertedRetryRows();
+
+    rows.recordWhile(
+        () ->
+            repository.refreshChunkAccessAfterRename(
+                Entity.DOMAIN, UUID.randomUUID(), "Sales", "Revenue"));
+    final List<ChildChunkAccessRefresh.Refresh> replayed =
+        chunkAccess.scheduledWhile(() -> rows.processWith(repository, null));
+
+    assertEquals(
+        List.of(List.of(new ChildChunkAccessRefresh.HeldName(DOMAIN_NAME_FIELDS, "Sales"))),
+        replayed.stream().map(ChildChunkAccessRefresh.Refresh::heldNames).toList());
+  }
+
+  private SearchRepository repositoryWithTeams() {
+    return newRepository(
+        Map.of(
+            Entity.TABLE,
+            TABLE_MAPPING,
+            Entity.DOMAIN,
+            DOMAIN_MAPPING,
+            Entity.TEAM,
+            IndexMapping.builder()
+                .indexName("team_search_index")
+                .alias("team")
+                .childAliases(List.of())
+                .indexMappingFile("/elasticsearch/%s/team_index_mapping.json")
+                .build()),
+        "cluster");
+  }
+
+  private static EntityInterface<?> namedEntity(String entityType, String fqn) {
+    final EntityInterface<?> entity = mock(EntityInterface.class);
+    final UUID id = UUID.randomUUID();
+    when(entity.getEntityReference())
+        .thenReturn(
+            new EntityReference()
+                .withId(id)
+                .withType(entityType)
+                .withName(fqn)
+                .withFullyQualifiedName(fqn));
+    when(entity.getId()).thenReturn(id);
+    when(entity.getName()).thenReturn(fqn);
+    when(entity.getFullyQualifiedName()).thenReturn(fqn);
+    return entity;
+  }
+
+  /**
+   * A chunk refresh executor that is full: a refresh is queued for retry as it is scheduled, until
+   * the retry runs, whose refreshes are recorded instead.
+   */
+  private final class QueueFullChunkRefresh {
+    private final List<ChildChunkAccessRefresh.Refresh> scheduled = new ArrayList<>();
+    private boolean full = true;
+
+    QueueFullChunkRefresh(SearchRepository target) throws Exception {
+      final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+      doAnswer(
+              call -> {
+                final ChildChunkAccessRefresh.Refresh refresh = call.getArgument(0);
+                if (full) {
+                  refresh.requeue().run();
+                } else {
+                  scheduled.add(refresh);
+                }
+                return null;
+              })
+          .when(chunkAccess)
+          .schedule(any());
+      setPrivateField(target, "childChunkAccess", chunkAccess);
+      vectorSearchOn(target);
+    }
+
+    List<ChildChunkAccessRefresh.Refresh> scheduledWhile(ThrowingRunnable retry) throws Exception {
+      full = false;
+      retry.run();
+      return List.copyOf(scheduled);
+    }
+  }
+
+  @FunctionalInterface
+  private interface ThrowingRunnable {
+    void run() throws Exception;
+  }
+
+  /**
+   * The retry queue as its upsert keeps it: one row per entity id and name, where a later row
+   * replaces the reason and the type, and keeps the queued change unless it carries its own.
+   */
+  private static final class UpsertedRetryRows {
+    private final Map<List<String>, SearchIndexRetryRecord> rows = new LinkedHashMap<>();
+
+    void recordWhile(Runnable writes) {
+      try (MockedStatic<SearchIndexRetryQueue> queue =
+          mockStatic(SearchIndexRetryQueue.class, Mockito.CALLS_REAL_METHODS)) {
+        queue
+            .when(() -> SearchIndexRetryQueue.enqueue(any(), any(), any(), any()))
+            .thenAnswer(
+                call -> {
+                  upsert(
+                      call.getArgument(0),
+                      call.getArgument(1),
+                      call.getArgument(2),
+                      call.getArgument(3));
+                  return null;
+                });
+        writes.run();
+      }
+    }
+
+    private void upsert(String id, String fqn, String type, String reason) {
+      final List<String> key =
+          List.of(SearchIndexRetryQueue.normalize(id), SearchIndexRetryQueue.normalize(fqn));
+      final SearchIndexRetryRecord existing = rows.get(key);
+      final boolean carriesChange =
+          !reason.equals(SearchIndexRetryQueue.visibleFailureReason(reason));
+      final String kept =
+          existing == null || carriesChange
+              ? reason
+              : SearchIndexRetryQueue.preservePropagationContext(
+                  existing.getFailureReason(), reason);
+      rows.put(
+          key,
+          new SearchIndexRetryRecord(
+              key.getFirst(),
+              key.getLast(),
+              kept,
+              SearchIndexRetryQueue.STATUS_IN_PROGRESS,
+              SearchIndexRetryQueue.normalize(type),
+              0,
+              null,
+              "claim"));
+    }
+
+    /**
+     * Processes every row with the retry worker while no deleted entity resolves; only {@code
+     * resolvedByName}, when given, resolves, by its name.
+     */
+    void processWith(SearchRepository target, EntityReference resolvedByName) throws Exception {
+      final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+      final SearchIndexRetryQueueDAO queueDAO = mock(SearchIndexRetryQueueDAO.class);
+      when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queueDAO);
+      when(queueDAO.deleteClaimed(anyString(), anyString(), anyString())).thenReturn(1);
+      final SearchIndexRetryWorker worker = spy(new SearchIndexRetryWorker(collectionDAO, target));
+      final Method processRecord =
+          SearchIndexRetryWorker.class.getDeclaredMethod(
+              "processRecord", SearchIndexRetryRecord.class);
+      processRecord.setAccessible(true);
+      try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+        entities
+            .when(() -> Entity.getEntityReferenceById(anyString(), any(UUID.class), any()))
+            .thenThrow(EntityNotFoundException.byMessage("gone"));
+        entities
+            .when(() -> Entity.getEntityReferenceByName(anyString(), anyString(), any()))
+            .thenThrow(EntityNotFoundException.byMessage("gone"));
+        if (resolvedByName != null) {
+          entities.when(Entity::getEntityList).thenReturn(Set.of(resolvedByName.getType()));
+          entities
+              .when(() -> Entity.getEntityRepository(resolvedByName.getType()))
+              .thenReturn(mock(EntityRepository.class));
+          entities
+              .when(
+                  () ->
+                      Entity.getEntityReferenceByName(
+                          resolvedByName.getType(),
+                          resolvedByName.getFullyQualifiedName(),
+                          Include.ALL))
+              .thenReturn(resolvedByName);
+          final EntityInterface<?> resolved =
+              namedEntity(resolvedByName.getType(), resolvedByName.getFullyQualifiedName());
+          doReturn(resolved).when(worker).reindexEntityCascade(resolvedByName);
+        }
+        for (SearchIndexRetryRecord row : List.copyOf(rows.values())) {
+          processRecord.invoke(worker, row);
+        }
+      }
+    }
   }
 
   /**
