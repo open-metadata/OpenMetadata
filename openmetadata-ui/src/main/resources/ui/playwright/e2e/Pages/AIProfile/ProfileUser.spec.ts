@@ -113,8 +113,9 @@ test.describe('AI Profile Users', () => {
 
   test(
     'Should not allow creating a user with a duplicate email',
-    migratedTo.browser(
-      'src/test/browser/teams/ProfileMembers.browser.test.tsx'
+    migratedTo.split(
+      'src/test/browser/teams/ProfileMembers.browser.test.tsx',
+      'UserResourceIT#test_createUserWithDuplicateEmail'
     ),
     async ({ browser, page }) => {
       const { apiContext } = await performAdminLogin(browser);
