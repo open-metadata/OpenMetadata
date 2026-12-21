@@ -257,27 +257,31 @@ class TestDecimalPrecisionContract:
 
 
 @pytest.mark.parametrize(
-    "type_string,expected",
+    "type_string,expected,expected_children",
     [
-        ("double precision", "DOUBLE"),
-        ("character varying(255)", "VARCHAR"),
-        ("timestamp with time zone", "TIMESTAMP"),
-        ("timestamp(6) with time zone", "TIMESTAMP"),
-        ("interval day to second", "INTERVAL"),
-        ("array<interval year to month>", "ARRAY"),
-        ("struct<field1:interval day to second>", "STRUCT"),
-        ("struct<a:double precision,b:character varying(10)>", "STRUCT"),
-        ("long vargraphic", "VARCHAR"),
-        ("double\tprecision", "DOUBLE"),
+        ("double precision", "DOUBLE", None),
+        ("character varying(255)", "VARCHAR", None),
+        ("timestamp with time zone", "TIMESTAMP", None),
+        ("timestamp(6) with time zone", "TIMESTAMP", None),
+        ("interval day to second", "INTERVAL", None),
+        ("array<interval year to month>", "ARRAY", None),
+        ("struct<field1:interval day to second>", "STRUCT", [("field1", "INTERVAL")]),
+        (
+            "struct<a:double precision,b:character varying(10)>",
+            "STRUCT",
+            [("a", "DOUBLE"), ("b", "VARCHAR")],
+        ),
+        ("long vargraphic", "VARCHAR", None),
+        ("double\tprecision", "DOUBLE", None),
     ],
 )
-def test_multiword_type_names_are_not_unknown(type_string, expected):
+def test_multiword_type_names_are_not_unknown(type_string, expected, expected_children):
     parsed = ColumnTypeParser._parse_datatype_string(type_string)
     assert parsed["dataType"] == expected
     if type_string.startswith("array<"):
         assert parsed["arrayDataType"] == "INTERVAL"
-    if type_string.startswith("struct<"):
-        assert all(child["dataType"] != "UNKNOWN" for child in parsed["children"])
+    if expected_children is not None:
+        assert [(child["name"], child["dataType"]) for child in parsed["children"]] == expected_children
 
 
 def test_multiword_struct_children_exact_types_and_unchanged_child_names():
