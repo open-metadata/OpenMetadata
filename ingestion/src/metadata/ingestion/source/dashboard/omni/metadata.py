@@ -160,7 +160,15 @@ class OmniSource(DashboardServiceSource):
         topic is absent everywhere downstream (bulk data models, the lineage
         index and lineage emission) rather than being filtered inconsistently.
         """
-        for model in self.client.get_models() or []:
+        models = self.client.get_models() or []
+        # IDs returned by ``get_models()`` are known semantic-model ids. A tile
+        # that carries one is used directly instead of re-fetching it through
+        # ``resolve_base_model_id`` -- a failed re-fetch would discard the known
+        # id and fall back to a global match that can attach lineage to the wrong
+        # model (e.g. when ``dataModelFilterPattern`` hides the extension's topic
+        # and only the shared model's remains).
+        self._known_model_ids: set[str] = {model.id for model in models if model.id}
+        for model in models:
             for topic in self.client.get_model_topics(model) or []:
                 datamodel_name = self._datamodel_name(topic)
                 if filter_by_datamodel(self.source_config.dataModelFilterPattern, datamodel_name):
@@ -610,12 +618,17 @@ class OmniSource(DashboardServiceSource):
         if not tile.query:
             return
         # ``query.modelId`` can be a WORKBOOK id, while the ingested topics
-        # carry their SHARED/SHARED_EXTENSION model id. Resolve through
-        # ``baseModelId`` before filtering so a tile that names a workbook
-        # still links to its base model's data model (``getattr`` keeps tests
-        # that stub ``client`` working).
+        # carry their SHARED/SHARED_EXTENSION model id. An id already returned
+        # by ``get_models()`` is a known semantic-model id -- use it directly so
+        # a failed ``get_model`` re-fetch cannot discard it and fall back to a
+        # global match that attaches lineage to the wrong model (e.g. when a
+        # ``dataModelFilterPattern`` hides the extension's topic and only the
+        # shared model's remains). A WORKBOOK id (not in the known set) is
+        # resolved through ``baseModelId`` before filtering so a tile that names
+        # a workbook still links to its base model's data model (``getattr``
+        # keeps tests that stub ``client`` working).
         model_id = tile.modelId
-        if model_id is not None:
+        if model_id is not None and model_id not in getattr(self, "_known_model_ids", ()):
             resolver = getattr(self.client, "resolve_base_model_id", None)
             if callable(resolver):
                 resolved = resolver(model_id)

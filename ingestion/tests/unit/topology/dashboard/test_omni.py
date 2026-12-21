@@ -1832,6 +1832,83 @@ def test_tile_with_workbook_model_id_resolves_to_base_model(omni_source):
     assert str(edges[0].edge.fromEntity.id) == str(datamodel_entity.id)
 
 
+def test_known_model_id_preserved_when_resolve_fails_no_misroute(omni_source):
+    """Regression: a tile's ``query.modelId`` that is already a known semantic
+    model (returned by ``get_models()``) must be used directly. A failed
+    ``resolve_base_model_id`` re-fetch must not discard it and fall back to a
+    global match that attaches lineage to the wrong model -- e.g. when
+    ``dataModelFilterPattern`` hides the extension's topic and only the shared
+    model's remains."""
+    from metadata.generated.schema.type.filterPattern import FilterPattern
+
+    shared_topic = OmniTopic(
+        model_id="m-shared",
+        model_name="sales",
+        name="orders",
+        base_view="orders",
+        base_schema="ANALYTICS",
+        base_table="ORDERS",
+    )
+    ext_topic = OmniTopic(
+        model_id="m-ext",
+        model_name="sales_ext",
+        name="orders",
+        base_view="orders",
+        base_schema="ANALYTICS",
+        base_table="ORDERS",
+    )
+    omni_source.client.get_models = lambda *_: [
+        OmniModel(id="m-shared", name="sales", modelKind="SHARED"),
+        OmniModel(id="m-ext", name="sales_ext", modelKind="SHARED_EXTENSION"),
+    ]
+    omni_source.client.get_model_topics = lambda model: [shared_topic] if model.id == "m-shared" else [ext_topic]
+    # The extension's topic is filtered out, leaving only the shared model's
+    # ``orders`` in the index.
+    omni_source.source_config.dataModelFilterPattern = FilterPattern(excludes=["sales_ext.orders"])
+    omni_source.prepare()
+    assert [t.model_id for t in omni_source.topics] == ["m-shared"]
+
+    # The tile carries the extension's model id (a known semantic-model id).
+    # ``resolve_base_model_id`` would fail (simulated), but because the id is
+    # already known it must not be called at all.
+    called = []
+    omni_source.client.resolve_base_model_id = lambda model_id: (called.append(model_id), None)[1]
+
+    shared_datamodel = DashboardDataModel(
+        id="550e8400-e29b-41d4-a716-446655440090",
+        name="sales.orders",
+        dataModelType="OmniDataModel",
+        columns=[],
+    )
+    omni_source._get_datamodel_entity = lambda topic: shared_datamodel if topic.model_id == "m-shared" else None
+    dashboard_entity = Dashboard(
+        id="550e8400-e29b-41d4-a716-446655440091",
+        name="doc-1",
+        service=EntityReference(id="550e8400-e29b-41d4-a716-446655440092", type="dashboardService"),
+    )
+    omni_source.metadata.get_by_name = MagicMock(return_value=dashboard_entity)
+
+    details = OmniDashboardDetails(
+        document=MOCK_DOCUMENT,
+        dashboard=OmniDashboardDocument(
+            identifier="doc-1",
+            queryPresentations=[
+                QueryPresentation(name="Tile", modelId="m-ext", query=OmniQuery(table="orders")),
+            ],
+        ),
+    )
+
+    edges = [
+        r for r in _rights(omni_source.yield_dashboard_lineage_details(details)) if isinstance(r, AddLineageRequest)
+    ]
+    # No lineage edge: the extension's topic was filtered out, so scoping to
+    # ``m-ext`` finds nothing. The shared model's ``orders`` is NOT selected --
+    # a unique match in a filtered index does not prove it belongs to the tile.
+    assert edges == []
+    # The known id was used directly; ``resolve_base_model_id`` was never called.
+    assert called == []
+
+
 # ---------------------------------------------------------------------------
 # Stale data-model deletion is skipped when the model listing was incomplete
 # ---------------------------------------------------------------------------
