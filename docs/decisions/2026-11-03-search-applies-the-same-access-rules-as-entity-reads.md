@@ -136,15 +136,22 @@ Historical results follow changes to the linked table and its domains. Moving a 
 the table, database, schema, service and test suite references copied onto its results. A live result
 write checks the scope against the database after writing so a delayed write follows the current link.
 
-Reconciliation reads 250 test cases per page to bound the map of their scopes. Each search write
-matches at most 500 result IDs, so a case with a long history still uses bounded writes. A service,
-database or schema domain change queues a result refresh with the managed background worker after
+A service, database, or schema domain change queues a `TEST_RESULT_SCOPE_REFRESH` job after
 commit. Renaming or deleting a domain also queues refreshes for its referring assets. Deletion
 captures those assets before removing the relationship so they can be checked for inherited domains
-after commit. Each server runs one result refresh job at a time to leave capacity for other jobs.
-These jobs carry their own state and heartbeat. A failed refresh can run up to three times with a
-ten-second delay between attempts, loading the current scope on each attempt. A failed source
-does not stop other sources in its job, and only the failed sources are retried.
+after commit. The managed worker tracks job state and heartbeats.
+
+- **Per-server concurrency.** Each server runs at most one `TEST_RESULT_SCOPE_REFRESH` job at a
+  time so other background jobs can use the remaining worker slots.
+- **Batch sizes.** Reconciliation reads up to 250 test cases per page to bound the map of their
+  scopes. It pages result IDs by `(entityFQNHash, timestamp)` and matches at most 500 result IDs
+  per search request, even for one case with a long history. Both the live and staged indexes can
+  contain those IDs during a rebuild.
+- **Retry budget.** Each source gets up to 3 attempts total. The job continues processing its other
+  sources and schedules only the failed sources to retry after a 10-second delay. Each attempt
+  reads the current scope. A third failure leaves the job failed and ends automatic retries for
+  that source. Result documents can keep their previous scope until a later refresh or rebuild
+  succeeds.
 
 An upgrade stages a new index because the old dynamic domain ID mapping cannot be changed in place.
 Each bulk item must be acknowledged by the staged index before the backfill finishes. The live
