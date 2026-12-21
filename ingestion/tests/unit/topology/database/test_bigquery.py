@@ -52,6 +52,7 @@ from metadata.generated.schema.entity.services.databaseService import (
     DatabaseService,
     DatabaseServiceType,
 )
+from metadata.generated.schema.metadataIngestion.databaseServiceMetadataPipeline import DatabaseServiceMetadataPipeline
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
@@ -63,6 +64,7 @@ from metadata.generated.schema.type.basic import (
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.ingestion.api.parser import parse_workflow_config_gracefully
+from metadata.ingestion.models.topology import TopologyContextManager
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.database.bigquery.lineage import BigqueryLineageSource
 from metadata.ingestion.source.database.bigquery.metadata import BigquerySource
@@ -1006,6 +1008,57 @@ class TestBigqueryRegionAwareQueries:
         assert life_cycle.created.timestamp.root == 1735776000000
         assert life_cycle.updated.timestamp.root == 1735862400000
         self.bq_source.engine.connect.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "partitioning, expected",
+    [
+        ({"timePartitioning": {"type": "DAY", "field": "created", "expirationMs": "2592000000"}}, "P30D"),
+        ({"timePartitioning": {"type": "DAY", "expirationMs": "30000"}}, "PT30S"),
+        ({"timePartitioning": {"type": "HOUR", "expirationMs": "90061250"}}, "P1DT1H1M1.25S"),
+        ({"timePartitioning": {"type": "DAY", "expirationMs": "31536000000"}}, "P365D"),
+        ({"timePartitioning": {"type": "DAY"}}, None),
+        ({"timePartitioning": {"type": "DAY", "expirationMs": "0"}}, None),
+        ({"timePartitioning": {"type": "DAY", "expirationMs": "-1"}}, None),
+        ({"timePartitioning": {"type": "DAY", "expirationMs": "invalid"}}, None),
+        ({"rangePartitioning": {"field": "id", "range": {"start": "0", "end": "100", "interval": "10"}}}, None),
+        ({"expirationTime": "1893456000000"}, None),
+    ],
+)
+def test_partition_retention_reuses_table_object(partitioning: dict, expected: str | None):
+    source = object.__new__(BigquerySource)
+    source.source_config = DatabaseServiceMetadataPipeline()
+    source.context = TopologyContextManager(source.topology)
+    source.context.get().upsert("database", MOCK_DB_NAME)
+    source.context.get().upsert("database_schema", MOCK_SCHEMA_NAME)
+    source._table_obj_cache = LRUCache(1)
+    source.client = Mock()
+    source.client.get_table.return_value = BQTable.from_api_repr(
+        {
+            "tableReference": {"projectId": MOCK_DB_NAME, "datasetId": MOCK_SCHEMA_NAME, "tableId": "events"},
+            "schema": {"fields": [{"name": "created", "type": "TIMESTAMP"}, {"name": "id", "type": "INTEGER"}]},
+            **partitioning,
+        }
+    )
+
+    _, partition = source.get_table_partition_details("events", MOCK_SCHEMA_NAME, inspector=Mock())
+    request = source.prepare_table_request(
+        CreateTableRequest(
+            name=EntityName("events"),
+            databaseSchema=FullyQualifiedEntityName("svc.project.dataset"),
+            columns=[],
+            tablePartition=partition,
+        )
+    )
+
+    if "timePartitioning" in partitioning or "rangePartitioning" in partitioning:
+        assert request.tablePartition is not None
+    payload = request.model_dump(mode="json", exclude_unset=True)
+    if expected is None:
+        assert "retentionPeriod" not in payload
+    else:
+        assert payload["retentionPeriod"] == expected
+    assert source.client.get_table.call_count == 1
 
 
 class _EvictedOnReadCache(LRUCache):
