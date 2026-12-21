@@ -239,12 +239,8 @@ public final class ClassConverterFactory {
               new NestedConfigClassConverter(
                   LobsterConnection.class,
                   Map.of(
-                      "connection",
-                      List.of(
-                          S3Connection.class,
-                          ADLSConnection.class,
-                          MssqlConnection.class,
-                          String.class)))),
+                      "exportConnection",
+                      List.of(S3Connection.class, ADLSConnection.class, String.class)))),
           Map.entry(
               MatillionETLAuth.class,
               new NestedConfigClassConverter(

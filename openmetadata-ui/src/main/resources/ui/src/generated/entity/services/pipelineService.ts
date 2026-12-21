@@ -249,9 +249,9 @@ export interface PipelineConnection {
  *
  * Tableau Pipeline Connection Config
  *
- * Lobster Connection Config. Reads the Lobster_data profiles either from the exports
- * Lobster writes (QuickReport and per-profile XML exports) in a local folder, an S3 bucket
- * or an Azure Blob container, or from a Lobster database, which also holds the run history.
+ * Lobster Connection Config. Reads the profile exports (QuickReport and per-profile XML
+ * exports) that Lobster_data writes, from a local folder, an S3 bucket or an Azure Blob
+ * container.
  */
 export interface AirflowConnectionObject {
     /**
@@ -259,13 +259,8 @@ export interface AirflowConnectionObject {
      * Airflow.
      *
      * Matillion Auth Configuration
-     *
-     * Where to read the Lobster profiles from: the location of the QuickReport and
-     * ExportProfiles XML files, or a Lobster database. Every .xml file in an export location is
-     * read, so it must hold only Lobster exports. The database is only read, so a login with
-     * read access is enough. Run history is ingested only from the database.
      */
-    connection?: AirflowConnectionClass | string;
+    connection?: ConnectionClass;
     /**
      * Pipeline Service Management/UI URI.
      *
@@ -331,11 +326,11 @@ export interface AirflowConnectionObject {
      * Optional. Underlying SSISDB connection. When omitted, the connector runs in file-only
      * mode and run history is not extracted.
      */
-    databaseConnection?: Connection;
+    databaseConnection?: DatabaseConnectionClass;
     /**
      * Underlying storage connection
      */
-    packageConnection?: SSISProjectsLocationLocalPathS3BucketOrAzureBlobContainerS3Connection | string;
+    packageConnection?: S3ConnectionClass | string;
     awsConfig?:         AWSCredentials;
     /**
      * Name of the Kafka Messaging Service associated with this Firehose Pipeline Service. e.g.
@@ -654,13 +649,14 @@ export interface AirflowConnectionObject {
      */
     siteName?: string;
     /**
-     * JSON object mapping a Lobster database alias to the OpenMetadata database service, or
-     * service.database, that holds its tables. A profile's input SQL is then looked up there;
-     * an alias that is not listed, or not found, is searched in every
-     * lineageInformation.dbServiceNames service. Alias names match in any case. Example:
-     * {"erp_alias": "erp_mssql.ERP"}
+     * Where the Lobster QuickReport and ExportProfiles XML files are stored.
      */
-    databaseAliasMap?: string;
+    exportConnection?: S3ConnectionClass | string;
+    /**
+     * Regex to include or exclude export files by their path relative to the location root.
+     * Only files ending in .xml are read.
+     */
+    exportFileFilterPattern?: FilterPattern;
     [property: string]: any;
 }
 
@@ -1185,17 +1181,8 @@ export interface AzureCredentials {
  * Matillion ETL Auth Config.
  *
  * Matillion Data Productivity Cloud Auth Config.
- *
- * S3 Connection.
- *
- * ADLS Connection.
- *
- * Mssql Database Connection Config
- *
- * Optional. Underlying SSISDB connection. When omitted, the connector runs in file-only
- * mode and run history is not extracted.
  */
-export interface AirflowConnectionClass {
+export interface ConnectionClass {
     /**
      * Airflow REST API version.
      */
@@ -1208,7 +1195,7 @@ export interface AirflowConnectionClass {
     /**
      * Service Type
      */
-    type?: AirflowConnectionType;
+    type?: ConnectionType;
     /**
      * Whether to verify SSL certificates when connecting to the Airflow API.
      */
@@ -1247,18 +1234,12 @@ export interface AirflowConnectionClass {
      * Host and port of the SQLite service. Blank for in-memory database.
      *
      * Matillion Host
-     *
-     * Host and port of the MSSQL service.
      */
     hostPort?: string;
     /**
      * Table name to fetch the query history. When set, this overrides the default
      * 'mysql.general_log' (or 'mysql.slow_log' when 'useSlowLogs' is enabled). The custom table
      * must expose columns compatible with the selected log path.
-     *
-     * Table or view to read lineage and usage query history from, instead of Query Store or the
-     * plan-cache DMVs. It must expose the columns database_name, query_text, start_time,
-     * end_time, duration, schema_name, query_type, user_name and aborted.
      */
     queryHistoryTable?: string;
     /**
@@ -1268,12 +1249,9 @@ export interface AirflowConnectionClass {
     /**
      * SQLAlchemy driver scheme options.
      */
-    scheme?: AirflowConnectionScheme;
+    scheme?: Scheme;
     /**
      * SSL Configuration details.
-     *
-     * SSL/TLS certificate configuration for client authentication. Provide CA certificate,
-     * client certificate, and private key for mutual TLS authentication.
      */
     sslConfig?: Config;
     /**
@@ -1302,9 +1280,6 @@ export interface AirflowConnectionClass {
      *
      * Username to connect to the Matillion. This user should have privileges to read all the
      * metadata in Matillion.
-     *
-     * Username to connect to MSSQL. This user should have privileges to read all the metadata
-     * in MsSQL.
      */
     username?: string;
     /**
@@ -1328,8 +1303,6 @@ export interface AirflowConnectionClass {
     /**
      * Ingest data from all databases in Postgres. You can use databaseFilterPattern on top of
      * this.
-     *
-     * Ingest data from all databases in Mssql. You can use databaseFilterPattern on top of this.
      */
     ingestAllDatabases?: boolean;
     /**
@@ -1350,8 +1323,6 @@ export interface AirflowConnectionClass {
      * Password to connect to SQLite. Blank for in-memory database.
      *
      * Password to connect to the Matillion.
-     *
-     * Password to connect to MSSQL.
      */
     password?:                      string;
     supportsViewLineageExtraction?: boolean;
@@ -1370,51 +1341,7 @@ export interface AirflowConnectionClass {
     /**
      * Matillion DPC region. Determines the API base URL.
      */
-    region?:    Region;
-    awsConfig?: AWSCredentials;
-    /**
-     * Bucket Names of the data source.
-     */
-    bucketNames?: string[];
-    /**
-     * Console EndPoint URL for S3-compatible services
-     */
-    consoleEndpointURL?: string;
-    /**
-     * Regex to only fetch containers that matches the pattern.
-     */
-    containerFilterPattern?: FilterPattern;
-    /**
-     * Container Name of the data source.
-     */
-    containerName?: string;
-    /**
-     * Azure Credentials
-     */
-    credentials?: AzureCredentials;
-    /**
-     * ODBC driver version in case of pyodbc connection.
-     */
-    driver?: string;
-    /**
-     * Request SSL/TLS encryption for the MSSQL connection. Honoured directly by mssql+pyodbc.
-     * mssql+pytds encrypts only when a CA certificate is supplied in SSL Configuration, and
-     * logs a warning otherwise. mssql+pymssql takes no TLS settings at all - encryption is
-     * decided by FreeTDS configuration.
-     */
-    encrypt?: boolean;
-    /**
-     * Discover SQL Server synonyms and record them as alternate names (aliases) on the table
-     * they resolve to. Also enables alias resolution when building lineage.
-     */
-    includeSynonyms?: boolean;
-    /**
-     * Trust the server certificate without validation. Set to false in production to validate
-     * server certificates against the certificate authority. On mssql+pytds the certificate
-     * chain is always validated against the supplied CA certificate and only the host name
-     * check is dropped.
-     */
-    trustServerCertificate?: boolean;
+    region?: Region;
 }
 
 /**
@@ -1658,6 +1585,9 @@ export interface AuthConfigurationType {
  * Regex to only include/exclude Process Chains that match the pattern.
  *
  * Regex exclude or include pipelines that match the pattern.
+ *
+ * Regex to include or exclude export files by their path relative to the location root.
+ * Only files ending in .xml are read.
  */
 export interface FilterPattern {
     /**
@@ -1681,10 +1611,7 @@ export enum Region {
 /**
  * SQLAlchemy driver scheme options.
  */
-export enum AirflowConnectionScheme {
-    MssqlPymssql = "mssql+pymssql",
-    MssqlPyodbc = "mssql+pyodbc",
-    MssqlPytds = "mssql+pytds",
+export enum Scheme {
     MysqlPymysql = "mysql+pymysql",
     PgspiderPsycopg2 = "pgspider+psycopg2",
     PostgresqlPsycopg2 = "postgresql+psycopg2",
@@ -1707,21 +1634,14 @@ export enum SSLMode {
  * Service Type
  *
  * Service type.
- *
- * S3 service type
- *
- * ADLS service type
  */
-export enum AirflowConnectionType {
-    Adls = "ADLS",
+export enum ConnectionType {
     Backend = "Backend",
     MatillionDPC = "MatillionDPC",
     MatillionETL = "MatillionETL",
-    Mssql = "Mssql",
     Mysql = "Mysql",
     Postgres = "Postgres",
     RESTAPI = "RestAPI",
-    S3 = "S3",
     SQLite = "SQLite",
 }
 
@@ -1733,7 +1653,7 @@ export enum AirflowConnectionType {
  * Optional. Underlying SSISDB connection. When omitted, the connector runs in file-only
  * mode and run history is not extracted.
  */
-export interface Connection {
+export interface DatabaseConnectionClass {
     connectionArguments?: { [key: string]: any };
     connectionOptions?:   { [key: string]: string };
     /**
@@ -1787,7 +1707,7 @@ export interface Connection {
     /**
      * SQLAlchemy driver scheme options.
      */
-    scheme?: DatabaseConnectionScheme;
+    scheme?: MssqlScheme;
     /**
      * SSL/TLS certificate configuration for client authentication. Provide CA certificate,
      * client certificate, and private key for mutual TLS authentication.
@@ -1830,7 +1750,7 @@ export interface Connection {
 /**
  * SQLAlchemy driver scheme options.
  */
-export enum DatabaseConnectionScheme {
+export enum MssqlScheme {
     MssqlPymssql = "mssql+pymssql",
     MssqlPyodbc = "mssql+pyodbc",
     MssqlPytds = "mssql+pytds",
@@ -1853,6 +1773,55 @@ export enum MssqlType {
 export enum SnowplowDeployment {
     Bdp = "BDP",
     Community = "Community",
+}
+
+/**
+ * S3 Connection.
+ *
+ * ADLS Connection.
+ */
+export interface S3ConnectionClass {
+    awsConfig?: AWSCredentials;
+    /**
+     * Bucket Names of the data source.
+     */
+    bucketNames?:         string[];
+    connectionArguments?: { [key: string]: any };
+    connectionOptions?:   { [key: string]: string };
+    /**
+     * Console EndPoint URL for S3-compatible services
+     */
+    consoleEndpointURL?: string;
+    /**
+     * Regex to only fetch containers that matches the pattern.
+     */
+    containerFilterPattern?:     FilterPattern;
+    supportsMetadataExtraction?: boolean;
+    supportsProfiler?:           boolean;
+    /**
+     * Service Type
+     */
+    type?: S3ConnectionType;
+    /**
+     * Container Name of the data source.
+     */
+    containerName?: string;
+    /**
+     * Azure Credentials
+     */
+    credentials?: AzureCredentials;
+}
+
+/**
+ * Service Type
+ *
+ * S3 service type
+ *
+ * ADLS service type
+ */
+export enum S3ConnectionType {
+    Adls = "ADLS",
+    S3 = "S3",
 }
 
 /**
@@ -1887,55 +1856,6 @@ export interface NifiCredentialsConfiguration {
      * Path to the client key
      */
     clientkeyPath?: string;
-}
-
-/**
- * S3 Connection.
- *
- * ADLS Connection.
- */
-export interface SSISProjectsLocationLocalPathS3BucketOrAzureBlobContainerS3Connection {
-    awsConfig?: AWSCredentials;
-    /**
-     * Bucket Names of the data source.
-     */
-    bucketNames?:         string[];
-    connectionArguments?: { [key: string]: any };
-    connectionOptions?:   { [key: string]: string };
-    /**
-     * Console EndPoint URL for S3-compatible services
-     */
-    consoleEndpointURL?: string;
-    /**
-     * Regex to only fetch containers that matches the pattern.
-     */
-    containerFilterPattern?:     FilterPattern;
-    supportsMetadataExtraction?: boolean;
-    supportsProfiler?:           boolean;
-    /**
-     * Service Type
-     */
-    type?: PurpleType;
-    /**
-     * Container Name of the data source.
-     */
-    containerName?: string;
-    /**
-     * Azure Credentials
-     */
-    credentials?: AzureCredentials;
-}
-
-/**
- * Service Type
- *
- * S3 service type
- *
- * ADLS service type
- */
-export enum PurpleType {
-    Adls = "ADLS",
-    S3 = "S3",
 }
 
 /**
