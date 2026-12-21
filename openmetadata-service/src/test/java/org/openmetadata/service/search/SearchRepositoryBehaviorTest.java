@@ -1457,6 +1457,19 @@ class SearchRepositoryBehaviorTest {
 
   @ParameterizedTest
   @ValueSource(strings = {Entity.GLOSSARY, Entity.GLOSSARY_TERM})
+  void aHardDeletedGlossaryOrTermHasNoTermsBelowItToList(String entityType) {
+    final UUID parentId = UUID.randomUUID();
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entities
+          .when(() -> Entity.getEntityReferenceById(entityType, parentId, Include.ALL))
+          .thenThrow(EntityNotFoundException.byMessage("gone"));
+
+      assertEquals(List.of(), repository.glossaryTermIdsBelow(parentId, entityType, "", 500));
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.GLOSSARY, Entity.GLOSSARY_TERM})
   void aGlossaryOrTermChangeOtherThanReviewersSchedulesNoDependentRefresh(String entityType)
       throws Exception {
     final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);

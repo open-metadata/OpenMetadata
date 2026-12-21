@@ -500,14 +500,14 @@ class VectorChunkParentChangeIT {
    * only a term's reviewers the terms below it.
    */
   @Test
-  void aGlossaryOrTermReviewerChangeReachesTheChunksOfTheTermsBelowIt(TestNamespace ns)
+  void aGlossaryOrTermReviewerChangeReachesTheChunksOfTheTermsBelowIt(final TestNamespace ns)
       throws Exception {
-    String glossaryReviewer = user(ns, "gl_reviewer", null, List.of());
-    String termReviewer = user(ns, "term_reviewer", null, List.of());
-    String glossaryFqn = glossary(ns);
-    String glossary = get("/v1/glossaries/name/" + glossaryFqn).path("id").asText();
-    String term = glossaryTerm(ns, glossaryFqn, "rev_term");
-    String child = childGlossaryTerm(ns, glossaryFqn, fqnOf("/v1/glossaryTerms/", term));
+    final String glossaryReviewer = user(ns, "gl_reviewer", null, List.of());
+    final String termReviewer = user(ns, "term_reviewer", null, List.of());
+    final String glossaryFqn = glossary(ns);
+    final String glossary = get("/v1/glossaries/name/" + glossaryFqn).path("id").asText();
+    final String term = glossaryTerm(ns, glossaryFqn, "rev_term");
+    final String child = childGlossaryTerm(ns, glossaryFqn, fqnOf("/v1/glossaryTerms/", term));
     awaitChunks(List.of(term, child));
 
     patchPath("glossaries", glossary, "/reviewers", refs(idOfUser(glossaryReviewer), Entity.USER));
@@ -518,6 +518,16 @@ class VectorChunkParentChangeIT {
     patchPath("glossaryTerms", term, "/reviewers", refs(idOfUser(termReviewer), Entity.USER));
 
     awaitChunksHoldReviewer(child, idOfUser(termReviewer), true);
+
+    patchPath("glossaryTerms", term, "/reviewers", MAPPER.createArrayNode());
+
+    awaitChunksHoldReviewer(child, idOfUser(termReviewer), false);
+    awaitChunksHoldReviewer(child, idOfUser(glossaryReviewer), true);
+
+    patchPath("glossaries", glossary, "/reviewers", MAPPER.createArrayNode());
+
+    awaitChunksHoldReviewer(term, idOfUser(glossaryReviewer), false);
+    awaitChunksHoldReviewer(child, idOfUser(glossaryReviewer), false);
   }
 
   /**
@@ -1047,9 +1057,9 @@ class VectorChunkParentChangeIT {
     return post("/v1/glossaryTerms", body).path("id").asText();
   }
 
-  private static String childGlossaryTerm(TestNamespace ns, String glossaryFqn, String parentFqn)
-      throws Exception {
-    ObjectNode body = MAPPER.createObjectNode();
+  private static String childGlossaryTerm(
+      final TestNamespace ns, final String glossaryFqn, final String parentFqn) throws Exception {
+    final ObjectNode body = MAPPER.createObjectNode();
     body.put("name", ns.shortPrefix("rev_child"));
     body.put("glossary", glossaryFqn);
     body.put("parent", parentFqn);

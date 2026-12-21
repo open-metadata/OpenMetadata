@@ -3974,22 +3974,14 @@ public class SearchRepository {
   }
 
   private void refreshTermsBelow(
-      EntityInterface<?> parent, String parentType, ChangeDescription change) {
-    final ChangeDescription reviewersChanged =
-        onlyFields(change, ChildChunkAccessRefresh::changesReviewers);
+      final EntityInterface<?> parent, final String parentType, final ChangeDescription change) {
     final UUID parentId = parent.getId();
-    childChunkAccess.schedule(
-        ChildChunkAccessRefresh.Refresh.ofListed(
-            List.of(),
-            List.of(
-                ChildChunkAccessRefresh.Listing.ofIds(
-                    "the glossary terms below " + parentId,
-                    Entity.GLOSSARY_TERM,
-                    (afterId, limit) -> glossaryTermIdsBelow(parentId, parentType, afterId, limit),
-                    term -> List.of())),
-            () ->
-                SearchIndexRetryQueue.enqueueWithPropagation(
-                    parent, reviewersChanged, ChildChunkAccessRefresh.REQUEUE_REASON)));
+    scheduleListedReviewerRefresh(
+        parent,
+        change,
+        "the glossary terms below " + parentId,
+        Entity.GLOSSARY_TERM,
+        (afterId, limit) -> glossaryTermIdsBelow(parentId, parentType, afterId, limit));
   }
 
   private void refreshTestCasesOfTable(EntityInterface<?> table, ChangeDescription change) {
@@ -4008,22 +4000,34 @@ public class SearchRepository {
   // Listed from the relationship rows rather than the index, a page at a time when the refresh
   // runs: a test case's document does not reliably list its suites (a basic suite's test cases are
   // indexed with an empty testSuites).
-  private void refreshTestCasesOfSuite(EntityInterface<?> suite, ChangeDescription change) {
+  private void refreshTestCasesOfSuite(
+      final EntityInterface<?> suite, final ChangeDescription change) {
+    final UUID suiteId = suite.getId();
+    scheduleListedReviewerRefresh(
+        suite,
+        change,
+        "the test cases of " + suiteId,
+        Entity.TEST_CASE,
+        (afterId, limit) -> suiteTestCaseIds(suiteId, afterId, limit));
+  }
+
+  private void scheduleListedReviewerRefresh(
+      final EntityInterface<?> parent,
+      final ChangeDescription change,
+      final String subject,
+      final String childType,
+      final BiFunction<String, Integer, List<String>> idsAfter) {
     final ChangeDescription reviewersChanged =
         onlyFields(change, ChildChunkAccessRefresh::changesReviewers);
-    final UUID suiteId = suite.getId();
     childChunkAccess.schedule(
         ChildChunkAccessRefresh.Refresh.ofListed(
             List.of(),
             List.of(
                 ChildChunkAccessRefresh.Listing.ofIds(
-                    "the test cases of " + suiteId,
-                    Entity.TEST_CASE,
-                    (afterId, limit) -> suiteTestCaseIds(suiteId, afterId, limit),
-                    testCase -> List.of())),
+                    subject, childType, idsAfter, child -> List.of())),
             () ->
                 SearchIndexRetryQueue.enqueueWithPropagation(
-                    suite, reviewersChanged, ChildChunkAccessRefresh.REQUEUE_REASON)));
+                    parent, reviewersChanged, ChildChunkAccessRefresh.REQUEUE_REASON)));
   }
 
   /**
@@ -4045,12 +4049,18 @@ public class SearchRepository {
   /**
    * A page of the ids of the glossary terms below the glossary or term {@code parentId}, at every
    * level, after {@code afterId} in id order. The parent's name is read when the listing runs, so a
-   * rename that commits first is followed.
+   * rename that commits first is followed. A parent hard-deleted since has no terms left to list.
    */
   List<String> glossaryTermIdsBelow(UUID parentId, String parentType, String afterId, int limit) {
-    final String fqn =
-        Entity.getEntityReferenceById(parentType, parentId, Include.ALL).getFullyQualifiedName();
-    return Entity.getCollectionDAO().glossaryTermDAO().listSubtreeIdsAfter(fqn, afterId, limit);
+    List<String> ids;
+    try {
+      final String fqn =
+          Entity.getEntityReferenceById(parentType, parentId, Include.ALL).getFullyQualifiedName();
+      ids = Entity.getCollectionDAO().glossaryTermDAO().listSubtreeIdsAfter(fqn, afterId, limit);
+    } catch (EntityNotFoundException e) {
+      ids = List.of();
+    }
+    return ids;
   }
 
   /** Whether the table has a test case; its test cases are those of its basic test suite. */
