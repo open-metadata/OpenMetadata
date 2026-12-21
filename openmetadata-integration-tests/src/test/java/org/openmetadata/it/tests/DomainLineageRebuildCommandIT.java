@@ -10,8 +10,6 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.ForkedOperations;
 import org.openmetadata.it.tests.DomainLineageRebuildIT.IssueTopology;
 import org.openmetadata.it.util.TestLane;
@@ -23,13 +21,12 @@ import org.openmetadata.service.Entity;
  * {@code openmetadata-ops.sh rebuild-domain-lineage}, the ops command that runs the 2.1.2 domain
  * lineage repair, run in its own JVM as an operator would.
  *
- * <p>Serial, and its methods one at a time: the command recounts every domain lineage edge in the
+ * <p>Serial: the command recounts every domain lineage edge in the
  * server's database, and the documented recovery reindexes every domain and data product, so a
  * concurrent test's domain edges would change under it.
  */
 @Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-@Execution(ExecutionMode.SAME_THREAD)
 public class DomainLineageRebuildCommandIT {
 
   @Test
