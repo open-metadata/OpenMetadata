@@ -5483,6 +5483,29 @@ public class SearchRepository {
       Long startTime,
       Long endTime)
       throws IOException {
+    return getLineagePaginationInfo(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        includeDeleted,
+        entityType,
+        startTime,
+        endTime,
+        null);
+  }
+
+  public LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime,
+      UUID rootId)
+      throws IOException {
     return searchClient.getLineagePaginationInfo(
         fqn,
         upstreamDepth,
@@ -5491,7 +5514,8 @@ public class SearchRepository {
         includeDeleted,
         entityType,
         startTime,
-        endTime);
+        endTime,
+        rootId);
   }
 
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
@@ -5513,19 +5537,21 @@ public class SearchRepository {
   }
 
   public Response searchDataQualityLineage(
-      String fqn, int upstreamDepth, String queryFilter, boolean deleted) throws IOException {
-    return searchDataQualityLineage(fqn, upstreamDepth, queryFilter, deleted, null);
+      String fqn, UUID rootId, int upstreamDepth, String queryFilter, boolean deleted)
+      throws IOException {
+    return searchDataQualityLineage(fqn, rootId, upstreamDepth, queryFilter, deleted, null);
   }
 
   public Response searchDataQualityLineage(
       String fqn,
+      UUID rootId,
       int upstreamDepth,
       String queryFilter,
       boolean deleted,
       SubjectContext subjectContext)
       throws IOException {
     return searchClient.searchDataQualityLineage(
-        fqn, upstreamDepth, queryFilter, deleted, subjectContext);
+        fqn, rootId, upstreamDepth, queryFilter, deleted, subjectContext);
   }
 
   public Response searchSchemaEntityRelationship(
@@ -5547,8 +5573,23 @@ public class SearchRepository {
       String queryFilter,
       boolean deleted,
       String entityType) {
+    return exportRequest(
+        fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType, null);
+  }
+
+  /** As {@link #exportRequest}, rooted on the resolved entity when its id is known. */
+  public static SearchLineageRequest exportRequest(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      String entityType,
+      UUID rootId) {
     return new SearchLineageRequest()
         .withFqn(fqn)
+        .withEntityType(entityType)
+        .withRootId(rootId)
         .withUpstreamDepth(upstreamDepth)
         .withDownstreamDepth(downstreamDepth)
         .withQueryFilter(queryFilter)
