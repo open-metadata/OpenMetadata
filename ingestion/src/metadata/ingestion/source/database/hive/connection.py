@@ -90,8 +90,9 @@ class HiveConnection(BaseConnection[HiveConnectionConfig, Engine]):
             metastore_conn = get_validated_metastore_connection(self.service_connection.metastoreConnection)
             if metastore_conn:
                 self.service_connection.metastoreConnection = metastore_conn
-                self._metastore_client = get_metastore_connection(metastore_conn)
-                self._on_close(self._metastore_client.dispose)
+                metastore_client = get_metastore_connection(metastore_conn)
+                self._metastore_client = metastore_client
+                self._on_close(metastore_client.dispose)
             self._metastore_checked = True
         return self._metastore_client
 
@@ -204,14 +205,18 @@ class HiveConnection(BaseConnection[HiveConnectionConfig, Engine]):
             automation_workflow=automation_workflow,
             timeout_seconds=timeout_seconds,
         )
-        metastore = self.metastore_client
-        if metastore is None or automation_workflow is not None:
+        if automation_workflow is not None:
             # Automation workflow results are persisted per run by
             # test_connection_db_schema_sources, so a second run would
             # overwrite the HiveServer2 steps in the UI. Validating the
             # metastore there needs definition steps of its own; until then
             # the UI path validates HiveServer2, which it never contacted
-            # before this fix, and ingestion validates both.
+            # before this fix, and ingestion validates both. Return before
+            # reading metastore_client so building that engine (which can
+            # fetch IAM credentials) cannot fail a saved HiveServer2 result.
+            return result
+        metastore = self.metastore_client
+        if metastore is None:
             return result
         # A configured metastore is a second live endpoint; a green
         # HiveServer2 result must not hide a broken metastore (or vice versa).

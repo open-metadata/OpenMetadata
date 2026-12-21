@@ -1451,6 +1451,7 @@ class HiveUnitTest(TestCase):
 
         handler.test_connection(Mock(), automation_workflow=Mock())
 
+        mock_get_metastore.assert_not_called()
         mock_test_db_schema.assert_called_once()
         self.assertIs(mock_test_db_schema.call_args.kwargs["engine"], handler._client)
 

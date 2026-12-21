@@ -41,8 +41,9 @@ from metadata.ingestion.source.database.common_db_source import (
     TableNameAndType,
 )
 from metadata.ingestion.source.database.hive.connection import (
-    get_validated_metastore_connection,
+    HiveConnection as HiveConnectionHandler,
 )
+from metadata.ingestion.source.database.hive.connection import get_validated_metastore_connection
 from metadata.ingestion.source.database.hive.metastore_dialects.mixin import (
     HiveMetaStoreDialectMixin,
 )
@@ -87,7 +88,11 @@ class HiveSource(CommonDbSourceService):
     def test_connection(self) -> None:
         # Metadata ingestion must not depend on HiveServer2 when a metastore
         # is configured: only the engine extraction reads from is validated.
-        result = self._connection.test_metastore_connection(self.metadata) if self._connection else None
+        result = (
+            self._connection.test_metastore_connection(self.metadata)
+            if isinstance(self._connection, HiveConnectionHandler)
+            else None
+        )
         if result is not None:
             raise_test_connection_exception(result)
         else:
