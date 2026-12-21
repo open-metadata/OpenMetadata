@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.joda.time.DateTime;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
@@ -44,6 +45,7 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.services.DatabaseConnection;
@@ -132,9 +134,12 @@ public class IngestionPipelineResourceIT
     extends BaseEntityIT<IngestionPipeline, CreateIngestionPipeline> {
 
   private static final Logger LOG = LoggerFactory.getLogger(IngestionPipelineResourceIT.class);
+  private static final TestNamespace CLASS_NAMESPACE =
+      new TestNamespace("IngestionPipelineResourceIT");
   private static final Date START_DATE = new DateTime("2022-06-10T15:06:47+00:00").toDate();
   private static final String INGESTION_PIPELINES_PATH = "/v1/services/ingestionPipelines";
   private static final String PUT_BACK_DESCRIPTION = "Edited through a PUT of the masked body";
+  private static volatile DatabaseService sharedService;
 
   // IngestionPipeline only supports owners,followers fields - no tags, no domain
   {
@@ -154,6 +159,20 @@ public class IngestionPipelineResourceIT
   void setupK8s() {
     // IngestionPipelineResourceIT requires K8s for delete/deploy operations
     TestSuiteBootstrap.setupK8s();
+    sharedService = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  void deleteSharedService() {
+    sharedService = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseService resolveService(final TestNamespace ns) {
+    final DatabaseService service = sharedService;
+    return service != null && ns.belongsTo(IngestionPipelineResourceIT.class)
+        ? service
+        : DatabaseServiceTestFactory.createPostgres(ns);
   }
 
   // ===================================================================
@@ -161,37 +180,33 @@ public class IngestionPipelineResourceIT
   // ===================================================================
 
   @Override
-  protected CreateIngestionPipeline createMinimalRequest(TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-
-    DatabaseServiceMetadataPipeline metadataPipeline =
+  protected CreateIngestionPipeline createMinimalRequest(final TestNamespace ns) {
+    final DatabaseServiceMetadataPipeline metadataPipeline =
         new DatabaseServiceMetadataPipeline().withMarkDeletedTables(true).withIncludeViews(true);
 
-    SourceConfig sourceConfig = new SourceConfig().withConfig(metadataPipeline);
+    final SourceConfig sourceConfig = new SourceConfig().withConfig(metadataPipeline);
 
     return new CreateIngestionPipeline()
         .withName(ns.prefix("ingestion"))
         .withDescription("Test ingestion pipeline created by integration test")
         .withPipelineType(PipelineType.METADATA)
-        .withService(service.getEntityReference())
+        .withService(resolveService(ns).getEntityReference())
         .withSourceConfig(sourceConfig)
         .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
   }
 
   @Override
-  protected CreateIngestionPipeline createRequest(String name, TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-
-    DatabaseServiceMetadataPipeline metadataPipeline =
+  protected CreateIngestionPipeline createRequest(final String name, final TestNamespace ns) {
+    final DatabaseServiceMetadataPipeline metadataPipeline =
         new DatabaseServiceMetadataPipeline().withMarkDeletedTables(true).withIncludeViews(true);
 
-    SourceConfig sourceConfig = new SourceConfig().withConfig(metadataPipeline);
+    final SourceConfig sourceConfig = new SourceConfig().withConfig(metadataPipeline);
 
     return new CreateIngestionPipeline()
         .withName(name)
         .withDescription("Test ingestion pipeline")
         .withPipelineType(PipelineType.METADATA)
-        .withService(service.getEntityReference())
+        .withService(resolveService(ns).getEntityReference())
         .withSourceConfig(sourceConfig)
         .withAirflowConfig(new AirflowConfig().withStartDate(START_DATE));
   }
@@ -3414,8 +3429,12 @@ public class IngestionPipelineResourceIT
    * the Agents page reads the field, and shows the newest entry as the pipeline's current state.
    */
   @Test
-  void test_staleQueuedStatusIsHiddenFromThePipelineStatusesField(TestNamespace ns) {
-    IngestionPipeline pipeline = createEntity(createRequest(ns.prefix("staleQueued"), ns));
+  void test_staleQueuedStatusIsHiddenFromThePipelineStatusesField(final TestNamespace ns) {
+    // Dedicated service keeps the service-scoped limit=100 list query isolated from sibling tests.
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+    final IngestionPipeline pipeline =
+        createEntity(
+            createRequest(ns.prefix("staleQueued"), ns).withService(service.getEntityReference()));
     String fqn = pipeline.getFullyQualifiedName();
     String serviceFqn = pipeline.getService().getFullyQualifiedName();
     long twoHoursAgo = System.currentTimeMillis() - Duration.ofHours(2).toMillis();

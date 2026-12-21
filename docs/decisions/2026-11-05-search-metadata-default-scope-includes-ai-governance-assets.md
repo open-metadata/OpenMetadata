@@ -1,6 +1,6 @@
 # search_metadata searches data assets and AI governance assets by default
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR:2026-12-11-explore-and-mcp-share-the-data-asset-alias
 - **Revisions:** v1 2026-11-05 (initial)
 - **Deciders:** Vishnu Jain; pmbrull (which types join the default scope)
 - **Guard:** `SearchMetadataToolTest#testDefaultScopeAddsAiGovernanceTypesToDataAssetTypes`

@@ -125,7 +125,14 @@ export const DateRangePicker = ({
     defaultValue || null,
     onChange
   );
-  const [focusedValue, setFocusedValue] = useState<DateValue | null>(null);
+  // A real date from the start: react-stately treats any falsy focusedValue as
+  // uncontrolled, so starting at null flipped the calendar to controlled on the
+  // first focus change. Reset on open to match its own default (range start, else today).
+  const getDefaultFocusedValue = (): DateValue =>
+    value?.start ?? today(getLocalTimeZone());
+  const [focusedValue, setFocusedValue] = useState<DateValue>(
+    getDefaultFocusedValue
+  );
 
   const formattedStartDate = value?.start
     ? formatter.format(value.start.toDate(getLocalTimeZone()))
@@ -150,7 +157,9 @@ export const DateRangePicker = ({
       onOpenChange={(isOpen) => {
         // Apply reads the key before closing, so a key still set here belongs
         // to a dismissed picker and must not reach the next Apply.
-        if (!isOpen) {
+        if (isOpen) {
+          setFocusedValue(getDefaultFocusedValue());
+        } else {
           setPresetKey(undefined);
         }
         props.onOpenChange?.(isOpen);

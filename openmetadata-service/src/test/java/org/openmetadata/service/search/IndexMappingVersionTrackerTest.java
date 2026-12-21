@@ -103,6 +103,15 @@ class IndexMappingVersionTrackerTest {
     assertFalse(metricGroup.getParentAliases().contains("dataAsset"));
   }
 
+  @Test
+  void allRegistryTypesBelongToTheExploreAlias() {
+    final var mappings = IndexMappingLoader.getInstance().getIndexMapping();
+    for (String type :
+        List.of("aiApplication", "llmModel", "mcpServer", "promptTemplate", "aiSkill")) {
+      assertTrue(mappings.get(type).getParentAliases().contains("dataAsset"), type);
+    }
+  }
+
   // --- Basic functionality tests ---
 
   @Test
