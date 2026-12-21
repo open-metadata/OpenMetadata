@@ -4032,7 +4032,10 @@ class SearchRepositoryBehaviorTest {
   }
 
   @Test
-  void lineageToAggregateWalksWithTheSharedGraphWalkFields() throws IOException {
+  void lineageToAggregateStampsRootIdentityAndSharedGraphWalkFields() throws IOException {
+    UUID rootId = UUID.randomUUID();
+    EntityReference root =
+        new EntityReference().withId(rootId).withType(Entity.PIPELINE).withName("etl");
     LineageAggregationRequest request =
         new LineageAggregationRequest()
             .withFqn("airflow.etl")
@@ -4042,18 +4045,22 @@ class SearchRepositoryBehaviorTest {
     when(searchClient.searchLineage(any(SearchLineageRequest.class)))
         .thenReturn(new SearchLineageResult());
 
-    repository.lineageToAggregate(request, true, null);
+    repository.lineageToAggregate(request, root, true, null);
 
     ArgumentCaptor<SearchLineageRequest> captor =
         ArgumentCaptor.forClass(SearchLineageRequest.class);
     verify(searchClient).searchLineage(captor.capture());
     SearchLineageRequest walked = captor.getValue();
+    assertEquals(Entity.PIPELINE, walked.getEntityType());
+    assertEquals(rootId, walked.getRootId());
     assertEquals(true, walked.getIsConnectedVia());
     assertEquals(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS, walked.getIncludeSourceFields());
 
     SearchLineageRequest filteredWalk =
         new SearchLineageRequest()
             .withFqn("airflow.etl")
+            .withEntityType(Entity.PIPELINE)
+            .withRootId(rootId)
             .withUpstreamDepth(2)
             .withDownstreamDepth(3)
             .withIncludeDeleted(false)
