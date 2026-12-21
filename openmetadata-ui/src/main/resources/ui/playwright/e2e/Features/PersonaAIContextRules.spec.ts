@@ -255,8 +255,8 @@ test.describe.serial('Persona AI Context — Rule Builder', () => {
       });
 
       await test.step('Save Rule must NOT show the filter error — condition is complete', async () => {
-        await page.getByRole('button', { name: 'Save Rule' }).click();
-        // If the pre-fix bug is present the error testid appears; with the fix it must not.
+        // With the pre-fix bug the page blocks the save and shows the error, so no 200 arrives.
+        await saveRule(page);
         await expect(
           page.getByTestId('context-rule-filter-error')
         ).not.toBeVisible();

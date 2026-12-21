@@ -292,9 +292,11 @@ test.describe.serial('Persona operations', () => {
     const response = await updateResponse;
 
     expect(response.ok()).toBe(true);
-    expect(
-      ((await response.json()).users ?? []).map(({ id }: { id: string }) => id)
-    ).not.toContain(user.responseData.id);
+    const body = await response.json();
+    expect(body.users).toBeDefined();
+    expect(body.users.map(({ id }: { id: string }) => id)).not.toContain(
+      user.responseData.id
+    );
     await expect(page.getByTestId(user.responseData.name)).toHaveCount(0);
     await expect(userRow).toHaveCount(0);
   });
@@ -564,6 +566,8 @@ test.describe.serial('Team persona setting flow', () => {
       const firstSearchResponse = adminPage.waitForResponse(
         (response) =>
           response.url().includes('/api/v1/personas/search') &&
+          new URL(response.url()).searchParams.get('q') ===
+            teamPersona.responseData.displayName &&
           response.request().method() === 'GET'
       );
       await adminPage
@@ -615,6 +619,8 @@ test.describe.serial('Team persona setting flow', () => {
       const personaSearchResponse = adminPage.waitForResponse(
         (response) =>
           response.url().includes('/api/v1/personas/search') &&
+          new URL(response.url()).searchParams.get('q') ===
+            teamPersona2.responseData.displayName &&
           response.request().method() === 'GET'
       );
       await adminPage
@@ -656,6 +662,8 @@ test.describe.serial('Team persona setting flow', () => {
       const revertSearchResponse = adminPage.waitForResponse(
         (response) =>
           response.url().includes('/api/v1/personas/search') &&
+          new URL(response.url()).searchParams.get('q') ===
+            teamPersona.responseData.displayName &&
           response.request().method() === 'GET'
       );
       await adminPage
