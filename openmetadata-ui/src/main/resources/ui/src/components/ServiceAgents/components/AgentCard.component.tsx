@@ -40,7 +40,6 @@ import { useAgentActionAvailability } from '../hooks/useAgentActionAvailability'
 import {
   AGENT_ICON_CLASS,
   AGENT_TYPE_ICON,
-  canDeployAgent,
   canRunAgent,
   fmtNum,
   formatEtaLong,
@@ -52,6 +51,7 @@ import {
   NO_AGENT_PERMISSIONS,
   RUN_DOT_CLASS,
   RUN_META,
+  shouldShowDeployInsteadOfRun,
   shouldShowLastRunMetric,
 } from '../utils/agents.utils';
 import AgentOverflowMenu from './AgentOverflowMenu.component';
@@ -413,7 +413,7 @@ const AgentStartButton: FC<AgentStartButtonProps> = ({
 
   return (
     <>
-      {canDeployAgent(agent, permissions) && (
+      {shouldShowDeployInsteadOfRun(agent, permissions) && (
         <Button
           className="tw:font-semibold tw:text-brand-tertiary tw:after:outline-secondary"
           color="secondary"

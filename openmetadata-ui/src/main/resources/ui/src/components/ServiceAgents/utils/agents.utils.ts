@@ -71,11 +71,11 @@ export const canRunAgent = (
 // agent, so their deploy state must not hide Run or show the badge. Until the
 // status request names the platform it is 'unknown', and Airflow's rule holds,
 // so Run never shows on an agent that might not be able to run.
-export const doesRunNeedDeploy = (platform?: string): boolean =>
+export const isDeployRequiredToRun = (platform?: string): boolean =>
   !platform || platform === 'unknown' || platform === PIPELINE_SERVICE_PLATFORM;
 
 // Deploy takes Run's place on an agent that was never deployed.
-export const canDeployAgent = (
+export const shouldShowDeployInsteadOfRun = (
   agent: Agent,
   permissions: AgentActionPermissions = NO_AGENT_PERMISSIONS
 ): boolean => permissions.edit && agent.deployed === false;

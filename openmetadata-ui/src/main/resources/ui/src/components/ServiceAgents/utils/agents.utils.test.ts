@@ -15,13 +15,13 @@ import { PipelineType } from '../../../generated/entity/services/ingestionPipeli
 import { Agent, AgentStatus } from '../AgentsPage.interface';
 import {
   ALL_AGENT_PERMISSIONS,
-  canDeployAgent,
   canRunAgent,
-  doesRunNeedDeploy,
   formatEtaLong,
   formatEtaShort,
   getEtaInfo,
   isAgentActive,
+  isDeployRequiredToRun,
+  shouldShowDeployInsteadOfRun,
 } from './agents.utils';
 
 const baseAgent: Agent = {
@@ -106,36 +106,44 @@ describe('canRunAgent', () => {
   });
 });
 
-describe('doesRunNeedDeploy', () => {
+describe('isDeployRequiredToRun', () => {
   it.each([['Airflow'], ['unknown'], [undefined]])(
     'should need a deploy before a run on %s',
     (platform) => {
-      expect(doesRunNeedDeploy(platform)).toBe(true);
+      expect(isDeployRequiredToRun(platform)).toBe(true);
     }
   );
 
   it('should not need a deploy on Kubernetes', () => {
-    expect(doesRunNeedDeploy('Kubernetes')).toBe(false);
+    expect(isDeployRequiredToRun('Kubernetes')).toBe(false);
   });
 });
 
-describe('canDeployAgent', () => {
+describe('shouldShowDeployInsteadOfRun', () => {
   it('should allow deploying an agent that was never deployed to an editor', () => {
     expect(
-      canDeployAgent({ ...baseAgent, deployed: false }, ALL_AGENT_PERMISSIONS)
+      shouldShowDeployInsteadOfRun(
+        { ...baseAgent, deployed: false },
+        ALL_AGENT_PERMISSIONS
+      )
     ).toBe(true);
   });
 
   it('should not offer deploy for a deployed agent or an absent flag', () => {
     expect(
-      canDeployAgent({ ...baseAgent, deployed: true }, ALL_AGENT_PERMISSIONS)
+      shouldShowDeployInsteadOfRun(
+        { ...baseAgent, deployed: true },
+        ALL_AGENT_PERMISSIONS
+      )
     ).toBe(false);
-    expect(canDeployAgent(baseAgent, ALL_AGENT_PERMISSIONS)).toBe(false);
+    expect(shouldShowDeployInsteadOfRun(baseAgent, ALL_AGENT_PERMISSIONS)).toBe(
+      false
+    );
   });
 
   it('should not offer deploy without edit permission', () => {
     expect(
-      canDeployAgent(
+      shouldShowDeployInsteadOfRun(
         { ...baseAgent, deployed: false },
         { trigger: true, edit: false, delete: true }
       )

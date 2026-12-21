@@ -58,7 +58,7 @@ import { Agent, AgentRun, RenderRunAction } from '../AgentsPage.interface';
 import { useAgentActions } from '../hooks/useAgentActions';
 import { useAgentLogs } from '../hooks/useAgentLogs';
 import { useAgentPermissions } from '../hooks/useAgentPermissions';
-import { doesRunNeedDeploy, isAgentActive } from '../utils/agents.utils';
+import { isAgentActive, isDeployRequiredToRun } from '../utils/agents.utils';
 import AgentGroup from './AgentGroup.component';
 import RunHistoryDrawer from './RunHistoryDrawer.component';
 
@@ -165,7 +165,7 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
 
     return driftFields;
   }, [connectionConfig, ingestionPipelineList, serviceCategory]);
-  const runNeedsDeploy = doesRunNeedDeploy(platform);
+  const runNeedsDeploy = isDeployRequiredToRun(platform);
   const withRunState = useCallback(
     (agent: Agent): Agent =>
       runNeedsDeploy || agent.deployed === undefined
