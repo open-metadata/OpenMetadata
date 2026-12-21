@@ -150,6 +150,11 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   (`UpstreamLineageEntries` via `SearchLineagePermissionFilter`), in one batch per response, not per
   hit and not in a new copy of the rule
   (ADR:2026-12-11-search-hits-name-only-the-lineage-the-caller-can-view).
+- **Authorizing where a walk starts authorizes only that asset.** Any read that returns an asset's
+  neighbours applies the shared view filter to every neighbour, edge and edge attachment (pipeline,
+  SQL, column mappings) for the effective caller. This covers lineage, impact and root-cause walks
+  and relationship graphs. A domain prune is not a view check. A path with no caller returns no
+  neighbours. Counts come from the filtered set.
 - **Guards fail closed.** A guard rejects, or treats the caller as unprivileged, when its key input
   is absent:
   - an optional `type` parameter;
