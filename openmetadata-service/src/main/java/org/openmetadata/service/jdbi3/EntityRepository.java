@@ -4981,6 +4981,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         });
 
     refreshCountingParentsMovedInBatch(previousParents, updatedEntities);
+    // Approval reconstructs the full CSV edit from the version stored without field changes.
+    recordImportedDataProductChangesForEvents(changedOriginals, updatedEntities);
     return updatedEntities;
   }
 
@@ -5033,6 +5035,34 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return new ChangeDescription()
         .withPreviousVersion(original.getVersion())
         .withChangeSummary(changeSummary);
+  }
+
+  private void recordImportedDataProductChangesForEvents(List<T> originals, List<T> updates) {
+    if (supportsDataProducts) {
+      for (int i = 0; i < updates.size(); i++) {
+        T updated = updates.get(i);
+        recordImportedDataProductChanges(
+            updated.getChangeDescription(),
+            EntityUpdater.getEntityReferences(originals.get(i).getDataProducts()),
+            EntityUpdater.getEntityReferences(updated.getDataProducts()));
+      }
+    }
+  }
+
+  private static void recordImportedDataProductChanges(
+      ChangeDescription change, List<EntityReference> before, List<EntityReference> after) {
+    List<EntityReference> added =
+        diffLists(
+            after, before, EntityReference::getId, EntityReference::getId, Function.identity());
+    List<EntityReference> removed =
+        diffLists(
+            before, after, EntityReference::getId, EntityReference::getId, Function.identity());
+    if (!added.isEmpty()) {
+      fieldAdded(change, FIELD_DATA_PRODUCTS, JsonUtils.pojoToJson(added));
+    }
+    if (!removed.isEmpty()) {
+      fieldDeleted(change, FIELD_DATA_PRODUCTS, JsonUtils.pojoToJson(removed));
+    }
   }
 
   /**
@@ -7904,6 +7934,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                 expectedVersion.toString());
 
         if (rowsUpdated == 0) {
+          RequestEntityCache.invalidate(entityType, entity.getId(), entity.getFullyQualifiedName());
           throw new PreconditionFailedException(
               "The entity has been modified by another user. Please refresh and retry.");
         }
@@ -7934,6 +7965,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     String currentVersion =
         writeDAO.findVersionByIdForUpdate(writeDAO.getTableName(), entity.getId());
     if (!expectedVersion.toString().equals(currentVersion)) {
+      RequestEntityCache.invalidate(entityType, entity.getId(), entity.getFullyQualifiedName());
       throw new PreconditionFailedException(
           "The entity has been modified by another user. Please refresh and retry.");
     }
@@ -13069,7 +13101,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     // A consolidated update diffs from the version before the user's session, so its stage change
     // can include one an earlier version made, such as a workflow approving on the user's behalf.
     // This request's own stage change was already validated against the stored entity.
-    private boolean isDiffFromSessionStart() {
+    protected boolean isDiffFromSessionStart() {
       return previous != null && original == previous;
     }
 

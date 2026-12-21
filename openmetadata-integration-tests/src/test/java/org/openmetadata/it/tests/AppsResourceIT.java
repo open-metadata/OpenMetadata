@@ -2311,7 +2311,8 @@ public class AppsResourceIT {
     installExternalApp(httpClient, appName);
     IngestionPipelineRepository pipelineRepository =
         (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE);
-    // NoopClient throws on every undeploy, so the pipeline delete fails after its row is deleted.
+    // NoopClient throws on every undeploy, so the pipeline delete fails before its rows go
+    // (ADR:2026-12-18-a-direct-pipeline-delete-removes-its-runner-schedule-first).
     pipelineRepository.setPipelineServiceClient(
         new NoopClient(new PipelineServiceClientConfiguration()));
     try {
@@ -2326,10 +2327,13 @@ public class AppsResourceIT {
     }
 
     assertNotNull(Apps.getByName(appName, "bot").getBot(), "the app keeps its bot");
-    assertNotFound(() -> SdkClients.adminClient().ingestionPipelines().getByName(pipelineFqn));
-    // With its pipeline already gone, uninstalling the app again completes.
+    assertNotNull(
+        SdkClients.adminClient().ingestionPipelines().getByName(pipelineFqn),
+        "the app keeps its pipeline");
+    // Once the pipeline service is back, uninstalling the app again completes.
     Apps.uninstall(appName, true);
     assertNotFound(() -> Apps.getByName(appName));
+    assertNotFound(() -> SdkClients.adminClient().ingestionPipelines().getByName(pipelineFqn));
   }
 
   private void installExternalApp(HttpClient httpClient, String appName) throws Exception {

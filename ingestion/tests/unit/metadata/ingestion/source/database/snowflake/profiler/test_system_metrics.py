@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock, Mock, create_autospec, patch
 
 import pytest
@@ -25,7 +25,10 @@ from metadata.profiler.metrics.system.snowflake.system import (
     _cache,
     _parse_query,
 )
+from metadata.profiler.metrics.system.system import SystemMetricsWindow
 from metadata.utils.profiler_utils import get_identifiers_from_string
+
+WINDOW = SystemMetricsWindow.for_run(datetime(2024, 1, 1, tzinfo=timezone.utc), 2)
 
 
 @pytest.mark.parametrize(
@@ -210,6 +213,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         dynamic_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,
@@ -225,6 +229,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         regular_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,
@@ -240,6 +245,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         dynamic_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,
@@ -279,6 +285,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         dynamic_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,
@@ -310,6 +317,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         dynamic_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,
@@ -341,6 +349,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         dynamic_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,
@@ -374,6 +383,7 @@ class TestSnowflakeSystemMetricsComputerDynamicTable:
         dynamic_table_entity,
     ):
         computer = SnowflakeSystemMetricsComputer(
+            window=WINDOW,
             session=mock_session,
             runner=mock_runner,
             service_connection_config=mock_service_connection_config,
