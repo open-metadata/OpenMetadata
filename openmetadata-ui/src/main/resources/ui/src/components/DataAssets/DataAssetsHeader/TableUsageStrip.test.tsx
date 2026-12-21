@@ -55,18 +55,18 @@ describe('TableUsageStrip', () => {
     );
   });
 
-  it('rounds the percentile to one decimal place', () => {
+  it('rounds the percentile to a whole number before ordinalizing it', () => {
     render(
       <TableUsageStrip
         usageSummary={{
           ...usageSummary,
-          weeklyStats: { count: 842, percentileRank: 68.44 },
+          weeklyStats: { count: 842, percentileRank: 72.6 },
         }}
       />
     );
 
     expect(screen.getByTestId('usage-percentile')).toHaveTextContent(
-      '"number":"68.4"'
+      'label.ordinal-percentile {"number":"73","ordinal":"73label.ordinal-suffix-rd"}'
     );
   });
 

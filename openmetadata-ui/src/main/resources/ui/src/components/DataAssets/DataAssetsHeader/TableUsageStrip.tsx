@@ -48,8 +48,8 @@ export const TableUsageStrip = ({ usageSummary }: TableUsageStripProps) => {
     return null;
   }
 
-  const percentile =
-    Math.round((usageSummary.weeklyStats?.percentileRank ?? 0) * 10) / 10;
+  // A whole number: ordinal suffixes do not apply to decimals ("68.4th").
+  const percentile = Math.round(usageSummary.weeklyStats?.percentileRank ?? 0);
   // A `date` field arrives as `YYYY-MM-DD`, which parses as UTC midnight.
   const asOf = formatDate(new Date(usageSummary.date).getTime(), true);
 
