@@ -20,7 +20,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.stream.IntStream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.entity.app.App;
@@ -69,16 +68,16 @@ public final class AppConfigurationSecrets {
    * stored secrets. ADR:2026-10-24-a-masked-connection-secret-is-kept-only-while-the-endpoint-is-unchanged
    */
   public static void requireSecretsReenteredOnChange(App incoming, App stored) {
-    if (stored == null || stored.getAppConfiguration() == null) {
-      return;
-    }
-    Map<String, Object> storedConfig = JsonUtils.getMap(stored.getAppConfiguration());
-    Map<String, Object> maskedStored = masked(storedConfig, encrypted(stored));
-    Map<String, Object> incomingConfig = JsonUtils.getMap(incoming.getAppConfiguration());
-    boolean changed =
-        incomingConfig == null || !maskedStored.equals(masked(incomingConfig, encrypted(incoming)));
-    if (changed && keepsAStoredSecret(maskedStored, storedConfig, incomingConfig)) {
-      throw new BadRequestException(SECRETS_REQUIRED);
+    if (stored != null && stored.getAppConfiguration() != null) {
+      Map<String, Object> storedConfig = JsonUtils.getMap(stored.getAppConfiguration());
+      Map<String, Object> maskedStored = masked(storedConfig, encrypted(stored));
+      Map<String, Object> incomingConfig = JsonUtils.getMap(incoming.getAppConfiguration());
+      boolean changed =
+          incomingConfig == null
+              || !maskedStored.equals(masked(incomingConfig, encrypted(incoming)));
+      if (changed && keepsAStoredSecret(maskedStored, storedConfig, incomingConfig)) {
+        throw new BadRequestException(SECRETS_REQUIRED);
+      }
     }
   }
 
@@ -89,16 +88,18 @@ public final class AppConfigurationSecrets {
   @SuppressWarnings("unchecked")
   static Map<String, Object> encrypted(App app) {
     Map<String, Object> config = JsonUtils.deepCopy(app.getAppConfiguration(), Map.class);
+    Map<String, Object> result = config;
     try {
-      return Class.forName(app.getClassName())
-          .asSubclass(AbstractNativeApplication.class)
-          .getDeclaredConstructor(CollectionDAO.class, SearchRepository.class)
-          .newInstance(Entity.getCollectionDAO(), Entity.getSearchRepository())
-          .encryptConfiguration(config);
+      result =
+          Class.forName(app.getClassName())
+              .asSubclass(AbstractNativeApplication.class)
+              .getDeclaredConstructor(CollectionDAO.class, SearchRepository.class)
+              .newInstance(Entity.getCollectionDAO(), Entity.getSearchRepository())
+              .encryptConfiguration(config);
     } catch (ReflectiveOperationException | RuntimeException e) {
       LOG.debug("Could not read the encrypted configuration of app {}", app.getName(), e);
-      return config;
     }
+    return result;
   }
 
   /** {@code stored} with each value that {@code encrypted} or {@code stored} keeps encrypted masked. */
@@ -111,14 +112,13 @@ public final class AppConfigurationSecrets {
   }
 
   private static Object maskedValue(Object stored, Object encrypted) {
-    if (stored instanceof Map<?, ?> map) {
-      return masked(map, encrypted);
-    }
-    if (stored instanceof List<?> list) {
-      return maskedList(list, encrypted instanceof List<?> other ? other : List.of());
-    }
-    boolean secret = stored instanceof String && (isEncrypted(stored) || isEncrypted(encrypted));
-    return secret ? PASSWORD_MASK : stored;
+    return switch (stored) {
+      case Map<?, ?> map -> masked(map, encrypted);
+      case List<?> list -> maskedList(list, encrypted instanceof List<?> other ? other : List.of());
+      case String text -> isEncrypted(text) || isEncrypted(encrypted) ? PASSWORD_MASK : text;
+      case null -> null;
+      default -> stored;
+    };
   }
 
   private static List<Object> maskedList(List<?> stored, List<?> encrypted) {
@@ -140,13 +140,13 @@ public final class AppConfigurationSecrets {
   }
 
   private static Object restoredValue(Object incoming, Object stored) {
-    if (incoming instanceof Map<?, ?> map) {
-      return restored(map, stored);
-    }
-    if (incoming instanceof List<?> list) {
-      return restoredList(list, stored instanceof List<?> other ? other : List.of());
-    }
-    return PASSWORD_MASK.equals(incoming) ? storedSecret(stored) : incoming;
+    return switch (incoming) {
+      case Map<?, ?> map -> restored(map, stored);
+      case List<?> list -> restoredList(list, stored instanceof List<?> other ? other : List.of());
+      case String text -> PASSWORD_MASK.equals(text) ? storedSecret(stored) : text;
+      case null -> null;
+      default -> incoming;
+    };
   }
 
   private static List<Object> restoredList(List<?> incoming, List<?> stored) {
@@ -159,20 +159,19 @@ public final class AppConfigurationSecrets {
     if (!(stored instanceof String value) || PASSWORD_MASK.equals(value)) {
       throw new BadRequestException(NO_STORED_SECRET);
     }
-    return value;
+    return stored;
   }
 
   /** Whether {@code incoming} holds, where {@code maskedStored} has a mask, the stored secret. */
   static boolean keepsAStoredSecret(Object maskedStored, Object stored, Object incoming) {
-    if (maskedStored instanceof Map<?, ?> map) {
-      return map.keySet().stream()
+    return switch (maskedStored) {
+      case Map<?, ?> map -> map.keySet().stream()
           .anyMatch(key -> keepsAStoredSecret(map.get(key), at(stored, key), at(incoming, key)));
-    }
-    if (maskedStored instanceof List<?> list) {
-      return IntStream.range(0, list.size())
+      case List<?> list -> IntStream.range(0, list.size())
           .anyMatch(i -> keepsAStoredSecret(list.get(i), at(stored, i), at(incoming, i)));
-    }
-    return PASSWORD_MASK.equals(maskedStored) && sameSecret(stored, incoming);
+      case null -> false;
+      default -> PASSWORD_MASK.equals(maskedStored) && sameSecret(stored, incoming);
+    };
   }
 
   private static Object at(Object node, Object key) {
@@ -185,13 +184,15 @@ public final class AppConfigurationSecrets {
     return child;
   }
 
+  /**
+   * Whether {@code incoming} keeps the stored secret rather than entering one: the mask, the stored
+   * value itself (which a mask sent back is restored to) or any encrypted value, which only the
+   * server writes. A value typed in is entered, even when it is the one stored.
+   */
   private static boolean sameSecret(Object stored, Object incoming) {
-    return stored instanceof String storedValue
-        && incoming instanceof String incomingValue
-        && Objects.equals(decrypted(storedValue), decrypted(incomingValue));
-  }
-
-  private static String decrypted(String value) {
-    return Fernet.getInstance().decryptIfApplies(value);
+    return incoming instanceof String incomingValue
+        && (PASSWORD_MASK.equals(incomingValue)
+            || isEncrypted(incomingValue)
+            || incomingValue.equals(stored));
   }
 }

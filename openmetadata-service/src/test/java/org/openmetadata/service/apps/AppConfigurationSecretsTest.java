@@ -151,6 +151,22 @@ class AppConfigurationSecretsTest {
                 app(Map.of("host", "db", "password", "rotated")), stored));
   }
 
+  /** Typing the stored secret again is entering it, as the refusal asks; sending the mask is not. */
+  @Test
+  void aChangeIsAcceptedWithTheStoredSecretTypedAgainButNotWithTheMaskSentBack() {
+    App stored = app(Map.of("host", "db", "password", encrypt("secret")));
+    App typedAgain = app(Map.of("host", "elsewhere", "password", "secret"));
+    App maskSentBack = app(Map.of("host", "elsewhere", "password", PASSWORD_MASK));
+    AppConfigurationSecrets.restoreMasked(typedAgain, stored);
+    AppConfigurationSecrets.restoreMasked(maskSentBack, stored);
+
+    assertDoesNotThrow(
+        () -> AppConfigurationSecrets.requireSecretsReenteredOnChange(typedAgain, stored));
+    assertThrows(
+        BadRequestException.class,
+        () -> AppConfigurationSecrets.requireSecretsReenteredOnChange(maskSentBack, stored));
+  }
+
   @Test
   void aConfigurationWithoutSecretsCanChangeFreely() {
     App stored = app(Map.of("batchSize", 100));
