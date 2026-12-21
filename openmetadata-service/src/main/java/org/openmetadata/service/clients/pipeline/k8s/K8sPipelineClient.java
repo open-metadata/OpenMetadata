@@ -77,6 +77,7 @@ import org.openmetadata.schema.security.ssl.ValidateSSLClientConfig;
 import org.openmetadata.schema.security.ssl.VerifySSL;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
+import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
 import org.openmetadata.sdk.exception.PipelineServiceClientException;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClient;
 import org.openmetadata.service.clients.pipeline.config.WorkflowConfigBuilder;
@@ -712,7 +713,9 @@ public class K8sPipelineClient extends PipelineServiceClient {
 
       if (!errors.isEmpty()) {
         LOG.warn("Errors during pipeline deletion [correlationId={}]: {}", correlationId, errors);
-        return buildResponse(500, "Pipeline deleted with errors: " + String.join("; ", errors));
+        // The repository handles only this exception; a failure response read as a success.
+        throw new IngestionRunnerUnavailableException(
+            "Pipeline deleted with errors: " + String.join("; ", errors));
       }
 
       LOG.info("Pipeline deleted successfully [correlationId={}]", correlationId);
