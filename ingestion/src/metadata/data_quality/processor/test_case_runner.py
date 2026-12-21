@@ -48,6 +48,7 @@ from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.parser import parse_workflow_config_gracefully
 from metadata.ingestion.api.step import Step  # noqa: TC001
 from metadata.ingestion.api.steps import Processor
+from metadata.ingestion.models.custom_basemodel_validation import revert_separators
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.utils import entity_link
@@ -71,7 +72,7 @@ def _find_column(columns: list[Column], name: str) -> Column | None:
     return fallback
 
 
-def resolve_column_path(table: Table, column_path: str) -> tuple[Column | None, int]:
+def resolve_column_path(table: Table, column_path: str, *, encoded: bool = False) -> tuple[Column | None, int]:
     """Resolve the column path of a test case entityLink against the table's columns.
 
     Returns the column and how many child hops the resolution used (0 for a top-level column).
@@ -81,7 +82,8 @@ def resolve_column_path(table: Table, column_path: str) -> tuple[Column | None, 
     """
     if not column_path:
         return None, 0
-    segments = [unquote_name(segment) for segment in split_raw_name(column_path)]
+    decode_name = revert_separators if encoded else str
+    segments = [decode_name(unquote_name(segment)) for segment in split_raw_name(column_path)]
     columns = table.columns or []
     walked = _find_column(columns, segments[0])
     for segment in segments[1:]:
@@ -92,7 +94,7 @@ def resolve_column_path(table: Table, column_path: str) -> tuple[Column | None, 
         walked = next_column
     if walked is not None:
         return walked, len(segments) - 1
-    return _find_column(columns, unquote_name(column_path)), 0
+    return _find_column(columns, decode_name(unquote_name(column_path))), 0
 
 
 class TestCaseRunner(Processor):

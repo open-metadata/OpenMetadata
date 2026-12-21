@@ -84,7 +84,6 @@ from metadata.generated.schema.type.entityReferenceList import EntityReferenceLi
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn, get_lineage_by_query
-from metadata.ingestion.models.custom_basemodel_validation import revert_separators
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.ometa_lineage import LineageRequest, OMetaLineageRequest
 from metadata.ingestion.models.patch_request import PatchedEntity, PatchRequest
@@ -2221,7 +2220,8 @@ class DbtSource(DbtServiceSource):
             manifest_node = dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value)
             if manifest_node:
                 logger.debug(f"Processing DBT Tests Definition for node: {manifest_node.name}")
-                entity_type = EntityType.COLUMN if get_manifest_column_name(manifest_node) else EntityType.TABLE
+                column_name = self._dbt_test_column_name(dbt_test)
+                entity_type = EntityType.COLUMN if column_name else EntityType.TABLE
                 test_definition_name = get_dbt_test_definition_name(manifest_node, entity_type)
                 check_test_definition_exists = self.metadata.get_by_name(
                     fqn=fqn.quote_name(test_definition_name),
@@ -2262,6 +2262,7 @@ class DbtSource(DbtServiceSource):
             manifest_node = dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value)
             if manifest_node:
                 logger.debug(f"Processing DBT Test Case for node: {manifest_node.name}")
+                column_name = self._dbt_test_column_name(dbt_test)
                 entity_link_list = generate_entity_link(dbt_test)
                 for entity_link_str in entity_link_list:
                     table_fqn = get_table_fqn(entity_link_str)
@@ -2270,7 +2271,7 @@ class DbtSource(DbtServiceSource):
 
                     test_case = self.metadata.get_by_name(TestCase, test_case_fqn, fields=["testDefinition,testSuite"])
                     description = get_dbt_test_description(manifest_node)
-                    if test_case is None and (missing_column := self._missing_test_column(table_fqn, manifest_node)):
+                    if test_case is None and (missing_column := self._missing_test_column(table_fqn, column_name)):
                         # The server rejects it with "Invalid column name"; that is a schema.yml
                         # mistake, not an ingestion failure, so it must not fail the run
                         dbt_test[DbtCommonEnum.SKIPPED_MISSING_COLUMN.value] = True
@@ -2282,7 +2283,7 @@ class DbtSource(DbtServiceSource):
                         )
                     elif test_case is None:
                         # Create the test case only if it does not exist
-                        entity_type = EntityType.COLUMN if get_manifest_column_name(manifest_node) else EntityType.TABLE
+                        entity_type = EntityType.COLUMN if column_name else EntityType.TABLE
                         test_definition_name = get_dbt_test_definition_name(manifest_node, entity_type)
                         yield Either(
                             right=CreateTestCaseRequest(
@@ -2307,16 +2308,29 @@ class DbtSource(DbtServiceSource):
                 )
             )
 
-    def _missing_test_column(self, table_fqn: str, manifest_node: Any) -> str | None:
+    def _dbt_test_column_name(self, dbt_test: dict) -> str | None:
+        column_key = DbtCommonEnum.RESOLVED_COLUMN_NAME.value
+        if column_key not in dbt_test:
+
+            def column_exists(column_name: str) -> bool:
+                table_fqn = get_dbt_test_primary_table_fqn(dbt_test)
+                table = self.metadata.get_by_name(entity=Table, fqn=table_fqn) if table_fqn else None
+                return table is not None and resolve_column_path(table, column_name)[0] is not None
+
+            dbt_test[column_key] = get_manifest_column_name(
+                dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value), column_exists=column_exists
+            )
+        return dbt_test[column_key]
+
+    def _missing_test_column(self, table_fqn: str, column_name: str | None) -> str | None:
         """
         The column a dbt test names when the table in OpenMetadata provably lacks it. An
         unknown table or one without columns is left for the server to judge.
         """
-        column_name = get_manifest_column_name(manifest_node)
         if not column_name:
             return None
         table = self.metadata.get_by_name(entity=Table, fqn=table_fqn)
-        if table and table.columns and resolve_column_path(table, revert_separators(column_name))[0] is None:
+        if table and table.columns and resolve_column_path(table, column_name, encoded=True)[0] is None:
             return column_name
         return None
 
@@ -2517,8 +2531,9 @@ class DbtSource(DbtServiceSource):
                 # which for multi-upstream tests is not every entry in the upstream list
                 table_fqn = get_dbt_test_primary_table_fqn(dbt_test)
                 if table_fqn:
+                    column_name = self._dbt_test_column_name(dbt_test)
                     test_case_fqn = get_dbt_test_case_fqn(
-                        get_dbt_test_entity_link(table_fqn, manifest_node), manifest_node.name
+                        get_dbt_test_entity_link(table_fqn, column_name), manifest_node.name
                     )
 
                     logger.debug(f"Adding test case results to {test_case_fqn} ")

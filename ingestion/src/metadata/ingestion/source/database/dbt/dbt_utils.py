@@ -14,6 +14,7 @@ DBT utils methods.
 
 import re
 import traceback
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Dict, Optional, Tuple, Union  # noqa: UP035
 from uuid import UUID
@@ -672,32 +673,27 @@ def create_test_case_parameter_values(dbt_test):
 # actually exist in the table.
 _ENTITY_LINK_FORBIDDEN_CHARS = frozenset("|<>")
 
-# A column identifier, optionally quoted, or a dotted path of them for nested fields. Unquoted
-# identifiers may contain $ and # (Snowflake, Postgres, Oracle); any other column_name, e.g.
-# CONCAT(a, b), a-b or CAST(x AS STRING), is a SQL expression the table cannot match.
-_COLUMN_REFERENCE_PATTERN = re.compile(r'(?:[\w$#]+|`[^`]+`|"[^"]+")(?:\.(?:[\w$#]+|`[^`]+`|"[^"]+"))*')
-
-# Backtick quoting (BigQuery, Databricks, MySQL) is SQL syntax that OpenMetadata does not store
-_BACKTICK_QUOTED_PATTERN = re.compile(r"`([^`]+)`")
+# Match whole path segments so SQL quotes inside an identifier stay literal.
+_COLUMN_SEGMENT = r'`[^`]+`|"[^"]+"|[\w$#]+'
+_COLUMN_SEGMENT_PATTERN = re.compile(_COLUMN_SEGMENT)
+_COLUMN_REFERENCE_PATTERN = re.compile(rf"(?:{_COLUMN_SEGMENT})(?:\.(?:{_COLUMN_SEGMENT}))*")
 
 
-def _unquote_backticks(column_name: str) -> str:
-    """`limit` -> limit, keeping a name with a dot quoted ("a.b") so it is not read as a nested path.
-    Reserved characters such as `"` are encoded the way OpenMetadata stores the column name."""
-    return _BACKTICK_QUOTED_PATTERN.sub(lambda match: fqn.quote_name(replace_separators(match.group(1))), column_name)
-
-
-def get_manifest_column_name(manifest_node) -> Optional[str]:  # noqa: UP045
+def get_manifest_column_name(manifest_node, *, column_exists: Callable[[str], bool] | None = None) -> str | None:
     column_name = getattr(manifest_node, "column_name", None)
     if not column_name:
         kwargs = getattr(getattr(manifest_node, "test_metadata", None), "kwargs", None)
         column_name = kwargs.get("column_name") if isinstance(kwargs, dict) else None
-    if column_name and (
-        any(c in column_name for c in _ENTITY_LINK_FORBIDDEN_CHARS)
-        or not _COLUMN_REFERENCE_PATTERN.fullmatch(column_name)
-    ):
-        column_name = None
-    return _unquote_backticks(column_name) if column_name else None
+    if not column_name or any(c in column_name for c in _ENTITY_LINK_FORBIDDEN_CHARS):
+        return None
+    if not _COLUMN_REFERENCE_PATTERN.fullmatch(column_name):
+        return column_name if column_exists and column_exists(column_name) else None
+    return _COLUMN_SEGMENT_PATTERN.sub(
+        lambda match: (
+            fqn.quote_name(replace_separators(match.group()[1:-1])) if match.group().startswith("`") else match.group()
+        ),
+        column_name,
+    )
 
 
 def get_dbt_test_definition_name(manifest_node, entity_type: EntityType) -> str:
@@ -879,17 +875,16 @@ def generate_entity_link(dbt_test):
     if not primary_table_fqn:
         return []
 
-    entity_link_str = get_dbt_test_entity_link(primary_table_fqn, dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value))
-    return [entity_link_str]
+    if DbtCommonEnum.RESOLVED_COLUMN_NAME.value in dbt_test:
+        column_name = dbt_test[DbtCommonEnum.RESOLVED_COLUMN_NAME.value]
+    else:
+        column_name = get_manifest_column_name(dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value))
+    return [get_dbt_test_entity_link(primary_table_fqn, column_name)]
 
 
-def get_dbt_test_entity_link(table_fqn: str, manifest_node) -> str:
-    """entityLink of a dbt test case on the given table, and on its column for a column test."""
-    return entity_link.get_entity_link(
-        Table,
-        fqn=table_fqn,
-        column_name=get_manifest_column_name(manifest_node),
-    )
+def get_dbt_test_entity_link(table_fqn: str, column_name: str | None) -> str:
+    """Entity link of a dbt test case on the given table or column."""
+    return entity_link.get_entity_link(Table, fqn=table_fqn, column_name=column_name)
 
 
 def get_dbt_test_case_fqn(test_entity_link: str, test_case_name: str) -> str:
