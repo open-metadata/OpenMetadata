@@ -433,8 +433,9 @@ test.describe('AI mode — observability alert form keeps every classic option',
 
   test(
     'tests only the configured external destinations',
-    migratedTo.browser(
-      'src/test/browser/alerts/AiObservabilityAlertDrawer.browser.test.tsx'
+    migratedTo.split(
+      'src/test/browser/alerts/AiObservabilityAlertDrawer.browser.test.tsx',
+      'EventSubscriptionResourceIT#test_testDestinationRedactsConfigAndReportsFailures'
     ),
     async ({ page }) => {
       const dialog = await openAddAlertDrawer(page);
