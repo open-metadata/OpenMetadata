@@ -2594,6 +2594,8 @@ public class K8sPipelineClient extends PipelineServiceClient {
     return exists;
   }
 
+  private static final Set<Integer> OMJOBS_ABSENT_OR_HIDDEN = Set.of(403, 404);
+
   private boolean isReadByUnfinishedRun(IngestionPipeline pipeline, String configMapName)
       throws ApiException {
     String pipelineLabel = LABEL_PIPELINE + "=" + sanitizeName(pipeline.getName());
@@ -2612,17 +2614,21 @@ public class K8sPipelineClient extends PipelineServiceClient {
   /**
    * Whether a run of the kind this server does not start reads the ConfigMap: an upgrade may also
    * switch between Jobs and OMJobs, and the earlier release's runs keep running. A cluster without
-   * that kind, or a server not allowed to list it, has none it could have started.
+   * OMJobs (404), or a server not allowed to list them (403), has none it could have started; runs
+   * that cannot be listed for any other reason count as using it, as for the server's own kind.
    */
   private boolean isReadByUnfinishedRunOfTheOtherKind(String pipelineLabel, String configMapName) {
-    boolean inUse = false;
+    boolean inUse = true;
     try {
       inUse =
           useOMJobOperator
               ? isReadByUnfinishedJob(pipelineLabel, configMapName)
               : isReadByUnfinishedOMJob(pipelineLabel, configMapName);
-    } catch (ApiException | IOException e) {
+    } catch (ApiException e) {
+      inUse = !OMJOBS_ABSENT_OR_HIDDEN.contains(e.getCode());
       LOG.debug("Could not list the other kind of run for ConfigMap {}", configMapName, e);
+    } catch (IOException e) {
+      LOG.warn("Could not read the runs using ConfigMap {}: {}", configMapName, e.getMessage());
     }
     return inUse;
   }

@@ -2,7 +2,7 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-02 (initial); v2 2026-12-21 (an unanswered create is read back; both
-  run kinds keep the old ConfigMap)
+  run kinds keep the old ConfigMap, also when they cannot be listed)
 - **Deciders:** Adrià Manero
 - **Guard:** `K8sPipelineClientTest` (`testDeployedConfigLivesOnlyInThePipelineSecret`,
   `testRunPipelineReadsItsConfigFromASecretTheJobOwns`,
@@ -65,8 +65,10 @@ separately from the server.
   run an earlier release started reads that ConfigMap each time one of its pods starts (a retry, an
   exit handler). Only runs whose spec references that ConfigMap count, runs are listed only while
   it exists, and runs that cannot be read count as using it. Runs of both kinds count, whichever
-  the server starts, as an upgrade may also switch between Jobs and OMJobs; a kind the server does
-  not start and cannot list (no OMJob resource, no permission) counts as having none. The cleanup
+  the server starts, as an upgrade may also switch between Jobs and OMJobs. OMJobs count as none
+  only when the cluster has no OMJob resource (404) or the server may not list them (403); any
+  other failure to list either kind counts as a run using the ConfigMap, which a later deploy
+  deletes once the runs can be listed. The cleanup
   never fails a deploy. Running `deploy-pipelines` after `migrate`
   therefore moves every pipeline over, except those with a run in flight, which the next deploy or
   the pipeline's deletion finishes.

@@ -479,6 +479,30 @@ class K8sPipelineClientTest {
     verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
   }
 
+  /**
+   * OMJobs that exist but cannot be listed right now might still read the old ConfigMap, so it
+   * stays until a later deploy can list them; only a cluster without them, or a server not allowed
+   * to see them, has none.
+   */
+  @Test
+  void testDeployKeepsTheEarlierReleaseConfigMapWhenOMJobsFailToList() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineSecretAndCronJobCreation();
+    stubEarlierReleaseConfigMap();
+    stubPodListFetchOnly(itemsJson());
+    when(customObjectsApi.listNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.labelSelector(any())).thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.execute())
+        .thenThrow(new ApiException(500, "Internal Server Error"));
+
+    PipelineServiceClientResponse response = client.deployPipeline(pipeline, testService);
+
+    assertEquals(200, response.getCode());
+    verify(coreApi, never()).deleteNamespacedConfigMap(any(), any());
+  }
+
   /** The cleanup is best effort: a deploy that wrote the Secret and CronJob succeeds. */
   @Test
   void testDeploySucceedsWhenTheEarlierReleaseConfigMapCannotBeDeleted() throws Exception {
