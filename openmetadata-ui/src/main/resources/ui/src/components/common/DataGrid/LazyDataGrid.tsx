@@ -98,9 +98,18 @@ export function lazyTextEditor<TRow, TSummaryRow = unknown>(
     RenderEditCellProps<TRow, TSummaryRow>
   >;
 
+  const row = props.row as Record<string, unknown>;
+
+  // react-data-grid's textEditor binds `value={row[column.key]}`; a cell the row
+  // has no value for would start uncontrolled and flip to controlled on the first key.
   return (
     <Suspense fallback={null}>
-      <TypedTextEditor {...props} />
+      <TypedTextEditor
+        {...props}
+        row={
+          { ...row, [props.column.key]: row[props.column.key] ?? '' } as TRow
+        }
+      />
     </Suspense>
   );
 }

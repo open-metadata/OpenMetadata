@@ -1,11 +1,14 @@
 package org.openmetadata.it.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
+import org.jdbi.v3.core.Handle;
 import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.transaction.TransactionHandler;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 
 /**
  * Counting commits is how a write path that uses two autocommits is told apart from one that uses a
@@ -61,9 +64,43 @@ class TransactionCounterTest {
     TransactionHandler original = jdbi.getTransactionHandler();
 
     try (var transactions = new TransactionCounter(jdbi)) {
-      assertSame(transactions, jdbi.getTransactionHandler());
+      assertNotSame(original, jdbi.getTransactionHandler());
     }
 
+    assertSame(original, jdbi.getTransactionHandler());
+  }
+
+  @Test
+  void interleavedCloseRestoresOriginalOnlyAfterLastCounterCloses() throws Exception {
+    Jdbi jdbi = unconnectedJdbi();
+    TransactionHandler original = Mockito.mock(TransactionHandler.class);
+    Handle handle = Mockito.mock(Handle.class);
+    Mockito.when(original.specialize(handle)).thenReturn(original);
+    jdbi.setTransactionHandler(original);
+
+    var first = new TransactionCounter(jdbi);
+    var second = new TransactionCounter(jdbi);
+    TransactionHandler installed = jdbi.getTransactionHandler();
+    TransactionHandler specialized = installed.specialize(handle);
+    assertNotSame(original, installed);
+
+    first.close();
+    first.close();
+    assertSame(
+        installed,
+        jdbi.getTransactionHandler(),
+        "closing the first counter twice must not disrupt the second active counter");
+
+    specialized.commit(handle);
+    specialized.rollback(handle);
+    assertEquals(0, first.commits(), "closed counter must stop receiving commits");
+    assertEquals(0, first.rollbacks(), "closed counter must stop receiving rollbacks");
+    assertEquals(1, second.commits(), "remaining counter must continue receiving commits");
+    assertEquals(1, second.rollbacks(), "remaining counter must continue receiving rollbacks");
+    Mockito.verify(original).commit(handle);
+    Mockito.verify(original).rollback(handle);
+
+    second.close();
     assertSame(original, jdbi.getTransactionHandler());
   }
 }

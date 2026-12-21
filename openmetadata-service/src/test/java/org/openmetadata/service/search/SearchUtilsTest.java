@@ -573,6 +573,16 @@ class SearchUtilsTest {
   @ParameterizedTest
   @ValueSource(
       strings = {
+        "ai_skill_search_index",
+        Entity.AI_SKILL,
+        "ai_application_search_index",
+        Entity.AI_APPLICATION,
+        "llm_model_search_index",
+        Entity.LLM_MODEL,
+        "mcp_server_search_index",
+        Entity.MCP_SERVER,
+        "prompt_template_search_index",
+        Entity.PROMPT_TEMPLATE,
         "table_search_index",
         Entity.TABLE,
         "topic_search_index",
@@ -715,6 +725,11 @@ class SearchUtilsTest {
       delimiter = '|',
       value = {
         "table_search_index | table",
+        "ai_skill_search_index | aiSkill",
+        "ai_application_search_index | aiApplication",
+        "llm_model_search_index | llmModel",
+        "mcp_server_search_index | mcpServer",
+        "prompt_template_search_index | promptTemplate",
         "table | table",
         "topic_search_index | topic",
         "pipeline_search_index | pipeline",

@@ -2759,14 +2759,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
   @Override
   protected void postDelete(GlossaryTerm entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    if (hardDelete) {
-      // Assets cache their tags by entity id, which tag_usage does not record. Look them up in
-      // search while their documents still carry the label: deleteFromSearch runs after this.
-      invalidateCacheForTaggedEntities(entity.getFullyQualifiedName());
-    }
-    daoCollection
-        .tagUsageDAO()
-        .deleteTagLabels(TagSource.GLOSSARY.ordinal(), entity.getFullyQualifiedName());
+    removeDeletedLabelFromAssets(TagSource.GLOSSARY, entity.getFullyQualifiedName());
 
     PolicyConditionUpdater.updateAllPolicyConditions(
         condition ->

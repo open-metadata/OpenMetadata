@@ -2239,7 +2239,6 @@ def test_scheduler_impact_mapping_covers_shared_consumers():
         "Data Insight",
     ]
     assert {
-        "playwright/e2e/Features/CronValidations.spec.ts",
         "playwright/e2e/Pages/DataContracts.spec.ts",
         "playwright/e2e/Pages/DataInsightReportApplication.spec.ts",
         "playwright/e2e/Pages/DataInsightSettings.spec.ts",

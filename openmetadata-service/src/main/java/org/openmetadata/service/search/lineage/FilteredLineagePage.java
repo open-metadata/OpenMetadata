@@ -148,11 +148,30 @@ public final class FilteredLineagePage {
   }
 
   public int downstreamCount(String fqn) {
-    return downstreamChildren.getOrDefault(fqn, new TreeSet<>()).size();
+    return downstreamCount(fqn, null);
   }
 
   public int upstreamCount(String fqn) {
-    return upstreamChildren.getOrDefault(fqn, new TreeSet<>()).size();
+    return upstreamCount(fqn, null);
+  }
+
+  int downstreamCount(String fqn, Set<String> visible) {
+    return countChildren(downstreamChildren.get(fqn), visible);
+  }
+
+  int upstreamCount(String fqn, Set<String> visible) {
+    return countChildren(upstreamChildren.get(fqn), visible);
+  }
+
+  private static int countChildren(Set<String> children, Set<String> visible) {
+    int count = 0;
+    if (children != null) {
+      count =
+          visible == null
+              ? children.size()
+              : (int) children.stream().filter(visible::contains).count();
+    }
+    return count;
   }
 
   private void addLevels(

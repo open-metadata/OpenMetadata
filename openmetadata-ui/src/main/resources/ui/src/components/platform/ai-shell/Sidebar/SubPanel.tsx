@@ -20,7 +20,12 @@ import { useTranslation } from 'react-i18next';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { usePermissionProvider } from '../../../../context/PermissionProvider/PermissionProvider';
 import { emitIntent } from '../useIntent';
-import { resolveActiveSubNavKey, SubNavConfig, SubNavItem } from './navConfig';
+import {
+  resolveActiveSubNavKey,
+  resolveSubNavHref,
+  SubNavConfig,
+  SubNavItem,
+} from './navConfig';
 
 export interface SubPanelProps {
   config: SubNavConfig;
@@ -42,13 +47,13 @@ const SubPanel: React.FC<SubPanelProps> = ({
 }) => {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const { pathname, state } = useLocation();
+  const { pathname, search, state } = useLocation();
 
   const { permissions } = usePermissionProvider();
 
   const activeKey = useMemo(
-    () => resolveActiveSubNavKey(config.sections, pathname, state),
-    [config, pathname, state]
+    () => resolveActiveSubNavKey(config.sections, pathname, state, search),
+    [config, pathname, search, state]
   );
 
   // Drop items the user isn't allowed to act on, and any section left without
@@ -84,7 +89,9 @@ const SubPanel: React.FC<SubPanelProps> = ({
   );
 
   return (
-    <div className="ask-sub-panel" data-testid="ask-sub-panel">
+    <div
+      className="ask-sub-panel tw:max-md:min-w-0! tw:max-md:shrink!"
+      data-testid="ask-sub-panel">
       <header className="ask-sub-panel__header">
         <span
           className="ask-sub-panel__title"
@@ -139,10 +146,13 @@ const SubPanel: React.FC<SubPanelProps> = ({
               const Icon =
                 isActive && item.activeIcon ? item.activeIcon : item.icon;
               const count = badges?.[item.key] ?? item.badgeCount;
-              const itemClassName = classNames('ask-sub-panel__item', {
-                'ask-sub-panel__item--active': activeKey === item.key,
-                'ask-sub-panel__item--emphasized': item.emphasized,
-              });
+              const itemClassName = classNames(
+                'ask-sub-panel__item tw:max-md:h-auto! tw:max-md:min-h-8!',
+                {
+                  'ask-sub-panel__item--active': activeKey === item.key,
+                  'ask-sub-panel__item--emphasized': item.emphasized,
+                }
+              );
               const inner = (
                 <>
                   {Icon ? (
@@ -150,7 +160,9 @@ const SubPanel: React.FC<SubPanelProps> = ({
                       <Icon height={20} width={20} />
                     </span>
                   ) : null}
-                  <span className="ask-sub-panel__item-label">{label}</span>
+                  <span className="ask-sub-panel__item-label tw:max-md:wrap-anywhere tw:max-md:whitespace-normal!">
+                    {label}
+                  </span>
                   {isNumber(count) ? (
                     <Badge color={item.badgeColor ?? 'gray'} size="sm">
                       {count}
@@ -169,7 +181,12 @@ const SubPanel: React.FC<SubPanelProps> = ({
                       aria-label={label}
                       className={itemClassName}
                       data-testid={`ask-sub-panel-item-${item.key}`}
-                      to={item.path}>
+                      to={resolveSubNavHref(
+                        config,
+                        item.path,
+                        pathname,
+                        search
+                      )}>
                       {inner}
                     </Link>
                   ) : (

@@ -1,6 +1,8 @@
 package org.openmetadata.it.util;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
@@ -8,6 +10,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 class TestNamespaceTest {
 
@@ -63,5 +68,27 @@ class TestNamespaceTest {
                             .count()
                         > 1,
                     "Expected suffix position %d to vary".formatted(position)));
+  }
+
+  private static final Set<String> PARAMETERIZED_PREFIXES = ConcurrentHashMap.newKeySet();
+
+  @ParameterizedTest
+  @ValueSource(strings = {"first", "second"})
+  @ExtendWith(TestNamespaceExtension.class)
+  void parameterizedInvocationsReceiveDistinctPrefixes(
+      final String ignored, final TestNamespace ns) {
+    final String prefix = ns.prefix("table");
+    assertNotEquals("", prefix);
+    assertTrue(
+        PARAMETERIZED_PREFIXES.add(prefix),
+        "Each parameterized invocation must get a distinct prefix, duplicate: " + prefix);
+  }
+
+  @Test
+  void belongsToMatchesOnlyOwningTestClass() {
+    final TestNamespace namespace = new TestNamespace("TestNamespaceTest");
+    assertTrue(namespace.belongsTo(TestNamespaceTest.class));
+    assertFalse(namespace.belongsTo(NamespaceCleanupTest.class));
+    assertFalse(namespace.belongsTo(null));
   }
 }

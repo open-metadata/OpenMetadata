@@ -115,6 +115,7 @@ export enum FormattedDatabaseServiceType {
   Salesforce = 'Salesforce',
   SapERP = 'SAP ERP',
   SapHana = 'SAP Hana',
+  SapS4HanaApplication = 'SAP S/4HANA Application',
   SingleStore = 'SingleStore',
   Snowflake = 'Snowflake',
   Synapse = 'Synapse',

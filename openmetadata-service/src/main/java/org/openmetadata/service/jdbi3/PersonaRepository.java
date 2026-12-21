@@ -482,7 +482,7 @@ public class PersonaRepository extends EntityRepository<Persona> {
 
   @Override
   @Transaction
-  protected void preDelete(Persona persona, String deletedBy) {
+  protected void preDelete(Persona persona, String deletedBy, boolean hardDelete) {
     // Remove all user-persona relationships (APPLIED_TO)
     List<EntityReference> users = findTo(persona.getId(), PERSONA, Relationship.APPLIED_TO, USER);
     for (EntityReference user : listOrEmpty(users)) {
