@@ -314,7 +314,7 @@ public class TestCaseResolutionStatusResource
     final String scope = listing.cursorScope(securityContext);
     final ScanPosition start = IncidentListCursor.position(decoded, scope);
     final ResultList<TestCaseResolutionStatus> batch =
-        repository.listIncidentRecords(
+        repository.listIncidentCandidates(
             RestUtil.encodeCursor(String.valueOf(start.rowOffset())),
             MAX_SCANNED_INCIDENTS,
             listing.filter(),

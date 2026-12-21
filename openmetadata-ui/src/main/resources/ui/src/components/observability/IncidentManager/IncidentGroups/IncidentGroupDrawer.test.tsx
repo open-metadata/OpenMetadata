@@ -236,6 +236,20 @@ describe('IncidentGroupDrawer', () => {
     ).toHaveTextContent(/^0$/);
   });
 
+  it('should fall back to the group count when a continuation has no total', async () => {
+    mockList.mockResolvedValueOnce({
+      data: [],
+      paging: { after: 'cursor-2' },
+    });
+    await act(async () => {
+      renderDrawer(GROUP);
+    });
+
+    expect(
+      screen.getByTestId('incident-group-incident-count')
+    ).toHaveTextContent(/^5\+$/);
+  });
+
   it('should name the owner bucket of no entity', async () => {
     await act(async () => {
       renderDrawer({

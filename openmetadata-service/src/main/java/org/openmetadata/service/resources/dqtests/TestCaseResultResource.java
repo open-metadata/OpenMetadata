@@ -4,7 +4,6 @@ import static org.openmetadata.service.Entity.TABLE;
 import static org.openmetadata.service.Entity.TEST_CASE;
 import static org.openmetadata.service.Entity.TEST_SUITE;
 import static org.openmetadata.service.search.EntityBuilderConstant.MAX_RESULT_HITS;
-import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
@@ -39,6 +38,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.tests.CreateTestCaseResult;
 import org.openmetadata.schema.tests.TestCase;
@@ -60,10 +60,12 @@ import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.DefaultAuthorizer;
 import org.openmetadata.service.security.mask.PIIMasker;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.security.policyevaluator.TestCaseResourceContext;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.RestUtil;
@@ -87,13 +89,18 @@ public class TestCaseResultResource
   private static final String SORT_ORDER = "desc";
 
   private final TestCaseRowAuthorization resultRows;
+  private final Function<SecurityContext, SubjectContext> subjectContext;
 
-  private record ResultSearch(
+  record ResultSearch(
       EntityUtil.Fields fields,
       SearchListFilter filter,
       boolean latest,
       String query,
-      String queryString) {}
+      String queryString) {
+    ResultSearch withoutFields() {
+      return new ResultSearch(EntityUtil.Fields.EMPTY_FIELDS, filter, latest, query, queryString);
+    }
+  }
 
   public TestCaseResultResource(Authorizer authorizer) {
     super(Entity.TEST_CASE_RESULT, authorizer);
@@ -103,6 +110,17 @@ public class TestCaseResultResource
             authorizer,
             resultViewRequests(noResource, noResource),
             TestCaseResultResource::resultViewRequests);
+    this.subjectContext = DefaultAuthorizer::getSubjectContext;
+  }
+
+  TestCaseResultResource(
+      final Authorizer authorizer,
+      final TestCaseResultRepository repository,
+      final TestCaseRowAuthorization resultRows,
+      final Function<SecurityContext, SubjectContext> subjectContext) {
+    super(Entity.TEST_CASE_RESULT, TestCaseResult.class, repository, authorizer);
+    this.resultRows = resultRows;
+    this.subjectContext = subjectContext;
   }
 
   public static class TestCaseResultList extends ResultList<TestCaseResult> {
@@ -366,14 +384,16 @@ public class TestCaseResultResource
     return PIIMasker.getTestCaseResults(results, authorizer, securityContext);
   }
 
-  private ResultList<TestCaseResult> listReadableResults(
+  ResultList<TestCaseResult> listReadableResults(
       final SecurityContext securityContext, final ResultSearch search, final PageWindow window)
       throws IOException {
     // The latest-per-case listing uses limit=0 to request every group in the search window.
     final boolean allLatest = search.latest() && window.limit() == 0;
     final ResultList<TestCaseResult> candidates =
         listSearchResults(
-            securityContext, search, new PageWindow(0, allLatest ? 0 : MAX_RESULT_HITS));
+            securityContext,
+            search.withoutFields(),
+            new PageWindow(0, allLatest ? 0 : MAX_RESULT_HITS));
     final PageWindow visibleWindow =
         allLatest ? new PageWindow(0, candidates.getData().size()) : window;
     final VisiblePage<TestCaseResult> results =
@@ -383,6 +403,7 @@ public class TestCaseResultResource
             visibleWindow.limit(),
             TestCaseResult::getTestCaseFQN,
             candidates);
+    repository.populateFields(results.data(), search.fields());
     final Integer offset = window.limit() == 0 && !allLatest ? null : window.offset();
     return new ResultList<>(results.data(), offset, window.limit(), results.total());
   }
@@ -400,7 +421,7 @@ public class TestCaseResultResource
             window.offset(),
             SORT_FIELD,
             SORT_ORDER,
-            getSubjectContext(securityContext))
+            subjectContext.apply(securityContext))
         : repository.listFromSearchWithOffset(
             search.fields(),
             search.filter(),
@@ -409,7 +430,7 @@ public class TestCaseResultResource
             new SearchSortFilter(SORT_FIELD, SORT_ORDER, null, null),
             search.query(),
             search.queryString(),
-            getSubjectContext(securityContext));
+            subjectContext.apply(securityContext));
   }
 
   @GET
