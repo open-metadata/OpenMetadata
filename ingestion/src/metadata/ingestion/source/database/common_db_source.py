@@ -670,9 +670,13 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
             database_name = self.context.get().database
 
         referred_schema = column.get("referred_schema") or schema_name
-        referred_table_fqn = (
-            f"{self.context.get().database_service}.{database_name}.{referred_schema}.{column.get('referred_table')}"
+        referred_table_name = column.get("referred_table")
+        # Quote each part so a name with a dot (e.g. table "my.parent") matches its catalog FQN.
+        schema_fqn = ".".join(
+            fqn.quote_name(str(part))
+            for part in (self.context.get().database_service, database_name, referred_schema)  # pyright: ignore[reportAttributeAccessIssue]
         )
+        referred_table_fqn = f"{schema_fqn}.{fqn.quote_name(str(referred_table_name))}"
         referred_table = self.metadata.get_by_name(entity=Table, fqn=referred_table_fqn)
         referred_columns = (
             resolve_column_names(column["referred_columns"], referred_table.columns) if referred_table else None
