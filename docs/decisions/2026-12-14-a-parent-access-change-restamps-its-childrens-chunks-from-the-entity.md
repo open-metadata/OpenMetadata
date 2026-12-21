@@ -11,7 +11,7 @@
   the domains below a renamed domain; a column-tag change of a table without test cases); v5 2026-12-21 (a queued rename or
   delete refresh kept in a retry row of its own and replayed from its change); v6 2026-12-21
   (the holder listing refreshes the chunk index first; a replaced or dropped column counts as a
-  column-tag change; a queued rename or delete row keeps its claim until its refresh ends)
+  column-tag change; a queued rename or delete row keeps its claim until its refresh ends; the exclusions of reviewers, a re-created name and a sub-domain's rewrite stated)
 - **Deciders:** Search and vector search maintainers
 - **Guard:** `VectorChunkParentChangeIT` (both engine pairs: schema, sub-domains at two levels
   and their data products, data product move, domain / tag / classification / glossary-term
@@ -246,8 +246,14 @@ chunks of a table with an owner of its own.
 - A queued rename row lives until the retry runs; two renames in a row leave two rows, each
   clearing the name it left.
 - A delete's refresh reads the live chunk index only, as a rename's does. A deleted domain or label
-  that is created again before the refresh runs is not matched by name alone: the refresh rewrites
-  the holders from the database, which then gives them only the values they hold now.
+  that is created again before the refresh runs is matched too, and the rewrite gives its holders
+  the values the database holds now.
+- A reviewers-only change on a glossary or a parent term is not refreshed on its child terms'
+  chunks; the reviewers trigger covers a test suite's test cases only. A reviewer who was added
+  stays refused on those chunks until the term's next write or a reindex.
+- A renamed sub-domain's own name on its chunks is rewritten together with its embedding, and a
+  failed embedding is not retried by a row of its own: the chunks keep the old name until the
+  sub-domain's next write or a reindex.
 - The column-tag and reviewer triggers run on the entity update path and after a bulk flush
   (`propagateEntitiesAfterBulkFlush`); a write that reaches the search index by neither is not
   covered.
