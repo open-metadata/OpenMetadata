@@ -17,7 +17,7 @@
  * and the in-place edits that replace or remove owners, reviewers, domains,
  * synonyms, references, related terms and tags. Each asserts what the page
  * sent and what it shows; that the server applies the write is
- * GlossaryResourceIT's and GlossaryTermResourceIT's job.
+ * GlossaryResourceIT's and the GlossaryTerm*IT classes' job.
  */
 import { Operation } from 'fast-json-patch';
 import { http, HttpResponse } from 'msw';

@@ -22,6 +22,7 @@ import {
 import { getListTestCaseIncidentStatus } from '../../../rest/incidentManagerAPI';
 import { getIngestionPipelines } from '../../../rest/ingestionPipelineAPI';
 import { getTestCaseExecutionSummary } from '../../../rest/testAPI';
+import { OPEN_INCIDENT_STATUSES } from '../../DataQuality/DataQualityIndicator/DataQualityIndicator.utils';
 import {
   AssetHealthRow,
   UseAssetHealthResult,
@@ -55,6 +56,10 @@ export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
         latest: true,
         limit: INCIDENT_LIMIT,
         originEntityFQN: tableFqn,
+        // Filter to open statuses server-side: the server ranks each test case's latest
+        // record (row_num = 1) before applying this outer filter, so resolved history can't
+        // fill the page and paging.total is the true open-incident count.
+        testCaseResolutionStatusType: OPEN_INCIDENT_STATUSES,
       }),
     enabled: Boolean(testSuiteId),
   });
@@ -80,7 +85,8 @@ export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
       getDataQualityHealthRow(Boolean(testSuiteId), summaryQuery.data),
       getDataObservabilityHealthRow(
         Boolean(testSuiteId),
-        incidentsQuery.data?.data ?? []
+        incidentsQuery.data?.data ?? [],
+        incidentsQuery.data?.paging?.total
       ),
       getContractHealthRow(contractQuery.data ?? undefined),
     ],

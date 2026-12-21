@@ -7,6 +7,7 @@ import io.github.resilience4j.core.IntervalFunction;
 import io.github.resilience4j.retry.MaxRetriesExceededException;
 import io.github.resilience4j.retry.Retry;
 import io.github.resilience4j.retry.RetryConfig;
+import java.io.IOException;
 import java.time.Duration;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -386,6 +387,11 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
       // The bulk-build overrides (refresh=-1, replicas=0, async translog) must not survive into
       // live serving, or live writes stay unsearchable until a manual _refresh.
       applyLiveServingSettings(searchClient, stagedIndex, entityType);
+      // Bootstrap creates its empty search indexes before it registers entity repositories.
+      if (Entity.TEST_CASE_RESULT.equals(entityType)
+          && Entity.hasEntityRepository(Entity.TEST_CASE)) {
+        TestCaseResultDomains.beforePromotion(searchRepository, stagedIndex);
+      }
       maybeForceMerge(searchClient, stagedIndex, entityType);
       // Aliases come from indexMapping.json, not the context: a participant server rebuilds the
       // context from the staged-index mapping alone, with no aliases in it.
@@ -399,7 +405,7 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
         promoted = true;
         deleteReplacedIndexes(searchClient, replaced, entityType);
       }
-    } catch (RuntimeException ex) {
+    } catch (IOException | RuntimeException ex) {
       // Any failure leaves the entity on its pre-reindex index; the finalizer reports it.
       recordPromotionFailed(entityType, stagedIndex, ex);
     } finally {
@@ -460,7 +466,7 @@ public class DefaultRecreateHandler implements RecreateIndexHandler {
   }
 
   private static void recordPromotionFailed(
-      String entityType, String stagedIndex, RuntimeException failure) {
+      String entityType, String stagedIndex, Exception failure) {
     LOG.error(
         "Failed to promote staged index '{}' for entity '{}'; it keeps serving its pre-reindex "
             + "index and the staged index is kept",

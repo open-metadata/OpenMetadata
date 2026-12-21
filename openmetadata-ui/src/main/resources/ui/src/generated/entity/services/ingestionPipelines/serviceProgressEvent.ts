@@ -4218,6 +4218,8 @@ export interface ServiceConnection {
  *
  * Sap Hana Database Connection Config
  *
+ * Logical business entities exposed by SAP S/4HANA OData services over HTTPS.
+ *
  * MongoDB Connection Config
  *
  * Cassandra Connection Config
@@ -4412,7 +4414,9 @@ export interface AirflowConnectionObject {
      */
     docURL?: string;
     /**
-     * OpenAPI Schema source config. Either a URL or a file path must be provided.
+     * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+     * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+     * awsCredentials).
      */
     openAPISchemaConnection?: OpenAPISchemaConnection;
     /**
@@ -5944,6 +5948,11 @@ export interface AirflowConnectionObject {
      * processed.
      */
     skipColdStorage?: boolean;
+    /**
+     * Approved service names or absolute paths on the SAP host. Omit to discover services
+     * through the SAP Gateway catalog.
+     */
+    services?: string[];
     /**
      * Couchbase connection Bucket options.
      */
@@ -8784,7 +8793,9 @@ export interface NifiCredentialsConfiguration {
 }
 
 /**
- * OpenAPI Schema source config. Either a URL or a file path must be provided.
+ * OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a
+ * local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with
+ * awsCredentials).
  *
  * Open API Schema URL Connection Config
  *
@@ -9418,6 +9429,7 @@ export enum AirflowConnectionType {
     SapERP = "SapErp",
     SapHana = "SapHana",
     SapS4Hana = "SapS4Hana",
+    SapS4HanaApplication = "SapS4HanaApplication",
     SapSuccessFactors = "SapSuccessFactors",
     ServiceNow = "ServiceNow",
     SharePoint = "SharePoint",

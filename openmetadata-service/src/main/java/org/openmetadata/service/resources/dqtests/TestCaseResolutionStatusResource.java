@@ -5,6 +5,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.resolveDomainFilterIds;
 import static org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.resolveFilterEntityId;
 import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
+import static org.openmetadata.service.util.jdbi.JdbiUtils.getBeforeOffset;
 
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
 import io.swagger.v3.oas.annotations.Operation;
@@ -40,10 +41,12 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.tests.CreateTestCaseResolutionStatus;
 import org.openmetadata.schema.tests.TestCase;
@@ -58,6 +61,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.schema.type.api.BulkResponse;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.CatalogExceptionMessage;
@@ -70,6 +74,8 @@ import org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.Inciden
 import org.openmetadata.service.jdbi3.TestCaseResolutionStatusRepository.IncidentListRange;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityTimeSeriesResource;
+import org.openmetadata.service.resources.dqtests.TestCaseRowAuthorization.ScanPosition;
+import org.openmetadata.service.resources.dqtests.TestCaseRowAuthorization.VisiblePage;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.search.SearchListFilter;
 import org.openmetadata.service.search.SearchSortFilter;
@@ -99,10 +105,31 @@ public class TestCaseResolutionStatusResource
   public static final String COLLECTION_PATH = "/v1/dataQuality/testCases/testCaseIncidentStatus";
   private static final int MAX_BULK_CREATE_SIZE = 100;
   private static final String MAX_BULK_CREATE_SIZE_TEXT = "100";
+  private static final int MAX_SCANNED_INCIDENTS = 1_000;
   private final TestCaseResolutionStatusMapper mapper = new TestCaseResolutionStatusMapper();
+  private final TestCaseRowAuthorization incidentRows;
 
-  public TestCaseResolutionStatusResource(Authorizer authorizer) {
+  private record IncidentListing(ListFilter filter, boolean latest, IncidentListRange range) {
+    String cursorScope(final SecurityContext securityContext) {
+      return DigestUtils.sha256Hex(
+          JsonUtils.pojoToJson(
+              List.of(
+                  securityContext.getUserPrincipal().getName(),
+                  filter.getInclude(),
+                  new TreeMap<>(filter.getQueryParams()),
+                  latest,
+                  range)));
+    }
+  }
+
+  public TestCaseResolutionStatusResource(final Authorizer authorizer) {
     super(Entity.TEST_CASE_RESOLUTION_STATUS, authorizer);
+    final ResourceContextInterface noResource = TestCaseResourceContext.builder().build();
+    this.incidentRows =
+        new TestCaseRowAuthorization(
+            authorizer,
+            buildViewAuthRequests(noResource, noResource),
+            TestCaseResolutionStatusResource::incidentViewRequests);
   }
 
   public static class TestCaseResolutionStatusResultList
@@ -121,8 +148,9 @@ public class TestCaseResolutionStatusResource
       description =
           "Get a list of all the test case failure statuses, optionally filtered by `startTs` and `endTs` of the status creation, "
               + "status, assignee, test case id, and the test definition of the test case. "
-              + "Use cursor-based pagination to limit the number of "
-              + "entries in the list using `limit` and `before` or `after` query params.",
+              + "Pass `paging.after` back as `offset` to continue with the same filters, "
+              + "including when a page is empty. The total may be a lower bound while "
+              + "the caller's readable rows are being counted.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -155,7 +183,9 @@ public class TestCaseResolutionStatusResource
       @Parameter(
               description =
                   "1-based page to return instead of a cursor: the page that starts at "
-                      + "`(page - 1) * limit`. Takes precedence over `offset`.",
+                      + "`(page - 1) * limit`. Takes precedence over `offset`. "
+                      + "For permission-scoped results, follow `paging.after` if the scan "
+                      + "needs more than one batch to reach this page.",
               schema = @Schema(type = "integer"))
           @QueryParam("page")
           @Min(value = 1, message = "must be greater than or equal to 1")
@@ -267,12 +297,44 @@ public class TestCaseResolutionStatusResource
       filter.addQueryParam("testDefinitionId", testDefinitionId.toString());
     }
     repository.addTestCaseOwnerFilter(filter, owner, unowned);
-    return repository.listIncidentRecords(
-        cursorForPage(page, limitParam, offset),
-        limitParam,
-        filter,
-        latest,
-        new IncidentListRange(dateField, startTs, endTs));
+    final IncidentListRange range = new IncidentListRange(dateField, startTs, endTs);
+    final String pageCursor = cursorForPage(page, limitParam, offset);
+    final String decoded = IncidentListCursor.decode(pageCursor);
+    return IncidentListCursor.isScoped(decoded) || incidentRows.rowsMayDiffer(securityContext)
+        ? listReadableIncidents(
+            securityContext, decoded, limitParam, new IncidentListing(filter, latest, range))
+        : repository.listIncidentRecords(pageCursor, limitParam, filter, latest, range);
+  }
+
+  private ResultList<TestCaseResolutionStatus> listReadableIncidents(
+      final SecurityContext securityContext,
+      final String decoded,
+      final int limit,
+      final IncidentListing listing) {
+    final String scope = listing.cursorScope(securityContext);
+    final ScanPosition start = IncidentListCursor.position(decoded, scope);
+    final ResultList<TestCaseResolutionStatus> batch =
+        repository.listIncidentRecords(
+            RestUtil.encodeCursor(String.valueOf(start.rowOffset())),
+            MAX_SCANNED_INCIDENTS,
+            listing.filter(),
+            listing.latest(),
+            listing.range());
+    final VisiblePage<TestCaseResolutionStatus> incidents =
+        incidentRows.readablePage(
+            securityContext, start, limit, TestCaseResolutionStatusResource::testCaseFQNOf, batch);
+    final String before = limit > 0 ? getBeforeOffset(start.requestedOffset(), limit) : null;
+    final ResultList<TestCaseResolutionStatus> result =
+        new ResultList<>(incidents.data(), before, null, incidents.total());
+    if (incidents.next() != null) {
+      result.getPaging().setAfter(IncidentListCursor.encode(scope, incidents.next()));
+    }
+    return result;
+  }
+
+  private static String testCaseFQNOf(final TestCaseResolutionStatus incident) {
+    final EntityReference testCase = incident.getTestCaseReference();
+    return testCase == null ? null : testCase.getFullyQualifiedName();
   }
 
   @GET
@@ -472,7 +534,20 @@ public class TestCaseResolutionStatusResource
         buildViewAuthRequests(testCaseResourceContext, entityResourceContext);
     authorizer.authorizeRequests(securityContext, requests, AuthorizationLogic.ANY);
 
-    return repository.listTestCaseResolutionStatusesForStateId(stateId, limit, after);
+    return canReadHistory(securityContext, stateId)
+        ? repository.listTestCaseResolutionStatusesForStateId(stateId, limit, after)
+        : new ResultList<>(List.of(), null, null, 0);
+  }
+
+  /**
+   * Every event of a history belongs to the same test case. Establish access before reading the
+   * page or its count, including when there is no event with a resolvable test case.
+   */
+  private boolean canReadHistory(final SecurityContext securityContext, final UUID stateId) {
+    final TestCaseResolutionStatus latest = repository.getLatestRecordForStateId(stateId);
+    return incidentRows.readableOrNull(
+            securityContext, latest, TestCaseResolutionStatusResource::testCaseFQNOf)
+        != null;
   }
 
   @GET
@@ -500,24 +575,19 @@ public class TestCaseResolutionStatusResource
           UUID testCaseResolutionStatusId) {
     TestCaseResolutionStatus testCaseResolutionStatus =
         repository.getByIdOrNotFound(testCaseResolutionStatusId);
-    TestCase testCase =
-        Entity.getEntityByName(
-            Entity.TEST_CASE,
-            testCaseResolutionStatus.getTestCaseReference().getFullyQualifiedName(),
-            "",
-            Include.ALL);
-
-    MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(testCase.getEntityLink());
-
-    ResourceContextInterface testCaseResourceContext =
-        TestCaseResourceContext.builder().name(testCase.getFullyQualifiedName()).build();
-    ResourceContextInterface entityResourceContext =
-        TestCaseResourceContext.builder().entityLink(entityLink).build();
-    List<AuthRequest> requests =
-        buildViewAuthRequests(testCaseResourceContext, entityResourceContext);
-    authorizer.authorizeRequests(securityContext, requests, AuthorizationLogic.ANY);
-
+    authorizer.authorizeRequests(
+        securityContext,
+        incidentViewRequests(
+            testCaseResolutionStatus.getTestCaseReference().getFullyQualifiedName()),
+        AuthorizationLogic.ANY);
     return testCaseResolutionStatus;
+  }
+
+  /** The requests an incident is read with: a view grant on its test case or the tested entity. */
+  private static List<AuthRequest> incidentViewRequests(final String testCaseFQN) {
+    final TestCaseRowAuthorization.TestCaseContexts contexts =
+        TestCaseRowAuthorization.TestCaseContexts.of(testCaseFQN);
+    return buildViewAuthRequests(contexts.testCase(), contexts.testedEntity());
   }
 
   @POST

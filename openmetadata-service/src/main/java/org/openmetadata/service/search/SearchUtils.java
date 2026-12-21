@@ -774,6 +774,16 @@ public final class SearchUtils {
           Entity.DASHBOARD,
           "pipeline_search_index",
           Entity.PIPELINE,
+          "ai_skill_search_index",
+          Entity.AI_SKILL,
+          "ai_application_search_index",
+          Entity.AI_APPLICATION,
+          "llm_model_search_index",
+          Entity.LLM_MODEL,
+          "mcp_server_search_index",
+          Entity.MCP_SERVER,
+          "prompt_template_search_index",
+          Entity.PROMPT_TEMPLATE,
           "mlmodel_search_index",
           Entity.MLMODEL,
           "table_search_index",
@@ -899,6 +909,11 @@ public final class SearchUtils {
       case "dashboard_search_index", Entity.DASHBOARD -> Entity.DASHBOARD;
       case "pipeline_search_index", Entity.PIPELINE -> Entity.PIPELINE;
       case "mlmodel_search_index", Entity.MLMODEL -> Entity.MLMODEL;
+      case "ai_skill_search_index", Entity.AI_SKILL -> Entity.AI_SKILL;
+      case "ai_application_search_index", Entity.AI_APPLICATION -> Entity.AI_APPLICATION;
+      case "llm_model_search_index", Entity.LLM_MODEL -> Entity.LLM_MODEL;
+      case "mcp_server_search_index", Entity.MCP_SERVER -> Entity.MCP_SERVER;
+      case "prompt_template_search_index", Entity.PROMPT_TEMPLATE -> Entity.PROMPT_TEMPLATE;
       case "table_search_index", Entity.TABLE -> Entity.TABLE;
       case "database_search_index", Entity.DATABASE -> Entity.DATABASE;
       case "database_schema_search_index", Entity.DATABASE_SCHEMA -> Entity.DATABASE_SCHEMA;

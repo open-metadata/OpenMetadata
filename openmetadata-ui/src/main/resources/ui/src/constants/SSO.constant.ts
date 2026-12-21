@@ -20,7 +20,6 @@ import {
 } from '../utils/SSOURLUtils';
 
 const OIDC_CALLBACK_URL_TITLE = 'OIDC Callback URL';
-const AUTHORITY_URL_PLACEHOLDER = 'e.g. https://accounts.google.com';
 // Its title is read when the form schema is built, like the SAML titles below.
 const getEnableSelfSignupField = () => ({
   get 'ui:title'() {
@@ -51,6 +50,91 @@ export const GOOGLE_SSO_DEFAULTS = {
   authority: 'https://accounts.google.com',
   publicKeyUrls: ['https://www.googleapis.com/oauth2/v3/certs'],
   discoveryUri: 'https://accounts.google.com/.well-known/openid-configuration',
+};
+
+// Example values for the fields whose format depends on the identity provider. Providers
+// without an entry (LDAP, SAML, basic) don't show these fields.
+export const SSO_PROVIDER_PLACEHOLDERS: Record<
+  string,
+  {
+    authority: string;
+    clientId: string;
+    discoveryUri: string;
+    publicKeyUrl: string;
+  }
+> = {
+  google: {
+    authority: GOOGLE_SSO_DEFAULTS.authority,
+    clientId: '123456890-abcdef.apps.googleusercontent.com',
+    discoveryUri: GOOGLE_SSO_DEFAULTS.discoveryUri,
+    publicKeyUrl: GOOGLE_SSO_DEFAULTS.publicKeyUrls[0],
+  },
+  azure: {
+    authority: 'https://login.microsoftonline.com/{tenant-id}',
+    clientId: '11111111-2222-3333-4444-555555555555',
+    discoveryUri:
+      'https://login.microsoftonline.com/{tenant-id}/v2.0/.well-known/openid-configuration',
+    publicKeyUrl:
+      'https://login.microsoftonline.com/{tenant-id}/discovery/v2.0/keys',
+  },
+  okta: {
+    authority: 'https://dev-123456.okta.com/oauth2/default',
+    clientId: '0oa1b2c3d4e5f6g7h8i9',
+    discoveryUri:
+      'https://dev-123456.okta.com/oauth2/default/.well-known/openid-configuration',
+    publicKeyUrl: 'https://dev-123456.okta.com/oauth2/default/v1/keys',
+  },
+  auth0: {
+    authority: 'https://dev-abc123.us.auth0.com',
+    clientId: 'aBcD1234eFgH5678iJkL9012mNoP3456',
+    discoveryUri:
+      'https://dev-abc123.us.auth0.com/.well-known/openid-configuration',
+    publicKeyUrl: 'https://dev-abc123.us.auth0.com/.well-known/jwks.json',
+  },
+  'aws-cognito': {
+    authority:
+      'https://cognito-idp.us-east-1.amazonaws.com/us-east-1_ABC123DEF',
+    clientId: '1a2b3c4d5e6f7g8h9i0j1k2l3m',
+    discoveryUri:
+      'https://cognito-idp.us-east-1.amazonaws.com/us-east-1_ABC123DEF/.well-known/openid-configuration',
+    publicKeyUrl:
+      'https://cognito-idp.us-east-1.amazonaws.com/us-east-1_ABC123DEF/.well-known/jwks.json',
+  },
+  'custom-oidc': {
+    authority: 'https://idp.company.com',
+    clientId: 'openmetadata',
+    discoveryUri: 'https://idp.company.com/.well-known/openid-configuration',
+    publicKeyUrl: 'https://idp.company.com/.well-known/jwks.json',
+  },
+};
+
+const getExamplePlaceholder = (value: string) =>
+  i18next.t('message.example-value', { value });
+
+// Public clients show publicKeyUrls and authority, which confidential clients get from discovery
+// Without an example, the array field falls back to its own "press Enter" hint.
+export const getPublicClientUISchema = (provider: string) => {
+  const examples = SSO_PROVIDER_PLACEHOLDERS[provider];
+
+  return {
+    publicKeyUrls: {
+      'ui:title': 'Public Key URLs',
+      ...(examples && {
+        'ui:placeholder': i18next.t(
+          'message.enter-value-example-and-press-enter',
+          {
+            value: examples.publicKeyUrl,
+          }
+        ),
+      }),
+    },
+    authority: {
+      'ui:title': 'Authority',
+      ...(examples && {
+        'ui:placeholder': getExamplePlaceholder(examples.authority),
+      }),
+    },
+  };
 };
 
 // SAML-specific default values
@@ -86,7 +170,6 @@ export const NON_OIDC_SPECIFIC_FIELDS = [
 export const COMMON_UI_FIELDS = {
   clientId: {
     'ui:title': 'Client ID',
-    'ui:placeholder': 'e.g. 123456890-abcdef.apps.googleusercontent.com',
   },
   clientSecret: {
     'ui:title': 'Client Secret',
@@ -95,7 +178,6 @@ export const COMMON_UI_FIELDS = {
   },
   oidcClientId: {
     'ui:title': 'OIDC Client ID',
-    'ui:placeholder': 'e.g. 123456890-abcdef.apps.googleusercontent.com',
   },
   oidcClientSecret: {
     'ui:title': 'OIDC Client Secret',
@@ -110,16 +192,10 @@ export const COMMON_UI_FIELDS = {
   },
   oidcDiscoveryUri: {
     'ui:title': 'OIDC Discovery URI',
-    'ui:placeholder':
-      'e.g. https://accounts.google.com/.well-known/openid_configuration',
   },
   oidcCallbackUrl: {
     'ui:title': OIDC_CALLBACK_URL_TITLE,
     'ui:placeholder': 'e.g. https://myapp.com/callback',
-  },
-  oidcServerUrl: {
-    'ui:title': 'OIDC Server URL',
-    'ui:placeholder': 'e.g. https://your-domain.auth0.com',
   },
   oidcTenant: {
     'ui:title': 'OIDC Tenant',
@@ -150,7 +226,6 @@ export const COMMON_UI_FIELDS = {
   // Common non-OIDC fields
   authority: {
     'ui:title': 'Authority',
-    'ui:placeholder': AUTHORITY_URL_PLACEHOLDER,
   },
   callbackUrl: {
     'ui:title': 'Callback URL',
@@ -158,8 +233,6 @@ export const COMMON_UI_FIELDS = {
   },
   publicKeyUrls: {
     'ui:title': 'Public Key URLs',
-    'ui:placeholder':
-      'Enter value (e.g. https://www.googleapis.com/oauth2/v3/certs) and press ENTER',
   },
 };
 
@@ -624,10 +697,7 @@ export const GOOGLE_OAUTH_UI_SCHEMA = {
     id: COMMON_UI_FIELDS.oidcClientId,
     secret: COMMON_UI_FIELDS.oidcClientSecret,
     scope: COMMON_UI_FIELDS.oidcScope,
-    discoveryUri: {
-      'ui:title': 'OIDC Discovery URI',
-      'ui:placeholder': GOOGLE_SSO_DEFAULTS.discoveryUri,
-    },
+    discoveryUri: COMMON_UI_FIELDS.oidcDiscoveryUri,
     useNonce: COMMON_UI_FIELDS.oidcUseNonce,
     preferredJwsAlgorithm: { 'ui:widget': 'hidden', 'ui:hideError': true },
     responseType: { 'ui:widget': 'hidden', 'ui:hideError': true },
@@ -651,10 +721,6 @@ export const GOOGLE_OAUTH_UI_SCHEMA = {
     },
     endSessionWithProvider: COMMON_UI_FIELDS.oidcEndSessionWithProvider,
   },
-  authority: {
-    'ui:title': 'Authority',
-    'ui:placeholder': GOOGLE_SSO_DEFAULTS.authority,
-  },
   // Hide publicKeyUrls - auto-populated from OIDC discovery document for confidential clients
   publicKeyUrls: { 'ui:widget': 'hidden', 'ui:hideError': true },
   tokenValidationAlgorithm: { 'ui:widget': 'hidden', 'ui:hideError': true },
@@ -673,7 +739,6 @@ export const COMMON_FIELD_TITLES = {
   },
   authority: {
     'ui:title': 'Authority',
-    'ui:placeholder': AUTHORITY_URL_PLACEHOLDER,
   },
   clientId: COMMON_UI_FIELDS.clientId,
   callbackUrl: COMMON_UI_FIELDS.callbackUrl,
@@ -739,7 +804,10 @@ export const AUTHORIZER_FIELD_TITLES = {
   },
   principalDomain: {
     'ui:title': 'Principal Domain',
-    'ui:placeholder': AUTHORITY_URL_PLACEHOLDER,
+    // Read when the form schema is built, so it follows the current language
+    get 'ui:placeholder'() {
+      return getExamplePlaceholder('company.com');
+    },
   },
   enforcePrincipalDomain: { 'ui:title': 'Enforce Principal Domain' },
   enableSecureSocketConnection: {
@@ -884,12 +952,46 @@ export const getSSOUISchema = (
     ? { 'ui:widget': 'hidden', 'ui:hideError': true }
     : getEnableSelfSignupField();
 
+  const examples = SSO_PROVIDER_PLACEHOLDERS[provider];
+  const providerOidc = providerSchema.oidcConfiguration as
+    | UISchemaObject
+    | undefined;
+  // Placeholders go on top of the provider's own field settings, so a field it hides stays hidden
+  const examplePlaceholders = examples && {
+    authority: {
+      ...COMMON_FIELD_TITLES.authority,
+      ...(providerSchema.authority as UISchemaField | undefined),
+      'ui:placeholder': getExamplePlaceholder(examples.authority),
+    },
+    clientId: {
+      ...COMMON_UI_FIELDS.clientId,
+      ...(providerSchema.clientId as UISchemaField | undefined),
+      'ui:placeholder': getExamplePlaceholder(examples.clientId),
+    },
+    // Custom OIDC has no provider schema, so the section title comes from here
+    oidcConfiguration: {
+      ...COMMON_UI_FIELDS.oidcConfiguration,
+      ...providerOidc,
+      id: {
+        ...COMMON_UI_FIELDS.oidcClientId,
+        ...(providerOidc?.id as UISchemaField | undefined),
+        'ui:placeholder': getExamplePlaceholder(examples.clientId),
+      },
+      discoveryUri: {
+        ...COMMON_UI_FIELDS.oidcDiscoveryUri,
+        ...(providerOidc?.discoveryUri as UISchemaField | undefined),
+        'ui:placeholder': getExamplePlaceholder(examples.discoveryUri),
+      },
+    },
+  };
+
   const commonSchema = {
     authenticationConfiguration: {
       'ui:title': ' ', // Hide the title with a space to prevent rendering
       ...COMMON_HIDDEN_FIELDS,
       ...COMMON_FIELD_TITLES,
       ...providerSchema,
+      ...examplePlaceholders,
       enableSelfSignup: enableSelfSignupSchema,
     },
     authorizerConfiguration: {

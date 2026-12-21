@@ -1,0 +1,56 @@
+# Java test performance and non-flakiness guardrails freeze legacy debt and block new violations
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-20 (initial)
+- **Deciders:** Platform & Backend maintainers
+- **Guard:** `ServiceTestArchitectureTest`, `IntegrationTestArchitectureTest`, `TestGuardrailSupportTest`, `.github/scripts/check_java_test_guardrails.py`, `.github/scripts/tests/test_java_test_guardrails.py`
+- **Related:** ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit, PR #41113, PR #41142, PR #41143, PR #41144
+
+## Context
+
+Shared-server integration test flakes and slow CI lanes repeatedly came back through the same few
+patterns: `Thread.sleep` / `TimeUnit.sleep`, new `@Isolated` / `@ResourceLock` /
+`@Execution(SAME_THREAD)` locks that serialize lanes, `@TestMethodOrder` / `@Order`, mutable static
+fields, `SharedEntities` mutations, new `BaseEntityIT` subclasses inheriting 200+ generic HTTP
+checks, integration tests placed inside `org.openmetadata.service..`, unit tests mutating
+`Metrics.globalRegistry` or calling `Mockito.mockStatic`, and `/v1/rdf/sparql/agent` ITs missing
+`@Isolated`.
+
+Written guidelines in prose did not prevent regressions because no blocking PR check verified Java
+test code.
+
+## Decision
+
+1. **Frozen baselines, strictly non-growing.** Existing violations are recorded by top-level class
+   FQCN in two committed JSON baselines:
+   - `openmetadata-service/src/test/resources/test-guardrails/service-test-baseline.json`
+   - `openmetadata-integration-tests/src/test/resources/test-guardrails/it-test-baseline.json`
+
+   Class-level tracking (no line numbers) prevents unrelated edits to legacy files from failing PRs.
+   Both baseline files are protected in `.github/CODEOWNERS` so new exemptions require maintainer
+   review.
+
+2. **Two aligned enforcement layers reading the same baselines:**
+   - **Fast PR gate (`.github/scripts/check_java_test_guardrails.py`)** runs inside
+     `.github/actions/java-checkstyle`, which is part of the required `backend-checks-status` gate
+     on every PR touching any `**/*.java` file (including IT-only PRs that do not run service unit
+     tests).
+   - **Bytecode ArchUnit suites** (`ServiceTestArchitectureTest` in `openmetadata-service` and
+     `IntegrationTestArchitectureTest` in `openmetadata-integration-tests`, runnable without Docker
+     via `mvn -pl openmetadata-integration-tests -P test-guardrails verify`) verify the same rules
+     against compiled bytecode.
+
+3. **Zero-exemption invariant for `/v1/rdf/sparql/agent` ITs.** Any `*IT` class querying
+   `/v1/rdf/sparql/agent` reads global `RdfProjectionStateResolver` readiness and must be annotated
+   with `@Isolated`; this rule accepts no baseline entries.
+
+## Consequences
+
+- No PR can silently introduce a new sleep, concurrency lock, test ordering constraint, mutable
+  static field, `Metrics.globalRegistry` dependency, `Mockito.mockStatic` call, `SharedEntities`
+  dependency, `BaseEntityIT` subclass, or `org.openmetadata.service..` IT without explicit
+  `CODEOWNERS` approval on the baseline file.
+- Existing tests remain green without forcing a big-bang rewrite, and debt shrinks over time by
+  deleting fixed classes from the baseline files.
+- A legitimate new exemption requires adding the class FQCN to the baseline JSON and getting
+  `CODEOWNERS` approval.

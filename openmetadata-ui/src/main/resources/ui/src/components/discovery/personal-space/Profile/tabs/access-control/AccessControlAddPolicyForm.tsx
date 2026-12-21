@@ -142,48 +142,46 @@ const AccessControlAddPolicyForm: React.FC<AccessControlAddPolicyFormProps> = ({
     <Box className="tw:h-full tw:min-h-0" direction="col">
       {/* Scrollable form area */}
       <div className="tw:overflow-y-auto">
-        <HookForm form={form}>
-          <Box
-            className="tw:flex-1 tw:p-6 tw:max-w-[50%] tw:w-full tw:pt-0 tw:mx-auto"
-            data-testid="add-policy-container"
-            direction="col"
-            gap={5}>
+        <Box
+          className="tw:flex-1 tw:p-6 tw:max-w-[50%] tw:w-full tw:pt-0 tw:mx-auto"
+          data-testid="add-policy-container"
+          direction="col"
+          gap={5}>
+          <HookForm form={form}>
             <FormFields fields={nameFields} />
+          </HookForm>
 
-            <Box direction="col" gap={1}>
-              <Typography
-                className="tw:text-secondary"
-                size="text-sm"
-                weight="medium">
-                {t('label.description')}
-              </Typography>
-              <RichTextEditor
-                className="new-form-style"
-                data-testid="policy-description-input"
-                placeHolder={t('message.write-your-description')}
-                ref={descEditorRef}
-                onTextChange={(value) =>
-                  setHasDescription(Boolean(value.trim()))
-                }
-              />
-            </Box>
-
-            {/* Rule section */}
-            <Box direction="col" gap={3}>
-              <Box
-                className="tw:border-t tw:border-secondary tw:pt-4"
-                direction="col">
-                <Typography
-                  className="tw:text-primary"
-                  size="text-sm"
-                  weight="semibold">
-                  {t('label.add-entity', { entity: t('label.rule') })}
-                </Typography>
-              </Box>
-              <AccessControlRuleForm form={ruleForm} />
-            </Box>
+          <Box direction="col" gap={1}>
+            <Typography
+              className="tw:text-secondary"
+              size="text-sm"
+              weight="medium">
+              {t('label.description')}
+            </Typography>
+            <RichTextEditor
+              className="new-form-style"
+              data-testid="policy-description-input"
+              placeHolder={t('message.write-your-description')}
+              ref={descEditorRef}
+              onTextChange={(value) => setHasDescription(Boolean(value.trim()))}
+            />
           </Box>
-        </HookForm>
+
+          {/* Rule section */}
+          <Box direction="col" gap={3}>
+            <Box
+              className="tw:border-t tw:border-secondary tw:pt-4"
+              direction="col">
+              <Typography
+                className="tw:text-primary"
+                size="text-sm"
+                weight="semibold">
+                {t('label.add-entity', { entity: t('label.rule') })}
+              </Typography>
+            </Box>
+            <AccessControlRuleForm form={ruleForm} />
+          </Box>
+        </Box>
       </div>
 
       {/* Fixed footer */}

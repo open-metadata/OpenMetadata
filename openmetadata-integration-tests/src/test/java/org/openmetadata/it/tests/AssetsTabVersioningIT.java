@@ -16,6 +16,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.util.UriTestUtils.encodeURIComponent;
 
@@ -34,6 +35,8 @@ import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.stream.Stream;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -52,6 +55,7 @@ import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.factories.SearchServiceTestFactory;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -115,6 +119,7 @@ import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.schema.type.api.BulkResponse;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
@@ -151,6 +156,29 @@ public class AssetsTabVersioningIT {
   private static final int LARGE_SELECTION = 250;
   private static final Duration ASYNC_TIMEOUT = Duration.ofSeconds(60);
   private static final Duration QUIET_WINDOW = Duration.ofSeconds(8);
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("AssetsTabVersioningIT");
+  private static volatile Database sharedDatabase;
+  private static volatile DatabaseSchema sharedSchema;
+
+  @BeforeAll
+  static void createSharedSchema() {
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+    sharedDatabase = DatabaseTestFactory.create(CLASS_NAMESPACE, service.getFullyQualifiedName());
+    sharedSchema =
+        SdkClients.adminClient()
+            .databaseSchemas()
+            .create(
+                new CreateDatabaseSchema()
+                    .withName(CLASS_NAMESPACE.shortPrefix("shared_schema"))
+                    .withDatabase(sharedDatabase.getFullyQualifiedName()));
+  }
+
+  @AfterAll
+  static void deleteSharedSchema() {
+    sharedSchema = null;
+    sharedDatabase = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
 
   private record ChildAsset(EntityReference asset, String childFqn) {}
 
@@ -292,6 +320,19 @@ public class AssetsTabVersioningIT {
 
     assertTableStaysUnchanged(table, since, "a disabled tag must not be applied");
     assertFalse(hasLabel(fetchTable(table).getTags(), tag.getFullyQualifiedName()));
+  }
+
+  @Test
+  void unknownTag_isRefusedWithNotFound() {
+    assertTagAssetsNotFound(new Tag().withId(UUID.randomUUID()));
+  }
+
+  @Test
+  void softDeletedTag_isRefusedWithNotFound(TestNamespace ns) {
+    Tag tag = createTag(ns, "deleted");
+    SdkClients.adminClient().tags().delete(tag.getId().toString());
+
+    assertTagAssetsNotFound(tag);
   }
 
   @Test
@@ -814,16 +855,21 @@ public class AssetsTabVersioningIT {
                 .withDescription("Assets tab versioning"));
   }
 
-  private static DatabaseSchema createSchema(TestNamespace ns, TagLabel label) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    Database database = DatabaseTestFactory.create(ns, service.getFullyQualifiedName());
-    return SdkClients.adminClient()
-        .databaseSchemas()
-        .create(
-            new CreateDatabaseSchema()
-                .withName(ns.shortPrefix("schema"))
-                .withDatabase(database.getFullyQualifiedName())
-                .withTags(labels(label)));
+  private static DatabaseSchema createSchema(final TestNamespace ns, final TagLabel label) {
+    final DatabaseSchema schema;
+    if (label == null) {
+      schema = sharedSchema;
+    } else {
+      schema =
+          SdkClients.adminClient()
+              .databaseSchemas()
+              .create(
+                  new CreateDatabaseSchema()
+                      .withName(ns.shortPrefix("schema"))
+                      .withDatabase(sharedDatabase.getFullyQualifiedName())
+                      .withTags(labels(label)));
+    }
+    return schema;
   }
 
   private static Table createTable(
@@ -1134,6 +1180,19 @@ public class AssetsTabVersioningIT {
             HttpMethod.PUT, "/v1/tags/" + tag.getId() + "/assets/" + action, request, Void.class);
   }
 
+  // A tag that cannot be read is refused on the request, before a background job is queued.
+  private static void assertTagAssetsNotFound(Tag tag) {
+    List<EntityReference> assets =
+        List.of(new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE));
+    for (String action : List.of("add", "remove")) {
+      OpenMetadataException error =
+          assertThrows(
+              OpenMetadataException.class,
+              () -> putTagAssets(SdkClients.adminClient(), tag, action, assets, false));
+      assertEquals(404, error.getStatusCode(), action + ": " + error.getMessage());
+    }
+  }
+
   private static BulkOperationResult putGlossaryAssets(
       GlossaryTerm term, String action, List<EntityReference> assets, boolean dryRun) {
     AddGlossaryToAssetsRequest request =
@@ -1197,7 +1256,7 @@ public class AssetsTabVersioningIT {
 
   private static Table awaitTableVersion(Table table, Double version) {
     return Awaitility.await("table " + table.getName() + " reaches version " + version)
-        .pollInterval(Duration.ofMillis(500))
+        .pollInterval(Duration.ofMillis(200))
         .atMost(ASYNC_TIMEOUT)
         .until(() -> fetchTable(table), fetched -> version.equals(fetched.getVersion()));
   }
@@ -1329,7 +1388,7 @@ public class AssetsTabVersioningIT {
   private static ChangeEvent awaitUpdateEvent(String entityType, UUID entityId, long since) {
     List<ChangeEvent> events =
         Awaitility.await("entityUpdated event for " + entityType + " " + entityId)
-            .pollInterval(Duration.ofMillis(500))
+            .pollInterval(Duration.ofMillis(200))
             .atMost(ASYNC_TIMEOUT)
             .until(() -> updateEvents(entityType, entityId, since), found -> !found.isEmpty());
     assertEquals(1, events.size(), "one change must write one event: " + events);
@@ -1345,7 +1404,7 @@ public class AssetsTabVersioningIT {
   // The fields each update event of the table changed, in the order the events API lists them.
   private static List<List<String>> eventFields(Table table, long since) {
     return Awaitility.await("update events of " + table.getName())
-        .pollInterval(Duration.ofMillis(500))
+        .pollInterval(Duration.ofMillis(200))
         .atMost(ASYNC_TIMEOUT)
         .until(
             () ->
