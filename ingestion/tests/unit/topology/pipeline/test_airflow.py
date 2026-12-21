@@ -270,13 +270,29 @@ def test_get_pipeline_status_selects_latest_runs(date_column, dates):
         source.connection.dispose()
 
 
-TIERS = {"tier.tier1": "Tier.Tier1", "tier.tier2": "Tier.Tier2"}
+def _tier(tag_fqn: str) -> Tag:
+    return Tag.model_validate(
+        {
+            "id": str(uuid.uuid4()),
+            "name": tag_fqn.rsplit(".", maxsplit=1)[-1],
+            "fullyQualifiedName": tag_fqn,
+            "description": "A Tier",
+        }
+    )
 
 
-def _tier_tag(tag_fqn):
-    """The Tier the server returns for a name, matched case-insensitively as the server does"""
-    stored = TIERS.get(tag_fqn.lower())
-    return MagicMock(fullyQualifiedName=stored) if stored else None
+def tag_server(*tier_fqns: str, case_sensitive: bool = True):
+    """`get_by_name` for the Tiers a server holds. The real server matches names case-sensitively"""
+    fold = (lambda name: name) if case_sensitive else str.lower
+    tiers = {fold(tier_fqn): _tier(tier_fqn) for tier_fqn in tier_fqns}
+
+    def get_by_name(entity, fqn, **_):
+        return tiers.get(fold(fqn)) if entity is Tag else None
+
+    return get_by_name
+
+
+TIERS = tag_server("Tier.Tier1", "Tier.Tier2")
 
 
 class TestAirflow(TestCase):
@@ -1298,7 +1314,6 @@ class TestAirflow(TestCase):
         (no N+1 per DagRun) and groups the returned rows by run_id.
         Tasks not present in serialized_tasks are excluded from the result.
         """
-        from unittest.mock import MagicMock
 
         serialized_tasks = [
             AirflowTask(task_id="task_a"),
@@ -1370,7 +1385,6 @@ class TestAirflow(TestCase):
         would have produced. This is the no-regression check the maintainer
         asked for, performed without needing a live Airflow DB.
         """
-        from unittest.mock import MagicMock
 
         serialized_tasks = [
             AirflowTask(task_id="extract"),
@@ -1451,7 +1465,6 @@ class TestAirflow(TestCase):
         yield_pipeline_status keeps emitting per-run statuses with empty task
         lists - matching the pre-change safe-fallback behaviour.
         """
-        from unittest.mock import MagicMock
 
         mock_session = MagicMock()
         mock_session.query.side_effect = RuntimeError("simulated DB failure")
@@ -1475,7 +1488,6 @@ class TestAirflow(TestCase):
         (some SQL dialects reject `IN ()`). yield_pipeline_status guards this
         upstream, but the method itself should still degrade gracefully.
         """
-        from unittest.mock import MagicMock
 
         mock_query = MagicMock()
         mock_query.filter.return_value = mock_query
@@ -1499,7 +1511,6 @@ class TestAirflow(TestCase):
         method must log-and-continue - the rest of the batch must still be
         ingested. It must NOT raise and abort the whole DAG.
         """
-        from unittest.mock import MagicMock
 
         serialized_tasks = [
             AirflowTask(task_id="task_a"),
@@ -1570,7 +1581,6 @@ class TestAirflow(TestCase):
         Preferred behaviour per maintainer review: log and move forward,
         do NOT interrupt processing of the whole DAG.
         """
-        from unittest.mock import MagicMock
 
         serialized_tasks = [AirflowTask(task_id="task_a")]
 
@@ -1620,7 +1630,6 @@ class TestAirflow(TestCase):
         tasks_by_run_id.get(run_id, []) so no data for the requested runs is
         lost and no exception propagates.
         """
-        from unittest.mock import MagicMock
 
         serialized_tasks = [AirflowTask(task_id="task_a")]
 
@@ -1673,7 +1682,7 @@ class TestAirflow(TestCase):
         run's own start and end. A run still queued carries the time it was queued, so the server
         ranks it as the newest run.
         """
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import patch
 
         logical = datetime(2026, 1, 1)
         runs = []
@@ -1732,7 +1741,7 @@ class TestAirflow(TestCase):
         3 calls (50 + 50 + 25) to get_task_instances and 125 yielded
         pipeline statuses.
         """
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import patch
 
         from metadata.ingestion.source.pipeline.airflow import (
             metadata as airflow_module,
@@ -1819,7 +1828,7 @@ class TestAirflow(TestCase):
         of being silently dropped) - matching the prior per-run loop where a
         DB error produced empty tasks but runs were still emitted.
         """
-        from unittest.mock import MagicMock, patch
+        from unittest.mock import patch
 
         from metadata.ingestion.source.pipeline.airflow import (
             metadata as airflow_module,
@@ -1907,7 +1916,6 @@ class TestAirflow(TestCase):
         hitting the session again.
         """
         from collections import namedtuple
-        from unittest.mock import MagicMock
 
         Row = namedtuple("Row", ["dag_id", "run_id", "queued_at", "date_value", "start_date", "state"])
 
@@ -1948,7 +1956,7 @@ class TestAirflow(TestCase):
             owner=None,
         )
 
-    def _tier_patches(self, dag_tags, stored_tags, stored_terms=()):
+    def _tier_patches(self, dag_tags, stored_tags, stored_terms=(), tags_on_server=TIERS):
         """The patches yield_pipeline_tier sends for a DAG whose stored pipeline has these tags"""
         pipeline = Pipeline.model_validate(
             {
@@ -1966,8 +1974,8 @@ class TestAirflow(TestCase):
         )
 
         def get_by_name(entity, fqn, fields=None, **_):
-            if entity is Tag:
-                return _tier_tag(fqn)
+            if entity is not Pipeline:
+                return tags_on_server(entity, fqn)
             # Like the server, a pipeline read without `tasks` comes back without them
             return pipeline if "tasks" in (fields or []) else pipeline.model_copy(update={"tasks": None})
 
@@ -1993,6 +2001,18 @@ class TestAirflow(TestCase):
         assert self._tags_after(results) == ["AirflowTags.finance", "Tier.Tier1"]
         assert self._patch(results).override_metadata
 
+    def test_dag_tier_tag_replaces_a_stored_tier(self):
+        results = self._tier_patches(["Tier.Tier2"], ["AirflowTags.finance", "Tier.Tier1"])
+        assert self._tags_after(results) == ["AirflowTags.finance", "Tier.Tier2"]
+
+    def test_dag_tier_tag_matching_the_stored_tier_sends_nothing(self):
+        assert self._tier_patches(["Tier.Tier1"], ["Tier.Tier1"]) == []
+
+    def test_unknown_or_conflicting_dag_tiers_set_nothing(self):
+        assert self._tier_patches(["Tier.Gold"], []) == []
+        assert self._tier_patches(["Tier.Tier1", "Tier.Tier2"], []) == []
+        assert self._tier_patches(["finance"], []) == []
+
     def test_tier_patch_touches_only_the_tier(self):
         """The patch sent to the server: a Tier swap must not also replace the pipeline's tasks"""
         request = self._patch(self._tier_patches(["Tier.Tier2"], ["AirflowTags.finance", "Tier.Tier1"]))
@@ -2009,67 +2029,44 @@ class TestAirflow(TestCase):
         assert ("replace", "/tags/1/tagFQN", "Tier.Tier2") in ops
         assert all(path.startswith("/tags/1/") for _, path, _ in ops), ops
 
-    def test_dag_tier_tag_in_another_case_uses_the_stored_spelling(self):
-        assert self._tier_patches(["tier.tier1"], ["Tier.Tier1"]) == []
-        assert self._tags_after(self._tier_patches(["TIER.TIER2"], ["Tier.Tier1"])) == ["Tier.Tier2"]
-        # Two spellings of one Tier are one Tier
-        assert self._tags_after(self._tier_patches(["Tier.Tier2", "tier.tier2"], [])) == ["Tier.Tier2"]
-
     def test_tier_patch_keeps_a_glossary_term_under_a_tier_glossary(self):
         results = self._tier_patches(["Tier.Tier2"], ["Tier.Tier1"], stored_terms=["Tier.BusinessCritical"])
         assert self._tags_after(results) == ["Tier.BusinessCritical", "Tier.Tier2"]
 
+    def test_tier_label_carries_the_servers_spelling(self):
+        """On a server that matches names case-insensitively, two spellings are one stored Tier"""
+        server = tag_server("Tier.Tier1", "Tier.Tier2", case_sensitive=False)
+        assert self._tier_patches(["tier.tier1"], ["Tier.Tier1"], tags_on_server=server) == []
+        results = self._tier_patches(["Tier.Tier2", "TIER.TIER2"], ["Tier.Tier1"], tags_on_server=server)
+        assert self._tags_after(results) == ["Tier.Tier2"]
+
     def test_a_missed_spelling_does_not_hide_another(self):
-        server = {"Tier.Tier1": "Tier.Tier1"}  # a server that matches names case-sensitively
-        with patch.object(
-            self.airflow.metadata,
-            "get_by_name",
-            side_effect=lambda entity, fqn, **_: MagicMock(fullyQualifiedName=server[fqn]) if fqn in server else None,
-        ):
+        with patch.object(self.airflow.metadata, "get_by_name", side_effect=TIERS):
             assert self.airflow.tier_label("Tier.tier1") is None
             label = self.airflow.tier_label("Tier.Tier1")
         assert label is not None
         assert label.tagFQN.root == "Tier.Tier1"
 
     def test_tier_lookups_are_cached_in_a_bounded_cache(self):
-        with patch.object(
-            self.airflow.metadata, "get_by_name", side_effect=lambda entity, fqn, **_: _tier_tag(fqn)
-        ) as get_by_name:
-            labels = [self.airflow.tier_label(name) for name in ("Tier.Tier1", "Tier.Tier1", "Tier.Tier1")]
+        with patch.object(self.airflow.metadata, "get_by_name", side_effect=TIERS) as get_by_name:
+            labels = [self.airflow.tier_label("Tier.Tier1") for _ in range(3)]
         assert [label.tagFQN.root for label in labels if label] == ["Tier.Tier1"] * 3
         assert get_by_name.call_count == 1
         assert self.airflow._tier_labels.maxsize == TIER_CACHE_SIZE
 
-    def test_dag_tier_tag_replaces_a_stored_tier(self):
-        results = self._tier_patches(["Tier.Tier2"], ["AirflowTags.finance", "Tier.Tier1"])
-        assert self._tags_after(results) == ["AirflowTags.finance", "Tier.Tier2"]
-
-    def test_dag_tier_tag_matching_the_stored_tier_sends_nothing(self):
-        assert self._tier_patches(["Tier.Tier1"], ["Tier.Tier1"]) == []
-
-    def test_unknown_or_conflicting_dag_tiers_set_nothing(self):
-        assert self._tier_patches(["Tier.Gold"], []) == []
-        assert self._tier_patches(["Tier.Tier1", "Tier.Tier2"], []) == []
-        assert self._tier_patches(["finance"], []) == []
+    def test_failed_tier_lookup_keeps_the_tag_and_is_retried(self):
+        with patch.object(self.airflow.metadata, "get_by_name", side_effect=[RuntimeError("503"), _tier("Tier.Tier1")]):
+            assert self.airflow.tier_label("Tier.Tier1") is None
+            label = self.airflow.tier_label("Tier.Tier1")
+        assert label is not None
+        assert label.tagFQN.root == "Tier.Tier1"
 
     def test_dag_tier_tag_is_not_registered_as_an_airflow_tag(self):
-        def get_by_name(entity, fqn, **_):
-            return _tier_tag(fqn)
-
         with (
-            patch.object(self.airflow.metadata, "get_by_name", side_effect=get_by_name),
+            patch.object(self.airflow.metadata, "get_by_name", side_effect=TIERS),
             patch.object(AirflowSource, "get_pipeline_fqn", return_value="test_airflow.tiered_dag"),
             patch.object(AirflowSource, "register_tag", return_value=iter(())) as register_tag,
         ):
             list(self.airflow.yield_tag(self._dag_with_tags(["Tier.Tier1", "Tier.Gold", "finance"])))
         registered = [call.kwargs["definition"].tag_name for call in register_tag.call_args_list]
         assert registered == ["Tier.Gold", "finance"]
-
-    def test_failed_tier_lookup_keeps_the_tag_and_is_retried(self):
-        with patch.object(
-            self.airflow.metadata, "get_by_name", side_effect=[RuntimeError("503"), _tier_tag("Tier.Tier1")]
-        ):
-            assert self.airflow.tier_label("Tier.Tier1") is None
-            label = self.airflow.tier_label("Tier.Tier1")
-            assert label is not None
-            assert label.tagFQN.root == "Tier.Tier1"

@@ -3,8 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-21 (initial)
 - **Deciders:** Airflow connector maintainers
-- **Guard:** `ingestion/tests/unit/topology/pipeline/test_airflow.py` (`test_dag_tier_tag_*`,
-  `test_unknown_or_conflicting_dag_tiers_set_nothing`)
+- **Guard:** `ingestion/tests/unit/topology/pipeline/test_airflow.py` (the `*tier*` tests) and
+  `test_airflowapi.py` (`TestDagTierFromApi`)
 - **Related:** ADR:2026-11-02-run-changing-dashboard-custom-properties-are-patched-after-the-dashboard
 
 ## Context
@@ -40,5 +40,6 @@ server rejects the whole request and the pipeline stops updating.
 - A Tier set in the UI on a pipeline whose DAG declares one is reverted on the next run.
 - The pipeline is written before this stage runs, so a new DAG gets its Tier on its first run.
 - Each DAG that declares a Tier costs one extra read per run, and a patch only when the Tier
-  changes. Tier lookups are cached per run, in an LRU of 256 names.
+  changes. Tier lookups are cached per run, in an LRU of 256 names; a failed lookup is not cached,
+  so the next DAG retries it, and its tag stays an Airflow tag meanwhile.
 - Another pipeline connector can declare a Tier by overriding `yield_pipeline_tier`.

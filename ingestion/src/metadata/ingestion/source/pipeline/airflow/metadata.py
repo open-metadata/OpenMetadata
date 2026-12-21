@@ -259,10 +259,7 @@ class AirflowSource(DagTierMixin, PipelineServiceSource):
         return task
 
     def yield_tag(self, pipeline_details: AirflowDagDetails) -> Iterable[Either[OMetaTagAndClassification]]:
-        dag = pipeline_details.data.dag
-        if dag is None:
-            return
-        for tag_name in dag.tags or []:
+        for tag_name in self.dag_tags(pipeline_details):
             if self.tier_label(tag_name):
                 continue
             yield from self.register_tag(

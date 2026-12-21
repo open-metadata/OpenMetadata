@@ -19,6 +19,7 @@ import pytest
 from requests.exceptions import ConnectionError as RequestsConnectionError
 from requests.exceptions import HTTPError
 
+from metadata.generated.schema.entity.classification.tag import Tag
 from metadata.generated.schema.entity.data.pipeline import Pipeline, PipelineState, StatusType
 from metadata.generated.schema.entity.utils.common.accessTokenConfig import AccessToken
 from metadata.generated.schema.type.entityReference import EntityReference
@@ -1146,10 +1147,17 @@ class TestDagTierFromApi:
             }
         )
 
+        tier1 = Tag.model_validate(
+            {
+                "id": "3c9e1b7a-5d2f-4e8a-b6c4-1a0f9e8d7c6b",
+                "name": "Tier1",
+                "fullyQualifiedName": "Tier.Tier1",
+                "description": "A Tier",
+            }
+        )
+
         def get_by_name(entity, fqn, **_):
-            if entity is Pipeline:
-                return pipeline
-            return MagicMock(fullyQualifiedName="Tier.Tier1") if fqn.lower() == "tier.tier1" else None
+            return pipeline if entity is Pipeline else (tier1 if fqn == "Tier.Tier1" else None)
 
         source.metadata = MagicMock()
         source.metadata.get_by_name.side_effect = get_by_name
