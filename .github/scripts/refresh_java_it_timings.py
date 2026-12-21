@@ -54,6 +54,9 @@ def read_reports(report_dir: Path) -> dict[str, float]:
 def refresh_profile(
     profile: dict[str, object], measured: dict[str, float], run_id: str, keep: int
 ) -> dict[str, object]:
+    # A rerun of the same nightly keeps its run id; counting it again would weigh that night twice.
+    if run_id in list(profile.get("runs", [])):
+        return dict(profile)
     runs = [*list(profile.get("runs", [])), run_id][-keep:]
     samples: dict[str, dict[str, object]] = dict(profile.get("samples", {}))  # type: ignore[arg-type]
     for name, seconds in measured.items():

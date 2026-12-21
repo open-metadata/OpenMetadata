@@ -604,42 +604,52 @@ public class AppsResourceIT {
     HttpClient httpClient = SdkClients.adminClient().getHttpClient();
 
     waitForAppJobCompletion(appName);
+    Long previousStartTime = readLatestRunStartTime(httpClient, appName);
 
-    // Wait for any in-flight job to finish, then trigger
-    Awaitility.await("Trigger " + appName)
-        .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(3))
-        .ignoreException(ConflictException.class)
-        .until(
-            () -> {
-              httpClient.execute(
-                  HttpMethod.POST,
-                  "/v1/apps/trigger/" + appName,
-                  oneEntityTypeReindex(),
-                  Void.class);
-              return true;
-            });
+    // try-with-resources ensures awaitAppIdle always runs and fails loudly on timeout when the
+    // test body succeeds, while attaching any cleanup timeout as suppressed instead of masking
+    // an assertion failure from the try body.
+    try (AutoCloseable ignored = () -> awaitAppIdle(appName)) {
+      // Wait for any in-flight job to finish, then trigger
+      Awaitility.await("Trigger " + appName)
+          .atMost(Duration.ofMinutes(2))
+          .pollInterval(Duration.ofSeconds(3))
+          .ignoreException(ConflictException.class)
+          .until(
+              () -> {
+                httpClient.execute(
+                    HttpMethod.POST,
+                    "/v1/apps/trigger/" + appName,
+                    oneEntityTypeReindex(),
+                    Void.class);
+                return true;
+              });
 
-    Awaitility.await("Wait for app run record to be available")
-        .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
-        .ignoreExceptions()
-        .untilAsserted(
-            () -> {
-              AppRunRecord run =
-                  httpClient.execute(
-                      HttpMethod.GET,
-                      "/v1/apps/name/" + appName + "/runs/latest",
-                      null,
-                      AppRunRecord.class);
-              assertNotNull(run);
-              assertNotNull(run.getStatus());
-              assertEquals(
-                  "admin",
-                  run.getTriggeredBy(),
-                  "On-demand run must record the principal that triggered it");
-            });
+      Awaitility.await("Wait for app run record to be available")
+          .atMost(Duration.ofSeconds(30))
+          .pollDelay(Duration.ofMillis(500))
+          .pollInterval(Duration.ofSeconds(2))
+          .ignoreExceptions()
+          .untilAsserted(
+              () -> {
+                AppRunRecord run =
+                    httpClient.execute(
+                        HttpMethod.GET,
+                        "/v1/apps/name/" + appName + "/runs/latest",
+                        null,
+                        AppRunRecord.class);
+                assertNotNull(run);
+                assertNotNull(run.getStatus());
+                assertTrue(
+                    previousStartTime == null
+                        || (run.getStartTime() != null && run.getStartTime() > previousStartTime),
+                    "Expected a new run record newer than " + previousStartTime);
+                assertEquals(
+                    "admin",
+                    run.getTriggeredBy(),
+                    "On-demand run must record the principal that triggered it");
+              });
+    }
   }
 
   @Test

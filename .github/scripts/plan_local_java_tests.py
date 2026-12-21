@@ -2312,7 +2312,8 @@ def added_lines(diff: str) -> dict[str, set[int]]:
         elif line.startswith("@@") and path:
             match = re.search(r"\+(\d+)(?:,(\d+))?", line)
             start, count = int(match.group(1)), int(match.group(2) or 1)
-            lines.setdefault(path, set()).update(range(start, start + count))
+            if count:
+                lines.setdefault(path, set()).update(range(start, start + count))
     return lines
 
 
@@ -2399,12 +2400,14 @@ def coverage_summary(plan: Plan, results: list[StepResult], coverage: Coverage |
         caveats.append("steps taken from CI add no coverage")
     if coverage.unreported:
         caveats.append(f"{plural(len(coverage.unreported), 'file')} with no report")
+    # A file with no report has unknown coverage, so "every line ran" covers only the reported ones.
+    scope = " in the files with a report" if coverage.unreported else ""
     found = (
         f"{plural(coverage.line_count, 'changed line')} and "
         f"{coverage.branch_count} branch{'' if coverage.branch_count == 1 else 'es'} no test ran, listed in the "
         "details; answer each in the test plan (E9)"
         if coverage.line_count or coverage.branch_count
-        else "every changed line and branch ran in a test"
+        else f"every changed line and branch{scope} ran in a test"
     )
     return [f"- Coverage (JaCoCo, unit tests and ITs): {found}"
             + (f" ({'; '.join(caveats)})" if caveats else "") + "."]

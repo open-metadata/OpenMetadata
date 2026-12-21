@@ -1616,6 +1616,7 @@ def test_added_lines_reads_the_new_side_of_each_hunk() -> None:
         "@@ -30 +33 @@\n-x\n+y\n"
         "@@ -40,2 +42,0 @@\n-gone\n-gone\n"
         "--- a/Old.java\n+++ /dev/null\n@@ -1,3 +0,0 @@\n"
+        "--- a/Trimmed.java\n+++ b/Trimmed.java\n@@ -5,2 +4,0 @@\n-gone\n-gone\n"
     )
     assert PLANNER.added_lines(diff) == {COVERED_SOURCE: {10, 11, 12, 33}}
 
@@ -1662,3 +1663,13 @@ def test_full_coverage_says_so() -> None:
         plan, [], "abc", "origin/main", False, coverage=PLANNER.Coverage()
     )
     assert "every changed line and branch ran in a test." in summary
+
+
+def test_no_gaps_with_a_missing_report_claims_only_the_reported_files() -> None:
+    plan = PLANNER.Plan(changed_files=[COVERED_SOURCE])
+    coverage = PLANNER.Coverage(unreported=["common/src/main/java/org/y/Bar.java"])
+    summary = PLANNER.render_block(plan, [], "abc", "origin/main", False, coverage=coverage)
+    assert (
+        "every changed line and branch in the files with a report ran in a test "
+        "(1 file with no report)." in summary
+    )

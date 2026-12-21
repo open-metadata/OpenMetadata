@@ -71,6 +71,16 @@ def test_a_class_takes_the_median_of_its_recent_samples(tmp_path: Path) -> None:
     assert refreshed["classes"] == profile["classes"]
 
 
+def test_refreshing_the_same_run_again_counts_it_once(tmp_path: Path) -> None:
+    run(tmp_path, "1", {"a.SlowIT": 100.0})
+    profile = run(tmp_path, "2", {"a.SlowIT": 400.0})["profiles"][PROFILE]
+
+    again = REFRESHER.refresh_profile(profile, {"a.SlowIT": 400.0}, "2", 5)
+
+    assert again["runs"] == ["1", "2"]
+    assert again["samples"]["a.SlowIT"]["seconds"] == [100.0, 400.0]
+
+
 def test_a_run_missing_too_many_known_classes_leaves_the_profile_alone(tmp_path: Path) -> None:
     run(tmp_path, "1", {f"a.C{i}IT": 10.0 for i in range(10)})
     refreshed = run(tmp_path, "2", {f"a.C{i}IT": 99.0 for i in range(8)})
