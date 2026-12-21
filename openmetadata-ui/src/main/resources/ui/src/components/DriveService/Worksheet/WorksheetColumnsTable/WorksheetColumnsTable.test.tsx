@@ -15,11 +15,11 @@ import { MemoryRouter } from 'react-router-dom';
 import { TABLE_COLUMNS_KEYS } from '../../../../constants/TableKeys.constants';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import {
-    Column,
-    Constraint,
-    DataType,
-    TagSource,
-    Worksheet
+  Column,
+  Constraint,
+  DataType,
+  TagSource,
+  Worksheet,
 } from '../../../../generated/entity/data/worksheet';
 import { LabelType, State } from '../../../../generated/type/tagLabel';
 import { ENTITY_PERMISSIONS } from '../../../../mocks/Permissions.mock';

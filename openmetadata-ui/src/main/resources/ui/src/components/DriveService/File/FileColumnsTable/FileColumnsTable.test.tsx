@@ -16,10 +16,10 @@ import { TABLE_COLUMNS_KEYS } from '../../../../constants/TableKeys.constants';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { File } from '../../../../generated/entity/data/file';
 import {
-    Column,
-    Constraint,
-    DataType,
-    TagSource
+  Column,
+  Constraint,
+  DataType,
+  TagSource,
 } from '../../../../generated/entity/data/table';
 import { LabelType, State } from '../../../../generated/type/tagLabel';
 import { ENTITY_PERMISSIONS } from '../../../../mocks/Permissions.mock';
