@@ -10,12 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  expect,
-  type Browser,
-  type Locator,
-  type Page,
-} from '@playwright/test';
+import { expect, type Browser, type Page } from '@playwright/test';
 import { get } from 'lodash';
 import { ACTION_TIMEOUT } from '../../constant/common';
 import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../constant/config';
@@ -93,7 +88,7 @@ const openIncidentTaskTab = async (page: Page, waitForTaskPanel = false) => {
   await taskListResponse;
 
   if (waitForTaskPanel) {
-    await expect(page.getByTestId('task-cta-buttons')).toBeVisible({
+    await expect(page.getByTestId('task-status-badge')).toBeVisible({
       timeout: ACTION_TIMEOUT,
     });
   }
@@ -152,95 +147,29 @@ const waitForIncidentTask = async (page: Page, testCaseFqn?: string) => {
   }
 };
 
-const isVisible = async (locator: Locator) =>
-  locator.isVisible().catch(() => false);
+const incidentTaskPanel = (page: Page) => page.getByTestId('task-detail-panel');
 
-const openIncidentReassignModal = async (page: Page, testCaseName?: string) => {
-  const visibleReassignButton = page.getByRole('button', {
-    name: /^Re-?assign$/,
+/**
+ * The panel header shows two actions as buttons and folds the rest into its
+ * ⋯ menu; an assign or reassign always stays a button.
+ */
+const clickIncidentTransition = async (page: Page, transitionId: string) => {
+  const panel = incidentTaskPanel(page);
+  const button = panel.getByTestId(`task-transition-${transitionId}`);
+  const menu = panel.getByTestId('task-actions-menu');
+
+  await expect(button.or(menu)).not.toHaveCount(0, {
+    timeout: ACTION_TIMEOUT,
   });
-  const primaryActionButton = page.locator(
-    '[data-testid="incident-task-action-primary"]:visible, [data-testid="workflow-task-action-primary"]:visible'
-  );
-  const actionTrigger = page.locator(
-    '[data-testid="incident-task-action-trigger"]:visible, [data-testid="workflow-task-action-trigger"]:visible'
-  );
-  const editAssigneesButton = page.locator(
-    '[data-testid="edit-assignees"]:visible'
-  );
-  const reassignModal = page
-    .locator('[role="dialog"]:visible')
-    .filter({ hasText: /Re-?assign Task/i });
-  const reassignMenuItem = page
-    .locator('.task-action-dropdown:visible')
-    .getByRole('menuitem', { name: /^Reassign$/ });
-  const incidentListRowAction = testCaseName
-    ? page
-        .locator('[data-testid="test-case-incident-manager-table"] tbody tr')
-        .filter({ hasText: testCaseName })
-        .locator('button')
-        .last()
-    : null;
-  const getPrimaryActionText = async () =>
-    (await primaryActionButton.textContent())?.trim() ?? '';
 
-  if (await isVisible(visibleReassignButton)) {
-    await visibleReassignButton.click();
-    await expect(reassignModal).toBeVisible({ timeout: 10_000 });
-
-    return reassignModal;
+  if ((await button.count()) === 0) {
+    await menu.click();
   }
-
-  try {
-    await expect
-      .poll(getPrimaryActionText, {
-        timeout: 15_000,
-      })
-      .toContain('Reassign');
-
-    await primaryActionButton.click();
-
-    await expect(reassignModal).toBeVisible({ timeout: 10_000 });
-
-    return reassignModal;
-  } catch {
-    // Fall back to explicit menu selection if the incident status has not
-    // switched the primary action to Reassign yet.
-  }
-
-  if (await isVisible(editAssigneesButton)) {
-    await editAssigneesButton.click();
-    await expect(reassignModal).toBeVisible({ timeout: 10_000 });
-
-    return reassignModal;
-  }
-
-  if (incidentListRowAction && (await isVisible(incidentListRowAction))) {
-    await incidentListRowAction.click();
-    await expect(reassignModal).toBeVisible({ timeout: 10_000 });
-
-    return reassignModal;
-  }
-
-  await expect(actionTrigger).toBeVisible();
-  await actionTrigger.scrollIntoViewIfNeeded();
-  await actionTrigger.click();
-  await expect(reassignMenuItem).toBeVisible();
-  await reassignMenuItem.click();
-
-  try {
-    await expect(reassignModal).toBeVisible({ timeout: 3_000 });
-  } catch {
-    await expect
-      .poll(getPrimaryActionText, {
-        timeout: 3_000,
-      })
-      .toContain('Reassign');
-    await primaryActionButton.click();
-    await expect(reassignModal).toBeVisible({ timeout: 10_000 });
-  }
-
-  return reassignModal;
+  await page
+    .getByRole('menuitem')
+    .and(page.getByTestId(`task-transition-${transitionId}`))
+    .or(button)
+    .click();
 };
 
 const reassignIncidentTask = async (
@@ -248,167 +177,50 @@ const reassignIncidentTask = async (
   assignee: {
     name: string;
     displayName: string;
-  },
-  testCaseName?: string
-) => {
-  const reassignModal = await openIncidentReassignModal(page, testCaseName);
-  const assigneeSelect = reassignModal.getByTestId('select-assignee');
-  const assigneeInput = assigneeSelect.getByRole('combobox');
-  const assigneeOption = page.getByTestId(assignee.name.toLowerCase());
-
-  // Single-select core Autocomplete hides its input while an item is selected.
-  const selectedAssignee = assigneeSelect.getByTestId(
-    'autocomplete-selected-item'
-  );
-  if (await selectedAssignee.isVisible()) {
-    await selectedAssignee.getByRole('button').click();
   }
-
-  await expect(assigneeInput).toBeVisible();
-  await assigneeInput.click();
-  await assigneeInput.fill(assignee.displayName);
-  await expect(assigneeOption).toBeVisible({ timeout: ACTION_TIMEOUT });
-
-  await assigneeOption.click();
-  // The open combobox popover aria-hides the rest of the dialog, Save included.
-  await reassignModal.getByTestId('dialog-title').click();
-  await expect(assigneeOption).toBeHidden();
-
-  const updateAssignee = waitForTaskResolveResponse(page);
-
-  await reassignModal.getByRole('button', { name: 'Save' }).click();
-
-  await updateAssignee;
+) => {
+  await clickIncidentTransition(page, 'reassign');
+  await page.getByRole('tab', { name: 'Users' }).click();
   await waitForAllLoadersToDisappear(page);
 
-  try {
-    await expect(reassignModal).not.toBeVisible({ timeout: 10_000 });
+  const searchUserResponse = page.waitForResponse('/api/v1/search/query?q=*');
+  await page.fill(
+    '[data-testid="owner-select-users-search-bar"]',
+    assignee.displayName
+  );
+  await searchUserResponse;
 
-    return;
-  } catch {
-    // Fall through and close the modal explicitly only if it remains open.
-  }
-
-  const cancelButton = reassignModal.getByRole('button', { name: 'Cancel' });
-
-  if (await isVisible(cancelButton)) {
-    await cancelButton.click();
-  }
-  await expect(reassignModal).not.toBeVisible();
+  const updateAssignee = waitForTaskResolveResponse(page);
+  await page
+    .getByTestId('owner-option')
+    .filter({ hasText: assignee.displayName })
+    .click();
+  await updateAssignee;
 };
 
-const openIncidentResolveDialog = async (
+const resolveIncidentTask = async (
   page: Page,
-  allowProgressTransition = true
+  rootCause: string,
+  comment: string
 ) => {
-  const primaryActionButton = page.locator(
-    '[data-testid="incident-task-action-primary"]:visible, [data-testid="workflow-task-action-primary"]:visible'
-  );
-  const actionTrigger = page.locator(
-    '[data-testid="incident-task-action-trigger"]:visible, [data-testid="workflow-task-action-trigger"]:visible'
-  );
-  // Menu popovers are role=dialog too; data-trigger tells them from modals.
-  const resolveModal = page.locator(
-    '[role="dialog"]:not([data-trigger]):visible'
-  );
-  // The comment is a rich text editor (contenteditable), which is a textbox too.
-  const modalTextboxes = resolveModal.getByRole('textbox');
+  await clickIncidentTransition(page, 'resolve');
 
-  if (await isVisible(resolveModal)) {
-    return resolveModal;
-  }
+  const resolveModal = page
+    .getByRole('dialog')
+    .filter({ has: page.getByTestId('task-action-root-cause') });
+  await resolveModal
+    .getByTestId('task-action-root-cause')
+    .getByRole('button')
+    .click();
+  await page.getByRole('option', { name: rootCause, exact: true }).click();
+  await resolveModal
+    .getByTestId('task-action-comment')
+    .getByRole('textbox')
+    .fill(comment);
 
-  const primaryActionText =
-    (await primaryActionButton.textContent())?.trim() ?? '';
-  const canAdvanceWorkflowFromPrimaryAction =
-    allowProgressTransition &&
-    /move to pending|start progress/i.test(primaryActionText);
-
-  if (primaryActionText.includes('Resolve')) {
-    await primaryActionButton.click();
-  } else if (canAdvanceWorkflowFromPrimaryAction) {
-    const advanceIncident = page.waitForResponse(
-      (response) =>
-        response.request().method() === 'POST' &&
-        response.url().includes('/api/v1/tasks/') &&
-        response.url().includes('/resolve')
-    );
-
-    await primaryActionButton.click();
-    const response = await advanceIncident;
-    expect(response.ok()).toBeTruthy();
-
-    await waitForAllLoadersToDisappear(page);
-
-    return openIncidentResolveDialog(page, false);
-  } else {
-    await expect(actionTrigger).toBeVisible();
-    await actionTrigger.scrollIntoViewIfNeeded();
-    await actionTrigger.click();
-
-    const resolveMenuItem = page
-      .locator(
-        '[data-testid="task-action-menu-item-resolve"]:visible, [data-testid="workflow-transition-menu-item-resolve"]:visible'
-      )
-      .last();
-    const startProgressMenuItem = page
-      .locator(
-        '[data-testid="task-action-menu-item-startProgress"]:visible, [data-testid="workflow-transition-menu-item-startProgress"]:visible'
-      )
-      .last();
-    const workflowMenuItem = page
-      .locator(
-        '[data-testid="task-action-menu-item-resolve"]:visible, [data-testid="workflow-transition-menu-item-resolve"]:visible, [data-testid="task-action-menu-item-startProgress"]:visible, [data-testid="workflow-transition-menu-item-startProgress"]:visible'
-      )
-      .first();
-
-    await expect(workflowMenuItem).toBeVisible({ timeout: 5_000 });
-
-    if (await resolveMenuItem.isVisible().catch(() => false)) {
-      await resolveMenuItem.click();
-    } else if (
-      allowProgressTransition &&
-      (await startProgressMenuItem.isVisible().catch(() => false))
-    ) {
-      await startProgressMenuItem.click();
-
-      if (await resolveModal.isVisible().catch(() => false)) {
-        const advanceIncident = page.waitForResponse(
-          (response) =>
-            response.request().method() === 'POST' &&
-            response.url().includes('/api/v1/tasks/') &&
-            response.url().includes('/resolve')
-        );
-
-        await resolveModal.getByRole('button', { name: /ok|save/i }).click();
-        await advanceIncident;
-      } else {
-        await expect
-          .poll(async () => (await primaryActionButton.textContent())?.trim(), {
-            timeout: 10_000,
-          })
-          .toContain('Resolve');
-      }
-
-      await waitForAllLoadersToDisappear(page);
-
-      return openIncidentResolveDialog(page, false);
-    } else {
-      await expect(resolveMenuItem).toBeVisible();
-      await resolveMenuItem.click();
-    }
-    // The resolve menu item opens the modal itself; it renders asynchronously, so wait for it
-    // below. Clicking the primary action while it mounts lands behind its mask and never resolves.
-  }
-
-  await expect(resolveModal).toBeVisible({
-    timeout: 10_000,
-  });
-  await expect(modalTextboxes).not.toHaveCount(0, {
-    timeout: 10_000,
-  });
-
-  return resolveModal;
+  const updateIncident = waitForTaskResolveResponse(page);
+  await resolveModal.getByTestId('task-action-comment-confirm').click();
+  await updateIncident;
 };
 
 test.describe.configure({ mode: 'serial' });
@@ -617,8 +429,8 @@ test.describe('Incident Manager', PLAYWRIGHT_INGESTION_TAG_OBJ, () => {
       await openIncidentTaskTab(actorPage, true);
       await reassignIncidentTask(actorPage, assignee1);
       await expect(
-        actorPage.getByTestId('incident-manager-task-header-container')
-      ).toContainText(assignee1.displayName);
+        incidentTaskPanel(actorPage).getByTestId('task-activity-timeline')
+      ).toContainText(`assigned the incident to ${assignee1.displayName}`);
     });
 
     /**
@@ -746,28 +558,7 @@ test.describe('Incident Manager', PLAYWRIGHT_INGESTION_TAG_OBJ, () => {
       await testCaseResponse;
       await expect(actorPage.getByTestId('entity-page-header')).toBeVisible();
       await openIncidentTaskTab(actorPage, true);
-      const resolveModal = await openIncidentResolveDialog(actorPage);
-      // Root Cause is a select or, on the schema form, a plain textarea; the
-      // comment is a rich text editor labelled Comment or Resolution.
-      const rootCauseTextarea = resolveModal.locator('textarea');
-      const resolveComment = resolveModal.getByRole('textbox', {
-        name: /^(Comment|Resolution)$/,
-      });
-      const resolveReasonSelect = resolveModal.getByRole('button', {
-        name: /Root Cause/i,
-      });
-
-      if (await resolveReasonSelect.isVisible().catch(() => false)) {
-        await resolveReasonSelect.click();
-        await actorPage.getByRole('option', { name: 'MissingData' }).click();
-      } else if ((await rootCauseTextarea.count()) > 0) {
-        await rootCauseTextarea.fill('Missing Data');
-      }
-      await resolveComment.fill('test');
-
-      const updateIncident = waitForTaskResolveResponse(actorPage);
-      await resolveModal.getByRole('button', { name: /Save|Ok/i }).click();
-      await updateIncident;
+      await resolveIncidentTask(actorPage, 'MissingData', 'test');
     });
   });
 
@@ -858,12 +649,15 @@ test.describe('Incident Manager', PLAYWRIGHT_INGESTION_TAG_OBJ, () => {
       await expect(page.getByTestId('entity-page-header')).toBeVisible();
       await openIncidentTaskTab(page);
       await page.click('[data-testid="closed-task"]');
-      await page.getByTestId('task-feed-card').waitFor();
 
-      const taskTab = page.getByTestId('task-tab');
+      const taskPanel = incidentTaskPanel(page);
 
-      await expect(taskTab).toContainText('Resolved');
-      await expect(taskTab).toContainText('Failure Comment:');
+      await expect(
+        taskPanel.getByTestId('task-activity-timeline')
+      ).toContainText('resolved the incident');
+      await expect(taskPanel.getByTestId('task-detail-callout')).toContainText(
+        'Failure Comment'
+      );
     });
 
     /**

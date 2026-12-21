@@ -12,87 +12,107 @@
  */
 /**
  * The Incident tab of a test case (`/test-case/<fqn>/issues`): the incident
- * task's own task tab (not the activity-feed drawer), its comments (#33112),
- * and the incident's status history, read a page at a time by cursor.
+ * task opens in the same task panel as the Inbox, with its comments (#33112)
+ * and the incident's full status history as the activity timeline.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { ResolveTask } from '../../../../generated/api/tasks/resolveTask';
 import {
+  TaskAvailableTransition,
   TaskCategory,
+  TaskStatus,
   TaskType,
 } from '../../../../generated/entity/tasks/task';
-import { TestCaseFailureReasonType } from '../../../../generated/tests/resolved';
 import { TestCaseStatus } from '../../../../generated/tests/testCase';
 import {
   TestCaseResolutionStatus,
   TestCaseResolutionStatusTypes,
 } from '../../../../generated/tests/testCaseResolutionStatus';
 import { queryClient } from '../../../../queryClient';
+import '../../entity-matrix/entityMatrix';
 import {
   makeIncident,
   makeTestCase,
   serveTestCasePage,
 } from '../../fixtures/dataQuality';
 import { uid } from '../../fixtures/entities';
-// Registers the `getByCSS` locator.
-import '../../entity-matrix/entityMatrix';
 import { worker } from '../../msw';
 import { networkIdle } from '../../network';
 import { renderApp } from '../../renderWithApp';
-import { serveTasks, taskOf } from '../../tasks/taskServer';
+import { serveTasks, taskOf, TaskServer } from '../../tasks/taskServer';
 import { scaled, suiteTimeout } from '../../timeouts';
-
-/** The history page size the tab asks for (PAGE_SIZE_LARGE). */
-const HISTORY_PAGE_SIZE = 50;
 
 const TEST_CASE = makeTestCase(1, { status: TestCaseStatus.Failed });
 const INCIDENT = makeIncident(TEST_CASE);
 const STATE_ID = INCIDENT.stateId ?? '';
-/** In task-first mode the incident task's id is the incident's stateId. */
-const INCIDENT_TASK = taskOf(
-  1,
+/** The incident workflow's transitions out of its New stage. */
+const TRANSITIONS: TaskAvailableTransition[] = [
   {
-    id: TEST_CASE.id ?? '',
-    type: 'testCase',
-    name: TEST_CASE.name,
-    fullyQualifiedName: TEST_CASE.fullyQualifiedName,
+    id: 'ack',
+    label: 'Acknowledge',
+    targetStageId: 'ack',
+    targetTaskStatus: TaskStatus.InProgress,
   },
   {
-    id: STATE_ID,
-    category: TaskCategory.Incident,
-    type: TaskType.TestCaseResolution,
-    payload: {},
-  }
-);
+    id: 'resolve',
+    label: 'Resolve',
+    targetStageId: 'resolved',
+    targetTaskStatus: TaskStatus.Completed,
+    requiresComment: true,
+  },
+];
+/** In task-first mode the incident task's id is the incident's stateId. */
+const TEST_CASE_REF = {
+  id: TEST_CASE.id ?? '',
+  type: 'testCase',
+  name: TEST_CASE.name,
+  fullyQualifiedName: TEST_CASE.fullyQualifiedName,
+};
+const INCIDENT_TASK = taskOf(1, TEST_CASE_REF, {
+  id: STATE_ID,
+  category: TaskCategory.Incident,
+  type: TaskType.TestCaseResolution,
+  payload: {},
+  availableTransitions: TRANSITIONS,
+});
 
-const taskTab = () => page.getByTestId('task-tab');
-const header = () => page.getByTestId('incident-manager-task-header-container');
+const panel = () => page.getByTestId('task-detail-panel');
+const timeline = () => panel().getByTestId('task-activity-timeline');
 
 /** `serveMore` adds handlers that take precedence over the page's own. */
-const openIncidentTab = async (serveMore?: () => void) => {
+const openIncidentTab = async (serveMore?: (tasks: TaskServer) => void) => {
   queryClient.clear();
   serveTestCasePage(TEST_CASE, { incident: INCIDENT });
-  // Registered after the test case page, so its task handlers answer.
   const tasks = serveTasks([INCIDENT_TASK]);
-  serveMore?.();
+  serveMore?.(tasks);
   await renderApp(`/test-case/${TEST_CASE.fullyQualifiedName}/issues`);
 
-  await expect.element(taskTab(), { timeout: scaled(60_000) }).toBeVisible();
+  await expect.element(panel(), { timeout: scaled(60_000) }).toBeVisible();
 
   await networkIdle();
 
   return tasks;
 };
 
-const event = (index: number): TestCaseResolutionStatus => {
+const TEAM = {
+  id: uid('7ea40000', 1),
+  type: 'team',
+  name: 'acme_cart_and_checkout',
+  displayName: 'Acme Cart and Checkout',
+};
+
+const statusRecord = (
+  index: number,
+  type: TestCaseResolutionStatusTypes
+): TestCaseResolutionStatus => {
   const user = {
     id: uid('4e570000', index + 1),
     type: 'user',
     name: `history_event_${index}`,
     displayName: `History event ${index}`,
   };
-  const isNewest = index === HISTORY_PAGE_SIZE + 1;
 
   return {
     id: uid('4157e000', index + 1),
@@ -100,110 +120,116 @@ const event = (index: number): TestCaseResolutionStatus => {
     testCaseReference: INCIDENT.testCaseReference,
     timestamp: index + 1,
     updatedAt: Date.UTC(2026, 0, index + 1),
-    testCaseResolutionStatusType: isNewest
-      ? TestCaseResolutionStatusTypes.Resolved
-      : index === 0
-      ? TestCaseResolutionStatusTypes.New
-      : TestCaseResolutionStatusTypes.ACK,
+    testCaseResolutionStatusType: type,
     updatedBy: user,
-    testCaseResolutionStatusDetails: {
-      resolvedBy: user,
-      testCaseFailureReason: TestCaseFailureReasonType.FalsePositive,
-    },
+    testCaseResolutionStatusDetails:
+      type === TestCaseResolutionStatusTypes.Assigned
+        ? { assignee: TEAM }
+        : undefined,
   };
 };
 
-/** Newest first, one more than a page plus one, as the server lists them. */
-const HISTORY = Array.from({ length: HISTORY_PAGE_SIZE + 2 }, (_, index) =>
-  event(index)
-).reverse();
-const cursorOf = (status: TestCaseResolutionStatus) =>
-  btoa(`${status.timestamp}|${status.id}`);
-const CURSOR = cursorOf(HISTORY[HISTORY_PAGE_SIZE - 1]);
+/** Newest first, as the server lists them. */
+const HISTORY = [
+  statusRecord(0, TestCaseResolutionStatusTypes.New),
+  statusRecord(1, TestCaseResolutionStatusTypes.Assigned),
+  statusRecord(2, TestCaseResolutionStatusTypes.ACK),
+].reverse();
 
-/**
- * GET …/testCaseIncidentStatus/stateId/:stateId paged by `limit` and the
- * `after` cursor of the page's last record. The older page answers only once
- * `releaseOlder` is called.
- */
+/** GET …/testCaseIncidentStatus/stateId/:stateId, recording each request. */
 const serveHistory = () => {
-  let releaseOlder = () => {};
-  const olderGate = new Promise<void>((resolve) => {
-    releaseOlder = resolve;
-  });
   const requests: URL[] = [];
   worker.use(
     http.get(
       '/api/v1/dataQuality/testCases/testCaseIncidentStatus/stateId/:stateId',
-      async ({ request }) => {
-        const url = new URL(request.url);
-        requests.push(url);
-        const after = url.searchParams.get('after');
-        const limit = Number(url.searchParams.get('limit') ?? HISTORY.length);
-        if (after) {
-          await olderGate;
-        }
-        const data = after
-          ? HISTORY.slice(HISTORY_PAGE_SIZE)
-          : HISTORY.slice(0, limit);
+      ({ request }) => {
+        requests.push(new URL(request.url));
 
         return HttpResponse.json({
-          data,
-          paging: {
-            total: HISTORY.length,
-            after:
-              !after && data.length < HISTORY.length
-                ? cursorOf(data[data.length - 1])
-                : undefined,
-          },
+          data: HISTORY,
+          paging: { total: HISTORY.length },
         });
       }
     )
   );
 
-  return { requests, releaseOlder };
+  return requests;
 };
 
-/** The event numbers the timeline shows, oldest first. */
-const historyLabels = () =>
-  header()
-    .getByTestId('task-resolution-steps')
-    .getByText(/^By History event \d+ on/)
-    .elements()
-    .map((node) => Number(/event (\d+)/.exec(node.textContent ?? '')?.[1]));
+/**
+ * POST /tasks/:id/resolve as the incident workflow answers it: the task takes
+ * the transition's target status and has no transition left to offer.
+ */
+const serveIncidentTransitions = (tasks: TaskServer) => {
+  const bodies: ResolveTask[] = [];
+  worker.use(
+    http.post('/api/v1/tasks/:id/resolve', async ({ params, request }) => {
+      const body = (await request.json()) as ResolveTask;
+      bodies.push(body);
+      const transition = TRANSITIONS.find(({ id }) => id === body.transitionId);
+      const current = tasks.current(String(params.id));
+      const task = {
+        ...current,
+        status: transition?.targetTaskStatus ?? current.status,
+        availableTransitions: [],
+      };
+      tasks.add(task);
 
-const range = (from: number, to: number) =>
-  Array.from({ length: to - from + 1 }, (_, i) => from + i);
+      return HttpResponse.json(task);
+    })
+  );
+
+  return bodies;
+};
+
+const resolveWithMissingData = async () => {
+  await userEvent.click(panel().getByTestId('task-transition-resolve'));
+  const modal = page
+    .getByRole('dialog')
+    .filter({ has: page.getByTestId('task-action-root-cause') });
+  await userEvent.click(
+    modal.getByTestId('task-action-root-cause').getByRole('button')
+  );
+  await userEvent.click(page.getByRole('option', { name: 'MissingData' }));
+  await userEvent.click(
+    modal.getByTestId('task-action-comment').getByRole('textbox')
+  );
+  await userEvent.keyboard('Rows went missing upstream');
+  await userEvent.click(modal.getByTestId('task-action-comment-confirm'));
+};
+
+const lastListGroup = (tasks: TaskServer) =>
+  tasks.lists.at(-1)?.get('statusGroup');
 
 describe('Test case Incident tab', suiteTimeout(120_000), () => {
   test('posts a comment on the incident task, then deletes it', async () => {
     const tasks = await openIncidentTab();
     const message = 'Incident tab comment';
-
-    await userEvent.click(taskTab().getByTestId('comments-input-field'));
-    const editor = taskTab()
-      .getByTestId('editor-wrapper')
+    const editor = panel()
+      .getByTestId('inbox-comment-composer')
       .getByCSS('.ql-editor');
 
     await expect.element(editor).toBeVisible();
 
     await userEvent.click(editor);
     await userEvent.keyboard(message);
-    await userEvent.click(taskTab().getByTestId('send-button'));
+    await userEvent.click(panel().getByTestId('send-button'));
 
     await expect.poll(() => tasks.comments).toHaveLength(1);
     expect(tasks.comments[0].id).toBe(STATE_ID);
 
-    const card = taskTab()
-      .getByTestId('feed-reply-card')
+    const card = timeline()
+      .getByTestId('task-comment-card')
       .filter({ hasText: message });
 
     await expect.element(card).toBeVisible();
 
     const commentId = tasks.current(STATE_ID).comments?.[0].id;
-    await userEvent.click(card.getByTestId('conversation-actions'));
-    await userEvent.click(page.getByRole('menuitem', { name: 'Delete' }));
-    await userEvent.click(page.getByTestId('save-button'));
+    await userEvent.hover(card);
+    await userEvent.click(card.getByTestId('delete-task-comment'));
+    await userEvent.click(
+      page.getByTestId('delete-modal').getByTestId('confirm-button')
+    );
 
     await expect
       .poll(() => tasks.deletedComments)
@@ -211,50 +237,108 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
     await expect.element(card).not.toBeInTheDocument();
   });
 
-  test('Load more fetches older history by cursor and keeps the latest status', async () => {
-    let history = { requests: [] as URL[], releaseOlder: () => {} };
+  test('shows the whole status history, oldest first, naming the assignee', async () => {
+    let requests: URL[] = [];
     await openIncidentTab(() => {
-      history = serveHistory();
+      requests = serveHistory();
     });
 
-    await expect.element(header()).toBeVisible();
-    await expect.poll(historyLabels).toEqual(range(2, HISTORY_PAGE_SIZE + 1));
+    const events = timeline().getByTestId('task-timeline-event');
+
     await expect
-      .element(header().getByTestId('failure-reason'))
-      .toHaveTextContent('FalsePositive');
+      .poll(() => events.elements().map((node) => node.textContent ?? ''))
+      .toEqual([
+        expect.stringContaining('History event 0 opened this incident'),
+        expect.stringContaining(
+          'History event 1 assigned the incident to Acme Cart and Checkout'
+        ),
+        expect.stringContaining('History event 2 acknowledged the incident'),
+      ]);
 
-    const first = history.requests.at(-1)?.searchParams;
+    const history = requests.at(-1)?.searchParams;
 
-    expect(first?.get('limit')).toBe(String(HISTORY_PAGE_SIZE));
-    expect(first?.has('after')).toBe(false);
+    expect(history?.has('limit')).toBe(false);
+    expect(history?.has('after')).toBe(false);
+  });
 
-    const loadMore = header().getByRole('button', { name: 'Load more' });
-    try {
-      await userEvent.click(loadMore);
+  test('Resolve takes a root cause and a comment, then lists the incident as closed', async () => {
+    let bodies: ResolveTask[] = [];
+    const tasks = await openIncidentTab((server) => {
+      bodies = serveIncidentTransitions(server);
+    });
 
-      await expect
-        .poll(() => history.requests.at(-1)?.searchParams.get('after'))
-        .toBe(CURSOR);
-      // While the older page loads, the button shows a spinner and is disabled.
-      await expect
-        .element(header().getByRole('button', { disabled: true }))
-        .toBeVisible();
-    } finally {
-      // A failed step must not leave the held request hanging the next test.
-      history.releaseOlder();
-    }
+    await resolveWithMissingData();
 
-    await expect.poll(historyLabels).toEqual(range(1, HISTORY_PAGE_SIZE + 1));
+    await expect.poll(() => bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({
+      transitionId: 'resolve',
+      payload: { testCaseFailureReason: 'MissingData' },
+    });
+    expect(bodies[0].comment).toContain('Rows went missing upstream');
+
+    await expect.poll(() => lastListGroup(tasks)).toBe('closed');
     await expect
-      .element(
-        header()
-          .getByTestId('task-resolution-steps')
-          .getByText('New', { exact: true })
-      )
+      .element(page.getByTestId('closed-task'))
+      .toHaveTextContent('1 Closed');
+    await expect
+      .element(page.getByTestId(`inbox-task-${STATE_ID}`))
       .toBeVisible();
+    await expect.element(panel()).toBeVisible();
+  });
+
+  test('Acknowledge keeps the incident on the open list', async () => {
+    let bodies: ResolveTask[] = [];
+    const tasks = await openIncidentTab((server) => {
+      bodies = serveIncidentTransitions(server);
+    });
+    const listReads = tasks.lists.length;
+
+    await userEvent.click(panel().getByTestId('task-transition-ack'));
+
+    await expect.poll(() => bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ transitionId: 'ack' });
+
+    await expect.poll(() => tasks.lists.length).toBeGreaterThan(listReads);
+    expect(lastListGroup(tasks)).toBe('open');
     await expect
-      .element(header().getByTestId('failure-reason'))
-      .toHaveTextContent('FalsePositive');
-    await expect.element(loadMore).not.toBeInTheDocument();
+      .element(page.getByTestId('open-task'))
+      .toHaveTextContent('1 Open');
+    await expect
+      .element(page.getByTestId(`inbox-task-${STATE_ID}`))
+      .toBeVisible();
+  });
+
+  test('the resolved incident stays selected when the closed list is already loaded', async () => {
+    const earlierIncident = taskOf(2, TEST_CASE_REF, {
+      category: TaskCategory.Incident,
+      type: TaskType.TestCaseResolution,
+      status: TaskStatus.Completed,
+      payload: {},
+    });
+    const tasks = await openIncidentTab((server) => {
+      server.add(earlierIncident);
+      serveIncidentTransitions(server);
+    });
+
+    await userEvent.click(page.getByTestId('closed-task'));
+
+    await expect
+      .element(panel())
+      .toHaveTextContent(earlierIncident.taskId ?? '');
+
+    await userEvent.click(page.getByTestId('open-task'));
+
+    await expect.element(panel()).toHaveTextContent(INCIDENT_TASK.taskId ?? '');
+
+    await resolveWithMissingData();
+
+    await expect.poll(() => lastListGroup(tasks)).toBe('closed');
+
+    await networkIdle();
+
+    await expect.element(panel()).toHaveTextContent(INCIDENT_TASK.taskId ?? '');
+    await expect
+      .element(panel())
+      .not.toHaveTextContent(earlierIncident.taskId ?? '');
   });
 });
