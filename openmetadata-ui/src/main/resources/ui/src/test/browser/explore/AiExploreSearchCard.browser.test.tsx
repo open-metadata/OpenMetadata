@@ -39,7 +39,27 @@ const TABLE = {
   entityType: 'table',
 };
 const NLP_QUERY = 'Tables owned by marketing';
-const NO_HITS = { hits: { total: { value: 0 }, hits: [] }, aggregations: {} };
+// Only the NLQ search returns this table, so its card proves the NLQ response rendered.
+const NLQ_TABLE = {
+  ...makeTable({
+    id: uid('a1e7c0de', 2),
+    name: 'pw_ai_explore_marketing_leads',
+    displayName: 'pw_ai_explore_marketing_leads',
+    fullyQualifiedName: 'pw_ai_service.db.schema.pw_ai_explore_marketing_leads',
+  }),
+  entityType: 'table',
+};
+const NLQ_RESULT = {
+  hits: {
+    total: { value: 1 },
+    hits: [
+      { _index: 'table_search_index', _id: NLQ_TABLE.id, _source: NLQ_TABLE },
+    ],
+  },
+  aggregations: {
+    'sterms#entityType': { buckets: [{ key: 'table', doc_count: 1 }] },
+  },
+};
 
 const searchCard = () => page.getByTestId('explore-search-card');
 const searchInput = () =>
@@ -206,10 +226,14 @@ describe('AI mode Explore search card', suiteTimeout(120_000), () => {
     const nlqSearches: URLSearchParams[] = [];
     worker.use(
       http.get('/api/v1/system/search/nlq', () => HttpResponse.json(true)),
+      http.get(`/api/v1/tables/name/${NLQ_TABLE.fullyQualifiedName}`, () =>
+        HttpResponse.json(NLQ_TABLE)
+      ),
       http.get('/api/v1/hybrid/nlq/search', ({ request }) => {
         nlqSearches.push(new URL(request.url).searchParams);
 
-        return HttpResponse.json(NO_HITS);
+        // Explore reads its tab counts from the `entityType` aggregation.
+        return HttpResponse.json(NLQ_RESULT);
       })
     );
 
@@ -219,6 +243,13 @@ describe('AI mode Explore search card', suiteTimeout(120_000), () => {
     await userEvent.click(page.getByRole('button', { name: NLP_QUERY }));
 
     await expect.poll(() => urlParams().get('search')).toBe(NLP_QUERY);
+    // The result card renders only when the NLQ response was read successfully.
+    await expect
+      .element(
+        page.getByTestId(`table-data-card_${NLQ_TABLE.fullyQualifiedName}`),
+        { timeout: scaled(30_000) }
+      )
+      .toBeVisible();
     await expect
       .poll(() =>
         nlqSearches.some(
