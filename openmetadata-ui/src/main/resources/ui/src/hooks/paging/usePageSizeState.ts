@@ -11,14 +11,19 @@
  *  limitations under the License.
  */
 import { useCallback, useState } from 'react';
+import { LIST_PAGE_SIZE_OPTIONS } from '../../constants/constants';
 import { useSavedPageSize } from './useSavedPageSize';
 
 export const usePageSizeState = (
-  pageSizeOptions?: number[],
+  pageSizeOptions: number[] = LIST_PAGE_SIZE_OPTIONS,
   initialPageSize?: number
 ): [number, (size: number) => void] => {
   const { savedPageSize, savePageSize } = useSavedPageSize(pageSizeOptions);
-  const [pageSize, setPageSize] = useState(initialPageSize ?? savedPageSize);
+  const [pageSize, setPageSize] = useState(
+    initialPageSize && pageSizeOptions.includes(initialPageSize)
+      ? initialPageSize
+      : savedPageSize
+  );
 
   const changePageSize = useCallback(
     (size: number) => {

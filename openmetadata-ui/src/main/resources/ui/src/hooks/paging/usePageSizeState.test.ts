@@ -73,4 +73,12 @@ describe('usePageSizeState', () => {
 
     expect(result.current[0]).toBe(48);
   });
+
+  it('ignores an initial size its options do not offer', () => {
+    const { result } = renderHook(() =>
+      usePageSizeState(GRID_PAGE_SIZE_OPTIONS, 50)
+    );
+
+    expect(result.current[0]).toBe(12);
+  });
 });
