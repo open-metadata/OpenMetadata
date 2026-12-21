@@ -159,6 +159,7 @@ export type GlobalSearchKeyAction =
   | 'next-tab'
   | 'previous-tab'
   | 'show-all'
+  | 'explore'
   | 'close';
 
 export interface GlobalSearchKeyContext {
@@ -167,6 +168,8 @@ export interface GlobalSearchKeyContext {
   isScoped: boolean;
   isActionActive: boolean;
   tabCount: number;
+  /** Natural-language search: Enter hands the query to Explore. */
+  isNlq?: boolean;
 }
 
 interface KeyInput {
@@ -178,9 +181,13 @@ interface KeyInput {
 
 // Only ⌘↵ / Ctrl+↵ runs the query action; a plain Enter opens the highlighted
 // result and does nothing on the action row, so it never starts a chat by accident.
+// With NLQ on there are no results: a plain Enter hands the question to Explore.
 const getEnterAction = (event: KeyInput, context: GlobalSearchKeyContext) => {
   if (event.metaKey || event.ctrlKey) {
     return 'run-action';
+  }
+  if (context.isNlq) {
+    return context.query.trim() ? 'explore' : undefined;
   }
 
   return context.isActionActive ? undefined : 'select';
@@ -262,6 +269,8 @@ export interface GlobalSearchViewInput {
   rowCount: number;
   isPreviewOpen: boolean;
   order: GlobalSearchCategory[];
+  /** Natural-language search runs in Explore, so no tabs, filters or results show. */
+  isNlq?: boolean;
 }
 
 const getTabOrder = (
@@ -285,7 +294,8 @@ const getFilterBarCategory = (hasQuery: boolean, filter: GlobalSearchFilter) =>
 export const getPanelView = (input: GlobalSearchViewInput) => {
   const { query, filter, isScoped, hasQueryAction, hasError, isPreviewOpen } =
     input;
-  const hasQuery = query.trim().length > 0;
+  const isTyped = query.trim().length > 0;
+  const hasQuery = !input.isNlq && isTyped;
   const tabOrder = getTabOrder(isScoped, filter, input.order);
 
   return {
@@ -293,7 +303,7 @@ export const getPanelView = (input: GlobalSearchViewInput) => {
     showTabBar: hasQuery || isScoped,
     showTaskBar: hasQuery && filter === 'tasks',
     filterBarCategory: getFilterBarCategory(hasQuery, filter),
-    showQueryAction: hasQueryAction && hasQuery && !hasError,
+    showQueryAction: hasQueryAction && isTyped && !hasError,
     showTabHint: hasQuery && !isPreviewOpen && tabOrder.length > 1,
     isEmpty: hasQuery && isEmptyResult(input),
   };

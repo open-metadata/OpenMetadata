@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -22,11 +23,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,6 +39,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
@@ -48,9 +53,12 @@ import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.RelationProvenance;
+import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.sdk.client.OpenMetadataClient;
+import org.openmetadata.sdk.network.HttpMethod;
 
 /**
  * Integration tests for the first-class single-edge relation endpoints introduced in Ontology
@@ -287,6 +295,163 @@ public class GlossaryTermRelationEdgeIT {
     assertTrue(edgeBounded.getTruncated());
     assertEquals(OntologyGraphTruncationReason.EDGE_LIMIT, edgeBounded.getTruncationReason());
     assertEquals(1, edgeBounded.getEdges().size());
+  }
+
+  @Test
+  void pagesOneHopWithoutDroppingRelationsOrLoadingTheNextHop() throws Exception {
+    GlossaryTerm root = createTerm("PagedRoot");
+    GlossaryTerm a = createTerm("PagedA");
+    GlossaryTerm b = createTerm("PagedB");
+    GlossaryTerm c = createTerm("PagedC");
+    postRelation(root.getId(), a.getId(), "relatedTo", RelationProvenance.MANUAL);
+    postRelation(root.getId(), b.getId(), "relatedTo", RelationProvenance.MANUAL);
+    postRelation(a.getId(), c.getId(), "relatedTo", RelationProvenance.MANUAL);
+    assertOneHopPages(root.getId(), c.getId());
+  }
+
+  private static String oneHopPath(UUID root) {
+    return "/v1/glossaryTerms/"
+        + root
+        + "/relationsGraph?includeHierarchy=true&nodeLimit=2&edgeLimit=1";
+  }
+
+  private void assertOneHopPages(UUID rootId, UUID excludedId) throws Exception {
+    String path = SdkClients.getServerUrl() + oneHopPath(rootId);
+    GlossaryTermRelationGraph first = graphPage(path);
+    assertEquals(1, first.getNextEdgeOffset());
+    GlossaryTermRelationGraph second = graphPage(path + "&edgeOffset=" + first.getNextEdgeOffset());
+    assertFalse(second.getTruncated());
+    assertEquals(
+        2,
+        Set.of(first.getEdges().getFirst().getId(), second.getEdges().getFirst().getId()).size());
+    for (GlossaryTermRelationGraph page : List.of(first, second)) {
+      assertEquals(2, page.getNodes().size());
+      assertTrue(page.getNodes().stream().anyMatch(n -> rootId.equals(n.getId())));
+      assertFalse(page.getNodes().stream().anyMatch(n -> excludedId.equals(n.getId())));
+    }
+  }
+
+  @Test
+  void glossaryPagesAdvanceByTermCursor() throws Exception {
+    createTerm("First");
+    createTerm("Second");
+    String glossaryPath =
+        SdkClients.getServerUrl()
+            + "/v1/glossaryTerms/relationsGraph?glossary="
+            + glossary.getId()
+            + "&limit=1";
+    GlossaryTermRelationGraph slice = graphPage(glossaryPath);
+    assertNotNull(slice.getPaging().getAfter());
+    assertEquals(2, slice.getPaging().getTotal());
+    GlossaryTermRelationGraph next =
+        graphPage(
+            glossaryPath
+                + "&after="
+                + URLEncoder.encode(slice.getPaging().getAfter(), StandardCharsets.UTF_8));
+    assertFalse(slice.getNodes().getFirst().getId().equals(next.getNodes().getFirst().getId()));
+  }
+
+  @Test
+  void relationPagingCountsOnlyReadableEdges(TestNamespace ns) throws Exception {
+    GlossaryTerm root = createTerm("ReadableRoot");
+    OpenMetadataClient reader =
+        DenyPolicyPrincipals.clientDeniedWhen(
+            ns.shortPrefix("relation_reader"),
+            "glossaryTerm",
+            MetadataOperation.VIEW_ALL,
+            "matchAnyTag('PII.Sensitive')");
+    addHiddenNeighbors(root);
+    String path = oneHopPath(root.getId());
+    assertTrue(graphPage(SdkClients.getServerUrl() + path).getTruncated());
+    assertNoReadableEdges(readableGraph(reader, path));
+    GlossaryTerm a = createTerm("VisibleA");
+    GlossaryTerm b = createTerm("VisibleB");
+    postRelation(root.getId(), a.getId(), "relatedTo", RelationProvenance.MANUAL);
+    postRelation(root.getId(), b.getId(), "relatedTo", RelationProvenance.MANUAL);
+    assertReadablePages(reader, path, Set.of(a.getId(), b.getId()));
+  }
+
+  private void addHiddenNeighbors(GlossaryTerm root) throws Exception {
+    TagLabel sensitive =
+        new TagLabel()
+            .withTagFQN("PII.Sensitive")
+            .withSource(TagLabel.TagSource.CLASSIFICATION)
+            .withLabelType(TagLabel.LabelType.MANUAL)
+            .withState(TagLabel.State.CONFIRMED);
+    for (String name : List.of("HiddenA", "HiddenB")) {
+      GlossaryTerm hidden =
+          client
+              .glossaryTerms()
+              .create(
+                  new CreateGlossaryTerm()
+                      .withName(name)
+                      .withDescription(name)
+                      .withGlossary(glossary.getFullyQualifiedName())
+                      .withTags(List.of(sensitive)));
+      postRelation(root.getId(), hidden.getId(), "relatedTo", RelationProvenance.MANUAL);
+    }
+  }
+
+  private static void assertNoReadableEdges(GlossaryTermRelationGraph empty) {
+    assertEquals(1, empty.getNodes().size());
+    assertTrue(empty.getEdges().isEmpty());
+    assertFalse(empty.getTruncated());
+    assertEquals(OntologyGraphTruncationReason.NONE, empty.getTruncationReason());
+    assertNull(empty.getNextEdgeOffset());
+  }
+
+  private void assertReadablePages(OpenMetadataClient reader, String path, Set<UUID> expected) {
+    GlossaryTermRelationGraph first = readableGraph(reader, path);
+    assertEquals(1, first.getNextEdgeOffset());
+    assertTrue(first.getTruncated());
+    GlossaryTermRelationGraph last = readableGraph(reader, path + "&edgeOffset=1");
+    assertEquals(1, first.getEdges().size());
+    assertEquals(1, last.getEdges().size());
+    assertEquals(
+        expected, Set.of(first.getNodes().getLast().getId(), last.getNodes().getLast().getId()));
+    assertFalse(last.getTruncated());
+    assertNull(last.getNextEdgeOffset());
+  }
+
+  private GlossaryTermRelationGraph readableGraph(OpenMetadataClient reader, String path) {
+    return reader
+        .getHttpClient()
+        .execute(HttpMethod.GET, path, null, GlossaryTermRelationGraph.class);
+  }
+
+  @Test
+  void hierarchyPageIncludesParentWithoutLoadingSiblings() throws Exception {
+    GlossaryTerm parent = createTerm("HierarchyRoot");
+    GlossaryTerm child = createChildTerm(parent);
+    GlossaryTermRelationGraph page =
+        graphPage(
+            SdkClients.getServerUrl()
+                + "/v1/glossaryTerms/"
+                + child.getId()
+                + "/relationsGraph?includeHierarchy=true");
+    assertEquals(2, page.getNodes().size());
+    assertTrue(
+        page.getNodes().stream().allMatch(node -> glossary.getId().equals(node.getGlossaryId())));
+    assertEquals("parentOf", page.getEdges().getFirst().getRelationType());
+    assertEquals(parent.getId(), page.getEdges().getFirst().getFrom());
+    assertEquals(child.getId(), page.getEdges().getFirst().getTo());
+  }
+
+  private GlossaryTerm createChildTerm(GlossaryTerm parent) throws Exception {
+    return client
+        .glossaryTerms()
+        .create(
+            new CreateGlossaryTerm()
+                .withName("Child")
+                .withDescription("Child")
+                .withParent(parent.getFullyQualifiedName())
+                .withGlossary(glossary.getFullyQualifiedName()));
+  }
+
+  private GlossaryTermRelationGraph graphPage(String path) throws Exception {
+    HttpResponse<String> response = send("GET", path, "");
+    assertEquals(200, response.statusCode(), response.body());
+    return MAPPER.readValue(response.body(), GlossaryTermRelationGraph.class);
   }
 
   @Test

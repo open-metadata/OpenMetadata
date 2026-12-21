@@ -183,6 +183,7 @@ import org.openmetadata.service.search.indexes.SearchIndex;
 import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
 import org.openmetadata.service.search.lineage.LineageFilterClassifier;
+import org.openmetadata.service.search.lineage.LineageWalkQueryMatcher;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
@@ -5388,21 +5389,11 @@ public class SearchRepository {
             .withColumnFilter(null)
             .withLayerFrom(0)
             .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
-            .withIncludeSourceFields(new HashSet<>(AGGREGATION_WALK_FIELDS));
+            .withIncludeSourceFields(new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS));
     return page.getDirection() == null
         ? searchLineage(whole, subjectContext)
         : searchLineageWithDirection(whole, subjectContext);
   }
-
-  /**
-   * What a lineage aggregation walk reads: the graph walk's fields, plus the domains the domain
-   * filter checks.
-   */
-  private static final Set<String> AGGREGATION_WALK_FIELDS =
-      Stream.concat(
-              AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS.stream(),
-              Stream.of("domains.fullyQualifiedName"))
-          .collect(Collectors.toUnmodifiableSet());
 
   /**
    * The lineage a lineage aggregation covers: every entity the lineage graph reaches within the
@@ -5421,7 +5412,7 @@ public class SearchRepository {
             .withIsConnectedVia(isConnectedVia)
             .withLayerFrom(0)
             .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
-            .withIncludeSourceFields(new HashSet<>(AGGREGATION_WALK_FIELDS))
+            .withIncludeSourceFields(new HashSet<>(AbstractLineageGraphBuilder.GRAPH_WALK_FIELDS))
             .withStartTime(request.getStartTime())
             .withEndTime(request.getEndTime()),
         subjectContext);
@@ -5430,24 +5421,25 @@ public class SearchRepository {
   /** The aggregation, narrowed to the entities of the lineage. */
   public static AggregationRequest scopeAggregationToLineage(
       AggregationRequest aggregation, SearchLineageResult lineage) {
-    List<String> fqnHashes =
-        lineage.getNodes().keySet().stream().map(FullyQualifiedName::buildHash).toList();
     AggregationRequest scoped = JsonUtils.deepCopy(aggregation, AggregationRequest.class);
-    return scoped.withQuery(withinFqnHashes(scoped.getQuery(), fqnHashes));
+    return scoped.withQuery(withinLineage(scoped.getQuery(), lineage));
   }
 
-  private static String withinFqnHashes(String query, List<String> fqnHashes) {
+  private static String withinLineage(String query, SearchLineageResult lineage) {
+    JsonNode inner = null;
+    if (!nullOrEmpty(query)) {
+      JsonNode parsed = parseQueryObject(query);
+      inner = parsed.has("query") ? parsed.get("query") : parsed;
+    }
+    LineageWalkQueryMatcher.ScopedQuery scoped =
+        LineageWalkQueryMatcher.narrowAggregationToWalk(inner, lineage);
     ObjectNode root = JsonUtils.getObjectNode();
     ArrayNode must = root.putObject("query").putObject("bool").putArray("must");
     ArrayNode hashes =
         must.addObject().putObject("terms").putArray(FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD);
-    fqnHashes.forEach(hashes::add);
-    if (!nullOrEmpty(query)) {
-      JsonNode parsed = parseQueryObject(query);
-      JsonNode inner = parsed.has("query") ? parsed.get("query") : parsed;
-      if (!inner.isEmpty()) {
-        must.add(inner);
-      }
+    scoped.fqnHashes().forEach(hashes::add);
+    if (scoped.remainingQuery() != null && !scoped.remainingQuery().isEmpty()) {
+      must.add(scoped.remainingQuery());
     }
     return root.toString();
   }
@@ -5493,6 +5485,29 @@ public class SearchRepository {
       Long startTime,
       Long endTime)
       throws IOException {
+    return getLineagePaginationInfo(
+        fqn,
+        upstreamDepth,
+        downstreamDepth,
+        queryFilter,
+        includeDeleted,
+        entityType,
+        startTime,
+        endTime,
+        null);
+  }
+
+  public LineagePaginationInfo getLineagePaginationInfo(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean includeDeleted,
+      String entityType,
+      Long startTime,
+      Long endTime,
+      UUID rootId)
+      throws IOException {
     return searchClient.getLineagePaginationInfo(
         fqn,
         upstreamDepth,
@@ -5501,7 +5516,8 @@ public class SearchRepository {
         includeDeleted,
         entityType,
         startTime,
-        endTime);
+        endTime,
+        rootId);
   }
 
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
@@ -5523,19 +5539,21 @@ public class SearchRepository {
   }
 
   public Response searchDataQualityLineage(
-      String fqn, int upstreamDepth, String queryFilter, boolean deleted) throws IOException {
-    return searchDataQualityLineage(fqn, upstreamDepth, queryFilter, deleted, null);
+      String fqn, UUID rootId, int upstreamDepth, String queryFilter, boolean deleted)
+      throws IOException {
+    return searchDataQualityLineage(fqn, rootId, upstreamDepth, queryFilter, deleted, null);
   }
 
   public Response searchDataQualityLineage(
       String fqn,
+      UUID rootId,
       int upstreamDepth,
       String queryFilter,
       boolean deleted,
       SubjectContext subjectContext)
       throws IOException {
     return searchClient.searchDataQualityLineage(
-        fqn, upstreamDepth, queryFilter, deleted, subjectContext);
+        fqn, rootId, upstreamDepth, queryFilter, deleted, subjectContext);
   }
 
   public Response searchSchemaEntityRelationship(
@@ -5545,7 +5563,11 @@ public class SearchRepository {
         fqn, upstreamDepth, downstreamDepth, queryFilter, deleted);
   }
 
-  /** The lineage search an export runs: the whole lineage within its depths, not a graph page. */
+  /**
+   * The lineage search an export runs: the whole lineage within its depths, not a graph page. Each
+   * layer asks for as many nodes as one search can return, rather than the graph view's default
+   * page of 1,000.
+   */
   public static SearchLineageRequest exportRequest(
       String fqn,
       int upstreamDepth,
@@ -5553,13 +5575,29 @@ public class SearchRepository {
       String queryFilter,
       boolean deleted,
       String entityType) {
+    return exportRequest(
+        fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType, null);
+  }
+
+  /** As {@link #exportRequest}, rooted on the resolved entity when its id is known. */
+  public static SearchLineageRequest exportRequest(
+      String fqn,
+      int upstreamDepth,
+      int downstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      String entityType,
+      UUID rootId) {
     return new SearchLineageRequest()
         .withFqn(fqn)
+        .withEntityType(entityType)
+        .withRootId(rootId)
         .withUpstreamDepth(upstreamDepth)
         .withDownstreamDepth(downstreamDepth)
         .withQueryFilter(queryFilter)
         .withIncludeDeleted(deleted)
-        .withIsConnectedVia(isConnectedVia(entityType));
+        .withIsConnectedVia(isConnectedVia(entityType))
+        .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS);
   }
 
   public Response searchByField(

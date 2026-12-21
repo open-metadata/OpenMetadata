@@ -54,6 +54,8 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
       new ContextMemorySearchVisibility(new ElasticQueryBuilderFactory());
   private static final String MATCH_ALL_TEXT = "*";
 
+  private static final String MATCH_ALL_INCLUDE = ".*";
+
   private final ElasticsearchClient client;
   private final boolean isClientAvailable;
   private final ObjectMapper mapper;
@@ -308,18 +310,25 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
       int size,
       AggregationRequest request,
       List<String> sourceExcludes) {
+    boolean applyInclude =
+        includePattern != null
+            && !includePattern.isEmpty()
+            && !MATCH_ALL_INCLUDE.equals(includePattern);
     if (request.getSourceFields() != null && !request.getSourceFields().isEmpty()) {
       List<String> topHitFields = request.getSourceFields();
       int topHitSize = request.getTopHits() != null ? request.getTopHits().getSize() : 10;
       return Aggregation.of(
           a ->
               a.terms(
-                      t ->
-                          t.field(field)
-                              .size(size)
-                              .order(
-                                  Collections.singletonList(NamedValue.of("_key", SortOrder.Asc)))
-                              .include(tb -> tb.regexp(includePattern)))
+                      t -> {
+                        t.field(field)
+                            .size(size)
+                            .order(Collections.singletonList(NamedValue.of("_key", SortOrder.Asc)));
+                        if (applyInclude) {
+                          t.include(tb -> tb.regexp(includePattern));
+                        }
+                        return t;
+                      })
                   .aggregations(
                       "top",
                       Aggregation.of(
@@ -338,11 +347,15 @@ public class ElasticSearchAggregationManager implements AggregationManagementCli
     return Aggregation.of(
         a ->
             a.terms(
-                t ->
-                    t.field(field)
-                        .size(size)
-                        .order(Collections.singletonList(NamedValue.of("_key", SortOrder.Asc)))
-                        .include(tb -> tb.regexp(includePattern))));
+                t -> {
+                  t.field(field)
+                      .size(size)
+                      .order(Collections.singletonList(NamedValue.of("_key", SortOrder.Asc)));
+                  if (applyInclude) {
+                    t.include(tb -> tb.regexp(includePattern));
+                  }
+                  return t;
+                }));
   }
 
   @Override

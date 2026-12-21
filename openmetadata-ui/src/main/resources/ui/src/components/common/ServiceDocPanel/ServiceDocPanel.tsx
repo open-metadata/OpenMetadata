@@ -193,6 +193,12 @@ interface RequirementLabels {
   profiler: string;
 }
 
+// A field whose popup is open, or focused and about to open it as the user
+// types. Core Select/ComboBox inputs carry role="combobox" with no aria-haspopup.
+const POPUP_FIELD =
+  '[aria-haspopup="listbox"][aria-expanded="true"], [role="combobox"][aria-expanded="true"], ' +
+  '[aria-haspopup="listbox"]:focus, [role="combobox"]:focus';
+
 const getScrollParent = (node: HTMLElement | null): HTMLElement | null => {
   let parent = node?.parentElement ?? null;
   while (parent) {
@@ -216,12 +222,25 @@ const getScrollParent = (node: HTMLElement | null): HTMLElement | null => {
  * shared with the form, and scrolling a container that holds an open field
  * popover makes react-aria dismiss it (overlays close when a trigger ancestor
  * scrolls). Scrolling only the nearest scroll parent keeps the popover open.
+ * When the doc panel is not its own scroller, that parent is the container
+ * shared with the form (e.g. app configuration), so the scroll is skipped
+ * while a popup field there is open or focused, and a smooth scroll still
+ * running from an earlier field is stopped: focus comes before the popup
+ * opens, so a scroll started or still running then would close it.
  */
 const scrollDocElementIntoView = (
   element: HTMLElement,
   alignToStart: boolean
 ): void => {
   const scrollParent = getScrollParent(element);
+  if ((scrollParent ?? document).querySelector(POPUP_FIELD)) {
+    // With no scroll parent, the running scroll is scrollIntoView's on the page.
+    const scroller = scrollParent ?? document.scrollingElement;
+    scroller?.scrollTo({ top: scroller.scrollTop, behavior: 'instant' });
+
+    return;
+  }
+
   if (!scrollParent) {
     element.scrollIntoView({
       block: alignToStart ? 'start' : 'center',

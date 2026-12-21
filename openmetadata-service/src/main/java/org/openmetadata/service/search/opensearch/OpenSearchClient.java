@@ -62,12 +62,14 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkConnectionBudget;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 import org.openmetadata.service.search.EntityManagementClient.ChildUpdateStatus;
+import org.openmetadata.service.search.IoThreadWatcher;
 import org.openmetadata.service.search.SearchAggregation;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryDsl;
@@ -120,6 +122,7 @@ public class OpenSearchClient implements SearchClient {
   private volatile boolean isNewClientAvailable;
   private final OpenSearchTransport transport;
   private final SdkHttpClient awsHttpClient; // Stored for cleanup on close()
+  private final IoThreadWatcher ioThreadWatcher = new IoThreadWatcher("opensearch-io");
 
   /** Caps bulk requests in flight on this client's connection pool, across all bulk sinks. */
   @Getter private final BulkConnectionBudget bulkConnectionBudget;
@@ -222,6 +225,11 @@ public class OpenSearchClient implements SearchClient {
   @Override
   public boolean isNewClientAvailable() {
     return isNewClientAvailable;
+  }
+
+  @Override
+  public boolean hasDeadIoThread() {
+    return ioThreadWatcher.hasDeadThread();
   }
 
   @Override
@@ -477,7 +485,8 @@ public class OpenSearchClient implements SearchClient {
       boolean includeDeleted,
       String entityType,
       Long startTime,
-      Long endTime)
+      Long endTime,
+      UUID rootId)
       throws IOException {
     return ensureLineageBuilder()
         .getLineagePaginationInfo(
@@ -488,7 +497,8 @@ public class OpenSearchClient implements SearchClient {
             includeDeleted,
             entityType,
             startTime,
-            endTime);
+            endTime,
+            rootId);
   }
 
   @Override
@@ -525,10 +535,12 @@ public class OpenSearchClient implements SearchClient {
 
   @Override
   public void invalidateLineageCache(String fqn) {
-    if (lineageGraphBuilder == null) {
-      return;
+    OSLineageGraphBuilder builder = lineageGraphBuilder;
+    if (builder != null) {
+      builder.invalidateLineageCacheForFqn(fqn);
+    } else {
+      RedisLineageGraphCache.invalidator().invalidate(null, null, fqn);
     }
-    lineageGraphBuilder.invalidateLineageCacheForFqn(fqn);
   }
 
   @Override
@@ -542,13 +554,14 @@ public class OpenSearchClient implements SearchClient {
   @Override
   public Response searchDataQualityLineage(
       String fqn,
+      UUID rootId,
       int upstreamDepth,
       String queryFilter,
       boolean deleted,
       SubjectContext subjectContext)
       throws IOException {
     return searchManager.searchDataQualityLineage(
-        fqn, upstreamDepth, queryFilter, deleted, subjectContext);
+        fqn, rootId, upstreamDepth, queryFilter, deleted, subjectContext);
   }
 
   @Override
@@ -1080,6 +1093,7 @@ public class OpenSearchClient implements SearchClient {
 
             httpClientBuilder.evictExpiredConnections();
             httpClientBuilder.evictIdleConnections(TimeValue.ofSeconds(30));
+            httpClientBuilder.setThreadFactory(ioThreadWatcher.threadFactory());
 
             httpClientBuilder.useSystemProperties();
 

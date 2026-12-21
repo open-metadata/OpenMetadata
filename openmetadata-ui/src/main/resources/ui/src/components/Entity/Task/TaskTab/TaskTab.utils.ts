@@ -92,6 +92,7 @@ export const computeTaskEditAccessFlags = ({
 interface WorkflowTaskAccessParams {
   isRequestApproval: boolean;
   hasChangeRequest: boolean;
+  isStatusRequest: boolean;
   isAssignee: boolean;
   isPartOfAssigneeTeam: boolean;
   hasEditAccess: boolean;
@@ -99,19 +100,21 @@ interface WorkflowTaskAccessParams {
 }
 
 /**
- * Who acts on a workflow-driven task. A workflow's approval — a stage move or a held change — is
- * decided by its assignees: an admin or owner who is not assigned gets no action, matching the
- * server. Other workflow tasks keep the edit access of the task tab.
+ * Who acts on a workflow-driven task. A workflow's approval — a stage move, a held change or a
+ * requested lifecycle move — is decided by its assignees: an admin or owner who is not assigned
+ * gets no action, matching the server. Other workflow tasks keep the edit access of the task tab.
  */
 export const computeWorkflowTaskAccess = ({
   isRequestApproval,
   hasChangeRequest,
+  isStatusRequest,
   isAssignee,
   isPartOfAssigneeTeam,
   hasEditAccess,
   isCreator,
 }: WorkflowTaskAccessParams) => {
-  const decidedByAssignees = isRequestApproval || hasChangeRequest;
+  const decidedByAssignees =
+    isRequestApproval || hasChangeRequest || isStatusRequest;
   const hasWorkflowAccess = decidedByAssignees
     ? isAssignee || isPartOfAssigneeTeam
     : hasEditAccess || isCreator;

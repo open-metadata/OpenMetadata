@@ -50,7 +50,9 @@ import org.openmetadata.schema.api.data.CreateFile;
 import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateMetric;
+import org.openmetadata.schema.api.data.CreateSpreadsheet;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.data.CreateWorksheet;
 import org.openmetadata.schema.api.data.UpdateColumn;
 import org.openmetadata.schema.api.tests.CreateTestCase;
 import org.openmetadata.schema.entity.data.APICollection;
@@ -60,6 +62,7 @@ import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.data.Worksheet;
 import org.openmetadata.schema.entity.services.ApiService;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.DriveService;
@@ -101,6 +104,10 @@ import org.openmetadata.service.util.FullyQualifiedName;
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 public class GlossaryTermApprovedTaggingIT {
+  private static final String UPPERCASE_ID = "ID";
+  private static final String LOWERCASE_HEADING = "heading";
+  private static final String UPPERCASE_HEADING = "HEADING";
+  private static final String WORKSHEETS_PATH = "/v1/drives/worksheets";
 
   @Test
   void createTableWithDeprecatedTerm_holdsIt(TestNamespace ns) {
@@ -250,6 +257,127 @@ public class GlossaryTermApprovedTaggingIT {
     assertFalse(hasTerm(after.getColumns().get(1).getTags(), term));
     assertFalse(hasTerm(after.getTags(), term));
     assertEquals(2, pendingTargets(term).size());
+  }
+
+  @Test
+  void putTableApplyingDeprecatedTermToCaseDistinctSibling_holdsIt(TestNamespace ns) {
+    assertCaseDistinctSiblingHoldsDeprecatedTerm(ns, true);
+  }
+
+  @Test
+  void putTableApplyingDeprecatedTermToNewCaseDistinctSibling_holdsIt(TestNamespace ns) {
+    assertCaseDistinctSiblingHoldsDeprecatedTerm(ns, false);
+  }
+
+  private static void assertCaseDistinctSiblingHoldsDeprecatedTerm(
+      final TestNamespace ns, final boolean siblingAlreadyExists) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final GlossaryTerm term = approvedTerm(client, ns);
+    final CreateTable request = tableRequest(ns, schema(ns), "case_distinct_term");
+    final Column original = request.getColumns().getFirst().withTags(List.of(label(term)));
+    final Column sibling = new Column().withName(UPPERCASE_ID).withDataType(ColumnDataType.BIGINT);
+    if (siblingAlreadyExists) {
+      request.setColumns(List.of(original, sibling));
+    }
+    final Table table = client.tables().create(request);
+    deprecate(client, term);
+
+    sibling.setTags(List.of(label(term)));
+    client.tables().createOrUpdate(request.withColumns(List.of(original, sibling)));
+
+    final Table stored = reread(client, table);
+    assertEquals(
+        List.of(original.getName(), UPPERCASE_ID),
+        stored.getColumns().stream().map(Column::getName).toList());
+    assertTrue(hasTerm(stored.getColumns().getFirst().getTags(), term));
+    assertFalse(hasTerm(stored.getColumns().getLast().getTags(), term));
+    final String siblingFqn = FullyQualifiedName.add(table.getFullyQualifiedName(), UPPERCASE_ID);
+    assertEquals(List.of(FullyQualifiedName.buildHash(siblingFqn)), pendingTargets(term));
+  }
+
+  @Test
+  void putWorksheetRenamingToRepeatedHeaders_doesNotHoldExistingTerm(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final GlossaryTerm term = approvedTerm(client, ns);
+    final CreateWorksheet request =
+        worksheetRequest(
+            client, ns, worksheetHeader(LOWERCASE_HEADING, ColumnDataType.STRING, label(term)));
+    final Worksheet worksheet = client.worksheets().create(request);
+    assertTrue(hasTerm(worksheet.getColumns().getFirst().getTags(), term));
+    deprecate(client, term);
+
+    final Worksheet updated =
+        putWorksheet(
+            client,
+            request
+                .withColumnCount(2)
+                .withColumns(
+                    List.of(
+                        worksheetHeader(UPPERCASE_HEADING, ColumnDataType.STRING, label(term)),
+                        worksheetHeader(UPPERCASE_HEADING, ColumnDataType.STRING))));
+
+    assertEquals(
+        List.of(UPPERCASE_HEADING, UPPERCASE_HEADING),
+        updated.getColumns().stream().map(Column::getName).toList());
+    assertEquals(List.of(), pendingTargets(term));
+  }
+
+  @Test
+  void putWorksheetReplacingRepeatedHeaders_holdsTermOnIncompatibleType(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final GlossaryTerm term = approvedTerm(client, ns);
+    final CreateWorksheet request =
+        worksheetRequest(
+            client,
+            ns,
+            worksheetHeader(LOWERCASE_HEADING, ColumnDataType.STRING, label(term)),
+            worksheetHeader(LOWERCASE_HEADING, ColumnDataType.STRING));
+    final Worksheet worksheet = client.worksheets().create(request);
+    deprecate(client, term);
+
+    final Worksheet updated =
+        putWorksheet(
+            client,
+            request
+                .withColumnCount(1)
+                .withColumns(
+                    List.of(worksheetHeader(UPPERCASE_HEADING, ColumnDataType.INT, label(term)))));
+    final Worksheet stored = client.worksheets().get(worksheet.getId().toString(), "columns,tags");
+    assertHeld(term, 1, updated.getColumns(), stored.getColumns());
+    final String targetFqn =
+        FullyQualifiedName.add(worksheet.getFullyQualifiedName(), UPPERCASE_HEADING);
+    assertEquals(List.of(FullyQualifiedName.buildHash(targetFqn)), pendingTargets(term));
+  }
+
+  private static CreateWorksheet worksheetRequest(
+      final OpenMetadataClient client, final TestNamespace ns, final Column... columns) {
+    final DriveService drive =
+        ns.trackRoot(Entity.DRIVE_SERVICE, DriveServiceTestFactory.createGoogleDrive(ns));
+    final String spreadsheetFqn =
+        client
+            .spreadsheets()
+            .create(
+                new CreateSpreadsheet()
+                    .withName(ns.shortPrefix("sheet"))
+                    .withService(drive.getFullyQualifiedName()))
+            .getFullyQualifiedName();
+    return new CreateWorksheet()
+        .withName(ns.shortPrefix("headers"))
+        .withSpreadsheet(spreadsheetFqn)
+        .withColumnCount(columns.length)
+        .withColumns(List.of(columns));
+  }
+
+  private static Column worksheetHeader(
+      final String name, final ColumnDataType type, final TagLabel... tags) {
+    return new Column().withName(name).withDataType(type).withTags(List.of(tags));
+  }
+
+  private static Worksheet putWorksheet(
+      final OpenMetadataClient client, final CreateWorksheet request) {
+    return client
+        .getHttpClient()
+        .execute(HttpMethod.PUT, WORKSHEETS_PATH, request, Worksheet.class);
   }
 
   @Test
@@ -502,6 +630,61 @@ public class GlossaryTermApprovedTaggingIT {
     Table resent = client.tables().updateDataModel(table.getId(), dataModel);
 
     assertTrue(hasTerm(resent.getColumns().get(0).getTags(), term));
+  }
+
+  @Test
+  void dataModelHoldsGlossaryTermOnExactCaseColumn(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    GlossaryTerm term = draftTerm(client, ns);
+    Table table = client.tables().create(dataModelCaseVariantRequest(ns));
+    Column target = new Column().withName(UPPERCASE_ID).withDataType(ColumnDataType.BIGINT);
+    DataModel model =
+        new DataModel()
+            .withModelType(DataModel.ModelType.DBT)
+            .withColumns(List.of(target.withTags(List.of(label(term)))));
+
+    Table updated = client.tables().updateDataModel(table.getId(), model);
+
+    assertHeld(term, 1, updated, reread(client, table));
+    String targetFqn = FullyQualifiedName.add(table.getFullyQualifiedName(), target.getName());
+    assertEquals(List.of(FullyQualifiedName.buildHash(targetFqn)), pendingTargets(term));
+  }
+
+  @Test
+  void dataModelDiscardsUnapprovedGlossaryTermOnAmbiguousColumn(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    GlossaryTerm term = draftTerm(client, ns);
+    Table table = client.tables().create(dataModelCaseVariantRequest(ns));
+    TagLabel classification = SharedEntities.get().PERSONAL_DATA_TAG_LABEL;
+    DataModel model =
+        new DataModel()
+            .withModelType(DataModel.ModelType.DBT)
+            .withColumns(
+                List.of(
+                    new Column()
+                        .withName("Id")
+                        .withDataType(ColumnDataType.BIGINT)
+                        .withTags(List.of(label(term))),
+                    new Column()
+                        .withName("iD")
+                        .withDataType(ColumnDataType.BIGINT)
+                        .withTags(List.of(classification))));
+
+    Table updated = client.tables().updateDataModel(table.getId(), model);
+    Table stored = client.tables().get(table.getId().toString(), "columns,tags,dataModel");
+
+    assertHeld(term, 0, updated, stored);
+    assertEquals(
+        classification.getTagFQN(),
+        stored.getDataModel().getColumns().getLast().getTags().getFirst().getTagFQN());
+  }
+
+  private static CreateTable dataModelCaseVariantRequest(TestNamespace ns) {
+    final CreateTable request = tableRequest(ns, schema(ns), "dbt_case_column");
+    request
+        .getColumns()
+        .add(new Column().withName(UPPERCASE_ID).withDataType(ColumnDataType.BIGINT));
+    return request;
   }
 
   private static APISchema schemaWithField(TagLabel... tags) {

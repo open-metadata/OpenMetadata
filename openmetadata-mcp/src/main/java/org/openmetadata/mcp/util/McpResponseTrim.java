@@ -82,6 +82,7 @@ public final class McpResponseTrim {
   public static final String MESSAGE_KEY = "message";
   private static final String TIMESTAMP_KEY = "timestamp";
   private static final String UTC_KEY = "utc";
+  private static final String UPDATED_STAGE = "updated";
   private static final String ACCESSED_BY_KEY = "accessedBy";
 
   /**
@@ -243,7 +244,10 @@ public final class McpResponseTrim {
   /**
    * Each lifecycle stage keeps its epoch-millis timestamp, which a range filter compares against,
    * and gains the same instant as UTC text so a caller does not convert it by hand. {@code
-   * accessedBy} becomes its FQN like every other reference.
+   * accessedBy} becomes its FQN like every other reference. {@code updated} is left out on this
+   * release line, as the entity header leaves it out: an incremental metadata run does not refresh it
+   * for a table whose data changed without a structure change, so it can be out of date. Null when
+   * no stage is left, so callers drop the key instead of returning an empty object.
    * ADR:2026-12-01-mcp-returns-and-filters-source-lifecycle-times
    */
   public static Object slimLifeCycle(Object value) {
@@ -251,7 +255,8 @@ public final class McpResponseTrim {
     if (value instanceof Map<?, ?> lifeCycle) {
       Map<String, Object> slim = new LinkedHashMap<>();
       lifeCycle.forEach((stage, details) -> slim.put(String.valueOf(stage), slimStage(details)));
-      result = slim;
+      slim.remove(UPDATED_STAGE);
+      result = slim.isEmpty() ? null : slim;
     }
     return result;
   }

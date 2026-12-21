@@ -33,11 +33,14 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.api.lineage.EntityCountLineageRequest;
 import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.api.lineage.LineageDirection;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.service.Entity;
@@ -89,6 +92,55 @@ class SearchLineagePermissionFilterTest {
     // The root is always kept; at most 1,000 of the 1,501 references are checked on a page.
     assertTrue(page.getNodes().size() <= 1001, "a page request checks at most 1,000 nodes");
     assertEquals(1501, whole.getNodes().size());
+  }
+
+  /** A lineage export covers the whole lineage within its depths, never one page of it. */
+  @Test
+  void aLineageExportChecksUpToTenThousandNodes() {
+    SubjectContext restricted = mock(SubjectContext.class);
+    when(restricted.isAdmin()).thenReturn(false);
+    when(restricted.user()).thenReturn(new User().withName("consumer").withEmail("c@x.org"));
+    Authorizer previous = Entity.getAuthorizer();
+    try {
+      Entity.setAuthorizer(mock(Authorizer.class));
+      SearchLineageResult exported =
+          SearchLineagePermissionFilter.filterLineageFor(
+              restricted, wideGraph(1500), new SearchLineageRequest().withFqn(ROOT));
+
+      assertEquals(1501, exported.getNodes().size());
+    } finally {
+      Entity.setAuthorizer(previous);
+    }
+  }
+
+  /**
+   * An Impact Analysis export reads one whole depth, so the graph its page is checked against is
+   * read and authorized up to 10,000 nodes; the paged Impact Analysis view keeps 1,000.
+   */
+  @Test
+  void anImpactAnalysisExportChecksItsPageAgainstUpToTenThousandNodes() throws Exception {
+    SearchLineageResult exported = filterEntityCountPage(true);
+    SearchLineageResult viewed = filterEntityCountPage(false);
+
+    assertEquals(1501, exported.getNodes().size());
+    assertTrue(viewed.getNodes().size() <= 1001, "a page request checks at most 1,000 nodes");
+  }
+
+  @Test
+  void theGraphAPageIsCheckedAgainstIsReadAsFarAsTheFilterChecks() {
+    EntityCountLineageRequest page =
+        new EntityCountLineageRequest()
+            .withFqn(ROOT)
+            .withDirection(LineageDirection.DOWNSTREAM)
+            .withMaxDepth(2);
+
+    assertEquals(
+        AbstractLineageGraphBuilder.MAX_SEARCH_HITS,
+        SearchLineagePermissionFilter.wholeGraphRequest(
+                page, AbstractLineageGraphBuilder.MAX_SEARCH_HITS)
+            .getLayerSize());
+    assertEquals(
+        2, SearchLineagePermissionFilter.wholeGraphRequest(page, 1000).getDownstreamDepth());
   }
 
   /**
@@ -265,6 +317,36 @@ class SearchLineagePermissionFilterTest {
                   .toList();
             });
     return tables;
+  }
+
+  /**
+   * A 1,501-node entity-count page filtered for a non-admin, as an export ({@code exported}) or as
+   * the paged view, against a whole graph of the same nodes.
+   */
+  private static SearchLineageResult filterEntityCountPage(boolean exported) throws Exception {
+    SubjectContext restricted = mock(SubjectContext.class);
+    when(restricted.isAdmin()).thenReturn(false);
+    when(restricted.user()).thenReturn(new User().withName("consumer").withEmail("c@x.org"));
+    EntityCountLineageRequest request =
+        new EntityCountLineageRequest()
+            .withFqn(ROOT)
+            .withDirection(LineageDirection.DOWNSTREAM)
+            .withMaxDepth(1);
+    SearchRepository previousSearch = Entity.getSearchRepository();
+    Authorizer previousAuthorizer = Entity.getAuthorizer();
+    SearchRepository search = mock(SearchRepository.class);
+    when(search.searchLineage(any(), any())).thenAnswer(invocation -> wideGraph(1500));
+    try {
+      Entity.setSearchRepository(search);
+      Entity.setAuthorizer(mock(Authorizer.class));
+      return exported
+          ? SearchLineagePermissionFilter.filterPageFor(restricted, wideGraph(1500), request)
+          : new SearchLineagePermissionFilter(mock(Authorizer.class))
+              .filterPage(mock(SecurityContext.class), restricted, wideGraph(1500), request);
+    } finally {
+      Entity.setSearchRepository(previousSearch);
+      Entity.setAuthorizer(previousAuthorizer);
+    }
   }
 
   /** The root with {@code count} downstream tables, each identifiable by id and type. */

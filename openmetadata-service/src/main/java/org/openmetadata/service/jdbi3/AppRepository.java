@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -21,6 +22,7 @@ import org.openmetadata.schema.entity.Bot;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.app.AppExtension;
 import org.openmetadata.schema.entity.app.AppRunRecord;
+import org.openmetadata.schema.entity.app.mcp.McpToolCallUsage;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.User;
@@ -51,6 +53,7 @@ public class AppRepository extends EntityRepository<App> {
   // record: the list is filled from it on every read, never stored, and cannot be patched
   // (ADR:2026-10-26-an-apps-alerts-come-from-its-code).
   private static final String EVENT_SUBSCRIPTIONS = "eventSubscriptions";
+  private static final Set<Class<?>> LENIENT_EXTENSIONS = Set.of(McpToolCallUsage.class);
 
   public AppRepository() {
     super(
@@ -473,9 +476,21 @@ public class AppRepository extends EntityRepository<App> {
                 app.getName(), limitParam, offset, startTime, endTime, extensionType.toString());
     List<T> entities = new ArrayList<>(jsons.size());
     for (String json : jsons) {
-      entities.add(JsonUtils.readValue(json, clazz));
+      entities.add(readWindowedExtension(json, clazz));
     }
     return entities;
+  }
+
+  /**
+   * MCP usage rows are read leniently: a later release may add fields to them while servers of this
+   * release still read the rows, during a rolling upgrade or after a rollback, here and in Collate's
+   * billing and telemetry readers. Other extensions keep the strict read.
+   * ADR:2026-11-12-mcp-registration-policy-and-admin-revocation
+   */
+  static <T> T readWindowedExtension(final String json, final Class<T> clazz) {
+    return LENIENT_EXTENSIONS.contains(clazz)
+        ? JsonUtils.readValueLenient(json, clazz)
+        : JsonUtils.readValue(json, clazz);
   }
 
   public <T> ResultList<T> listAppExtensionAfterTimeById(

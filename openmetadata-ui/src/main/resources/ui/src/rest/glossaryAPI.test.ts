@@ -17,6 +17,7 @@ import {
   getGlossaryTermAssets,
   getOntologyDataGraph,
   getOntologySummary,
+  getRelationPage,
   removeTermRelationById,
   updateTermRelationById,
 } from './glossaryAPI';
@@ -121,6 +122,51 @@ describe('glossaryAPI stable relationship operations', () => {
       '/glossaryTerms/term-id/assets',
       {
         params: { limit: 6, offset: 4 },
+        signal: controller.signal,
+      }
+    );
+  });
+
+  it('pages a glossary Relations Graph from the glossary route', async () => {
+    const controller = new AbortController();
+    mockedApiClient.get.mockResolvedValue({ data: { nodes: [], edges: [] } });
+
+    await getRelationPage(
+      { glossary: 'glossary-id', after: 'cursor', edgeOffset: 50 },
+      controller.signal
+    );
+
+    expect(mockedApiClient.get).toHaveBeenCalledWith(
+      '/glossaryTerms/relationsGraph',
+      {
+        params: {
+          glossary: 'glossary-id',
+          after: 'cursor',
+          limit: 50,
+          nodeLimit: 100,
+          edgeLimit: 200,
+          edgeOffset: 50,
+        },
+        signal: controller.signal,
+      }
+    );
+  });
+
+  it('pages a term Relations Graph from the term route', async () => {
+    const controller = new AbortController();
+    mockedApiClient.get.mockResolvedValue({ data: { nodes: [], edges: [] } });
+
+    await getRelationPage({ termId: 'term-id' }, controller.signal);
+
+    expect(mockedApiClient.get).toHaveBeenCalledWith(
+      '/glossaryTerms/term-id/relationsGraph',
+      {
+        params: {
+          includeHierarchy: true,
+          nodeLimit: 51,
+          edgeLimit: 50,
+          edgeOffset: undefined,
+        },
         signal: controller.signal,
       }
     );
