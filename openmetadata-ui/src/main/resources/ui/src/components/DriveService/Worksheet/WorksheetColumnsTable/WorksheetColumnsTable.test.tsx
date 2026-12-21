@@ -26,6 +26,9 @@ import Table from '../../../common/Table/TableV2';
 import WorksheetColumnsTable from './WorksheetColumnsTable';
 
 jest.mock('../../../../utils/EntityNameUtils', () => ({
+  hasDistinctDisplayName: jest.requireActual(
+    '../../../../utils/EntityNameUtils'
+  ).hasDistinctDisplayName,
   getEntityName: jest.fn((entity) => entity?.displayName || entity?.name),
 }));
 jest.mock('../../../../utils/TableTags/TableTags.utils', () => ({

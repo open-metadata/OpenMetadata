@@ -74,23 +74,12 @@ const DisplayName: React.FC<DisplayNamePropsWithParent> = ({
       return renderNameWithOptionalLink(name);
     }
 
-    // Lead with the label people recognise; for some connectors (Power BI) `name` is a source ID.
     return (
-      <>
-        <Typography
-          className="d-block break-word"
-          data-testid="column-display-name">
-          {renderNameWithOptionalLink(displayName)}
-        </Typography>
-        <Typography
-          as="span"
-          className="d-block break-word"
-          color="secondary"
-          data-testid="column-entity-name"
-          size="text-xs">
-          {name}
-        </Typography>
-      </>
+      <Typography
+        className="d-block break-word"
+        data-testid="column-display-name">
+        {renderNameWithOptionalLink(displayName)}
+      </Typography>
     );
   }, [displayName, name, renderNameWithOptionalLink]);
 
