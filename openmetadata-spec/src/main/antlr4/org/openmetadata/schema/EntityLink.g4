@@ -114,6 +114,7 @@ ENTITY_TYPE
     | 'contextMemory'
     | 'type'
     | 'aiApplication'
+    | 'aiSkill'
     | 'aiGovernanceFramework'
     | 'aiFrameworkControl'
     | 'llmModel'
