@@ -94,10 +94,10 @@ class DagTierMixin:
                 tag = self.metadata.get_by_name(entity=Tag, fqn=f"{TIER_PREFIX}{tier}")
             except Exception as exc:
                 # Not cached: a later DAG retries. This DAG keeps the tag as an Airflow tag
-                logger.warning(f"Could not look up the Tier for DAG tag [{tag_name}]: {exc}")
+                logger.warning("Could not look up the Tier for DAG tag [%s]: %s", tag_name, exc)
                 return None
             if tag is None:
-                logger.warning(f"DAG tag [{tag_name}] names no existing Tier; it is ingested as an Airflow tag")
+                logger.warning("DAG tag [%s] names no existing Tier; it is ingested as an Airflow tag", tag_name)
             # The stored FQN, not the DAG's spelling, so the label compares equal to the stored one
             self._tier_labels[key] = (
                 TagLabel(
@@ -116,7 +116,7 @@ class DagTierMixin:
         labels = (self.tier_label(tag) for tag in self.dag_tags(pipeline_details))
         tiers = {label.tagFQN.root: label for label in labels if label}
         if len(tiers) > 1:
-            logger.warning(f"DAG [{pipeline_details.dag_id}] declares several Tiers {sorted(tiers)}; none is set")
+            logger.warning("DAG [%s] declares several Tiers %s; none is set", pipeline_details.dag_id, sorted(tiers))
         return next(iter(tiers.values())) if len(tiers) == 1 else None
 
     def yield_pipeline_tier(self, pipeline_details: Any) -> Iterable[Either[PatchRequest]]:
