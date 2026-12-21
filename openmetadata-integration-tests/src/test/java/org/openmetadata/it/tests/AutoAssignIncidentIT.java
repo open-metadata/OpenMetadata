@@ -326,6 +326,7 @@ public class AutoAssignIncidentIT {
     ListParams params =
         new ListParams()
             .addFilter("category", "Incident")
+            .addFilter("aboutEntity", testCase.getFullyQualifiedName())
             .setFields("assignees,payload,about")
             .setLimit(100);
     ListResponse<Task> tasks = client.tasks().list(params);
@@ -425,6 +426,7 @@ public class AutoAssignIncidentIT {
     ListParams params =
         new ListParams()
             .addFilter("category", "Incident")
+            .addFilter("aboutEntity", testCase.getFullyQualifiedName())
             .setFields("assignees,payload,about")
             .setLimit(100);
     ListResponse<Task> tasks = client.tasks().list(params);
