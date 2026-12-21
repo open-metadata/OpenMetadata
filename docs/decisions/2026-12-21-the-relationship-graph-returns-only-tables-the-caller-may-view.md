@@ -18,6 +18,8 @@ and the graph is a listing of tables, so it follows the same rule.
   and as a neighbour counted or referenced by a node that is returned. A table that is not
   returned is not named anywhere in the response, including the foreign-key fields of the tables
   that are returned.
+- Tables named only in foreign keys are resolved by name in batches and decided with the same
+  view check; a name that does not resolve is left out.
 - Each node's upstream and downstream counts are capped independently to the neighbours that are
   returned.
 - The schema route pages with the caller's access scope. With Search policy enforcement on, its

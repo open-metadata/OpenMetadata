@@ -41,7 +41,6 @@ final class TableDocumentReferences {
   private static final String FOREIGN_KEYS = "foreignKeys";
   private static final String FREQUENT_JOINS = "frequentJoins";
   private static final String JOINED_WITH = "joinedWith";
-  private static final String UPSTREAM_LINEAGE = "upstreamLineage";
   private static final String FOREIGN_KEY_TARGETS = "aiContextForeignKeyTargets";
 
   private TableDocumentReferences() {}
@@ -71,9 +70,7 @@ final class TableDocumentReferences {
     if (cleaned.get(AI_CONTEXT) instanceof Map<?, ?> aiContext) {
       cleaned.put(AI_CONTEXT, restrictAiContext(aiContext, keepsColumn));
     }
-    if (cleaned.containsKey(UPSTREAM_LINEAGE)) {
-      UpstreamLineageEntries.retainViewable(cleaned, keptIds);
-    }
+    UpstreamLineageEntries.retainViewable(cleaned, keptIds);
     return cleaned;
   }
 
@@ -108,7 +105,7 @@ final class TableDocumentReferences {
   private static Object withKeptReferredColumns(Object entry, Predicate<String> keepsColumn) {
     Object result = null;
     if (entry instanceof Map<?, ?> constraint) {
-      if (!constraint.containsKey(REFERRED_COLUMNS)) {
+      if (constraint.get(REFERRED_COLUMNS) == null) {
         result = constraint;
       } else if (constraint.get(REFERRED_COLUMNS) instanceof List<?> referred) {
         List<?> kept = referred.stream().filter(c -> isKeptName(c, keepsColumn)).toList();

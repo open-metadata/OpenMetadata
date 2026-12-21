@@ -2,6 +2,7 @@ package org.openmetadata.service.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -9,6 +10,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -262,7 +264,12 @@ class EntityRelationshipPermissionFilterTest {
             fqn("outsideViewable"), table(outsideViewable, "outsideViewable"),
             fqn("outsideDenied"), table(outsideDenied, "outsideDenied"));
     EntityRelationshipPermissionFilter resolving =
-        new EntityRelationshipPermissionFilter(viewFilter, known::get);
+        new EntityRelationshipPermissionFilter(
+            viewFilter,
+            names ->
+                names.stream()
+                    .filter(known::containsKey)
+                    .collect(Collectors.toMap(name -> name, known::get)));
     SearchEntityRelationshipResult graph = graph();
     rootDocument(graph)
         .put(
@@ -278,6 +285,42 @@ class EntityRelationshipPermissionFilterTest {
 
     assertEquals(
         List.of(column("outsideViewable")), rootDocument(graph).get("aiContextForeignKeyTargets"));
+  }
+
+  @Test
+  void everyOutsideTableIsResolvedInBatchesAndKeepsItsForeignKey() {
+    int count = 250;
+    Map<String, EntityReference> known = new HashMap<>();
+    List<String> targets = new ArrayList<>();
+    UUID[] viewable = new UUID[count];
+    for (int i = 0; i < count; i++) {
+      viewable[i] = UUID.randomUUID();
+      known.put(fqn("outside" + i), table(viewable[i], "outside" + i));
+      targets.add(column("outside" + i));
+    }
+    targets.add(column("unknown"));
+    List<Integer> batchSizes = new ArrayList<>();
+    EntityRelationshipPermissionFilter resolving =
+        new EntityRelationshipPermissionFilter(
+            viewFilter,
+            names -> {
+              batchSizes.add(names.size());
+              return names.stream()
+                  .filter(known::containsKey)
+                  .collect(Collectors.toMap(name -> name, known::get));
+            });
+    SearchEntityRelationshipResult graph = graph();
+    rootDocument(graph).put("aiContextForeignKeyTargets", targets);
+    List<UUID> allowed = new ArrayList<>(List.of(viewableId, behindDeniedId));
+    allowed.addAll(List.of(viewable));
+    viewableAre(allowed.toArray(new UUID[0]));
+
+    resolving.filter(securityContext, subject(false), graph, Set.of(fqn("root")));
+
+    assertEquals(count, ((List<?>) rootDocument(graph).get("aiContextForeignKeyTargets")).size());
+    assertEquals(3, batchSizes.size());
+    assertEquals(count + 1, batchSizes.stream().mapToInt(Integer::intValue).sum());
+    assertTrue(batchSizes.stream().allMatch(size -> size <= 100));
   }
 
   @Test

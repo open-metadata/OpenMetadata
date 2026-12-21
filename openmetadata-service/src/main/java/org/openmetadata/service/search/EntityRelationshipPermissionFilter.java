@@ -37,7 +37,6 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.LayerPaging;
 import org.openmetadata.schema.type.entityRelationship.NodeInformation;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -63,33 +62,33 @@ public class EntityRelationshipPermissionFilter {
   private static final String TYPE = "type";
   private static final String UPSTREAM_RELATIONSHIPS = "upstreamEntityRelationship";
 
-  private static final int MAX_OUTSIDE_TABLES = 200;
+  private static final int OUTSIDE_TABLE_BATCH_SIZE = 100;
 
   private final ViewPermissionFilter viewFilter;
-  private final Function<String, EntityReference> tableByName;
+  private final Function<List<String>, Map<String, EntityReference>> tablesByName;
 
   public EntityRelationshipPermissionFilter(Authorizer authorizer) {
-    this(new ViewPermissionFilter(authorizer), EntityRelationshipPermissionFilter::findTable);
+    this(new ViewPermissionFilter(authorizer), EntityRelationshipPermissionFilter::findTables);
   }
 
   EntityRelationshipPermissionFilter(ViewPermissionFilter viewFilter) {
-    this(viewFilter, fqn -> null);
+    this(viewFilter, fqns -> Map.of());
   }
 
   EntityRelationshipPermissionFilter(
-      ViewPermissionFilter viewFilter, Function<String, EntityReference> tableByName) {
+      ViewPermissionFilter viewFilter,
+      Function<List<String>, Map<String, EntityReference>> tablesByName) {
     this.viewFilter = viewFilter;
-    this.tableByName = tableByName;
+    this.tablesByName = tablesByName;
   }
 
-  private static EntityReference findTable(String fqn) {
-    EntityReference table = null;
-    try {
-      table = Entity.getEntityReferenceByName(Entity.TABLE, fqn, Include.NON_DELETED);
-    } catch (EntityNotFoundException e) {
-      table = null;
-    }
-    return table;
+  /** The tables that exist among {@code fqns}, by name; a name with no table is left out. */
+  private static Map<String, EntityReference> findTables(List<String> fqns) {
+    Map<String, EntityReference> found = new HashMap<>();
+    Entity.getEntityRepository(Entity.TABLE)
+        .findByNames(fqns, Include.NON_DELETED)
+        .forEach(table -> found.put(table.getFullyQualifiedName(), table.getEntityReference()));
+    return found;
   }
 
   /**
@@ -197,7 +196,7 @@ public class EntityRelationshipPermissionFilter {
 
   /**
    * Tables the kept documents name that are not nodes of this graph are decided in the same batch;
-   * one that cannot be resolved, or past the bound, is not decided and so is not kept.
+   * one that cannot be resolved is not decided and so is not kept.
    */
   private Map<String, UUID> addOutsideTables(
       SearchEntityRelationshipResult graph,
@@ -207,16 +206,22 @@ public class EntityRelationshipPermissionFilter {
     nodeDocuments(graph).forEach(doc -> outside.addAll(TableDocumentReferences.targetTables(doc)));
     outside.removeAll(nodeIds.keySet());
     Map<String, UUID> ids = new HashMap<>();
-    outside.stream()
-        .limit(MAX_OUTSIDE_TABLES)
-        .forEach(
-            fqn -> {
-              EntityReference table = tableByName.apply(fqn);
-              if (table != null && table.getId() != null) {
-                ids.put(fqn, table.getId());
-                references.putIfAbsent(table.getId(), table);
-              }
-            });
+    // The names come from the documents of one page or graph, so their number is bounded by the
+    // response itself; they are resolved in batches to keep each lookup small.
+    List<String> names = new ArrayList<>(outside);
+    for (int from = 0; from < names.size(); from += OUTSIDE_TABLE_BATCH_SIZE) {
+      List<String> batch =
+          names.subList(from, Math.min(from + OUTSIDE_TABLE_BATCH_SIZE, names.size()));
+      tablesByName
+          .apply(batch)
+          .forEach(
+              (fqn, table) -> {
+                if (table != null && table.getId() != null) {
+                  ids.put(fqn, table.getId());
+                  references.putIfAbsent(table.getId(), table);
+                }
+              });
+    }
     nodeDocuments(graph)
         .forEach(doc -> TableDocumentReferences.addLineageReferences(doc, references));
     return ids;
