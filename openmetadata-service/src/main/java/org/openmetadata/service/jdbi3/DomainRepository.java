@@ -68,7 +68,9 @@ import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedField
 import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedFieldResult;
 import org.openmetadata.service.search.PropagationDescriptor;
 import org.openmetadata.service.search.QueryFilterBuilder;
+import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.PatchRequester;
 import org.openmetadata.service.security.policyevaluator.PolicyConditionUpdater;
 import org.openmetadata.service.security.policyevaluator.SubjectCache;
@@ -736,6 +738,7 @@ public class DomainRepository extends EntityRepository<Domain> {
   @Override
   protected DeleteLifecycle beginDeleteLifecycle(
       Domain domain, String deletedBy, boolean hardDelete) {
+    ChangeActor actor = ChangeActor.recorded(deletedBy, ImpersonationContext.getImpersonatedBy());
     DeleteLifecycle usersLifecycle = evictingUsersLifecycle(domain, deletedBy, hardDelete);
     // Closes after the domain's edges are deleted (or the delete failed and will roll back), so
     // the assets captured in entitySpecificCleanup are reconciled against what they now inherit,
@@ -745,7 +748,7 @@ public class DomainRepository extends EntityRepository<Domain> {
         List<EntityReference> assets =
             assetsToReconcileByDeletedDomain.get().remove(domain.getId());
         if (assets != null) {
-          dataProductRepository().reconcileAssetsOfDeletedDomain(assets);
+          dataProductRepository().reconcileAssetsOfDeletedDomain(assets, actor);
         }
       }
     };
@@ -1100,8 +1103,15 @@ public class DomainRepository extends EntityRepository<Domain> {
       EntityRepository.finishInvalidateCacheForRenameCascade(Entity.DOMAIN, renamedDomains);
       EntityRepository.finishInvalidateCacheForRenameCascade(
           Entity.DATA_PRODUCT, renamedDataProducts);
+      // The domains and data products below this one have new names of their own
+      searchRepository.rewriteChunksOfRenamed(Entity.DOMAIN, idsOf(renamedDomains));
+      searchRepository.rewriteChunksOfRenamed(Entity.DATA_PRODUCT, idsOf(renamedDataProducts));
       // Cached authorization contexts hold the old FQN that hasDomain() matches on
       dropUserContextsNowAndEverywhereAfterCommit();
+    }
+
+    private static List<UUID> idsOf(List<EntityDAO.EntityIdFqnPair> renamed) {
+      return renamed.stream().map(pair -> pair.id).toList();
     }
 
     private void invalidateDomainReferencers(UUID domainId) {
@@ -1155,6 +1165,10 @@ public class DomainRepository extends EntityRepository<Domain> {
       searchRepository.updateAssetDomainFqnByPrefix(oldFqn, newFqn);
       LOG.info(
           "Bulk updated all asset domain references in search index from {} to {}", oldFqn, newFqn);
+
+      // Vector chunks keep their own copy of the domain names their access filter reads
+      searchRepository.refreshChunkAccessAfterRename(
+          Entity.DOMAIN, updated.getId(), oldFqn, newFqn);
     }
 
     private void updateTagUsage(String oldFqn, String newFqn) {

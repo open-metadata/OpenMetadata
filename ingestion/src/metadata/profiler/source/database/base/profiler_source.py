@@ -15,6 +15,7 @@ its interface
 """
 
 from copy import deepcopy
+from datetime import datetime, timezone
 from typing import cast
 
 from metadata.generated.schema.configuration.profilerConfiguration import (
@@ -40,6 +41,10 @@ from metadata.profiler.api.models import (
 )
 from metadata.profiler.interface.profiler_interface import ProfilerInterface
 from metadata.profiler.metrics.core import add_props
+from metadata.profiler.metrics.system.system import (
+    DEFAULT_SYSTEM_METRICS_LOOKBACK_DAYS,
+    SystemMetricsWindow,
+)
 from metadata.profiler.processor.core import Profiler
 from metadata.profiler.processor.default import DefaultProfiler, get_default_metrics
 from metadata.profiler.registry import MetricRegistry
@@ -87,6 +92,8 @@ class ProfilerSource(ProfilerSourceInterface):
     Base class for the profiler source
     """
 
+    default_system_metrics_lookback_days = DEFAULT_SYSTEM_METRICS_LOOKBACK_DAYS
+
     @inject
     def __init__(
         self,
@@ -107,6 +114,7 @@ class ProfilerSource(ProfilerSourceInterface):
         self.ometa_client = ometa_client
         self._interface_type: str = config.source.type.lower()
         self._interface = None
+        self.run_started_at = datetime.now(timezone.utc)
 
         self.source_config = None
         self.global_profiler_configuration = global_profiler_configuration
@@ -166,6 +174,10 @@ class ProfilerSource(ProfilerSourceInterface):
         return bool(
             self.source_config and self.source_config.enableAutoPartitionDetection and supported and supported.root
         )
+
+    def _system_metrics_window(self, config: DatabaseServiceProfilerPipeline) -> SystemMetricsWindow:
+        days = config.systemMetricsLookbackDays or self.default_system_metrics_lookback_days
+        return SystemMetricsWindow.for_run(self.run_started_at or datetime.now(timezone.utc), days)
 
     @inject
     def create_profiler_interface(
@@ -234,6 +246,7 @@ class ProfilerSource(ProfilerSourceInterface):
             ometa_client=self.ometa_client,
         )  # type: ignore
 
+        profiler_interface.system_metrics_window = self._system_metrics_window(self.source_config)
         self.interface = profiler_interface
         return self.interface
 
