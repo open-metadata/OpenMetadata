@@ -3808,7 +3808,10 @@ class SearchRepositoryBehaviorTest {
   @ParameterizedTest
   @CsvSource({"true,true", "true,false", "false,true", "false,false"})
   void aReplayChunkFailureRetainsItsAttemptBudget(
-      final boolean hasDescendants, final boolean inlineRefresh) throws Exception {
+      final boolean reconciled, final boolean inlineRefresh) throws Exception {
+    // A database is reconciled by its service's level, so a replay of it always queues a reconcile;
+    // a database service is a root and, with no database to write, queues none.
+    final String parentType = reconciled ? Entity.DATABASE : Entity.DATABASE_SERVICE;
     final IndexMapping databaseMapping =
         IndexMapping.builder()
             .indexName(DATABASE_MAPPING.getIndexName())
@@ -3818,7 +3821,14 @@ class SearchRepositoryBehaviorTest {
             .build();
     final SearchRepository repo =
         newRepository(
-            Map.of(Entity.DATABASE, databaseMapping, Entity.TABLE, TABLE_MAPPING), CLUSTER);
+            Map.of(
+                Entity.DATABASE_SERVICE,
+                DATABASE_SERVICE_MAPPING,
+                Entity.DATABASE,
+                databaseMapping,
+                Entity.TABLE,
+                TABLE_MAPPING),
+            CLUSTER);
     final AtomicInteger reconciles = new AtomicInteger();
     setPrivateField(
         repo,
@@ -3830,8 +3840,8 @@ class SearchRepositoryBehaviorTest {
     setPrivateField(
         repo, "childChunkAccess", InlineChildChunkAccessRefresh.failingListing(executor));
     final UUID databaseId = UUID.randomUUID();
-    final EntityInterface<?> database = mockEntity(Entity.DATABASE, databaseId, "db");
-    if (hasDescendants) {
+    final EntityInterface<?> database = mockEntity(parentType, databaseId, "db");
+    if (reconciled) {
       when(Entity.getEntityRepository(Entity.TABLE)
               .getDao()
               .listDescendantsAfter(anyString(), nullable(String.class), anyInt(), eq(true)))
@@ -3844,7 +3854,7 @@ class SearchRepositoryBehaviorTest {
             database.getFullyQualifiedName(),
             SearchIndexRetryQueue.withPropagationContext("initial failure", change),
             SearchIndexRetryQueue.STATUS_IN_PROGRESS,
-            Entity.DATABASE,
+            parentType,
             2,
             null,
             "replay-claim");
@@ -3863,7 +3873,7 @@ class SearchRepositoryBehaviorTest {
           .when(
               () ->
                   Entity.getEntity(
-                      eq(Entity.DATABASE), eq(databaseId), anyString(), eq(Include.ALL), eq(false)))
+                      eq(parentType), eq(databaseId), anyString(), eq(Include.ALL), eq(false)))
           .thenReturn(database);
       if (!worker.propagateAfterRetry(database, record)) {
         worker.completeClaim(record);
@@ -3886,7 +3896,7 @@ class SearchRepositoryBehaviorTest {
           .deleteClaimed(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
     }
     // The own document of the database is written by one run, its descendants by another.
-    assertEquals(2, reconciles.get());
+    assertEquals(reconciled ? 2 : 0, reconciles.get());
     verify(queue, never()).enqueue(any(), any(), any(), any());
   }
 

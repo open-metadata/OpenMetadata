@@ -653,9 +653,9 @@ public class SearchIndexRetryWorker implements Managed {
         // being renewed so it goes stale and another worker replays the row. Removing it after
         // would keep renewing a claim whose outcome was never recorded.
         heldClaims.remove(record);
-        // A QUEUE_FULL cannot follow a chunk failure: chunk work is scheduled from a page that only
-        // runs after the reconcile was accepted. After a real chunk failure the attempt is counted
-        // on purpose.
+        // A chunk failure can arrive before a missed reconcile: the replay's own chunk refresh is
+        // scheduled before the reconcile is offered, and a full chunk queue reports its failure at
+        // once. The chunk refresh did not finish, so the attempt is counted whatever the reason.
         if (chunkFailed) {
           recordCountedFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON);
         } else {

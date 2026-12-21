@@ -3376,9 +3376,7 @@ public class SearchRepository {
     final String fqn = parent.getFullyQualifiedName();
     // A reconciled type's own document is written too: a page of a level above that read it before
     // a move that leaves its updatedAt can write the older domain after the replay's reindex.
-    final boolean writesOwn =
-        InheritedReferenceListPropagation.isReconciled(entityType)
-            || writesOwnColumns(entityType, Set.of());
+    final boolean writesOwn = InheritedReferenceListPropagation.isReconciled(entityType);
     final Set<String> fields =
         (InheritedReferenceListPropagation.hasDescendants(entityType) || writesOwn) && fqn != null
             ? InheritedReferenceListPropagation.referenceFields(

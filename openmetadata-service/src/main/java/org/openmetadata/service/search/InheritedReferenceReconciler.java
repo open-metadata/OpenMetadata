@@ -107,7 +107,8 @@ final class InheritedReferenceReconciler {
    * than the parent entity, since a queued change keeps it until it runs.
    *
    * <p>The {@code id} is set for a parent whose own document the change also writes: an asset that
-   * a move re-homed, or a table whose owner or domain change did not write its column documents. A move changes the asset's relationships and its search document but leaves
+   * a move re-homed, a reconciled entity replayed from the retry queue, or a table whose owner or
+   * domain change did not write its column documents. A move changes the asset's relationships and its search document but leaves
    * its {@code updatedAt}, so a page of an ancestor that read the asset before the move would write
    * the earlier value over it; the change writes the asset again from a read after that page, with
    * the other parents' own documents of the change, a page of them at a time, before it walks any
