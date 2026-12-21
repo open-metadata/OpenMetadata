@@ -14,7 +14,7 @@ hand-edit; run `make generate-entity-index` (or `make generate-reference-docs`).
 - **REST resource** is joined from `extends EntityResource<Entity, …>`; `—` means no dedicated
   `EntityResource` was found (the entity may be exposed via a shared or non-`EntityResource` route).
 
-**92 entities** · 67 with a dedicated `EntityResource`.
+**93 entities** · 68 with a dedicated `EntityResource`.
 
 ## entity/(root)
 
@@ -38,6 +38,7 @@ hand-edit; run `make generate-entity-index` (or `make generate-reference-docs`).
 | AIFrameworkControl | `openmetadata-spec/src/main/resources/json/schema/entity/ai/aiFrameworkControl.json` | `org.openmetadata.schema.entity.ai.AIFrameworkControl` | `metadata.generated.schema.entity.ai.aiFrameworkControl` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/ai/aiFrameworkControl.ts` | `org.openmetadata.service.resources.ai.AIFrameworkControlResource` |
 | AIGovernanceFramework | `openmetadata-spec/src/main/resources/json/schema/entity/ai/aiGovernanceFramework.json` | `org.openmetadata.schema.entity.ai.AIGovernanceFramework` | `metadata.generated.schema.entity.ai.aiGovernanceFramework` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/ai/aiGovernanceFramework.ts` | `org.openmetadata.service.resources.ai.AIGovernanceFrameworkResource` |
 | AIGovernancePolicy | `openmetadata-spec/src/main/resources/json/schema/entity/ai/aiGovernancePolicy.json` | `org.openmetadata.schema.entity.ai.AIGovernancePolicy` | `metadata.generated.schema.entity.ai.aiGovernancePolicy` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/ai/aiGovernancePolicy.ts` | `org.openmetadata.service.resources.ai.AIGovernancePolicyResource` |
+| AISkill | `openmetadata-spec/src/main/resources/json/schema/entity/ai/aiSkill.json` | `org.openmetadata.schema.entity.ai.AISkill` | `metadata.generated.schema.entity.ai.aiSkill` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/ai/aiSkill.ts` | `org.openmetadata.service.resources.ai.AISkillResource` |
 | AgentExecution | `openmetadata-spec/src/main/resources/json/schema/entity/ai/agentExecution.json` | `org.openmetadata.schema.entity.ai.AgentExecution` | `metadata.generated.schema.entity.ai.agentExecution` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/ai/agentExecution.ts` | — |
 | AuditReport | `openmetadata-spec/src/main/resources/json/schema/entity/ai/auditReport.json` | `org.openmetadata.schema.entity.ai.AuditReport` | `metadata.generated.schema.entity.ai.auditReport` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/ai/auditReport.ts` | `org.openmetadata.service.resources.ai.AuditReportResource` |
 | LLMModel | `openmetadata-spec/src/main/resources/json/schema/entity/ai/llmModel.json` | `org.openmetadata.schema.entity.ai.LLMModel` | `metadata.generated.schema.entity.ai.llmModel` | `openmetadata-ui/src/main/resources/ui/src/generated/entity/ai/llmModel.ts` | `org.openmetadata.service.resources.ai.LLMModelResource` |

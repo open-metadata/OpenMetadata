@@ -12,6 +12,7 @@
  */
 
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -19,7 +20,7 @@ import {
   within,
 } from '@testing-library/react';
 import { Settings } from 'luxon';
-import { MemoryRouter } from 'react-router-dom';
+import { Link, MemoryRouter } from 'react-router-dom';
 import { EntityType } from '../../../enums/entity.enum';
 import { ConversationFilterType } from '../../../generated/type/conversationFilterType';
 import { getEntityActivityByFqn } from '../../../rest/activityAPI';
@@ -42,6 +43,7 @@ const mockUseFeedConversations = jest.fn();
 const mockTaskLoadMore = jest.fn();
 const mockTaskRefetch = jest.fn();
 const mockGetTaskCounts = jest.fn();
+const mockGetTaskById = jest.fn();
 const mockListConversations = jest.fn();
 const mockUseRequiredParams = jest.fn();
 const mockUseFeedActivity = jest.fn();
@@ -65,6 +67,7 @@ let mockActivityHasMore = false;
 let mockConversations: { id: string; updatedAt: number }[] = [];
 let mockConversationsHasMore = false;
 let mockIsAiMode = false;
+let mockFqn = 'test.db.table';
 let mockLocation: { pathname: string; key: string; state: unknown } = {
   pathname: '/',
   key: 'initial',
@@ -105,7 +108,7 @@ jest.mock('../../activity-feed/ActivityFeed/ActivityFeedEntityTab', () => ({
 }));
 
 jest.mock('../../../hooks/useFqn', () => ({
-  useFqn: () => ({ fqn: 'test.db.table', entityFqn: 'test.db.table' }),
+  useFqn: () => ({ fqn: mockFqn, entityFqn: mockFqn }),
 }));
 
 jest.mock('../../../utils/useRequiredParams', () => ({
@@ -195,6 +198,7 @@ const lastTaskScope = () =>
 jest.mock('../../../rest/tasksAPI', () => ({
   ...jest.requireActual('../../../rest/tasksAPI'),
   getTaskCounts: (...args: unknown[]) => mockGetTaskCounts(...args),
+  getTaskById: (...args: unknown[]) => mockGetTaskById(...args),
   TaskStatusGroup: { Open: 'open', Closed: 'closed' },
 }));
 
@@ -240,16 +244,32 @@ jest.mock('../ActivityFeedList/ActivityFeedListV1New.component', () =>
 jest.mock('../ActivityFeedList/TaskListV1.component', () =>
   jest
     .fn()
-    .mockImplementation(({ emptyPlaceholderText, isLoading, onAfterClose }) => (
-      <div data-loading={String(isLoading)} data-testid="task-list">
-        <button
-          aria-label="close task"
-          data-testid="task-after-close"
-          onClick={onAfterClose}
-        />
-        {emptyPlaceholderText}
-      </div>
-    ))
+    .mockImplementation(
+      ({
+        emptyPlaceholderText,
+        isLoading,
+        onAfterClose,
+        onTaskClick,
+        taskList,
+      }) => (
+        <div
+          data-loading={String(isLoading)}
+          data-task-ids={taskList.map(({ id }: { id: string }) => id).join(',')}
+          data-testid="task-list">
+          <button
+            aria-label="close task"
+            data-testid="task-after-close"
+            onClick={onAfterClose}
+          />
+          <button
+            aria-label="pick second task"
+            data-testid="task-pick-second"
+            onClick={() => onTaskClick(taskList[1])}
+          />
+          {emptyPlaceholderText}
+        </div>
+      )
+    )
 );
 
 jest.mock('../ActivityFeedPanel/FeedPanelBodyV1New', () =>
@@ -319,6 +339,7 @@ describe('ActivityFeedTab', () => {
     mockTasks = [];
     mockActivityHasMore = false;
     mockIsAiMode = false;
+    mockFqn = 'test.db.table';
     mockLocation = { pathname: '/', key: 'initial', state: null };
     mockGetTaskCounts.mockResolvedValue({
       open: 0,
@@ -851,6 +872,270 @@ describe('ActivityFeedTab', () => {
           expect.objectContaining({ taskStatusGroup: 'closed', enabled: true })
         )
       );
+    });
+  });
+
+  // A registry review links to `…/activity_feed/tasks?taskId=<id>`.
+  describe('linked task', () => {
+    const ABOUT_THIS_TABLE = {
+      type: 'table',
+      fullyQualifiedName: 'test.db.table',
+    };
+    const renderLinked = () => {
+      mockUseRequiredParams.mockReturnValue({
+        tab: 'activity_feed',
+        subTab: ActivityFeedTabs.TASKS,
+      });
+      const ui = () => (
+        <MemoryRouter
+          initialEntries={['/table/t/activity_feed/tasks?taskId=t2']}>
+          <ActivityFeedTab {...defaultProps} />
+        </MemoryRouter>
+      );
+      const result = render(ui());
+
+      return { ...result, rerenderLinked: () => result.rerender(ui()) };
+    };
+
+    it('opens on the linked task once the list loads', async () => {
+      mockTaskListState = { isLoading: true };
+      const { rerenderLinked } = renderLinked();
+
+      mockTaskListState = {};
+      mockTasks = [{ id: 't1' }, { id: 't2' }];
+      rerenderLinked();
+
+      await waitFor(() =>
+        expect(mockSetActiveTask).toHaveBeenCalledWith({ id: 't2' })
+      );
+
+      expect(mockGetTaskById).not.toHaveBeenCalled();
+
+      mockSetActiveTask.mockClear();
+      mockTasks = [{ id: 't1' }, { id: 't2' }];
+      rerenderLinked();
+
+      expect(mockSetActiveTask).not.toHaveBeenCalled();
+    });
+
+    it('selects the review on an already loaded Tasks tab when only the query changes', async () => {
+      mockUseRequiredParams.mockReturnValue({
+        tab: 'activity_feed',
+        subTab: ActivityFeedTabs.TASKS,
+      });
+      const view = () => (
+        <MemoryRouter initialEntries={['/table/t/activity_feed/tasks']}>
+          <Link to="?taskId=t2">Review</Link>
+          <ActivityFeedTab {...defaultProps} />
+        </MemoryRouter>
+      );
+
+      mockTaskListState = { isLoading: true };
+      const { rerender } = render(view());
+      mockTaskListState = {};
+      mockTasks = [{ id: 't1' }, { id: 't2' }];
+      rerender(view());
+
+      fireEvent.click(screen.getByRole('link', { name: 'Review' }));
+
+      await waitFor(() =>
+        expect(mockSetActiveTask).toHaveBeenCalledWith({ id: 't2' })
+      );
+
+      expect(mockGetTaskById).not.toHaveBeenCalled();
+    });
+
+    it('moves to Closed when the linked task is no longer open', async () => {
+      mockGetTaskById.mockResolvedValue({
+        data: { id: 't2', status: 'Completed', about: ABOUT_THIS_TABLE },
+      });
+      mockTaskListState = { isLoading: true };
+      const { rerenderLinked } = renderLinked();
+
+      mockTaskListState = {};
+      mockTasks = [{ id: 't1' }];
+      rerenderLinked();
+
+      await waitFor(() =>
+        expect(lastTaskScope()).toEqual(
+          expect.objectContaining({ taskStatusGroup: 'closed' })
+        )
+      );
+
+      expect(mockGetTaskById).toHaveBeenCalledWith('t2', {
+        fields: 'assignees,createdBy,about,comments,payload',
+      });
+      expect(screen.getByTestId('task-list')).toHaveAttribute(
+        'data-task-ids',
+        't2,t1'
+      );
+    });
+
+    it('pins and selects an open linked task beyond the first page', async () => {
+      const linked = { id: 't2', status: 'Open', about: ABOUT_THIS_TABLE };
+      mockGetTaskById.mockResolvedValue({ data: linked });
+      mockTaskListState = { isLoading: true };
+      const { rerenderLinked } = renderLinked();
+
+      mockTaskListState = {};
+      mockTasks = [{ id: 't1' }, { id: 't3' }];
+      rerenderLinked();
+
+      await waitFor(() =>
+        expect(mockSetActiveTask).toHaveBeenCalledWith(linked)
+      );
+
+      expect(screen.getByTestId('task-list')).toHaveAttribute(
+        'data-task-ids',
+        't2,t1,t3'
+      );
+      expect(lastTaskScope()).toEqual(
+        expect.objectContaining({ taskStatusGroup: 'open' })
+      );
+
+      // Resolving it refetches Open, which must not list it again.
+      fireEvent.click(screen.getByTestId('task-after-close'));
+
+      expect(screen.getByTestId('task-list')).toHaveAttribute(
+        'data-task-ids',
+        't1,t3'
+      );
+    });
+
+    it("does not carry a pinned task onto another asset's page", async () => {
+      const linked = { id: 't2', status: 'Open', about: ABOUT_THIS_TABLE };
+      mockGetTaskById.mockResolvedValueOnce({ data: linked });
+      mockGetTaskById.mockReturnValue(new Promise(() => undefined));
+      mockTaskListState = { isLoading: true };
+      const { rerenderLinked } = renderLinked();
+
+      mockTaskListState = {};
+      mockTasks = [{ id: 't1' }];
+      rerenderLinked();
+      await waitFor(() =>
+        expect(screen.getByTestId('task-list')).toHaveAttribute(
+          'data-task-ids',
+          't2,t1'
+        )
+      );
+
+      mockFqn = 'other.db.table';
+      mockTasks = [{ id: 't9' }];
+      rerenderLinked();
+
+      expect(screen.getByTestId('task-list')).toHaveAttribute(
+        'data-task-ids',
+        't9'
+      );
+    });
+
+    it("never opens another asset's task", async () => {
+      mockGetTaskById.mockResolvedValue({
+        data: {
+          id: 't2',
+          status: 'Open',
+          about: { type: 'table', fullyQualifiedName: 'other.db.table' },
+        },
+      });
+      mockTaskListState = { isLoading: true };
+      const { rerenderLinked } = renderLinked();
+
+      mockTaskListState = {};
+      mockTasks = [{ id: 't1' }];
+      rerenderLinked();
+
+      await waitFor(() => expect(mockGetTaskById).toHaveBeenCalled());
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(mockSetActiveTask).not.toHaveBeenCalled();
+      expect(screen.getByTestId('task-list')).toHaveAttribute(
+        'data-task-ids',
+        't1'
+      );
+    });
+
+    it('drops a linked-task response that lands after the filter changed', async () => {
+      let resolveLinked: ((value: unknown) => void) | undefined;
+      mockGetTaskById.mockReturnValue(
+        new Promise((resolve) => {
+          resolveLinked = resolve;
+        })
+      );
+      mockTaskListState = { isLoading: true };
+      const { rerenderLinked } = renderLinked();
+
+      mockTaskListState = {};
+      mockTasks = [{ id: 't1' }];
+      rerenderLinked();
+      await waitFor(() => expect(mockGetTaskById).toHaveBeenCalled());
+
+      fireEvent.click(screen.getByTestId('user-profile-page-task-filter-icon'));
+      fireEvent.click(await screen.findByTestId('closed-tasks'));
+      resolveLinked?.({
+        data: { id: 't2', status: 'Open', about: ABOUT_THIS_TABLE },
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(mockSetActiveTask).not.toHaveBeenCalledWith(
+        expect.objectContaining({ id: 't2' })
+      );
+      expect(screen.getByTestId('task-list')).toHaveAttribute(
+        'data-task-ids',
+        't1'
+      );
+    });
+
+    it('keeps the task the viewer picked while the link resolved', async () => {
+      let resolveLinked: ((value: unknown) => void) | undefined;
+      mockGetTaskById.mockReturnValue(
+        new Promise((resolve) => {
+          resolveLinked = resolve;
+        })
+      );
+      mockTaskListState = { isLoading: true };
+      const { rerenderLinked } = renderLinked();
+
+      mockTaskListState = {};
+      mockTasks = [{ id: 't1' }, { id: 't3' }];
+      rerenderLinked();
+      await waitFor(() => expect(mockGetTaskById).toHaveBeenCalled());
+
+      fireEvent.click(screen.getByTestId('task-pick-second'));
+
+      expect(mockSetActiveTask).toHaveBeenCalledWith({ id: 't3' });
+
+      mockSetActiveTask.mockClear();
+
+      resolveLinked?.({
+        data: { id: 't2', status: 'Open', about: ABOUT_THIS_TABLE },
+      });
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(mockSetActiveTask).not.toHaveBeenCalled();
+      expect(screen.getByTestId('task-list')).toHaveAttribute(
+        'data-task-ids',
+        't1,t3'
+      );
+    });
+
+    it('does not look the task up while the task list loads', async () => {
+      mockTaskListState = { isLoading: true };
+      renderLinked();
+
+      await waitFor(() =>
+        expect(lastTaskScope()).toEqual(
+          expect.objectContaining({ enabled: true })
+        )
+      );
+
+      expect(mockGetTaskById).not.toHaveBeenCalled();
+      expect(mockSetActiveTask).not.toHaveBeenCalled();
     });
   });
 

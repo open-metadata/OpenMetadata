@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-10-29 (initial) · v2 2026-11-14 (a context file counts toward no parent)
 - **Deciders:** Vishnu Jain
-- **Guard:** `GlossaryTermResourceIT#test_parentTermChildrenCountFollowsItsChildrenInSearch`,
+- **Guard:** `GlossaryTermHierarchyIT#test_parentTermChildrenCountFollowsItsChildrenInSearch`,
   `MetricGroupResourceIT#searchCountsSurviveChildCreateAndPlainEdits`,
   `MetricGroupResourceIT#patchMovesRefreshEveryParentAMetricPassesThrough`,
   `MetricGroupResourceIT#csvReparentRefreshesBothParentsChildrenCount`
