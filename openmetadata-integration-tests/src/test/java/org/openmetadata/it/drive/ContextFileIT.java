@@ -16,6 +16,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -100,6 +101,7 @@ import org.openmetadata.sdk.test.util.TestNamespaceExtension;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.ContextFileRepository;
+import org.openmetadata.service.util.ListCursors;
 import org.openmetadata.service.util.RequestEntityCache;
 
 @ExtendWith(TestNamespaceExtension.class)
@@ -939,6 +941,156 @@ class ContextFileIT {
     assertEquals(List.of(), listFileIds(readerRest, byAsset + "&orderBy=DESC"), "ordered listing");
     RestClient ownerRest = RestClient.forUser(owner.getEmail(), new String[] {});
     assertEquals(List.of(privateFile.getId().toString()), listFileIds(ownerRest, byAsset));
+  }
+
+  /** Files of the layout the reader may not see are private to someone else. */
+  private static final String CURSOR_LAYOUT = "hid hid vis hid hid hid vis vis hid hid hid vis hid";
+
+  @Test
+  void testPagingTheDocumentListingNamesOnlyFilesTheCallerMaySee(TestNamespace ns)
+      throws Exception {
+    assertTrue(ListCursors.sealsCursors(), "the test server seals cursors");
+    CursorFixture fixture = cursorFixture(ns, CURSOR_LAYOUT);
+    for (String order : List.of("", "&orderBy=DESC")) {
+      for (int limit : List.of(1, 2, 3)) {
+        assertCursorsNameOnlySeenFiles(fixture, order, limit);
+      }
+    }
+  }
+
+  @Test
+  void testTheDocumentListingRefusesACursorItDidNotSeal(TestNamespace ns) throws Exception {
+    CursorFixture fixture = cursorFixture(ns, CURSOR_LAYOUT);
+    for (String order : List.of("", "&orderBy=DESC")) {
+      JsonNode first = readListing(fixture.reader(), fixture.path() + "&limit=2" + order);
+      String plain = ListCursors.unseal(first.path("paging").path("after").asText());
+      try (Response response =
+          fixture
+              .reader()
+              .rawGet(fixture.path() + "&limit=2" + order + "&after=" + encode(plain))) {
+        assertEquals(400, response.getStatus(), "a plain cursor is refused" + order);
+      }
+    }
+  }
+
+  @Test
+  void testAnAdminPagesTheDocumentListingWithPlainCursors(TestNamespace ns) throws Exception {
+    CursorFixture fixture = cursorFixture(ns, CURSOR_LAYOUT);
+    for (String order : List.of("", "&orderBy=DESC")) {
+      JsonNode first = readListing(RestClient.admin(), fixture.path() + "&limit=5" + order);
+      String after = first.path("paging").path("after").asText();
+      assertFalse(ListCursors.isSealed(after), "an admin's cursor is not sealed" + order);
+      JsonNode second =
+          readListing(
+              RestClient.admin(), fixture.path() + "&limit=5" + order + "&after=" + encode(after));
+      assertEquals(5, second.path("data").size(), "an admin sees every file" + order);
+      assertEquals(
+          Set.copyOf(fixture.allIds()),
+          Set.copyOf(
+              idsOf(readListing(RestClient.admin(), fixture.path() + "&limit=100" + order))));
+    }
+  }
+
+  @Test
+  void testADocumentListingWithNothingToSeeEndsWithNoCursor(TestNamespace ns) throws Exception {
+    CursorFixture fixture = cursorFixture(ns, "hid hid hid hid hid hid");
+    for (String order : List.of("", "&orderBy=DESC")) {
+      JsonNode page = readListing(fixture.reader(), fixture.path() + "&limit=2" + order);
+      assertEquals(0, page.path("data").size(), page.toString());
+      assertFalse(page.path("paging").hasNonNull("after"), page.toString());
+    }
+  }
+
+  private void assertCursorsNameOnlySeenFiles(CursorFixture fixture, String order, int limit) {
+    String base = fixture.path() + "&limit=" + limit + order;
+    List<List<String>> pages = new ArrayList<>();
+    List<String> befores = new ArrayList<>();
+    JsonNode page = readListing(fixture.reader(), base);
+    pages.add(idsOf(page));
+    befores.add(page.path("paging").path("before").asText(null));
+    while (page.path("paging").hasNonNull("after")) {
+      String after = page.path("paging").path("after").asText();
+      assertCursorNamesNoHiddenFile(fixture, after);
+      page = readListing(fixture.reader(), base + "&after=" + encode(after));
+      pages.add(idsOf(page));
+      befores.add(page.path("paging").path("before").asText(null));
+    }
+    List<String> walked = pages.stream().flatMap(List::stream).toList();
+    assertEquals(
+        idsOf(readListing(fixture.reader(), fixture.path() + "&limit=100" + order)),
+        walked,
+        "paging forward by " + limit + order);
+    assertEquals(Set.copyOf(fixture.seenIds()), Set.copyOf(walked));
+
+    int lastWithFiles = pages.size() - (pages.getLast().isEmpty() ? 2 : 1);
+    for (int i = lastWithFiles; i >= 1; i--) {
+      assertNotNull(befores.get(i), "page " + i + " offers the page before it" + order);
+      assertCursorNamesNoHiddenFile(fixture, befores.get(i));
+      page = readListing(fixture.reader(), base + "&before=" + encode(befores.get(i)));
+      assertEquals(pages.get(i - 1), idsOf(page), "paging back to page " + (i - 1) + order);
+    }
+  }
+
+  private static void assertCursorNamesNoHiddenFile(CursorFixture fixture, String cursor) {
+    String plain =
+        new String(
+            Base64.getUrlDecoder().decode(ListCursors.unseal(cursor)), StandardCharsets.UTF_8);
+    for (String hidden : fixture.hiddenNamesAndIds()) {
+      assertFalse(
+          plain.contains(hidden), "cursor " + plain + " stands on a file the reader cannot see");
+    }
+  }
+
+  private static List<String> idsOf(JsonNode page) {
+    List<String> ids = new ArrayList<>();
+    page.path("data").forEach(node -> ids.add(node.path("id").asText()));
+    return ids;
+  }
+
+  private record CursorFixture(
+      RestClient reader,
+      String path,
+      List<String> allIds,
+      List<String> seenIds,
+      List<String> hiddenNamesAndIds) {}
+
+  /** Files linked to one asset, in name order; {@code hid} ones are private to someone else. */
+  private CursorFixture cursorFixture(TestNamespace ns, String layout) throws Exception {
+    RestClient admin = RestClient.admin();
+    User owner = DriveTestUsers.createUser(ns, "o-cursor");
+    User reader = DriveTestUsers.createUser(ns, "r-cursor");
+    Table asset = createTable(ns);
+    List<String> all = new ArrayList<>();
+    List<String> seen = new ArrayList<>();
+    List<String> hidden = new ArrayList<>();
+    String[] kinds = layout.split(" ");
+    for (int i = 0; i < kinds.length; i++) {
+      boolean hid = kinds[i].equals("hid");
+      ContextFile file =
+          createFile(
+              admin,
+              uploadedFile(ns.prefix(String.format("c%02d-%s", i, kinds[i])))
+                  .withOwners(List.of(owner.getEntityReference())));
+      String original = JsonUtils.pojoToJson(file);
+      file.withRelatedEntities(List.of(asset.getEntityReference()));
+      if (hid) {
+        file.withShareConfig(new MemoryShareConfig().withVisibility(MemoryVisibility.PRIVATE));
+      }
+      admin.patch(FILE_PATH, file.getId(), original, file, ContextFile.class);
+      all.add(file.getId().toString());
+      if (hid) {
+        hidden.add(file.getId().toString());
+        hidden.add(file.getName());
+      } else {
+        seen.add(file.getId().toString());
+      }
+    }
+    return new CursorFixture(
+        RestClient.forUser(reader.getEmail(), new String[] {}),
+        FILE_PATH + "?relatedEntityId=" + asset.getId(),
+        all,
+        seen,
+        hidden);
   }
 
   @Test

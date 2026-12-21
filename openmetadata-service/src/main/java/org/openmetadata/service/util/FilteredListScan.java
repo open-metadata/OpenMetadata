@@ -14,7 +14,8 @@ import org.openmetadata.schema.utils.ResultList;
  * #MAX_ROWS_SCANNED} rows, then comes back short. A page that holds none keeps reading {@link
  * #ROWS_PER_READ_FOR_A_FIRST_ROW} rows at a time, so that no cursor has to stand on a row left
  * out, up to {@link #MAX_ROWS_SCANNED_FOR_A_FIRST_ROW} rows; there the paging ends, with what was
- * found and no onward cursor.
+ * found and no onward cursor. The budget of a page that holds a row starts at the read that found
+ * its first one.
  */
 public final class FilteredListScan {
   /** Pages read to fill one page, the first included. */
@@ -57,6 +58,10 @@ public final class FilteredListScan {
     boolean going;
     do {
       List<T> found = readable.apply(read.getData());
+      if (kept.isEmpty() && !found.isEmpty()) {
+        reads = 0;
+        scanned = 0;
+      }
       kept.addAll(backward ? 0 : kept.size(), found);
       reads++;
       scanned += read.getData().size();

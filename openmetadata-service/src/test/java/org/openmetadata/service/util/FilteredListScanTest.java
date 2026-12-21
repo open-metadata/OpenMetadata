@@ -83,9 +83,9 @@ class FilteredListScanTest {
 
     assertEquals(List.of(4_321), result.kept());
     assertEquals(
-        "4415",
+        "4475",
         decoded(result.onward()),
-        "reading stops at the end of the batch holding the first row");
+        "the batch holding the first row, then the rest of the small budget at the page size");
   }
 
   @Test
@@ -96,6 +96,18 @@ class FilteredListScanTest {
 
     assertEquals(1, result.kept().size());
     assertTrue(listing.scanned <= FilteredListScan.MAX_ROWS_SCANNED + LIMIT, "" + listing.scanned);
+  }
+
+  @Test
+  void theSmallBudgetStartsAtTheReadThatFindsTheFirstReadableRow() {
+    Listing listing = new Listing(50_000);
+
+    scan(listing, row -> row == 4_321 || (row > 4_321 && row % 20 == 0));
+
+    assertEquals(
+        LIMIT,
+        listing.sizes.getLast(),
+        "once a row is found the page goes on reading at its own size");
   }
 
   @Test
