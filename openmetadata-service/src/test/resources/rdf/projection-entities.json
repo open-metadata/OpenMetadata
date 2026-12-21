@@ -41,7 +41,8 @@
       "tableConstraints": [
         {"constraintType": "PRIMARY_KEY", "columns": ["id"]},
         {"constraintType": "UNIQUE", "columns": ["accountId"]},
-        {"constraintType": "FOREIGN_KEY", "columns": ["accountId"], "referredColumns": ["service.db.schema.accounts.id"], "relationshipType": "MANY_TO_ONE"}
+        {"constraintType": "FOREIGN_KEY", "columns": ["accountId"], "referredColumns": ["service.db.schema.accounts.id"], "relationshipType": "MANY_TO_ONE"},
+        {"constraintType": "FOREIGN_KEY", "columns": ["id"], "referredColumns": ["service.db.schema.parent_orders.id"]}
       ]
     }
   },

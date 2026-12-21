@@ -16,6 +16,7 @@ import { ExtraInfo } from 'Models';
 import { FunctionComponent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { TagLabel } from '../../../generated/type/tagLabel';
+import { useIsAiMode } from '../../../hooks/useAppMode';
 import { isTierTag } from '../../../utils/TablePureUtils';
 import { getTagValue } from '../../../utils/TagsPureUtils';
 import EntitySummaryDetails from '../../common/EntitySummaryDetails/EntitySummaryDetails';
@@ -33,6 +34,7 @@ const TableDataCardBody: FunctionComponent<Props> = ({
   tags,
 }: Props) => {
   const { t } = useTranslation();
+  const isAiMode = useIsAiMode();
   const visibleExtraInfo = extraInfo.filter((info) => !isNil(info.value));
 
   return (
@@ -40,7 +42,8 @@ const TableDataCardBody: FunctionComponent<Props> = ({
       <div className="tw:mb-1.5" data-testid="description-text">
         {description?.trim() ? (
           <RichTextEditorPreviewerV1
-            className="max-two-lines"
+            // AI mode lists are denser: one line of description per card.
+            className={isAiMode ? 'tw:line-clamp-1' : 'max-two-lines'}
             markdown={description}
             showReadMoreBtn={false}
           />

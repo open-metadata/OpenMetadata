@@ -1,0 +1,93 @@
+{
+  "$id": "https://open-metadata.org/schema/api/ai/createAISkill.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "CreateAISkillRequest",
+  "description": "Create AI Skill entity request",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.ai.CreateAISkill",
+  "javaInterfaces": [
+    "org.openmetadata.schema.CreateEntity"
+  ],
+  "properties": {
+    "name": {
+      "description": "Name that identifies this AI skill.",
+      "$ref": "../../type/basic.json#/definitions/entityName"
+    },
+    "displayName": {
+      "description": "Display Name that identifies this AI skill.",
+      "type": "string"
+    },
+    "description": {
+      "description": "Description of the AI skill. What it does and how it is used.",
+      "$ref": "../../type/basic.json#/definitions/markdown"
+    },
+    "instructions": {
+      "$ref": "../../entity/ai/aiSkill.json#/properties/instructions"
+    },
+    "trigger": {
+      "$ref": "../../entity/ai/aiSkill.json#/properties/trigger"
+    },
+    "allowedTools": {
+      "$ref": "../../entity/ai/aiSkill.json#/properties/allowedTools"
+    },
+    "runtime": {
+      "$ref": "../../entity/ai/aiSkill.json#/properties/runtime"
+    },
+    "files": {
+      "$ref": "../../entity/ai/aiSkill.json#/properties/files"
+    },
+    "source": {
+      "$ref": "../../entity/ai/aiSkill.json#/properties/source"
+    },
+    "tags": {
+      "description": "Tags for this AI Skill",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/tagLabel.json"
+      },
+      "default": null
+    },
+    "owners": {
+      "description": "Owners of this AI Skill",
+      "$ref": "../../type/entityReferenceList.json",
+      "default": null
+    },
+    "reviewers": {
+      "description": "Users or teams responsible for reviewing this skill.",
+      "$ref": "../../type/entityReferenceList.json"
+    },
+    "domains": {
+      "description": "Fully qualified names of the domains the AI Skill belongs to.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "dataProducts": {
+      "description": "List of fully qualified names of data products this entity is part of.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/basic.json#/definitions/fullyQualifiedEntityName"
+      }
+    },
+    "extension": {
+      "description": "Entity extension data with custom attributes added to the entity.",
+      "$ref": "../../type/basic.json#/definitions/entityExtension"
+    },
+    "lifeCycle": {
+      "description": "Life Cycle properties of the entity",
+      "$ref": "../../type/lifeCycle.json"
+    },
+    "usedByAgents": {
+      "$ref": "../../entity/ai/aiSkill.json#/properties/usedByAgents"
+    },
+    "dataSources": {
+      "$ref": "../../entity/ai/aiSkill.json#/properties/dataSources"
+    }
+  },
+  "required": [
+    "name",
+    "instructions"
+  ],
+  "additionalProperties": false
+}
