@@ -10,16 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  Box,
-  RadioButtonBase,
-  RadioGroup,
-  Typography,
-} from '@openmetadata/ui-core-components';
-import { InfoCircle } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { Radio } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
+import { WidgetStylePicker } from '../../WidgetSettings/WidgetStylePicker';
 import {
   CUSTOM_PROPERTIES_WIDGET_STYLES,
   CUSTOM_PROPERTIES_WIDGET_STYLE_LABEL,
@@ -109,60 +102,18 @@ export const CustomPropertiesWidgetStylePicker = ({
   const { t } = useTranslation();
 
   return (
-    <RadioGroup
-      aria-label={t('label.widget-style')}
-      className="tw:grid tw:grid-cols-2 tw:gap-3"
-      value={value ?? null}
-      onChange={(style) => onChange(style as CustomPropertiesWidgetStyle)}>
-      {CUSTOM_PROPERTIES_WIDGET_STYLES.map((style) => {
-        const keys = STYLE_TEXT_KEYS[style];
-
-        return (
-          <Box direction="col" gap={2} key={style}>
-            <Radio
-              className={({ isSelected, isFocusVisible }) =>
-                classNames(
-                  'tw:flex tw:flex-1 tw:cursor-pointer tw:flex-col tw:gap-3 tw:rounded-xl tw:border tw:bg-primary tw:p-3 tw:outline-focus-ring',
-                  isSelected
-                    ? 'tw:border-brand'
-                    : 'tw:border-secondary tw:hover:border-primary',
-                  isFocusVisible && 'tw:outline-2 tw:outline-offset-2'
-                )
-              }
-              data-testid={`widget-style-${style}`}
-              value={style}>
-              {({ isSelected }) => (
-                <>
-                  <StyleIllustration isSelected={isSelected} style={style} />
-                  <Box align="start" gap={3}>
-                    <RadioButtonBase
-                      className="tw:mt-0.5"
-                      isSelected={isSelected}
-                      size="sm"
-                    />
-                    <Box direction="col" gap={1}>
-                      <Typography
-                        className="tw:font-semibold tw:text-primary"
-                        size="text-sm">
-                        {t(CUSTOM_PROPERTIES_WIDGET_STYLE_LABEL[style])}
-                      </Typography>
-                      <Typography className="tw:text-tertiary" size="text-sm">
-                        {t(keys.description)}
-                      </Typography>
-                    </Box>
-                  </Box>
-                </>
-              )}
-            </Radio>
-            <Box align="center" className="tw:px-1" gap={2}>
-              <InfoCircle className="tw:size-3.5 tw:shrink-0 tw:text-fg-quaternary" />
-              <Typography className="tw:text-tertiary" size="text-xs">
-                {t(keys.hint)}
-              </Typography>
-            </Box>
-          </Box>
-        );
-      })}
-    </RadioGroup>
+    <WidgetStylePicker
+      options={CUSTOM_PROPERTIES_WIDGET_STYLES.map((style) => ({
+        id: style,
+        label: t(CUSTOM_PROPERTIES_WIDGET_STYLE_LABEL[style]),
+        description: t(STYLE_TEXT_KEYS[style].description),
+        hint: t(STYLE_TEXT_KEYS[style].hint),
+      }))}
+      renderIllustration={(style, isSelected) => (
+        <StyleIllustration isSelected={isSelected} style={style} />
+      )}
+      value={value}
+      onChange={onChange}
+    />
   );
 };

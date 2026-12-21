@@ -51,6 +51,8 @@ import org.openmetadata.service.util.LineageUtil;
 
 @Slf4j
 public class EsUtils {
+  private static final List<String> LINEAGE_HIT_SORT_FIELDS =
+      List.of("name.keyword", FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD);
 
   private static final ObjectMapper mapper;
   private static final JacksonJsonpMapper jsonpMapper;
@@ -487,6 +489,14 @@ public class EsUtils {
     searchRequestBuilder.query(restrictToOrgWideMemories(baseQuery));
     searchRequestBuilder.from(from);
     searchRequestBuilder.size(size);
+    // A node's children page by name, then fqnHash, matching the upstream slice and the UI
+    // layout (ADR:2026-12-15-lineage-children-page-and-draw-in-name-then-fqnhash-order).
+    for (String sortField : LINEAGE_HIT_SORT_FIELDS) {
+      searchRequestBuilder.sort(
+          sort ->
+              sort.field(
+                  f -> f.field(sortField).order(SortOrder.Asc).unmappedType(FieldType.Keyword)));
+    }
 
     // Add aggregation if needed
     if (!nullOrEmpty(aggName)) {

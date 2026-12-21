@@ -231,14 +231,14 @@ const buildNativeQueryFilter = (
   };
 };
 
-// Inline, the list runs to the card's edges and its rows inset their content by the card's own padding.
-const INLINE_INSET = 'tw:px-4';
+const getOptionClassName = (isDialog: boolean) => {
+  if (isDialog) {
+    return 'tw:flex tw:items-start tw:gap-3 tw:px-3.5 tw:py-3';
+  }
 
-// A size container, so the label inside can be measured against the row.
-const getOptionClassName = (isDialog: boolean) =>
-  isDialog
-    ? 'tw:flex tw:items-start tw:gap-3 tw:px-3.5 tw:py-3'
-    : `tw:@container tw:py-2.5 ${INLINE_INSET}`;
+  // A size container, so the label inside can be measured against the row.
+  return 'tw:@container tw:px-4 tw:py-2.5';
+};
 
 // The core checkbox label sizes to its text, so a long path would never ellipsize; inline,
 // size it to the row (less the 16px box and its 8px gap) instead.
@@ -785,11 +785,7 @@ const OntologyDataAssetPicker = ({
     }
     if (hasFailed || results.length < total) {
       return (
-        <Box
-          className={classNames(
-            'tw:border-t tw:border-secondary tw:py-2.5',
-            isDialog ? 'tw:px-3.5' : INLINE_INSET
-          )}>
+        <Box className="tw:border-t tw:border-secondary tw:px-3.5 tw:py-2.5">
           <Button
             color="link-color"
             data-testid="ontology-data-asset-load-more"
@@ -841,7 +837,7 @@ const OntologyDataAssetPicker = ({
 
   const headingClassName = classNames(
     'tw:bg-secondary tw:py-1.5',
-    isDialog ? 'tw:px-3' : INLINE_INSET
+    isDialog ? 'tw:px-3' : 'tw:px-4'
   );
 
   const renderList = () =>
@@ -1101,6 +1097,7 @@ const OntologyDataAssetPicker = ({
         {renderFilters()}
         <Box className="tw:ml-auto">{renderSelectAll()}</Box>
       </Box>
+      {/* Bleeds past the card's 16px padding so rows and dividers run edge to edge. */}
       <Box className="tw:-mx-4 tw:min-w-0 tw:overflow-hidden" direction="col">
         {renderList()}
         {renderListFooter()}

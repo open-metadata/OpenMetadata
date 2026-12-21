@@ -146,6 +146,96 @@ class GenericBackgroundWorkerTest {
     }
   }
 
+  @Test
+  void pollerKeepsRunningJobsAfterAnOutOfMemoryError() throws InterruptedException {
+    final JobDAO jobDao = mock(JobDAO.class);
+    final BackgroundJob queuedJob = job(5L, "QUEUED_AFTER_ERROR");
+    when(jobDao.fetchPendingJob(anyBoolean()))
+        .thenThrow(new OutOfMemoryError("Java heap space"))
+        .thenReturn(Optional.of(queuedJob))
+        .thenReturn(Optional.empty());
+    when(jobDao.claimPendingJob(anyLong())).thenReturn(1);
+    when(jobDao.fetchJobById(anyLong())).thenReturn(Optional.empty());
+    final CountDownLatch ran = new CountDownLatch(1);
+    final GenericBackgroundWorker worker =
+        new GenericBackgroundWorker(jobDao, registry(countingDown(ran)));
+
+    worker.start();
+    try {
+      assertTrue(ran.await(15, TimeUnit.SECONDS), "a job queued after the error must still run");
+    } finally {
+      worker.stop();
+    }
+  }
+
+  @Test
+  void wakesIdlePollerWhenJobIsEnqueued() throws InterruptedException {
+    final JobDAO jobDao = mock(JobDAO.class);
+    final BackgroundJob queuedJob = job(6L, BackgroundJobTypes.CSV_EXPORT);
+    final CountDownLatch firstEmptyPoll = new CountDownLatch(1);
+    final AtomicBoolean available = new AtomicBoolean(false);
+    final AtomicBoolean offered = new AtomicBoolean(false);
+    when(jobDao.fetchPendingJob(anyBoolean()))
+        .thenAnswer(
+            ignored -> {
+              if (!available.get()) {
+                firstEmptyPoll.countDown();
+                return Optional.empty();
+              }
+              return offered.compareAndSet(false, true) ? Optional.of(queuedJob) : Optional.empty();
+            });
+    when(jobDao.claimPendingJob(queuedJob.getId())).thenReturn(1);
+    when(jobDao.fetchJobById(queuedJob.getId())).thenReturn(Optional.empty());
+    final CountDownLatch ran = new CountDownLatch(1);
+    final GenericBackgroundWorker worker =
+        new GenericBackgroundWorker(jobDao, registry(countingDown(ran)));
+
+    worker.start();
+    try {
+      assertTrue(firstEmptyPoll.await(5, TimeUnit.SECONDS));
+      available.set(true);
+      GenericBackgroundWorker.notifyJobEnqueued();
+      assertTrue(
+          ran.await(2, TimeUnit.SECONDS),
+          "idle worker should wake immediately on notifyJobEnqueued instead of sleeping 10s");
+    } finally {
+      worker.stop();
+    }
+  }
+
+  @Test
+  void preservesWakeSignalReceivedDuringEmptyPoll() throws InterruptedException {
+    final JobDAO jobDao = mock(JobDAO.class);
+    final BackgroundJob queuedJob = job(7L, BackgroundJobTypes.CSV_EXPORT);
+    final AtomicBoolean firstPoll = new AtomicBoolean(true);
+    final AtomicBoolean offered = new AtomicBoolean(false);
+    when(jobDao.fetchPendingJob(anyBoolean()))
+        .thenAnswer(
+            ignored -> {
+              if (firstPoll.compareAndSet(true, false)) {
+                // Signal arrives while the empty poll is in flight; drainPermits ran beforehand so
+                // this permit must prevent the upcoming wait from sleeping for 10s.
+                GenericBackgroundWorker.notifyJobEnqueued();
+                return Optional.empty();
+              }
+              return offered.compareAndSet(false, true) ? Optional.of(queuedJob) : Optional.empty();
+            });
+    when(jobDao.claimPendingJob(queuedJob.getId())).thenReturn(1);
+    when(jobDao.fetchJobById(queuedJob.getId())).thenReturn(Optional.empty());
+    final CountDownLatch ran = new CountDownLatch(1);
+    final GenericBackgroundWorker worker =
+        new GenericBackgroundWorker(jobDao, registry(countingDown(ran)));
+
+    worker.start();
+    try {
+      assertTrue(
+          ran.await(2, TimeUnit.SECONDS),
+          "a wake signal during an empty poll must not be lost before sleeping");
+    } finally {
+      worker.stop();
+    }
+  }
+
   /** The handler reports the stop as a job failure; any other error takes the unexpected path. */
   @ParameterizedTest
   @ValueSource(booleans = {true, false})
@@ -285,6 +375,20 @@ class GenericBackgroundWorkerTest {
       @Override
       public void runJob(BackgroundJob job) {
         throw failure;
+      }
+
+      @Override
+      public boolean sendStatusToWebSocket() {
+        return false;
+      }
+    };
+  }
+
+  private static JobHandler countingDown(final CountDownLatch ran) {
+    return new JobHandler() {
+      @Override
+      public void runJob(final BackgroundJob job) {
+        ran.countDown();
       }
 
       @Override

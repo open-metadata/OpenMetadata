@@ -37,6 +37,7 @@ import org.openmetadata.it.util.ChangeEventLog;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.schema.api.ai.CreateAISkill;
 import org.openmetadata.schema.api.context.CreateContextMemory;
 import org.openmetadata.schema.api.data.ContextFilePassages;
 import org.openmetadata.schema.api.data.CreateContextFile;
@@ -49,6 +50,7 @@ import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemorySourceType;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
@@ -431,6 +433,58 @@ class ContextFileIT {
         assertTrue(body.contains("Invalid cursor for orderBy pagination"));
       }
     }
+  }
+
+  /** Soft-deleting a folder archives its files: out of search, listed in the archive. */
+  @Test
+  void testSoftDeletingAFolderArchivesItsFilesAndDropsThemFromSearch(TestNamespace ns)
+      throws HttpResponseException {
+    RestClient rest = RestClient.admin();
+    Folder folder = createFolder(rest, new CreateFolder().withName(ns.prefix("archived-folder")));
+    // Letters only: query_string reads '-' in a free-text query as NOT.
+    String displayName = "ArchivedFolderChild" + UUID.randomUUID().toString().replace("-", "");
+    ContextFile file =
+        createFile(
+            rest,
+            new CreateContextFile()
+                .withName(ns.prefix("archived-folder-child"))
+                .withDisplayName(displayName)
+                .withFolder(folder.getFullyQualifiedName())
+                .withProcessingStatus(ProcessingStatus.Uploaded));
+    String fileId = file.getId().toString();
+    awaitLiveSearchHit(rest, displayName, fileId, true);
+
+    rest.delete(FOLDER_PATH, folder.getId());
+
+    HttpResponseException live =
+        assertThrows(HttpResponseException.class, () -> getFile(rest, file.getId(), ""));
+    assertEquals(404, live.getStatusCode());
+    assertTrue(
+        listFileIds(rest, FILE_PATH + "?include=deleted&limit=1000").contains(fileId),
+        "the archive lists a file whose folder was deleted");
+    awaitLiveSearchHit(rest, displayName, fileId, false);
+  }
+
+  private void awaitLiveSearchHit(
+      RestClient rest, String displayName, String fileId, boolean expected) {
+    await()
+        .pollInterval(Duration.ofSeconds(1))
+        .atMost(Duration.ofSeconds(60))
+        .untilAsserted(
+            () -> {
+              try (Response response =
+                  rest.rawGet(
+                      "v1/search/query?index=contextFile&deleted=false&size=100&q="
+                          + encode(displayName))) {
+                String body = response.readEntity(String.class);
+                assertEquals(200, response.getStatus(), body);
+                boolean found = false;
+                for (JsonNode hit : JsonUtils.readTree(body).path("hits").path("hits")) {
+                  found |= fileId.equals(hit.path("_source").path("id").asText());
+                }
+                assertEquals(expected, found, body);
+              }
+            });
   }
 
   @Test
@@ -834,18 +888,29 @@ class ContextFileIT {
     Table table = createTable(ns);
     ContextFile linked = createFile(rest, uploadedFile(ns.prefix("linked")));
     ContextFile unlinked = createFile(rest, uploadedFile(ns.prefix("unlinked")));
+    final AISkill skill =
+        rest.create(
+            "v1/aiSkills",
+            new CreateAISkill()
+                .withName(ns.shortPrefix("linkedSkill"))
+                .withInstructions("Use the linked document."),
+            AISkill.class);
 
     String original = JsonUtils.pojoToJson(linked);
-    linked.setRelatedEntities(List.of(table.getEntityReference()));
+    linked.setRelatedEntities(List.of(table.getEntityReference(), skill.getEntityReference()));
     rest.patch(FILE_PATH, linked.getId(), original, linked, ContextFile.class);
 
     ContextFile fetched = getFile(rest, linked.getId(), "relatedEntities");
     assertEquals(
-        List.of(table.getId()),
-        fetched.getRelatedEntities().stream().map(EntityReference::getId).toList());
+        Set.of(table.getId(), skill.getId()),
+        fetched.getRelatedEntities().stream()
+            .map(EntityReference::getId)
+            .collect(Collectors.toSet()));
     assertTrue(fetched.getVersion() > linked.getVersion(), "a link is a versioned change");
     String byAsset = FILE_PATH + "?limit=100&relatedEntityId=" + table.getId();
     List<String> expected = List.of(linked.getId().toString());
+    assertEquals(
+        expected, listFileIds(rest, FILE_PATH + "?limit=100&relatedEntityId=" + skill.getId()));
     assertEquals(expected, listFileIds(rest, byAsset), "default listing");
     assertEquals(expected, listFileIds(rest, byAsset + "&orderBy=DESC"), "updatedAt listing");
     assertFalse(listFileIds(rest, byAsset).contains(unlinked.getId().toString()));

@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import { expect } from '@playwright/test';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import { performAdminLogin } from '../../utils/admin';
 import { getApiContext, redirectToHomePage } from '../../utils/common';
@@ -75,46 +76,61 @@ test.describe('Table source creation time in the entity header', () => {
     await redirectToHomePage(page);
   });
 
-  test('shows the created time when the source reported one', async ({
-    page,
-  }) => {
-    await tableWithCreationTime.visitEntityPage(page);
+  test(
+    'shows the created time when the source reported one',
+    migratedTo.browser(
+      'src/test/browser/entity-features/TableCreationTime.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await tableWithCreationTime.visitEntityPage(page);
 
-    await expect(page.getByTestId('data-assets-header')).toBeVisible();
-    await expandHeaderProperties(page);
-    await expect(page.getByTestId('header-property-createdTime')).toContainText(
-      'Created Time'
-    );
-    await expect(page.getByTestId('table-created-time')).toContainText('2021');
-  });
+      await expect(page.getByTestId('data-assets-header')).toBeVisible();
+      await expandHeaderProperties(page);
+      await expect(
+        page.getByTestId('header-property-createdTime')
+      ).toContainText('Created Time');
+      await expect(page.getByTestId('table-created-time')).toContainText(
+        '2021'
+      );
+    }
+  );
 
-  test('omits the created time when the source reported none', async ({
-    page,
-  }) => {
-    await tableWithoutCreationTime.visitEntityPage(page);
+  test(
+    'omits the created time when the source reported none',
+    migratedTo.browser(
+      'src/test/browser/entity-features/TableCreationTime.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await tableWithoutCreationTime.visitEntityPage(page);
 
-    await expect(page.getByTestId('data-assets-header')).toBeVisible();
-    await expandHeaderProperties(page);
-    await expect(page.getByTestId('table-created-time')).toHaveCount(0);
-  });
+      await expect(page.getByTestId('data-assets-header')).toBeVisible();
+      await expandHeaderProperties(page);
+      await expect(page.getByTestId('table-created-time')).toHaveCount(0);
+    }
+  );
 
-  test('drops the year-0001 placeholder and keeps the other life cycle times', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const response = await apiContext.get(
-      `/api/v1/tables/${tableWithPlaceholderCreationTime.entityResponseData.id}?fields=lifeCycle`
-    );
-    const { lifeCycle } = await response.json();
-    await afterAction();
+  test(
+    'drops the year-0001 placeholder and keeps the other life cycle times',
+    migratedTo.split(
+      'src/test/browser/entity-features/TableCreationTime.browser.test.tsx',
+      'TableResourceIT#patch_entityLifeCyclePlaceholderTimestampIsDropped'
+    ),
+    async ({ page }) => {
+      const { apiContext, afterAction } = await getApiContext(page);
+      const response = await apiContext.get(
+        `/api/v1/tables/${tableWithPlaceholderCreationTime.entityResponseData.id}?fields=lifeCycle`
+      );
+      const { lifeCycle } = await response.json();
+      await afterAction();
 
-    expect(lifeCycle?.created).toBeUndefined();
-    expect(lifeCycle?.accessed?.timestamp).toBe(ACCESSED_TIMESTAMP);
+      expect(lifeCycle?.created).toBeUndefined();
+      expect(lifeCycle?.accessed?.timestamp).toBe(ACCESSED_TIMESTAMP);
 
-    await tableWithPlaceholderCreationTime.visitEntityPage(page);
+      await tableWithPlaceholderCreationTime.visitEntityPage(page);
 
-    await expect(page.getByTestId('data-assets-header')).toBeVisible();
-    await expandHeaderProperties(page);
-    await expect(page.getByTestId('table-created-time')).toHaveCount(0);
-  });
+      await expect(page.getByTestId('data-assets-header')).toBeVisible();
+      await expandHeaderProperties(page);
+      await expect(page.getByTestId('table-created-time')).toHaveCount(0);
+    }
+  );
 });

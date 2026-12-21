@@ -18,19 +18,24 @@ import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.api.search.Aggregation;
 import org.openmetadata.schema.api.search.AllowedSearchFields;
 import org.openmetadata.schema.api.search.AssetTypeConfiguration;
 import org.openmetadata.schema.api.search.Field;
 import org.openmetadata.schema.api.search.FieldBoost;
+import org.openmetadata.schema.api.search.FieldValueBoost;
 import org.openmetadata.schema.api.search.GlobalSettings;
 import org.openmetadata.schema.api.search.RankingConfiguration;
 import org.openmetadata.schema.api.search.RankingSignals;
 import org.openmetadata.schema.api.search.RankingStage;
 import org.openmetadata.schema.api.search.SearchSettings;
+import org.openmetadata.schema.api.search.TermBoost;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.search.IndexMappingLoader;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.SystemSettingsException;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.search.HighlightFieldClassifier;
@@ -411,6 +416,61 @@ class SearchSettingsHandlerTest {
         20.0,
         findAssetConfig(merged, "metric").getSearchFields().get(0).getBoost(),
         "Existing metric config should be preserved, not overwritten by defaults");
+  }
+
+  @Test
+  void missingRegistryProfilesInheritTunedBoostsAndRankingAlongsideNativeFields() {
+    final SearchSettings saved = JsonUtils.deepCopy(defaultSearchSettings, SearchSettings.class);
+    saved.getAssetTypeConfigurations().removeIf(c -> Entity.AI_SKILL.equals(c.getAssetType()));
+    final var explicit = findAssetConfig(saved, Entity.AI_APPLICATION);
+    explicit.setSearchFields(List.of(createFieldBoost("description", 11.0, "phrase")));
+    final var fallback = saved.getDefaultConfiguration();
+    fallback.setTermBoosts(
+        List.of(new TermBoost().withField("entityType").withValue(Entity.AI_SKILL).withBoost(7.0)));
+    fallback.setFieldValueBoosts(
+        List.of(new FieldValueBoost().withField("totalVotes").withFactor(3.0)));
+    fallback.setScoreMode(AssetTypeConfiguration.ScoreMode.MAX);
+    fallback.setBoostMode(AssetTypeConfiguration.BoostMode.REPLACE);
+    fallback.getMatchTypeBoostMultipliers().setExactMatchMultiplier(8.0);
+    fallback.getRanking().getStages().getFirst().setWeight(75.0);
+
+    final SearchSettings merged =
+        searchSettingsHandler.mergeSearchSettings(defaultSearchSettings, saved);
+    final var skill = findAssetConfig(merged, Entity.AI_SKILL);
+    final var seed = findAssetConfig(defaultSearchSettings, Entity.AI_SKILL);
+    assertEquals(seed.getSearchFields(), skill.getSearchFields());
+    assertEquals(seed.getHighlightFields(), skill.getHighlightFields());
+    assertEquals(fallback.getTermBoosts(), skill.getTermBoosts());
+    assertEquals(fallback.getFieldValueBoosts(), skill.getFieldValueBoosts());
+    assertEquals(fallback.getScoreMode(), skill.getScoreMode());
+    assertEquals(fallback.getBoostMode(), skill.getBoostMode());
+    assertEquals(fallback.getMatchTypeBoostMultipliers(), skill.getMatchTypeBoostMultipliers());
+    assertEquals(fallback.getRanking(), skill.getRanking());
+    assertEquals(
+        List.of(createFieldBoost("description", 11.0, "phrase")),
+        findAssetConfig(merged, Entity.AI_APPLICATION).getSearchFields());
+    assertEquals(List.of(), findAssetConfig(merged, Entity.AI_APPLICATION).getTermBoosts());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void customSearchFieldsKeepTheRankingThatWasActiveBeforeUpgrade(final boolean stagedRanking) {
+    final SearchSettings saved = JsonUtils.deepCopy(defaultSearchSettings, SearchSettings.class);
+    saved.getAssetTypeConfigurations().removeIf(c -> Entity.AI_SKILL.equals(c.getAssetType()));
+    final var fallback = saved.getDefaultConfiguration();
+    if (!stagedRanking) {
+      fallback.setRanking(null);
+    }
+    final var expectedRanking =
+        stagedRanking ? fallback.getRanking() : new RankingConfiguration().withEnabled(false);
+    fallback.setSearchFields(List.of(createFieldBoost("domains.displayName", 37.0, "standard")));
+
+    final SearchSettings merged =
+        searchSettingsHandler.mergeSearchSettings(defaultSearchSettings, saved);
+    final var skill = findAssetConfig(merged, Entity.AI_SKILL);
+    assertEquals(fallback.getSearchFields(), skill.getSearchFields());
+    assertEquals(expectedRanking, skill.getRanking());
+    assertEquals(fallback.getBoostMode(), skill.getBoostMode());
   }
 
   @Test

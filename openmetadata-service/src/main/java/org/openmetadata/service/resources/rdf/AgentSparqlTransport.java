@@ -94,8 +94,10 @@ public final class AgentSparqlTransport {
       case RESULT_OUTPUT_LIMIT_EXCEEDED -> code(Response.Status.REQUEST_ENTITY_TOO_LARGE);
       case EXECUTION_CAPACITY_EXHAUSTED -> code(Response.Status.TOO_MANY_REQUESTS);
       case RDF_BACKEND_FAILURE -> code(Response.Status.INTERNAL_SERVER_ERROR);
-      case EXECUTION_TIMEOUT, RDF_REPOSITORY_UNAVAILABLE, PROJECTION_NOT_READY -> code(
-          Response.Status.SERVICE_UNAVAILABLE);
+      case EXECUTION_TIMEOUT,
+          RDF_REPOSITORY_UNAVAILABLE,
+          POLICY_FILTER_UNAVAILABLE,
+          PROJECTION_NOT_READY -> code(Response.Status.SERVICE_UNAVAILABLE);
     };
   }
 

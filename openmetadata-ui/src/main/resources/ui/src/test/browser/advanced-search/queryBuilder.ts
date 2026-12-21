@@ -377,6 +377,40 @@ export const openExplore = async (
   return screen;
 };
 
+/**
+ * Opens an Explore quick filter. Filters past the bar's cap wait under
+ * "More filters"; picking one there adds it to the bar and opens it.
+ */
+export const openQuickFilter = async (
+  testIdLabel: string,
+  menuLabel = testIdLabel
+) => {
+  const trigger = page.getByTestId(`search-dropdown-${testIdLabel}`);
+  const moreFilters = page.getByTestId('explore-more-filters');
+  // Wait for the bar's filter triggers (browse and tab search show different
+  // sets) before choosing: an instant check while Explore is still loading
+  // would send an on-bar filter to the menu. Only filter buttons count; the
+  // More filters trigger is a button too, and its label span has a
+  // search-dropdown- id.
+  await expect
+    .poll(
+      () =>
+        document.querySelectorAll(
+          '[data-testid="explore-quick-filters"] button[data-testid^="search-dropdown-"]'
+        ).length
+    )
+    .toBeGreaterThan(0);
+  if (trigger.query()) {
+    await userEvent.click(trigger.first());
+
+    return;
+  }
+  await userEvent.click(moreFilters);
+  await userEvent.click(
+    page.getByRole('menuitem', { name: menuLabel, exact: true })
+  );
+};
+
 const valueCell = (index: number) =>
   rule(index).getByTestId('advanced-search-value');
 

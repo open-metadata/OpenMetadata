@@ -23,19 +23,16 @@ import {
   type PieDatum,
 } from '@openmetadata/ui-core-components/charts';
 import { AxiosError } from 'axios';
-import { find, first, isString, last, pick } from 'lodash';
+import { first, isString, last, pick } from 'lodash';
 import { DateRangeObject } from 'Models';
 import QueryString from 'qs';
-import { FC, useEffect, useMemo, useState } from 'react';
+import { FC, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   DEFAULT_RANGE_DATA,
   INITIAL_COLUMN_METRICS_VALUE,
 } from '../../../../constants/profiler.constant';
-import {
-  Column,
-  ColumnProfile,
-} from '../../../../generated/entity/data/container';
+import { ColumnProfile } from '../../../../generated/entity/data/container';
 import { Table } from '../../../../generated/entity/data/table';
 import useCustomLocation from '../../../../hooks/useCustomLocation/useCustomLocation';
 import { getColumnProfilerList } from '../../../../rest/tableAPI';
@@ -48,6 +45,7 @@ import {
   getColumnCustomMetric,
 } from '../../../../utils/TableProfilerUtils';
 import { ColumnMetricsInterface } from '../../../../utils/TableProfilerUtils.interface';
+import { findFieldByFQN } from '../../../../utils/TablePureUtils';
 import { isShardedTable } from '../../../../utils/TableShardingUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { ProfileExecutionSource } from '../../../observability/profiler/ExecutionSource/ProfileExecutionSource';
@@ -110,13 +108,18 @@ const SingleColumnProfile: FC<SingleColumnProfileProps> = ({
   const [columnProfilerData, setColumnProfilerData] = useState<ColumnProfile[]>(
     []
   );
+  // Switching column or date range mid-request must not let a slower, older
+  // response overwrite the current selection's data.
+  const latestRequestIdRef = useRef(0);
 
-  const selectedColumn = useMemo(() => {
-    return find(
-      tableDetails?.columns ?? [],
-      (column: Column) => column.fullyQualifiedName === activeColumnFqn
-    );
-  }, [tableDetails, activeColumnFqn]);
+  // The page passes only its current page of columns, so fall back to the
+  // context table for a column on another page.
+  const selectedColumn = useMemo(
+    () =>
+      findFieldByFQN(tableDetails?.columns ?? [], activeColumnFqn) ??
+      findFieldByFQN(contextTable?.columns ?? [], activeColumnFqn),
+    [tableDetails, contextTable, activeColumnFqn]
+  );
 
   const customMetrics = useMemo(
     () =>
@@ -166,14 +169,22 @@ const SingleColumnProfile: FC<SingleColumnProfileProps> = ({
     const dateRange = dateRangeObject
       ? pick(dateRangeObject, ['startTs', 'endTs'])
       : DEFAULT_RANGE_DATA;
+    const requestId = ++latestRequestIdRef.current;
+    const isLatest = () => requestId === latestRequestIdRef.current;
     try {
       setIsLoading(true);
       const { data } = await getColumnProfilerList(fqn, dateRange);
-      setColumnProfilerData(data);
+      if (isLatest()) {
+        setColumnProfilerData(data);
+      }
     } catch (error) {
-      showErrorToast(error as AxiosError);
+      if (isLatest()) {
+        showErrorToast(error as AxiosError);
+      }
     } finally {
-      setIsLoading(false);
+      if (isLatest()) {
+        setIsLoading(false);
+      }
     }
   };
 
@@ -231,6 +242,7 @@ const SingleColumnProfile: FC<SingleColumnProfileProps> = ({
     if (activeColumnFqn) {
       fetchColumnProfilerData(activeColumnFqn, dateRangeObject);
     } else {
+      latestRequestIdRef.current++;
       setIsLoading(false);
     }
   }, [activeColumnFqn, dateRangeObject]);
