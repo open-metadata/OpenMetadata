@@ -181,6 +181,19 @@ public interface OntologyReleaseDAO extends EntityDAO<OntologyRelease> {
           + "AND eventType = 'ACTIVATED' ORDER BY createdAt, id LIMIT 1")
   String findActivation(@BindUUID("releaseId") UUID releaseId);
 
+  /**
+   * Highest release revision of this ontology that has ever entered review. A withdrawn
+   * replacement still leaves its {@code REVIEW_REQUESTED} event, so an older reviewed release
+   * cannot be published afterward.
+   */
+  @SqlQuery(
+      "SELECT COALESCE(MAX(r.releaseRevision), 0) FROM ontology_release_entity r "
+          + "WHERE r.ontologyId = :ontologyId AND (r.deleted IS NULL OR r.deleted = false) "
+          + "AND r.id IN ("
+          + "SELECT releaseId FROM ontology_release_event "
+          + "WHERE ontologyId = :ontologyId AND eventType = 'REVIEW_REQUESTED')")
+  long latestReviewedRevision(@BindUUID("ontologyId") UUID ontologyId);
+
   @Override
   default String getTableName() {
     return "ontology_release_entity";

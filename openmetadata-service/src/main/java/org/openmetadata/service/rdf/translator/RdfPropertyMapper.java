@@ -375,7 +375,11 @@ public class RdfPropertyMapper {
         .ifPresent(
             constraints ->
                 keyMapper.emitDeclared(
-                    constraints, entity.getFullyQualifiedName(), entityResource, model));
+                    entityJson,
+                    constraints,
+                    entity.getFullyQualifiedName(),
+                    entityResource,
+                    model));
     RdfJsonNode.object(entityJson, "profile")
         .ifPresent(profile -> RdfQualityMapper.emitTableProfile(profile, entityResource, model));
     RdfJsonNode.object(entityJson, "pipelineStatus")
