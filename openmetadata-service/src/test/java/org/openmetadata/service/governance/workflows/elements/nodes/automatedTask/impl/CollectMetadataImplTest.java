@@ -49,6 +49,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.Workflow;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.governance.workflows.metadata.MetadataCollectionService;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
@@ -81,6 +82,7 @@ class CollectMetadataImplTest {
 
   private CollectMetadataImpl delegate;
   private MockedStatic<Entity> mockedEntity;
+  private MockedStatic<WorkflowUnit> mockedUnits;
   private MockedConstruction<MetadataCollectionService> mockedServiceConstruction;
   private Map<String, Object> capturedVars;
   private Domain domain;
@@ -108,6 +110,7 @@ class CollectMetadataImplTest {
     actor = new EntityReference().withName("governance-bot").withType(Entity.USER);
 
     mockedEntity = mockStatic(Entity.class);
+    mockedUnits = mockStatic(WorkflowUnit.class);
     mockedEntity
         .when(() -> Entity.getEntity(any(EntityLink.class), eq("*"), eq(Include.ALL)))
         .thenReturn(domain);
@@ -137,6 +140,9 @@ class CollectMetadataImplTest {
     if (mockedEntity != null) {
       mockedEntity.close();
     }
+    if (mockedUnits != null) {
+      mockedUnits.close();
+    }
     if (mockedServiceConstruction != null) {
       mockedServiceConstruction.close();
     }
@@ -157,6 +163,7 @@ class CollectMetadataImplTest {
     assertDoesNotThrow(() -> delegate.execute(execution));
 
     verify(execution).getVariable(GLOBAL_RELATED_ENTITY);
+    mockedUnits.verify(() -> WorkflowUnit.lockSubject(any()));
     MetadataCollectionService service = mockedServiceConstruction.constructed().get(0);
     verify(service)
         .reconcile(

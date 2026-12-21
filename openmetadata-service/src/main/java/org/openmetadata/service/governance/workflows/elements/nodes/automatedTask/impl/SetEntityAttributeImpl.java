@@ -22,6 +22,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
 import org.openmetadata.service.governance.workflows.Workflow;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.CreateTask;
@@ -47,7 +48,11 @@ public class SetEntityAttributeImpl implements JavaDelegate {
       BatchEntities.applyAction(
           new BatchEntities.NodeExecution(
               batchExecutionExpr, execution, varHandler, inputNamespaces),
-          entityLink -> setEntityField(entityOf(entityLink), entityLink, update),
+          entityLink ->
+              WorkflowUnit.<EntityInterface<?>>forSubject(
+                  MessageParser.EntityLink.parse(entityLink),
+                  "*",
+                  entity -> setEntityField(entity, entityLink, update)),
           () -> setRelatedEntityField(execution, varHandler, inputNamespaces, update));
     } catch (BpmnError batchFailure) {
       // Raised by a batch the action failed on entirely, after it recorded the per-entity summary
@@ -80,6 +85,7 @@ public class SetEntityAttributeImpl implements JavaDelegate {
           varHandler, inputNamespaces.namespaceFor(UPDATED_BY_VARIABLE), update.fieldValue());
       completeSkillReview(varHandler, update);
     } else {
+      WorkflowUnit.lockSubject(varHandler.getRelatedEntityReference(entityLink));
       final var entity = varHandler.getRelatedEntity(entityLink, "*", Include.ALL);
       final var previousStatus = entity.getEntityStatus();
       setEntityField(entity, relatedEntityValue, update);
@@ -135,10 +141,6 @@ public class SetEntityAttributeImpl implements JavaDelegate {
       actualUser = (String) varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, UPDATED_BY_VARIABLE);
     }
     return new FieldUpdate(fieldName, fieldValue, actualUser);
-  }
-
-  private static EntityInterface<?> entityOf(String entityLink) {
-    return Entity.getEntity(MessageParser.EntityLink.parse(entityLink), "*", Include.ALL);
   }
 
   private static void setEntityField(

@@ -18,10 +18,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.when;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EntityReference;
@@ -29,6 +32,7 @@ import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.TaskStateConflictException;
 import org.openmetadata.service.governance.workflows.WorkflowUnit.TaskUnit;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
 
 class WorkflowUnitTest {
@@ -225,6 +229,40 @@ class WorkflowUnitTest {
     workflowUnit.lockSubjects(subjects);
 
     assertEquals(List.of("lock glossaryTerm [%s]".formatted(TERM)), rows.statements);
+  }
+
+  @Test
+  void aBatchEntityOnItsOwnThreadGetsAUnitOfItsOwn() {
+    EntityLink link = new EntityLink(Entity.GLOSSARY_TERM, "glossary.term");
+    List<String> written = new ArrayList<>();
+
+    workflowUnit.<String>onSubject(link, "owners", written::add);
+
+    assertEquals(1, units.opened);
+    assertEquals(List.of("glossary.term"), written);
+    assertEquals(
+        List.of(
+            "lock glossaryTerm [%s]".formatted(rows.subjectOf(link).getId()), "read glossary.term"),
+        rows.statements);
+  }
+
+  @Test
+  void aBatchEntityRunInsideAUnitGetsASavepointOfIt() {
+    EntityLink link = new EntityLink(Entity.GLOSSARY_TERM, "glossary.term");
+    UnitOfWork open = RecordingRows.unitHolding();
+    List<String> inSavepoint = new ArrayList<>();
+    when(open.savepoint(any()))
+        .thenAnswer(
+            call -> {
+              inSavepoint.add("savepoint");
+              return call.<Supplier<?>>getArgument(0).get();
+            });
+    units.open = open;
+
+    workflowUnit.<String>onSubject(link, "owners", inSavepoint::add);
+
+    assertEquals(0, units.opened);
+    assertEquals(List.of("savepoint", "glossary.term"), inSavepoint);
   }
 
   private Task storedTask(TaskEntityStatus status) {

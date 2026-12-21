@@ -18,6 +18,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataCompletionRevision;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.governance.workflows.metadata.MetadataCollectionService;
@@ -62,6 +63,7 @@ public class CollectMetadataImpl implements JavaDelegate {
     final var configuration =
         JsonUtils.readOrConvertValue(
             configurationExpr.getValue(execution), MetadataCollectionConfiguration.class);
+    WorkflowUnit.lockSubject(variables.getRelatedEntityReference(link));
     final var entity = variables.getRelatedEntity(link, "*", Include.ALL);
     final var repository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
     final var actor =

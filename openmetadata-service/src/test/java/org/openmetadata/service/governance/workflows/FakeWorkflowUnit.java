@@ -16,15 +16,19 @@ package org.openmetadata.service.governance.workflows;
 import java.util.List;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
 
 /**
- * A {@link WorkflowUnit} for tests of the code that calls it: it takes no database lock and reads
- * each task with the function given, while deciding, deferring and refusing as the real one does.
+ * A {@link WorkflowUnit} for tests of the code that calls it: it takes no database lock, reads each
+ * task with the function given and each subject through {@link Entity#getEntity}, while deciding,
+ * deferring and refusing as the real one does.
  * A test stubs WorkflowUnit's static methods to answer from it.
  */
 public final class FakeWorkflowUnit {
@@ -44,6 +48,10 @@ public final class FakeWorkflowUnit {
 
   public WorkflowUnit.RunUnit forRun(Supplier<List<UUID>> openTasks) {
     return unit.run(openTasks);
+  }
+
+  public <T> void forSubject(EntityLink subject, String fields, Consumer<T> work) {
+    unit.onSubject(subject, fields, work);
   }
 
   public boolean isResolving(UUID taskId) {
@@ -66,12 +74,15 @@ public final class FakeWorkflowUnit {
 
     @Override
     public EntityReference subjectOf(EntityLink link) {
-      throw new UnsupportedOperationException("A fake unit locks tasks only");
+      return new EntityReference()
+          .withType(link.getEntityType())
+          .withId(UUID.nameUUIDFromBytes(link.getEntityFQN().getBytes()));
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public <T> T readSubject(EntityLink link, String fields) {
-      throw new UnsupportedOperationException("A fake unit locks tasks only");
+      return (T) Entity.getEntity(link, fields, Include.ALL);
     }
   }
 }

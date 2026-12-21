@@ -81,6 +81,16 @@ public final class WorkflowUnit {
   }
 
   /**
+   * Runs {@code work} on one entity of a batch: its subject locked, then read. On a batch helper
+   * thread it opens a unit of its own, so the lock is held for the write it guards and one entity's
+   * failure never rolls back another's. Run inline, inside the node's unit, it takes a savepoint of
+   * that unit instead, so a failure still drops only this entity's work.
+   */
+  public static <T> void forSubject(EntityLink subject, String fields, Consumer<T> work) {
+    OM.onSubject(subject, fields, work);
+  }
+
+  /**
    * The open tasks of a run, as {@code openTasks} lists them. Outside a unit of work its method
    * opens one, on the thread's pool.
    */
@@ -108,6 +118,15 @@ public final class WorkflowUnit {
   <T> T subject(EntityLink link, String fields) {
     lockSubjects(List.of(rows.subjectOf(link)));
     return rows.readSubject(link, fields);
+  }
+
+  <T> void onSubject(EntityLink link, String fields, Consumer<T> work) {
+    Supplier<Void> step =
+        () -> {
+          work.accept(subject(link, fields));
+          return null;
+        };
+    units.current().ifPresentOrElse(unit -> unit.savepoint(step), () -> units.run(step));
   }
 
   void lockSubjects(List<EntityReference> subjects) {
