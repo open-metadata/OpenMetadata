@@ -4807,6 +4807,11 @@ class TestDbtTestOnMissingColumn:
                     fullyQualifiedName=f'{self.TABLE_FQN}."total.amount-usd"',
                     dataType=DataType.INT,
                 ),
+                Column(
+                    name="total.amount:",
+                    fullyQualifiedName=f'{self.TABLE_FQN}."total.amount:"',
+                    dataType=DataType.INT,
+                ),
                 Column(name="a`b`c", dataType=DataType.STRING),
                 Column(
                     name="address",
@@ -4891,8 +4896,10 @@ class TestDbtTestOnMissingColumn:
             ("address.order-id", "address.order-id"),
             ('"address.order-id"', '"address.order-id"'),
             ("total.amount-usd", '"total.amount-usd"'),
+            ("total.amount:", '"total.amount:"'),
             ('"a`b`c"', '"a`b`c"'),
             ('address.`a"b.c`', 'address."a__reserved__quote__b.c"'),
+            ('address."a""b.c"', 'address."a__reserved__quote__b.c"'),
         ],
         ids=[
             "backtick_quoted_column",
@@ -4907,8 +4914,10 @@ class TestDbtTestOnMissingColumn:
             "nested_column_with_hyphen",
             "literal_column_sharing_nested_path",
             "unquoted_literal_column_with_dot",
+            "literal_column_with_unparseable_legacy_link",
             "column_with_literal_backticks",
             "nested_column_with_double_quote_and_dot",
+            "nested_column_with_sql_escaped_quote",
         ],
     )
     def test_sql_column_name_is_resolved(self, column_name, column_path):

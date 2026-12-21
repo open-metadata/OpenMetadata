@@ -18,6 +18,8 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+from antlr4.error.Errors import ParseCancellationException
+
 from metadata.generated.schema.entity.data.metric import MetricType
 from metadata.generated.schema.entity.data.table import Column, Table
 from metadata.generated.schema.entity.domains.domain import Domain
@@ -665,9 +667,10 @@ def create_test_case_parameter_values(dbt_test):
 _ENTITY_LINK_FORBIDDEN_CHARS = frozenset("|<>")
 
 # Match whole path segments so SQL quotes inside an identifier stay literal.
-_COLUMN_SEGMENT = r'`[^`]+`|"[^"]+"|[\w$#]+'
-_QUOTED_COLUMN_SEGMENT = re.compile(r'(^|\.)(`[^`]+`|"[^"]+")(?=\.|$)')
-_COLUMN_REFERENCE_PATTERN = re.compile(rf"(?:{_COLUMN_SEGMENT})(?:\.(?:{_COLUMN_SEGMENT}))*")
+_QUOTED_SEGMENT = r'`[^`]+`|"(?:[^"]|"")+"'
+_COLUMN_SEGMENT = rf"(?:{_QUOTED_SEGMENT}|[\w$#]+)"
+_QUOTED_COLUMN_SEGMENT = re.compile(rf"(^|\.)({_QUOTED_SEGMENT})(?=\.|$)")
+_COLUMN_REFERENCE_PATTERN = re.compile(rf"{_COLUMN_SEGMENT}(?:\.{_COLUMN_SEGMENT})*")
 
 
 def get_manifest_column_name(manifest_node) -> str | None:
@@ -681,8 +684,11 @@ def get_manifest_column_name(manifest_node) -> str | None:
 def _normalize_column_quotes(column_name: str) -> str:
     def normalize(match: re.Match[str]) -> str:
         separator, segment = match.groups()
-        name = replace_separators(segment[1:-1])
-        return separator + (fqn.quote_name(name) if segment.startswith("`") else f'"{name}"')
+        name = segment[1:-1]
+        if segment.startswith("`"):
+            return separator + fqn.quote_name(replace_separators(name))
+        name = replace_separators(name.replace('""', '"'))
+        return f'{separator}"{name}"'
 
     return _QUOTED_COLUMN_SEGMENT.sub(normalize, column_name)
 
@@ -895,9 +901,12 @@ def _find_legacy_test_case(
 
     table_fqn = model_str(table.fullyQualifiedName)
     link = entity_link.get_entity_link(Table, fqn=table_fqn, column_name=column_name)
-    test_case = metadata.get_by_name(
-        TestCase, get_dbt_test_case_fqn(link, test_name), fields=["testDefinition,testSuite"]
-    )
+    try:
+        legacy_fqn = get_dbt_test_case_fqn(link, test_name)
+    except ParseCancellationException:
+        return None
+
+    test_case = metadata.get_by_name(TestCase, legacy_fqn, fields=["testDefinition,testSuite"])
     if test_case and test_case.entityLink:
         stored_link = model_str(test_case.entityLink)
         if entity_link.get_table_fqn(stored_link) == table_fqn:
