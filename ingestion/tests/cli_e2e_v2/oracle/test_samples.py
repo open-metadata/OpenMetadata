@@ -48,6 +48,16 @@ def test_persisted_native_sample_values(int_value, cli, oracle):
         rows = native_sample_rows(sampled)
         actual = {key: row["number_int_col"] for key, row in rows.items()}
         assert actual == {1: int_value, 2: None, 3: None}, f"number_int_col samples: {actual!r}"
+        # The virtual column is computed from number_int_col, so it follows the update.
+        virtual = {key: row["virtual_col"] for key, row in rows.items()}
+        assert virtual == {1: int_value * 2, 2: None, 3: None}, f"virtual_col samples: {virtual!r}"
+        # Every seeded row omitted default_date_col, so each took the sysdate default.
+        defaults = {key: row["default_date_col"] for key, row in rows.items()}
+        assert all(value is not None for value in defaults.values()), f"default_date_col samples: {defaults!r}"
+        # As in v1, a zero-length BLOB (row 2) beside binary data samples without an error. Its value
+        # still reads back as NULL, so it is not told apart from row 3's NULL yet.
+        blobs = {key: row["blob_col"] for key, row in rows.items()}
+        assert blobs == {1: "blob value", 2: None, 3: None}, f"blob_col samples: {blobs!r}"
 
     expect.poll(sample_query(oracle.om, table)).satisfies(values_match)
 

@@ -113,7 +113,7 @@ if not probe.get("missing"):
         "ingestion_pipeline_fqn": None,
         "success": probe.get("success", True),
         "steps": [{
-            "name": probe.get("step_name", "Example"), "records": 2, "updated_records": 1, "warnings": 0,
+            "name": probe.get("step_name", "Example"), "records": 2, "updated_records": 1, "warnings": probe.get("warnings", 0),
             "errors": probe.get("errors", 0), "filtered": 0,
             "failures": probe.get("failures"), "progress": None,
             "operationMetrics": None, "sourceTimeMs": None, "sinkTimeMs": None,

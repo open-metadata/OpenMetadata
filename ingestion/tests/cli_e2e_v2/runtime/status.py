@@ -101,6 +101,10 @@ class Status:
         return sum(step.errors for step in self.steps)
 
     @property
+    def total_warnings(self) -> int:
+        return sum(step.warnings for step in self.steps)
+
+    @property
     def all_failures(self) -> list[dict[str, Any]]:
         return [failure for step in self.steps for failure in step.failures]
 

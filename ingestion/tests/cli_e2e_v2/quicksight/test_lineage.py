@@ -44,3 +44,23 @@ def test_table_to_dataset_to_dashboard(cli, quicksight, owned_service):
                 downstream=[("dashboard", quicksight.dashboard_fqn(dashboard))],
             )
         )
+
+
+@pytest.mark.e2e_contract("lineage.prefix-scope")
+def test_lineage_follows_only_the_prefixed_service(cli, quicksight, owned_service):
+    """Two database services hold the same Glue tables; only the one the prefix names is linked."""
+    decoy = owned_service(DatabaseService)
+    target = owned_service(DatabaseService)
+    for database in (decoy, target):
+        cli.run(quicksight.athena_invocation(database))
+        for table in TABLES:
+            fqn = quicksight.table_fqn(database, table)
+            expect.poll(table_search_query(quicksight.om, fqn), timeout=60).satisfies(finds_exactly(fqn))
+    cli.run(quicksight.invocation(DashboardServiceMetadataPipeline(lineageInformation={"dbServicePrefixes": [target]})))
+    for dataset, table, dashboard in (("orders", "orders", "sales"), ("customers", "customers", "people")):
+        expect.poll(quicksight.datamodel_lineage(dataset)).satisfies(
+            lineage_neighbors_are(
+                upstream=[("table", quicksight.table_fqn(target, table))],
+                downstream=[("dashboard", quicksight.dashboard_fqn(dashboard))],
+            )
+        )

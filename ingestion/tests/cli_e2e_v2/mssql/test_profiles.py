@@ -10,6 +10,8 @@
 #  limitations under the License.
 """Persisted MSSQL profiler metrics, including v1's TIME-UNIT partition scenario."""
 
+import statistics
+
 import pytest
 
 from metadata.generated.schema.entity.data.table import (
@@ -24,7 +26,10 @@ from ..features.database.pipelines import MetadataPipeline, ProfilerPipeline
 from ..features.database.profiles import column_has_metrics, table_has_row_count
 from ..runtime import expect
 from .baseline import (
+    NATIVE_INTEGER_COLUMN,
+    NATIVE_INTEGER_VALUE,
     NATIVE_TABLE,
+    NATIVE_VIEW,
     PARTITION_COLUMN,
     PARTITION_INTERVAL_YEARS,
     PARTITION_YEARS_INSIDE,
@@ -90,6 +95,8 @@ def test_profiler_reads_only_the_time_unit_partition(cli, mssql):
     )
     cli.run(mssql.invocation(ProfilerPipeline(useStatistics=False), filters=filters))
     inside = len(PARTITION_YEARS_INSIDE)
+    # The inside birthdates are seeded first, so the window holds person_id 1..inside.
+    profiled_ids = range(1, inside + 1)
 
     def check(profiled):
         # MSSQL table metrics read sys.dm_db_partition_stats, which describes the whole
@@ -103,6 +110,30 @@ def test_profiler_reads_only_the_time_unit_partition(cli, mssql):
             distinctCount=inside,
             min=1,
             max=inside,
+            sum=sum(profiled_ids),
+            mean=sum(profiled_ids) / inside,
+            median=statistics.median(profiled_ids),
         )(profiled)
 
     expect.poll(mssql.profile_query(PARTITIONED_TABLE)).satisfies(check)
+
+
+@pytest.mark.e2e_contract("profile.views")
+def test_profiler_includes_views(cli, mssql):
+    """v1 profiled views too; `includeViews` is off by default, so this run turns it on."""
+    filters = _only(NATIVE_VIEW)
+    cli.run(mssql.invocation(MetadataPipeline(), filters=filters))
+    expect.poll(mssql.table_query(NATIVE_VIEW)).satisfies(entity_exists)
+    cli.run(mssql.invocation(ProfilerPipeline(useStatistics=False, includeViews=True), filters=filters))
+
+    def check(profiled):
+        table_has_row_count(1)(profiled)
+        column_has_metrics(
+            NATIVE_INTEGER_COLUMN,
+            valuesCount=1,
+            nullCount=0,
+            min=NATIVE_INTEGER_VALUE,
+            max=NATIVE_INTEGER_VALUE,
+        )(profiled)
+
+    expect.poll(mssql.profile_query(NATIVE_VIEW)).satisfies(check)
