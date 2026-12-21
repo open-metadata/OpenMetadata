@@ -37,6 +37,7 @@ import org.openmetadata.schema.type.RelationshipCharacteristic;
 import org.openmetadata.schema.type.RelationshipPaletteKey;
 import org.openmetadata.schema.type.RelationshipTypeCategory;
 import org.openmetadata.schema.type.SemanticReference;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /** Converts the pre-2.0 settings contract into governed relationship-type entities. */
 public final class LegacyRelationshipTypeMapper {
@@ -65,7 +66,7 @@ public final class LegacyRelationshipTypeMapper {
     return new RelationshipType()
         .withId(RelationshipTypeIds.stableId(configuredType.getName()))
         .withName(configuredType.getName())
-        .withFullyQualifiedName(configuredType.getName())
+        .withFullyQualifiedName(FullyQualifiedName.quoteName(configuredType.getName()))
         .withDisplayName(configuredType.getDisplayName())
         .withDescription(description(configuredType))
         .withIri(predicate)
@@ -95,9 +96,14 @@ public final class LegacyRelationshipTypeMapper {
     final URI configuredPredicate = configuredType.getRdfPredicate();
     final URI predicate =
         configuredPredicate == null
-            ? URI.create(DEFAULT_PREDICATE_BASE + configuredType.getName())
+            ? defaultPredicate(configuredType.getName())
             : configuredPredicate;
     return predicate;
+  }
+
+  /** The predicate a type gets when it declares none; the name is encoded, as it may hold a space. */
+  private static URI defaultPredicate(final String name) {
+    return URI.create(DEFAULT_PREDICATE_BASE + URLEncoder.encode(name, UTF_8).replace("+", "%20"));
   }
 
   private static RelationshipTypeCategory category(

@@ -20,8 +20,7 @@ import { DraggableMenuItemProps } from './DraggableMenuItem.interface';
 /**
  * react-aria (`Dropdown.Item`) flavour of the draggable column menu item, used
  * inside `TableV2`'s react-aria `Dropdown.Menu`. The row owns drag/drop while
- * the nested button owns column visibility toggling. For the AntD `Table` use
- * the sibling `DraggableMenuItem` component instead.
+ * the nested button owns column visibility toggling.
  */
 const DraggableMenuItemV2: FC<DraggableMenuItemProps> = ({
   currentItem,

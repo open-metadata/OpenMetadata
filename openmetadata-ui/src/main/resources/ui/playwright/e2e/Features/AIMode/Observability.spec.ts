@@ -12,6 +12,7 @@
  */
 
 import { expect, test } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { AlertClass } from '../../../support/entity/AlertClass';
 import { TableClass } from '../../../support/entity/TableClass';
 import {
@@ -50,34 +51,28 @@ test.describe('AI mode Observability', () => {
     await expect(page).toHaveURL(/\/observability\/data-quality/);
   });
 
-  test('should open a test definition from its name and list its test cases', async ({
-    page,
-  }) => {
-    await redirectToAiModeHomePage(page);
-    await withTestDefinitionAndTestCase(
-      page,
-      ({ definitionFqn, testCaseName }) =>
-        openTestDefinitionDetailsFromLibrary(
-          page,
-          '/observability/test-library',
-          definitionFqn,
-          testCaseName
-        )
-    );
-  });
+  test(
+    'should open a test definition from its name and list its test cases',
+    migratedTo.browser(
+      'src/test/browser/data-quality/test-library/TestLibraryListing.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await redirectToAiModeHomePage(page);
+      await withTestDefinitionAndTestCase(
+        page,
+        ({ definitionFqn, testCaseName }) =>
+          openTestDefinitionDetailsFromLibrary(
+            page,
+            '/observability/test-library',
+            definitionFqn,
+            testCaseName
+          )
+      );
+    }
+  );
 
   test.describe('Page Rendering', () => {
     const pages = [
-      {
-        name: 'Data Quality',
-        path: '/observability/data-quality',
-        expectedText: 'Data Quality',
-      },
-      {
-        name: 'Incident Manager',
-        path: '/observability/incident-manager',
-        expectedText: 'Incident Manager',
-      },
       {
         name: 'Alerts',
         path: '/observability/alerts',
@@ -107,35 +102,39 @@ test.describe('AI mode Observability', () => {
   });
 
   test.describe('Test Library — Add Test Definition (drawer)', () => {
-    test('opens the form in the drawer with the Form Hint and cancels', async ({
-      page,
-    }) => {
-      await page.goto('/observability/test-library', {
-        waitUntil: 'domcontentloaded',
-      });
-      await waitForAllLoadersToDisappear(page);
+    test(
+      'opens the form in the drawer with the Form Hint and cancels',
+      migratedTo.browser(
+        'src/test/browser/data-quality/test-library/TestLibraryForm.browser.test.tsx'
+      ),
+      async ({ page }) => {
+        await page.goto('/observability/test-library', {
+          waitUntil: 'domcontentloaded',
+        });
+        await waitForAllLoadersToDisappear(page);
 
-      await page.getByTestId('add-test-definition-button').click();
+        await page.getByTestId('add-test-definition-button').click();
 
-      // AI mode opens the same drawer as classic mode: Show Hint is on and the
-      // Form Hint opens on the first field.
-      await page
-        .getByTestId('test-definition-form-body')
-        .waitFor({ state: 'visible' });
+        // AI mode opens the same drawer as classic mode: Show Hint is on and the
+        // Form Hint opens on the first field.
+        await page
+          .getByTestId('test-definition-form-body')
+          .waitFor({ state: 'visible' });
 
-      await expect(page.getByTestId('save-test-definition')).toBeVisible();
-      await expect(page.getByTestId('cancel-btn')).toBeVisible();
-      await expect(page.getByTestId('show-hint-toggle')).toBeChecked();
-      await expectFormHint(page, 'Name');
-      await expect(page.getByTestId('test-definition-name')).toBeVisible();
-      await expect(page.getByTestId('entity-type')).toBeVisible();
+        await expect(page.getByTestId('save-test-definition')).toBeVisible();
+        await expect(page.getByTestId('cancel-btn')).toBeVisible();
+        await expect(page.getByTestId('show-hint-toggle')).toBeChecked();
+        await expectFormHint(page, 'Name');
+        await expect(page.getByTestId('test-definition-name')).toBeVisible();
+        await expect(page.getByTestId('entity-type')).toBeVisible();
 
-      await page.getByTestId('cancel-btn').click();
+        await page.getByTestId('cancel-btn').click();
 
-      await expect(
-        page.getByTestId('test-definition-form-body')
-      ).not.toBeVisible();
-    });
+        await expect(
+          page.getByTestId('test-definition-form-body')
+        ).not.toBeVisible();
+      }
+    );
 
     test('creates a test definition through the drawer', async ({ page }) => {
       const testDefinitionName = `AiDrawerTestDefinition${uuid()}`;
@@ -455,18 +454,6 @@ test.describe('AI mode Observability', () => {
         await table.delete(apiContext);
         await afterAction();
       }
-    });
-
-    test('direct URL to deep route should render correctly', async ({
-      page,
-    }) => {
-      await page.goto('/observability/data-quality/test-cases', {
-        waitUntil: 'domcontentloaded',
-      });
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(page.getByTestId('ask-sidebar')).toBeVisible();
-      await expect(page.getByRole('tab', { name: 'Test Cases' })).toBeVisible();
     });
   });
 

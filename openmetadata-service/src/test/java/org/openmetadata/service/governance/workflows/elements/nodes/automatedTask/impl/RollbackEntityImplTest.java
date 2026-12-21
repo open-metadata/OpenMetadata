@@ -37,21 +37,29 @@ import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.Metric;
+import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.RollbackEntityImpl.RejectionOutcome;
+import org.openmetadata.service.governance.workflows.util.ApprovalCycle;
+import org.openmetadata.service.governance.workflows.util.ApprovalCycle.ReviewedRange;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.security.ChangeActor;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
+import org.openmetadata.service.util.EntityUtil.Fields;
 
 class RollbackEntityImplTest {
   private static final String REVIEWER = "reviewer";
@@ -225,6 +233,230 @@ class RollbackEntityImplTest {
     verify(execution).setVariable("rollbackFromVersion", 0.8);
     verify(execution).setVariable("rollbackEntityId", metricId.toString());
     verify(execution).setVariable("rollbackEntityType", "metric");
+  }
+
+  @Test
+  void placeholderZeroRangeFallsBackToLegacyApprovedVersionRollback() throws Exception {
+    UUID metricId = UUID.randomUUID();
+    Metric approved = metric(metricId, 0.2, EntityStatus.APPROVED, "approved definition");
+    Metric current = metric(metricId, 0.4, EntityStatus.IN_REVIEW, "pending definition");
+    EntityRepository<Metric> repository = repositoryWithHistory(current, approved);
+    DelegateExecution execution = workflowExecution("approval", "<#E::metric::orders>");
+    String placeholder = JsonUtils.pojoToJson(new ReviewedRange(metricId, 0, 0, null));
+    when(execution.getVariable("approval_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE))
+        .thenReturn(placeholder);
+    when(execution.getVariable("global_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE))
+        .thenReturn(placeholder);
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity
+          .when(
+              () -> Entity.getEntity(any(MessageParser.EntityLink.class), eq(""), eq(Include.ALL)))
+          .thenReturn(current);
+      entity.when(() -> Entity.getEntityRepository("metric")).thenReturn(repository);
+
+      rollbackEntity.execute(execution);
+    }
+
+    Metric patched = capturedPatchedMetric(repository, current);
+    assertEquals(EntityStatus.APPROVED, patched.getEntityStatus());
+    assertEquals("approved definition", patched.getDescription());
+    verify(execution).setVariable("rollbackAction", "rollback");
+    verify(execution).setVariable("rollbackToVersion", 0.2);
+  }
+
+  @Test
+  void placeholderZeroRangeFallsBackToLegacyReviewedRangeWhenPriorApprovalTaskExists()
+      throws Exception {
+    UUID metricId = UUID.randomUUID();
+    UUID taskId = UUID.randomUUID();
+    Metric approved =
+        reviewedMetric(metricId, 0.2, REVIEWER, "approved definition")
+            .withIncrementalChangeDescription(statusChange(EntityStatus.APPROVED));
+    Metric edited =
+        reviewedMetric(metricId, 0.3, "author", "pending definition")
+            .withChangeDescription(
+                descriptionChange(0.2, "approved definition", "pending definition"));
+    Metric current =
+        reviewedMetric(metricId, 0.4, "author", "pending definition")
+            .withEntityStatus(EntityStatus.IN_REVIEW)
+            .withImpersonatedBy(WorkflowEventConsumer.GOVERNANCE_BOT)
+            .withChangeDescription(statusChange(EntityStatus.IN_REVIEW).withPreviousVersion(0.3));
+    EntityRepository<Metric> repository = repositoryWithReviewedHistory(current, approved, edited);
+    TaskRepository taskRepository = mock(TaskRepository.class);
+    Task priorTask =
+        new Task()
+            .withId(taskId)
+            .withType(TaskEntityType.RequestApproval)
+            .withAbout(new EntityReference().withId(metricId).withType(Entity.METRIC));
+    when(taskRepository.findCommittedTask(taskId)).thenReturn(priorTask);
+    when(taskRepository.hydrateStoredTask(priorTask)).thenReturn(priorTask);
+
+    DelegateExecution execution = workflowExecution("approval", "<#E::metric::orders>");
+    String placeholder = JsonUtils.pojoToJson(new ReviewedRange(metricId, 0, 0, null));
+    when(execution.getVariable("approval_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE))
+        .thenReturn(placeholder);
+    when(execution.getVariable("global_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE))
+        .thenReturn(placeholder);
+    when(execution.getVariable("global_triggeringVersion")).thenReturn(0.3);
+    when(execution.getVariable("taskEntityId")).thenReturn(taskId.toString());
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class)) {
+      entity
+          .when(
+              () -> Entity.getEntity(any(MessageParser.EntityLink.class), eq(""), eq(Include.ALL)))
+          .thenReturn(current);
+      entity.when(() -> Entity.getEntityTypeFromObject(current)).thenReturn(Entity.METRIC);
+      entity.when(() -> Entity.getEntityRepository(Entity.METRIC)).thenReturn(repository);
+      entity.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
+      entity
+          .when(() -> Entity.findByNameOrNull(Entity.USER, "author", Include.ALL))
+          .thenReturn(new User().withName("author").withIsBot(false));
+
+      rollbackEntity.execute(execution);
+    }
+
+    Metric patched = capturedPatchedMetricById(repository, current);
+    assertEquals(EntityStatus.APPROVED, patched.getEntityStatus());
+    assertEquals("approved definition", patched.getDescription());
+    verify(execution).setVariable("rollbackAction", "rollback");
+    verify(execution).setVariable("rollbackToVersion", 0.2);
+  }
+
+  @Test
+  void rejectReviewedChangesUndoesListedTriggeringBotEditAndKeepsUnlistedBotEdit()
+      throws Exception {
+    UUID metricId = UUID.randomUUID();
+    String workflow = "MetricApprovalWorkflow";
+    Metric approved =
+        reviewedMetric(metricId, 0.2, REVIEWER, "approved definition")
+            .withDisplayName("original name")
+            .withIncrementalChangeDescription(statusChange(EntityStatus.APPROVED));
+    Metric listedBotEdit =
+        reviewedMetric(metricId, 0.3, "listed-bot-user", "bot definition")
+            .withDisplayName("original name")
+            .withChangeDescription(descriptionChange(0.2, "approved definition", "bot definition"));
+    Metric unlistedBotEdit =
+        reviewedMetric(metricId, 0.4, "unlisted-bot-user", "bot definition")
+            .withDisplayName("ingested name")
+            .withChangeDescription(
+                new ChangeDescription()
+                    .withPreviousVersion(0.3)
+                    .withFieldsUpdated(
+                        List.of(
+                            new FieldChange()
+                                .withName("displayName")
+                                .withOldValue("original name")
+                                .withNewValue("ingested name"))));
+    Metric current =
+        reviewedMetric(metricId, 0.5, "listed-bot-user", "bot definition")
+            .withDisplayName("ingested name")
+            .withEntityStatus(EntityStatus.IN_REVIEW)
+            .withImpersonatedBy(WorkflowEventConsumer.GOVERNANCE_BOT)
+            .withChangeDescription(statusChange(EntityStatus.IN_REVIEW).withPreviousVersion(0.4));
+    EntityRepository<Metric> repository =
+        repositoryWithReviewedHistory(current, approved, listedBotEdit, unlistedBotEdit);
+
+    DelegateExecution execution = workflowExecution("approval", "<#E::metric::orders>");
+    when(execution.getProcessDefinitionId()).thenReturn(workflow + ":1:12345");
+    when(execution.getVariable("global_changedByBot")).thenReturn("listed-bot-user");
+    when(execution.getVariable("approval_" + ApprovalCycle.REVIEWED_RANGE_VARIABLE))
+        .thenReturn(JsonUtils.pojoToJson(new ReviewedRange(metricId, 0.2, 0.5, null)));
+
+    try (MockedStatic<Entity> entity = mockStatic(Entity.class);
+        MockedStatic<GovernanceApprovalRegistry> registry =
+            mockStatic(GovernanceApprovalRegistry.class)) {
+      entity
+          .when(
+              () -> Entity.getEntity(any(MessageParser.EntityLink.class), eq(""), eq(Include.ALL)))
+          .thenReturn(current);
+      entity.when(() -> Entity.getEntityRepository(Entity.METRIC)).thenReturn(repository);
+      entity
+          .when(() -> Entity.findByNameOrNull(Entity.USER, "listed-bot-user", Include.ALL))
+          .thenReturn(new User().withName("listed-bot-user").withIsBot(true));
+      entity
+          .when(() -> Entity.findByNameOrNull(Entity.USER, "unlisted-bot-user", Include.ALL))
+          .thenReturn(new User().withName("unlisted-bot-user").withIsBot(true));
+      registry
+          .when(
+              () ->
+                  GovernanceApprovalRegistry.isTriggeringBotOfWorkflow(workflow, "listed-bot-user"))
+          .thenReturn(true);
+      registry
+          .when(
+              () ->
+                  GovernanceApprovalRegistry.isTriggeringBotOfWorkflow(
+                      workflow, "unlisted-bot-user"))
+          .thenReturn(false);
+
+      rollbackEntity.execute(execution);
+    }
+
+    Metric patched = capturedPatchedMetricById(repository, current);
+    assertEquals(EntityStatus.APPROVED, patched.getEntityStatus());
+    assertEquals("approved definition", patched.getDescription());
+    assertEquals("ingested name", patched.getDisplayName());
+  }
+
+  private DelegateExecution workflowExecution(String approvalNode, String entityLink)
+      throws Exception {
+    DelegateExecution execution = mock(DelegateExecution.class);
+    Expression inputNamespaces = mock(Expression.class);
+    injectField(rollbackEntity, "inputNamespaceMapExpr", inputNamespaces);
+    when(inputNamespaces.getValue(execution))
+        .thenReturn(Map.of("relatedEntity", "global", "updatedBy", approvalNode));
+    when(execution.getVariable("global_relatedEntity")).thenReturn(entityLink);
+    when(execution.getVariable(approvalNode + "_updatedBy")).thenReturn(REVIEWER);
+    return execution;
+  }
+
+  private EntityRepository<Metric> repositoryWithReviewedHistory(
+      Metric current, Metric... earlierVersions) {
+    EntityRepository<Metric> repository = repositoryWithHistory(current, earlierVersions);
+    when(repository.find(current.getId(), Include.ALL, false)).thenReturn(current);
+    when(repository.getPatchFields()).thenReturn(Fields.EMPTY_FIELDS);
+    when(repository.get(
+            isNull(),
+            eq(current.getId()),
+            eq(Fields.EMPTY_FIELDS),
+            eq(Include.NON_DELETED),
+            eq(false)))
+        .thenReturn(current);
+    return repository;
+  }
+
+  private Metric capturedPatchedMetricById(EntityRepository<Metric> repository, Metric current) {
+    ArgumentCaptor<JsonPatch> patchCaptor = ArgumentCaptor.forClass(JsonPatch.class);
+    verify(repository)
+        .patch(
+            isNull(),
+            eq(current.getId()),
+            eq(ChangeActor.system(REVIEWER, WorkflowEventConsumer.GOVERNANCE_BOT)),
+            patchCaptor.capture(),
+            isNull(),
+            any());
+    return applyPatch(current, patchCaptor.getValue());
+  }
+
+  private static ChangeDescription statusChange(EntityStatus status) {
+    return new ChangeDescription()
+        .withFieldsUpdated(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_ENTITY_STATUS)
+                    .withNewValue(status.value())));
+  }
+
+  private static ChangeDescription descriptionChange(
+      double previousVersion, String oldDescription, String newDescription) {
+    return new ChangeDescription()
+        .withPreviousVersion(previousVersion)
+        .withFieldsUpdated(
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_DESCRIPTION)
+                    .withOldValue(oldDescription)
+                    .withNewValue(newDescription)));
   }
 
   @SuppressWarnings("unchecked")

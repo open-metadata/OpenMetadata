@@ -52,6 +52,24 @@ describe('Breadcrumbs', () => {
     expect(screen.getByRole('link', { name: 'Personas' })).toBeInTheDocument();
   });
 
+  it('names a disabled icon-only item with its ariaLabel', () => {
+    render(
+      <Breadcrumbs
+        items={[
+          {
+            id: 'root',
+            label: null,
+            ariaLabel: 'Governance',
+            isDisabled: true,
+          },
+          { id: 'detail', label: 'Detail' },
+        ]}
+      />
+    );
+
+    expect(screen.getByText('Governance')).toHaveClass('tw:sr-only');
+  });
+
   it('keeps a disabled item inert after it collapses into the menu', async () => {
     const onAction = vi.fn();
     render(

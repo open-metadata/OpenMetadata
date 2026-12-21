@@ -26,8 +26,13 @@
  * `entityMatrix.ts`.
  */
 import { beforeEach, describe, expect, test } from 'vitest';
-import { page } from 'vitest/browser';
-import { DATA_CONSUMER } from '../fixtures/personas';
+import { Locator, page, userEvent } from 'vitest/browser';
+import { customProperty, serveEntityType } from '../fixtures/customProperties';
+import {
+  ALLOWED_EVERY_OPERATION,
+  DATA_CONSUMER,
+  DENIED_EVERY_OPERATION,
+} from '../fixtures/personas';
 import { scaled, suiteTimeout } from '../timeouts';
 import {
   addUpdateRemoveChildDescription,
@@ -42,6 +47,8 @@ import {
   followThenUnfollow,
   mountEntityPage,
   openChildrenTab,
+  openPicker,
+  PageConfig,
   setReplaceClearTier,
   setUserOwners,
   tagFqns,
@@ -49,6 +56,113 @@ import {
   upVoteThenDownVote,
   USERS,
 } from './entityMatrix';
+
+/** Asserts `locator` is shown when `open`, and absent otherwise. */
+const expectShown = (locator: Locator, open: boolean) =>
+  open
+    ? expect.element(locator).toBeVisible()
+    : expect.element(locator).not.toBeInTheDocument();
+
+/**
+ * The common checks of playwright/e2e/Features/Permissions/EntityPermissions.spec.ts:
+ * a user whose role allows, or denies, every entity operation finds every
+ * edit control on the page open, or closed. One custom property is served so
+ * its card is there to offer an edit or not. The page renders a loader until
+ * its permissions arrive, so the header `mountEntityPage` waits for means the
+ * controls below already reflect them.
+ *
+ * `manageMenuWhenDenied` is whether the page still renders the manage menu
+ * with everything denied (a table's export keeps it).
+ */
+export const describeEveryOperation = (
+  label: string,
+  config: PageConfig,
+  entityType: string,
+  manageMenuWhenDenied = false
+) => {
+  const property = customProperty('string', 'cp-every-operation');
+
+  describe.each([
+    ['allowed', ALLOWED_EVERY_OPERATION],
+    ['denied', DENIED_EVERY_OPERATION],
+  ] as const)(
+    `A ${label}, every operation %s`,
+    suiteTimeout(60_000),
+    (effect, persona) => {
+      const open = effect === 'allowed';
+
+      beforeEach(async () => {
+        serveEntityType(entityType, [property]);
+        await mountEntityPage(config, persona);
+      }, scaled(90_000));
+
+      test('edit controls on the header, tags, glossary terms, manage menu and custom properties', async () => {
+        for (const panel of [
+          'KnowledgePanel.Tags',
+          'KnowledgePanel.GlossaryTerms',
+        ]) {
+          await expect.element(page.getByTestId(panel)).toBeVisible();
+          await expectShown(
+            page.getByTestId(panel).getByTestId('add-tag'),
+            open
+          );
+        }
+        for (const control of ['edit-description', 'edit-tier', 'edit-owner']) {
+          await expectShown(page.getByTestId(control), open);
+        }
+
+        await expectShown(
+          page.getByTestId('manage-button'),
+          open || manageMenuWhenDenied
+        );
+        if (open || manageMenuWhenDenied) {
+          await openPicker(
+            page.getByTestId('manage-button'),
+            page.getByRole('menu')
+          );
+          for (const action of ['rename-button', 'delete-button']) {
+            await expectShown(page.getByRole('menu').getByTestId(action), open);
+          }
+          await userEvent.keyboard('{Escape}');
+
+          await expect.element(page.getByRole('menu')).not.toBeInTheDocument();
+        }
+
+        await userEvent.click(page.getByTestId('custom_properties'));
+        const card = page.getByTestId(`custom-property-${property.name}-card`);
+
+        await expect.element(card).toBeVisible();
+        // An empty property offers Add; one with a value offers its pencil.
+        await expectShown(
+          card
+            .getByTestId('edit-icon')
+            .or(card.getByTestId('add-value-button')),
+          open
+        );
+      });
+    }
+  );
+};
+
+/** The entity type a label's custom properties and permissions belong to. */
+const ENTITY_TYPES: Record<EntityLabel, string> = {
+  ApiEndpoint: 'apiEndpoint',
+  Chart: 'chart',
+  Container: 'container',
+  Dashboard: 'dashboard',
+  DashboardDataModel: 'dashboardDataModel',
+  Directory: 'directory',
+  File: 'file',
+  Metric: 'metric',
+  MlModel: 'mlmodel',
+  Pipeline: 'pipeline',
+  SearchIndex: 'searchIndex',
+  Spreadsheet: 'spreadsheet',
+  StoredProcedure: 'storedProcedure',
+  Table: 'table',
+  Topic: 'topic',
+  Worksheet: 'worksheet',
+};
 
 export const describeDataConsumerFlows = (label: EntityLabel) => {
   const config = entityConfig(label);
@@ -140,4 +254,6 @@ export const describeDataConsumerFlows = (label: EntityLabel) => {
         addUpdateRemoveChildDescription(row, child()));
     });
   });
+
+  describeEveryOperation(label, config, ENTITY_TYPES[label], label === 'Table');
 };

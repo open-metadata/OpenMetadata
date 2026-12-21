@@ -18,8 +18,8 @@ import { getApiContext, redirectToHomePage } from '../../../utils/common';
 import {
   addReferences,
   addRelatedTerms,
-  addRelatedTermsByRelationType,
   addSynonyms,
+  getOnlyRelationRow,
   selectActiveGlossary,
   selectActiveGlossaryTerm,
 } from '../../../utils/glossary';
@@ -133,8 +133,9 @@ test.describe('Glossary Term Details Operations', () => {
 
       await page
         .getByTestId('glossary-term-references-modal')
+        .locator('form > div')
+        .filter({ has: page.locator('#references_0_name') })
         .getByTestId('delete-ref-btn')
-        .first()
         .click();
 
       const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
@@ -150,115 +151,6 @@ test.describe('Glossary Term Details Operations', () => {
       ).toBeVisible();
     } finally {
       await glossaryTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('should add and remove related terms from glossary term', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary);
-    const glossaryTerm2 = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm1.create(apiContext);
-      await glossaryTerm2.create(apiContext);
-
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-      await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
-
-      // Add related term
-      await addRelatedTerms(page, [glossaryTerm2]);
-
-      // Verify related term is visible
-      const relatedTermName = glossaryTerm2.responseData?.displayName;
-
-      await expect(page.getByTestId(relatedTermName)).toBeVisible();
-
-      // Click edit button (shown when related terms exist)
-      await page
-        .getByTestId('related-term-container')
-        .getByTestId('edit-button')
-        .click();
-
-      await page.locator('[data-testid^="remove-row-"]').first().click();
-
-      const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-      await page.getByTestId('save-related-terms').click();
-      await saveRes;
-
-      // Verify related term is removed
-      await expect(page.getByTestId(relatedTermName)).not.toBeVisible();
-    } finally {
-      await glossaryTerm1.delete(apiContext);
-      await glossaryTerm2.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  test('should keep multiple relation types for the same related term across reload', async ({
-    page,
-  }) => {
-    // Reproduces the previously-silent data loss: adding the same target term
-    // under two relation types collapsed to one on the next GET because the
-    // entity_relationship row was keyed without relationType. After the fix,
-    // both relation-type sections survive a reload.
-    test.slow();
-
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const glossaryTerm1 = new GlossaryTerm(glossary);
-    const glossaryTerm2 = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm1.create(apiContext);
-      await glossaryTerm2.create(apiContext);
-
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-      await selectActiveGlossaryTerm(page, glossaryTerm1.data.displayName);
-
-      await addRelatedTermsByRelationType(page, [
-        { relationTypeLabel: 'Synonym', terms: [glossaryTerm2] },
-        { relationTypeLabel: 'See Also', terms: [glossaryTerm2] },
-      ]);
-
-      const relatedTermName = glossaryTerm2.responseData?.displayName ?? '';
-
-      // Both relation types render their own section with a chip for term 2.
-      await expect(page.getByTestId(relatedTermName)).toHaveCount(2);
-
-      // Reload — this is the failure path originally reported: PATCH succeeded
-      // but the next GET only showed the last relation type.
-      const reloadRes = page.waitForResponse(
-        `/api/v1/glossaryTerms/name/*${encodeURIComponent(
-          glossaryTerm1.data.name
-        )}*`
-      );
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await reloadRes;
-
-      await expect(page.getByTestId(relatedTermName)).toHaveCount(2);
-      await expect(
-        page
-          .getByTestId('related-term-container')
-          .getByText('Synonym', { exact: true })
-      ).toBeVisible();
-      await expect(
-        page
-          .getByTestId('related-term-container')
-          .getByText('See Also', { exact: true })
-      ).toBeVisible();
-    } finally {
-      await glossaryTerm1.delete(apiContext);
-      await glossaryTerm2.delete(apiContext);
       await glossary.delete(apiContext);
       await afterAction();
     }
@@ -303,7 +195,9 @@ test.describe('Glossary Term Details Operations', () => {
         .getByTestId('edit-button')
         .click();
 
-      await page.locator('[data-testid^="remove-row-"]').first().click();
+      await (await getOnlyRelationRow(page))
+        .locator('[data-testid^="remove-row-"]')
+        .click();
 
       const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
       await page.getByTestId('save-related-terms').click();

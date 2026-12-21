@@ -21,6 +21,7 @@ local composite action or reusable workflow. Writers stay on push / schedule
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import re
 import shlex
@@ -578,7 +579,7 @@ def test_merge_queue_smoke_uses_the_workflow_backend_image() -> None:
 def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests() -> None:
     jobs = load(WORKFLOWS / "ci-merge-queue.yml")["jobs"]
 
-    # Integration-test build runs once and shares its artifact across all 3 profiles.
+    # Integration-test build runs once and shares its artifact across both profiles.
     build_steps = java_steps("ci-merge-queue.yml", "integration-test-build")
     assert any(
         s.get("uses") == "./.github/actions/hydrate-maven-cache" for s in build_steps
@@ -589,24 +590,39 @@ def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests
         for s in build_steps
     )
 
+    # Lanes run offline from the bundle the build job verified, so they restore no Maven cache
+    # (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle).
     reusable_steps = load(WORKFLOWS / "reusable-java-integration-lanes.yml")["jobs"][
         "integration-test-lanes"
     ]["steps"]
-    assert any(
-        s.get("uses") == "./.github/actions/hydrate-maven-cache" for s in reusable_steps
-    )
     assert not any(
-        s.get("uses", "").startswith("actions/cache@")
-        and (s.get("with") or {}).get("path") == "~/.m2"
+        s.get("uses") == "./.github/actions/hydrate-maven-cache"
+        or s.get("uses", "").startswith(("actions/cache@", "actions/cache/restore@"))
         for s in reusable_steps
     )
+    [lane_run] = [s for s in reusable_steps if s.get("id") == "integration-tests"]
+    assert "mvn --offline" in lane_run["run"]
+    settings_index = next(
+        i
+        for i, s in enumerate(reusable_steps)
+        if s.get("uses") == "./.github/actions/maven-ci-settings"
+    )
+    assert settings_index < reusable_steps.index(lane_run)
+    [restore] = [
+        s for s in reusable_steps if s.get("name") == "Restore Integration Test Runtime"
+    ]
+    assert 'rm -rf "$HOME/.m2/repository"' in restore["run"]
+    assert "maven-repository.tar.zst" in restore["run"]
+
+    build_script = "\n".join(s.get("run", "") for s in build_steps)
+    assert "maven-repository.tar.zst" in build_script
+    assert "--offline" in build_script, "the build job must prove the bundle runs offline"
 
     rollup_needs = jobs["backend-checks-status"]["needs"]
     assert "integration-test-build" in rollup_needs
     for profile_job in (
         "it-mysql-elasticsearch",
-        "it-postgres-opensearch",
-        "it-postgres-elasticsearch-redis",
+        "it-postgres-opensearch-redis",
     ):
         assert profile_job in rollup_needs
         job = jobs[profile_job]
@@ -622,6 +638,112 @@ def test_unified_backend_workflow_builds_it_runtime_once_and_gates_on_unit_tests
             in job["if"]
         )
         assert job["with"]["artifact_name"] == "java-it-build-${{ github.run_id }}"
+
+
+@pytest.mark.parametrize("workflow", ["ci-merge-queue.yml", "ci-nightly.yml"])
+def test_it_build_checks_offline_every_profile_the_workflow_runs(workflow: str) -> None:
+    """A database profile the build job did not resolve and check offline could miss artifacts."""
+    jobs = load(WORKFLOWS / workflow)["jobs"]
+    [build] = [
+        step
+        for step in jobs["integration-test-build"]["steps"]
+        if step.get("uses") == "./.github/actions/java-integration-build"
+    ]
+    checked = json.loads(build["with"]["profiles"])
+    run = {
+        job["with"]["maven_profile"]
+        for job in jobs.values()
+        if job.get("uses") == "./.github/workflows/reusable-java-integration-lanes.yml"
+    }
+    assert len(checked) == len(set(checked))
+    assert set(checked) == run
+
+
+ACTIONS = ROOT / ".github" / "actions"
+CI_SETTINGS_ACTION = "./.github/actions/maven-ci-settings"
+# Deploys with the server credentials setup-java writes to ~/.m2/settings.xml, which `-s` replaces.
+CI_SETTINGS_EXEMPT = {"publish-maven-package.yml"}
+# `mvn --version` downloads nothing.
+_MVN = re.compile(
+    r"(^|[\s;|&(])(mvn(?!\s+(--version|-v)\b)|\./docker/run_local_docker\S*\.sh)\s",
+    re.MULTILINE,
+)
+
+
+def _runs_maven(step: dict) -> bool:
+    script = "\n".join(
+        line
+        for line in step.get("run", "").splitlines()
+        if not line.lstrip().startswith("#")
+    )
+    return bool(_MVN.search(script))
+
+
+def _local_action(step: dict) -> Path | None:
+    uses = step.get("uses", "")
+    return (
+        ACTIONS / uses.removeprefix("./.github/actions/")
+        if uses.startswith("./.github/actions/")
+        else None
+    )
+
+
+def _action_steps(action: Path) -> list[dict]:
+    return load(action / "action.yml")["runs"].get("steps", [])
+
+
+def _maven_settings_order(steps: list[dict]) -> tuple[int | None, int | None]:
+    """Index of the first step that sets the CI Maven settings and of the first that runs Maven."""
+    settings = maven = None
+    for index, step in enumerate(steps):
+        action = _local_action(step)
+        sets, runs = step.get("uses") == CI_SETTINGS_ACTION, _runs_maven(step)
+        if action is not None and action.name != "maven-ci-settings":
+            inner_settings, inner_maven = _maven_settings_order(_action_steps(action))
+            sets = inner_settings is not None
+            runs = inner_maven is not None and inner_settings is None
+        if sets and settings is None:
+            settings = index
+        if runs and maven is None:
+            maven = index
+    return settings, maven
+
+
+def _maven_jobs() -> list[tuple[str, list[dict]]]:
+    jobs = [
+        (f"{path.name}:{name}", job["steps"])
+        for path in sorted(WORKFLOWS.glob("*.yml"))
+        if path.name not in CI_SETTINGS_EXEMPT
+        for name, job in (load(path).get("jobs") or {}).items()
+        if "steps" in job
+    ]
+    jobs += [
+        (f"actions/{path.parent.name}", _action_steps(path.parent))
+        for path in sorted(ACTIONS.glob("*/action.yml"))
+    ]
+    return jobs
+
+
+def test_every_ci_maven_call_uses_the_ci_settings() -> None:
+    """Mirror, retries and checksums for every Maven download, and caches any job can reuse
+    (ADR:2026-12-03-integration-test-lanes-run-offline-from-a-verified-bundle)."""
+    unprotected = []
+    for name, steps in _maven_jobs():
+        settings, maven = _maven_settings_order(steps)
+        if (
+            maven is not None
+            and (settings is None or settings > maven)
+            and not name.startswith("actions/")
+        ):
+            unprotected.append(name)
+    assert unprotected == []
+
+
+def test_composite_actions_that_set_the_ci_settings_do_so_before_maven() -> None:
+    for name, steps in _maven_jobs():
+        settings, maven = _maven_settings_order(steps)
+        if name.startswith("actions/") and settings is not None:
+            assert maven is None or settings < maven, name
 
 
 # ---------------------------------------------------------------------------
@@ -647,8 +769,8 @@ def test_service_unit_tests_use_pom_forks_without_jacoco() -> None:
     assert not any(
         arg.startswith("-P") and "static-code-analysis" in arg for arg in command
     )
-    # Same suite as before: the whole service module, tests not skipped.
-    assert {"package", "-pl", "openmetadata-service", "-am"} <= set(command)
+    # The whole service and MCP modules, tests not skipped.
+    assert {"package", "-pl", "openmetadata-service,openmetadata-mcp", "-am"} <= set(command)
     assert not any(
         arg.startswith(("-DskipTests", "-Dmaven.test.skip")) for arg in command
     )
@@ -704,6 +826,13 @@ def test_java_checkstyle_is_unified_fail_fast_in_backend_job(workflow: str, job:
         s for s in report_steps if s.get("uses", "").startswith("actions/upload-artifact@")
     )
     assert "inputs.unit-tests-outcome == 'failure'" in reports["if"]
+    # Every module the unit job tests is summarized and uploaded.
+    command = mvn_command(stages[unit_tests])
+    summary = next(s["run"] for s in report_steps if "summarize_surefire.py" in s.get("run", ""))
+    for module in command[command.index("-pl") + 1].split(","):
+        reports_glob = f"{module}/target/surefire-reports/"
+        assert f'--report-glob "{reports_glob}TEST-*.xml"' in summary, module
+        assert reports_glob in reports["with"]["path"], module
 
 
 def test_ghcr_cache_pulls_authenticate_with_github_token() -> None:
@@ -734,13 +863,21 @@ def test_ghcr_cache_pulls_authenticate_with_github_token() -> None:
         s.get("uses", "").startswith("actions/cache/save@") for s in pw_steps
     )
 
+    # The integration-test lanes run offline from the build job's bundle and pull no GHCR cache,
+    # so they get no packages permission (least privilege).
+    lanes = load(WORKFLOWS / "reusable-java-integration-lanes.yml")
+    assert "packages" not in (lanes.get("permissions") or {})
+    for wf in ("ci-merge-queue.yml", "ci-nightly.yml"):
+        for job in load(WORKFLOWS / wf)["jobs"].values():
+            if job.get("uses") == "./.github/workflows/reusable-java-integration-lanes.yml":
+                assert "packages" not in (job.get("permissions") or {}), wf
+
     for wf in (
         "ci-pr.yml",
-        "reusable-java-integration-lanes.yml",
         "reusable-build-backend.yml",
         "ci-merge-queue.yml",
         "ci-nightly.yml",
-        "py-cli-e2e-tests-v2.yml",
+        "py-cli-e2e-tests-v1.yml",
     ):
         perms = load(WORKFLOWS / wf).get("permissions") or {}
         assert perms.get("packages") == "read", f"{wf} needs packages: read"

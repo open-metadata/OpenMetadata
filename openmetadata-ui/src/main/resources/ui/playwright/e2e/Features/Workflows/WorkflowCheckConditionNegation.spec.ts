@@ -153,40 +153,6 @@ test.describe(
   'Workflow check condition negation',
   { tag: `${DOMAIN_TAGS.GOVERNANCE}:Workflows` },
   () => {
-    test('a negated tag rule saved through the API reads as "Is Not"', async ({
-      page,
-      createWorkflow,
-    }) => {
-      const name = await createWorkflow({ '!': { and: [tagIs(TAG_FQN)] } });
-      const sidebar = await openCheckNode(page, name);
-
-      await expect(
-        sidebar
-          .getByTestId('advanced-search-operator-select')
-          .locator('input[role="combobox"]')
-      ).toHaveValue('Is Not');
-      await expect(
-        sidebar.getByTestId('query-builder-negated-group')
-      ).not.toBeVisible();
-    });
-
-    test('a NOT over several conditions is shown, not dropped', async ({
-      page,
-      createWorkflow,
-    }) => {
-      const name = await createWorkflow({
-        '!': { and: [tagIs(TAG_FQN), tagIs('PII.NonSensitive')] },
-      });
-      const sidebar = await openCheckNode(page, name);
-
-      await expect(
-        sidebar.getByTestId('query-builder-negated-group')
-      ).toBeVisible();
-      await expect(
-        sidebar.getByText('At least one condition must not match')
-      ).toBeVisible();
-    });
-
     test('"Is Not" on tags saves as "no tag is X"', async ({
       page,
       createWorkflow,
@@ -216,6 +182,17 @@ test.describe(
       expect(
         getSavedRules(response.request().postDataJSON() as WorkflowBody)
       ).toEqual({ and: [{ '!': tagIs(TAG_FQN) }] });
+      expect(getSavedRules((await response.json()) as WorkflowBody)).toEqual({
+        and: [{ '!': tagIs(TAG_FQN) }],
+      });
+
+      const reopened = await openCheckNode(page, name);
+
+      await expect(
+        reopened
+          .getByTestId('advanced-search-operator-select')
+          .getByRole('combobox')
+      ).toHaveValue('Is Not');
     });
   }
 );

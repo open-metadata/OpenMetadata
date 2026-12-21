@@ -1,10 +1,14 @@
 package org.openmetadata.sdk.services.dataassets;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.data.CreateTableProfile;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.tests.CustomMetric;
+import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.DataModel;
 import org.openmetadata.schema.type.TableData;
 import org.openmetadata.schema.type.TableJoins;
@@ -104,7 +108,7 @@ public class TableService extends EntityServiceBase<Table> {
           httpClient.executeForString(
               HttpMethod.GET, basePath + "/" + id + "/columns", null, builder.build());
       return objectMapper.readValue(json, TableColumnList.class);
-    } catch (Exception e) {
+    } catch (JsonProcessingException e) {
       throw new OpenMetadataException("Failed to get columns: " + e.getMessage(), e);
     }
   }
@@ -145,22 +149,13 @@ public class TableService extends EntityServiceBase<Table> {
    * @param updateColumn UpdateColumn request with fields to update
    * @return Updated Column
    */
-  public org.openmetadata.schema.type.Column updateColumn(
+  public Column updateColumn(
       String columnFqn, org.openmetadata.schema.api.data.UpdateColumn updateColumn)
       throws OpenMetadataException {
-    try {
-      // URL encode the FQN
-      String encodedFqn = java.net.URLEncoder.encode(columnFqn, "UTF-8");
-      RequestOptions options = RequestOptions.builder().queryParam("entityType", "table").build();
-      return httpClient.execute(
-          HttpMethod.PUT,
-          "/v1/columns/name/" + encodedFqn,
-          updateColumn,
-          org.openmetadata.schema.type.Column.class,
-          options);
-    } catch (Exception e) {
-      throw new OpenMetadataException("Failed to update column: " + e.getMessage(), e);
-    }
+    String encodedFqn = URLEncoder.encode(columnFqn, StandardCharsets.UTF_8);
+    RequestOptions options = RequestOptions.builder().queryParam("entityType", "table").build();
+    return httpClient.execute(
+        HttpMethod.PUT, "/v1/columns/name/" + encodedFqn, updateColumn, Column.class, options);
   }
 
   // ===================================================================
@@ -370,7 +365,7 @@ public class TableService extends EntityServiceBase<Table> {
               .getTypeFactory()
               .constructCollectionType(
                   java.util.List.class, org.openmetadata.schema.type.PipelineObservability.class));
-    } catch (Exception e) {
+    } catch (JsonProcessingException e) {
       throw new OpenMetadataException("Failed to get pipeline observability: " + e.getMessage(), e);
     }
   }
@@ -386,13 +381,9 @@ public class TableService extends EntityServiceBase<Table> {
    * @return CSV string with table columns
    */
   public String exportCsv(String tableName) throws OpenMetadataException {
-    try {
-      String encodedName = java.net.URLEncoder.encode(tableName, "UTF-8");
-      return httpClient.executeForString(
-          HttpMethod.GET, basePath + "/name/" + encodedName + "/export", null, null);
-    } catch (Exception e) {
-      throw new OpenMetadataException("Failed to export CSV: " + e.getMessage(), e);
-    }
+    String encodedName = URLEncoder.encode(tableName, StandardCharsets.UTF_8);
+    return httpClient.executeForString(
+        HttpMethod.GET, basePath + "/name/" + encodedName + "/export", null, null);
   }
 
   /**
@@ -402,13 +393,9 @@ public class TableService extends EntityServiceBase<Table> {
    * @return Job ID for async export
    */
   public String exportCsvAsync(String tableName) throws OpenMetadataException {
-    try {
-      String encodedName = java.net.URLEncoder.encode(tableName, "UTF-8");
-      return httpClient.executeForString(
-          HttpMethod.GET, basePath + "/name/" + encodedName + "/exportAsync", null, null);
-    } catch (Exception e) {
-      throw new OpenMetadataException("Failed to export CSV async: " + e.getMessage(), e);
-    }
+    String encodedName = URLEncoder.encode(tableName, StandardCharsets.UTF_8);
+    return httpClient.executeForString(
+        HttpMethod.GET, basePath + "/name/" + encodedName + "/exportAsync", null, null);
   }
 
   /**
@@ -421,15 +408,11 @@ public class TableService extends EntityServiceBase<Table> {
    */
   public String importCsv(String tableName, String csv, boolean dryRun)
       throws OpenMetadataException {
-    try {
-      String encodedName = java.net.URLEncoder.encode(tableName, "UTF-8");
-      RequestOptions options =
-          RequestOptions.builder().queryParam("dryRun", String.valueOf(dryRun)).build();
-      return httpClient.executeForString(
-          HttpMethod.PUT, basePath + "/name/" + encodedName + "/import", csv, options);
-    } catch (Exception e) {
-      throw new OpenMetadataException("Failed to import CSV: " + e.getMessage(), e);
-    }
+    String encodedName = URLEncoder.encode(tableName, StandardCharsets.UTF_8);
+    RequestOptions options =
+        RequestOptions.builder().queryParam("dryRun", String.valueOf(dryRun)).build();
+    return httpClient.executeForString(
+        HttpMethod.PUT, basePath + "/name/" + encodedName + "/import", csv, options);
   }
 
   /**
@@ -440,12 +423,8 @@ public class TableService extends EntityServiceBase<Table> {
    * @return Job ID for async import
    */
   public String importCsvAsync(String tableName, String csv) throws OpenMetadataException {
-    try {
-      String encodedName = java.net.URLEncoder.encode(tableName, "UTF-8");
-      return httpClient.executeForString(
-          HttpMethod.PUT, basePath + "/name/" + encodedName + "/importAsync", csv, null);
-    } catch (Exception e) {
-      throw new OpenMetadataException("Failed to import CSV async: " + e.getMessage(), e);
-    }
+    String encodedName = URLEncoder.encode(tableName, StandardCharsets.UTF_8);
+    return httpClient.executeForString(
+        HttpMethod.PUT, basePath + "/name/" + encodedName + "/importAsync", csv, null);
   }
 }

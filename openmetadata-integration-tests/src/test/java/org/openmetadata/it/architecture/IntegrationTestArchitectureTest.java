@@ -1,0 +1,211 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.it.architecture;
+
+import com.tngtech.archunit.core.domain.JavaClass;
+import com.tngtech.archunit.core.domain.JavaClasses;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Set;
+import java.util.SortedSet;
+import java.util.TreeSet;
+import java.util.function.Predicate;
+import java.util.stream.Stream;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.service.architecture.TestGuardrailSupport;
+
+/**
+ * Enforces non-flaky, parallel-safe guardrails on {@code openmetadata-integration-tests} classes
+ * using a frozen baseline that can only shrink
+ * (ADR:2026-12-20-java-test-guardrails-freeze-legacy-debt).
+ */
+class IntegrationTestArchitectureTest {
+  private static final String BASELINE_RESOURCE = "test-guardrails/it-test-baseline.json";
+  private static final Predicate<String> IT_NAMES = TestGuardrailSupport.IT_TEST_NAME;
+  private static final String SHARED_ENTITIES = "org.openmetadata.it.bootstrap.SharedEntities";
+  private static final String BASE_ENTITY_IT = "org.openmetadata.it.tests.BaseEntityIT";
+  private static final String SERVICE_PACKAGE = "org.openmetadata.service";
+  private static final String RDF_AGENT_ENDPOINT = "/v1/rdf/sparql/agent";
+  private static final String JAVA_EXTENSION = ".java";
+  private static final Set<String> EXCLUDED =
+      Set.of(IntegrationTestArchitectureTest.class.getName());
+  private static final JavaClasses CLASSES =
+      TestGuardrailSupport.importModuleTestClasses(IntegrationTestArchitectureTest.class);
+  private static final Map<String, Set<String>> BASELINE =
+      TestGuardrailSupport.loadBaseline(IntegrationTestArchitectureTest.class, BASELINE_RESOURCE);
+
+  @BeforeAll
+  static void updateBaselineIfRequested() {
+    final String output = System.getProperty("testGuardrails.updateItBaseline");
+    if (output != null && !output.isBlank()) {
+      TestGuardrailSupport.writeBaseline(Paths.get(output), collectCurrentRules());
+    }
+  }
+
+  private static Map<String, SortedSet<String>> collectCurrentRules() {
+    final Map<String, SortedSet<String>> current = new LinkedHashMap<>();
+    collectConcurrencyRules(current);
+    collectIsolationAndLayoutRules(current);
+    return current;
+  }
+
+  private static void collectConcurrencyRules(final Map<String, SortedSet<String>> current) {
+    current.put(
+        "no_thread_sleep", TestGuardrailSupport.classesCallingSleep(CLASSES, IT_NAMES, EXCLUDED));
+    current.put(
+        "no_isolated_lock",
+        TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, IT_NAMES, EXCLUDED));
+    current.put(
+        "no_test_ordering",
+        TestGuardrailSupport.classesWithTestOrdering(CLASSES, IT_NAMES, EXCLUDED));
+    current.put(
+        "no_mutable_static_fields",
+        TestGuardrailSupport.classesWithMutableStaticFields(CLASSES, IT_NAMES, EXCLUDED));
+  }
+
+  private static void collectIsolationAndLayoutRules(final Map<String, SortedSet<String>> current) {
+    current.put(
+        "no_shared_entities",
+        TestGuardrailSupport.classesDependingOn(CLASSES, IT_NAMES, EXCLUDED, SHARED_ENTITIES));
+    current.put(
+        "no_new_base_entity_it",
+        TestGuardrailSupport.classesExtending(CLASSES, IT_NAMES, EXCLUDED, BASE_ENTITY_IT));
+    current.put(
+        "no_it_in_service_package",
+        TestGuardrailSupport.classesInPackage(CLASSES, IT_NAMES, EXCLUDED, SERVICE_PACKAGE));
+  }
+
+  @Test
+  void integrationTestsDoNotSleep() {
+    TestGuardrailSupport.assertNoNewViolations(
+        "no_thread_sleep",
+        TestGuardrailSupport.classesCallingSleep(CLASSES, IT_NAMES, EXCLUDED),
+        BASELINE,
+        "Use Awaitility.await() (pollDelay ZERO via TestSuiteBootstrap) on an owned condition instead of Thread.sleep / TimeUnit.sleep.");
+  }
+
+  @Test
+  void integrationTestsDoNotAddConcurrencyLocks() {
+    TestGuardrailSupport.assertNoNewViolations(
+        "no_isolated_lock",
+        TestGuardrailSupport.classesWithConcurrencyLocks(CLASSES, IT_NAMES, EXCLUDED),
+        BASELINE,
+        "Isolate data with TestNamespace instead of locking the shared IT server with @Isolated, @ResourceLock, or @Execution(SAME_THREAD).");
+  }
+
+  @Test
+  void integrationTestsDoNotAddTestOrdering() {
+    TestGuardrailSupport.assertNoNewViolations(
+        "no_test_ordering",
+        TestGuardrailSupport.classesWithTestOrdering(CLASSES, IT_NAMES, EXCLUDED),
+        BASELINE,
+        "Each IT method must create its own data in TestNamespace and run independently without @TestMethodOrder or @Order.");
+  }
+
+  @Test
+  void integrationTestsDoNotAddMutableStaticFields() {
+    TestGuardrailSupport.assertNoNewViolations(
+        "no_mutable_static_fields",
+        TestGuardrailSupport.classesWithMutableStaticFields(CLASSES, IT_NAMES, EXCLUDED),
+        BASELINE,
+        "Use instance fields or TestNamespace instead of mutable static fields in IT classes.");
+  }
+
+  @Test
+  void integrationTestsDoNotAddSharedEntitiesDependencies() {
+    TestGuardrailSupport.assertNoNewViolations(
+        "no_shared_entities",
+        TestGuardrailSupport.classesDependingOn(CLASSES, IT_NAMES, EXCLUDED, SHARED_ENTITIES),
+        BASELINE,
+        "Create owned entities inside TestNamespace instead of depending on SharedEntities.");
+  }
+
+  @Test
+  void integrationTestsDoNotAddNewBaseEntityItSubclasses() {
+    TestGuardrailSupport.assertNoNewViolations(
+        "no_new_base_entity_it",
+        TestGuardrailSupport.classesExtending(CLASSES, IT_NAMES, EXCLUDED, BASE_ENTITY_IT),
+        BASELINE,
+        "Do not add new BaseEntityIT subclasses (200+ inherited HTTP tests per entity); write focused API tests instead.");
+  }
+
+  @Test
+  void integrationTestsDoNotResideInServicePackages() {
+    TestGuardrailSupport.assertNoNewViolations(
+        "no_it_in_service_package",
+        TestGuardrailSupport.classesInPackage(CLASSES, IT_NAMES, EXCLUDED, SERVICE_PACKAGE),
+        BASELINE,
+        "Place new integration tests under org.openmetadata.it.., not org.openmetadata.service.., and test through the public API.");
+  }
+
+  @Test
+  void rdfAgentSparqlTestsMustBeIsolated() {
+    final SortedSet<String> unisolated = new TreeSet<>();
+    for (final String className : findRdfAgentSparqlTestClasses()) {
+      final JavaClass javaClass = CLASSES.get(className);
+      if (!TestGuardrailSupport.isAnnotatedWithIsolated(javaClass)) {
+        unisolated.add(className);
+      }
+    }
+    TestGuardrailSupport.assertNoNewViolations(
+        "rdf_agent_sparql_requires_isolation",
+        unisolated,
+        Map.of(),
+        "ITs querying /v1/rdf/sparql/agent read global RdfProjectionStateResolver readiness and must be annotated with @Isolated.");
+  }
+
+  private static SortedSet<String> findRdfAgentSparqlTestClasses() {
+    final Path sourceRoot = resolveItSourceRoot();
+    final SortedSet<String> matched = new TreeSet<>();
+    try (Stream<Path> walk = Files.walk(sourceRoot)) {
+      walk.filter(IntegrationTestArchitectureTest::isItSourceFile)
+          .forEach(path -> collectIfRdfAgent(sourceRoot, path, matched));
+    } catch (final IOException ex) {
+      throw new IllegalStateException("Failed to scan IT sources under " + sourceRoot, ex);
+    }
+    return matched;
+  }
+
+  private static boolean isItSourceFile(final Path path) {
+    final String fileName = path.getFileName().toString();
+    return fileName.endsWith(JAVA_EXTENSION)
+        && IT_NAMES.test(fileName.substring(0, fileName.length() - JAVA_EXTENSION.length()));
+  }
+
+  private static void collectIfRdfAgent(
+      final Path sourceRoot, final Path javaFile, final SortedSet<String> matched) {
+    try {
+      final String content = Files.readString(javaFile);
+      if (content.contains("\"" + RDF_AGENT_ENDPOINT + "\"")) {
+        final String rel = sourceRoot.relativize(javaFile).toString();
+        final String fqcn =
+            rel.substring(0, rel.length() - JAVA_EXTENSION.length()).replace('/', '.');
+        matched.add(fqcn);
+      }
+    } catch (final IOException ex) {
+      throw new IllegalStateException("Failed to read " + javaFile, ex);
+    }
+  }
+
+  private static Path resolveItSourceRoot() {
+    final Path local = Paths.get("src/test/java");
+    final Path fromRepoRoot = Paths.get("openmetadata-integration-tests/src/test/java");
+    return Files.isDirectory(local) ? local : fromRepoRoot;
+  }
+}

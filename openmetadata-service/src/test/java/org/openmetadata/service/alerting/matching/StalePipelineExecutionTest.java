@@ -112,19 +112,27 @@ class StalePipelineExecutionTest {
   @Test
   @DisplayName("only notification and observability subscriptions suppress history")
   void watermarkAppliesOnlyToAlertingSubscriptions() {
-    assertTrue(
-        AlertMatching.alertingWatermark(subscription(AlertType.OBSERVABILITY), WATERMARK) != null);
-    assertTrue(
-        AlertMatching.alertingWatermark(subscription(AlertType.NOTIFICATION), WATERMARK) != null);
-    assertFalse(AlertMatching.alertingWatermark(subscription(AlertType.CUSTOM), WATERMARK) != null);
-    assertFalse(
-        AlertMatching.alertingWatermark(
-                subscription(AlertType.GOVERNANCE_WORKFLOW_CHANGE_EVENT), WATERMARK)
-            != null);
+    ChangeEvent stale =
+        pipelineStatusEvent(status(WATERMARK - 40 * 24 * HOUR, WATERMARK - 40 * 24 * HOUR));
+    assertFalse(sends(AlertType.OBSERVABILITY, stale));
+    assertFalse(sends(AlertType.NOTIFICATION, stale));
+    assertTrue(sends(AlertType.CUSTOM, stale));
+    assertTrue(sends(AlertType.GOVERNANCE_WORKFLOW_CHANGE_EVENT, stale));
   }
 
-  private static EventSubscription subscription(AlertType alertType) {
-    return new EventSubscription().withId(UUID.randomUUID()).withAlertType(alertType);
+  private static boolean sends(AlertType alertType, ChangeEvent event) {
+    FilteringRules anyPipelineEvent =
+        new FilteringRules()
+            .withResources(List.of("pipeline"))
+            .withRules(Collections.emptyList())
+            .withActions(Collections.emptyList());
+    EventSubscription subscription =
+        new EventSubscription()
+            .withId(UUID.randomUUID())
+            .withAlertType(alertType)
+            .withFilteringRules(anyPipelineEvent);
+    return AlertMatching.alertFilter(subscription, WATERMARK, AlertMatching.LOG_EVALUATION_ERROR)
+        .test(event);
   }
 
   @Test

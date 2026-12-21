@@ -11,10 +11,9 @@
  *  limitations under the License.
  */
 
-import githubShortcodes from 'emojibase-data/en/shortcodes/github.json';
-import emojiHexcodes from 'emojibase-data/meta/hexcodes.json';
 import { findLastIndex, isEmpty, sumBy } from 'lodash';
 import { Marked, Renderer } from 'marked';
+import emojiShortcodes from '../constants/common/emojiShortcodes.json';
 import { ENTITY_URL_MAP } from '../constants/Feeds.constants';
 import {
   getEntityDetail,
@@ -181,24 +180,9 @@ export const isHTMLString = (content: string) => {
   }
 };
 
-const shortcodeEntries: [string, string | string[]][] =
-  Object.entries(githubShortcodes);
-const emojiVariants: Record<string, Record<string, number>> = emojiHexcodes;
-
-const emojiByShortcode = new Map(
-  shortcodeEntries.flatMap(([hexcode, names]) => {
-    // Use the fully qualified sequence so text-default characters render as emoji.
-    const fullyQualified = Object.entries(emojiVariants[hexcode] ?? {}).find(
-      ([, qualification]) => qualification === 0
-    )?.[0];
-    const codepoints = (fullyQualified ?? hexcode)
-      .split('-')
-      .map((value) => parseInt(value, 16));
-    const emoji = String.fromCodePoint(...codepoints);
-    const aliases = typeof names === 'string' ? [names] : names;
-
-    return aliases.map((name) => [name, emoji] as const);
-  })
+// Generated from emojibase-data by scripts/generate-emoji-shortcodes.mjs.
+const emojiByShortcode = new Map<string, string>(
+  Object.entries(emojiShortcodes)
 );
 const defaultMarkdownRenderer = new Renderer();
 
@@ -349,9 +333,10 @@ const cutTextNode = (node: Text, remaining: number): Node => {
 
   const slicedText = node.data.slice(0, remaining);
   const lastSpaceIndex = slicedText.lastIndexOf(' ');
-  node.data = `${
-    lastSpaceIndex > 0 ? slicedText.slice(0, lastSpaceIndex) : slicedText
-  }...`;
+  const keptText =
+    lastSpaceIndex > 0 ? slicedText.slice(0, lastSpaceIndex) : slicedText;
+  // Trailing punctuation before the ellipsis reads as "Pylon...." or "a,...".
+  node.data = `${keptText.replace(/[\s.,;:]+$/, '')}...`;
 
   return node;
 };
@@ -501,7 +486,11 @@ export const getTrimmedHtmlContent = (html: string, limit: number) => {
   return doc.body.innerHTML;
 };
 
-/** Text, mentions and embedded media count as content; layout-only markup does not. */
+/**
+ * Text, mentions, embedded media and math blocks count as content; layout-only
+ * markup does not. A math block keeps its equation in an attribute, so it has no text;
+ * an untouched one (the slash command inserts `math_equation=""`) is not content.
+ */
 export const isDescriptionContentEmpty = (content: string) => {
   if (isEmpty(content)) {
     return true;
@@ -512,7 +501,7 @@ export const isDescriptionContentEmpty = (content: string) => {
   return (
     !doc.body.textContent?.trim() &&
     !doc.body.querySelector(
-      'img, video, audio, iframe, hr, [data-type="mention"], [data-type="file-attachment"]'
+      'img, video, audio, iframe, hr, block-math-equation:not([math_equation=""]), [data-type="mention"], [data-type="file-attachment"]'
     )
   );
 };

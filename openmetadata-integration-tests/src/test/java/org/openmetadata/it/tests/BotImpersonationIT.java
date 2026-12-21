@@ -1157,6 +1157,27 @@ public class BotImpersonationIT {
   }
 
   @Test
+  void test_impersonatedTableEdit_isCreditedToTheTargetAndNamesTheBot(TestNamespace ns) {
+    User target = createRegularUser(ns, "tableedit");
+    Impersonation impersonation = impersonating(ns, "tableedit", target);
+    DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    Table table = SdkClients.adminClient().tables().create(tableRequest(ns, schema, "impedit"));
+
+    impersonation
+        .viaBot()
+        .tables()
+        .patch(table.getId().toString(), descriptionPatch("Written by the bot for the user"));
+
+    assertEquals(
+        List.of(
+            new VersionAuthor(0.2, target.getName(), impersonation.bot()),
+            new VersionAuthor(0.1, ADMIN_USER_NAME, null)),
+        versionAuthors(SdkClients.adminClient().tables().getVersionList(table.getId())),
+        "The bot's edit must be credited to the user and name the bot; the create names no bot");
+  }
+
+  @Test
   void test_editUndoneInItsSession_keepsTheBotOfTheVersionItReturnsTo(TestNamespace ns) {
     User target = createRegularUser(ns, "undo");
     Impersonation impersonation = impersonating(ns, "undo", target);

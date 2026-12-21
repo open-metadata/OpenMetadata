@@ -185,7 +185,12 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
        - Correlation: WHERE inner.dimension = outer.dimension
        - dimension_col_name should be a string column name
     """
-    col = compiler.process(elements.clauses.clauses[0])
+    # Render the column without its table: the profiler's column is bound to the
+    # schema-qualified table, and `s.t.col` inside the derived table below does not
+    # name that table, so MySQL resolved it to the outer query's current row and every
+    # percentile came back as the first row's value. Unqualified, it binds to the
+    # innermost FROM; the outer select then reads the value through `temp`.
+    col = compiler.process(elements.clauses.clauses[0], **{**kwargs, "include_table": False})
     table = elements.clauses.clauses[1].value
     percentile = elements.clauses.clauses[2].value
 
@@ -199,10 +204,10 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
         # Filter subquery by dimension: WHERE inner.dim = outer.dim
         return """
         (SELECT
-            {col}
+            temp.percentile_value
         FROM (
             SELECT
-                {col},
+                {col} AS percentile_value,
                 ROW_NUMBER() OVER (ORDER BY {col}) AS row_num,
                 COUNT(*) OVER () AS total_count
             FROM `{table}` AS median_inner
@@ -218,10 +223,10 @@ def _(elements, compiler, **kwargs):  # pylint: disable=unused-argument
         # evaluated relative to the outer WHERE).
         return """
         (SELECT
-            {col}
+            temp.percentile_value
         FROM (
             SELECT
-                {col},
+                {col} AS percentile_value,
                 ROW_NUMBER() OVER (ORDER BY {col}) AS row_num,
                 COUNT(*) OVER () AS total_count
             FROM `{table}`

@@ -3,6 +3,8 @@ package org.openmetadata.service.governance.workflows;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.RETURNS_DEEP_STUBS;
 import static org.mockito.Mockito.RETURNS_SELF;
 import static org.mockito.Mockito.mock;
@@ -17,6 +19,7 @@ import java.util.Map;
 import org.flowable.engine.RepositoryService;
 import org.flowable.engine.RuntimeService;
 import org.flowable.engine.repository.ProcessDefinition;
+import org.flowable.engine.runtime.Execution;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.engine.runtime.ProcessInstanceBuilder;
 import org.flowable.eventsubscription.api.EventSubscription;
@@ -59,6 +62,8 @@ class WorkflowSignalDispatcherTest {
   }
 
   private static final String SIGNAL = "domain-entityCreated";
+  private static final String WORKFLOW = "wf";
+  private static final String TRIGGER_KEY = "wfTrigger";
   private static final Map<String, Object> VARIABLES =
       Map.of("global_relatedEntity", "<#E::domain::marked>");
 
@@ -128,6 +133,38 @@ class WorkflowSignalDispatcherTest {
 
     verify(builder, never()).start();
     verify(runtime.createEventSubscriptionQuery().eventType("signal").eventName(SIGNAL)).list();
+  }
+
+  // The trigger stays active while its workflow is suspended, so the start is refused on the
+  // workflow's main definition
+  // (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started).
+  @Test
+  void startOfATriggerWhoseWorkflowIsSuspendedTakesNoSignal() {
+    subscriptionsRead(List.of(startSubscription("sub-v1", "trigger:1", "trigger-start")));
+    definition("trigger:1", active("trigger:1"));
+    mainDefinitionSuspended();
+
+    dispatcher().dispatch(SIGNAL, VARIABLES);
+
+    verify(builder, never()).start();
+  }
+
+  @Test
+  void openRunOfASuspendedWorkflowStillTakesItsSignal() {
+    EventSubscription waiting = startSubscription("sub-run", "trigger:1", "wait-for-signal");
+    when(waiting.getExecutionId()).thenReturn("execution-1");
+    subscriptionsRead(List.of(waiting));
+    definition("trigger:1", active("trigger:1"));
+    mainDefinitionSuspended();
+    Execution execution = mock(Execution.class);
+    when(execution.getId()).thenReturn("execution-1");
+    when(runtime.createExecutionQuery().executionId("execution-1").singleResult())
+        .thenReturn(execution);
+
+    dispatcher().dispatch(SIGNAL, VARIABLES);
+
+    verify(runtime).signalEventReceived(eq(SIGNAL), eq("execution-1"), anyMap());
+    verify(builder, never()).start();
   }
 
   @Test
@@ -206,7 +243,19 @@ class WorkflowSignalDispatcherTest {
   private static ProcessDefinition active(String id) {
     ProcessDefinition definition = mock(ProcessDefinition.class);
     when(definition.getId()).thenReturn(id);
+    when(definition.getKey()).thenReturn(TRIGGER_KEY);
     return definition;
+  }
+
+  private void mainDefinitionSuspended() {
+    ProcessDefinition main = mock(ProcessDefinition.class);
+    when(main.isSuspended()).thenReturn(true);
+    when(repository
+            .createProcessDefinitionQuery()
+            .processDefinitionKey(WORKFLOW)
+            .latestVersion()
+            .singleResult())
+        .thenReturn(main);
   }
 
   private static EventSubscription startSubscription(

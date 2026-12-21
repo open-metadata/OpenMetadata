@@ -35,6 +35,7 @@ import {
   stripMarkdown,
 } from './RichTextStringUtils';
 import {
+  bytesToSize,
   escapeESReservedCharacters,
   formatJsonString,
   getBase64EncodedString,
@@ -42,12 +43,14 @@ import {
   getEncodedFqn,
   getPermissionErrorText,
   getQueryWithSlash,
+  getSafeEmbedUrl,
   getSafeHttpUrl,
   jsonToCSV,
   ordinalize,
   removeAttachmentsWithoutUrl,
   replaceCallback,
   slugify,
+  toUniqueKeys,
 } from './StringUtils';
 
 describe('StringUtils', () => {
@@ -90,15 +93,15 @@ describe('StringUtils', () => {
     it('should return a hexadecimal string between 0 and f when character is x', () => {
       const result = replaceCallback('x');
 
-      expect(parseInt(result, 16)).toBeGreaterThanOrEqual(0);
-      expect(parseInt(result, 16)).toBeLessThanOrEqual(15);
+      expect(Number.parseInt(result, 16)).toBeGreaterThanOrEqual(0);
+      expect(Number.parseInt(result, 16)).toBeLessThanOrEqual(15);
     });
 
     it('should return a hexadecimal string between 8 and b when character is not x', () => {
       const result = replaceCallback('y');
 
-      expect(parseInt(result, 16)).toBeGreaterThanOrEqual(8);
-      expect(parseInt(result, 16)).toBeLessThanOrEqual(11);
+      expect(Number.parseInt(result, 16)).toBeGreaterThanOrEqual(8);
+      expect(Number.parseInt(result, 16)).toBeLessThanOrEqual(11);
     });
   });
 
@@ -685,6 +688,61 @@ describe('StringUtils', () => {
       'not a url',
     ])('should return undefined for unsafe or invalid URL %s', (url) => {
       expect(getSafeHttpUrl(url)).toBeUndefined();
+    });
+  });
+
+  describe('getSafeEmbedUrl', () => {
+    it('should return an http(s) URL on another origin unchanged', () => {
+      expect(getSafeEmbedUrl('https://www.youtube.com/embed/abc')).toBe(
+        'https://www.youtube.com/embed/abc'
+      );
+    });
+
+    it.each([
+      undefined,
+      'javascript:alert(1)',
+      'not a url',
+      `${window.location.origin}/settings`,
+      window.location.origin.toUpperCase(),
+    ])('should return undefined for a non-web or same-origin URL %s', (url) => {
+      expect(getSafeEmbedUrl(url)).toBeUndefined();
+    });
+  });
+
+  describe('bytesToSize', () => {
+    it.each([null, undefined])(
+      'should return the no-data placeholder for %s',
+      (bytes) => {
+        expect(bytesToSize(bytes)).toBe('--');
+      }
+    );
+
+    it.each([
+      [0, '0 Bytes'],
+      [512, '512 Bytes'],
+      [2048, '2.00 KB'],
+      [-1, 'N/A'],
+    ])('should format %s as %s', (bytes, expected) => {
+      expect(bytesToSize(bytes)).toBe(expected);
+    });
+  });
+
+  describe('toUniqueKeys', () => {
+    it('keeps distinct values as they are', () => {
+      expect(toUniqueKeys(['a', 'b'])).toEqual(['a', 'b']);
+    });
+
+    it('gives each repeat of a value its own key', () => {
+      const keys = toUniqueKeys(['a', 'b', 'a', 'a']);
+
+      expect(keys[0]).toBe('a');
+      expect(new Set(keys).size).toBe(4);
+    });
+
+    it('does not collide a repeat with a value that looks like one', () => {
+      const keys = toUniqueKeys(['a', 'a', 'a#2']);
+
+      expect(new Set(keys).size).toBe(3);
     });
   });
 });

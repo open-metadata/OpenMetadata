@@ -305,9 +305,7 @@ export const getTableDetailPageBaseTabs = ({
       key: EntityTabs.ACTIVITY_FEED,
       children: (
         <ActivityFeedTab
-          refetchFeed
           columns={tableDetails?.columns}
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.TABLE}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}

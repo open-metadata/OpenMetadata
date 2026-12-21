@@ -11,6 +11,7 @@
 """Classification availability must fail the workflow after sampling drains."""
 
 import json
+import logging
 from copy import deepcopy
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -26,17 +27,23 @@ from metadata.generated.schema.metadataIngestion.databaseServiceAutoClassificati
     DatabaseServiceAutoClassificationPipeline,
 )
 from metadata.generated.schema.metadataIngestion.workflow import (
+    LogLevels,
     OpenMetadataWorkflowConfig,
     SourceConfig,
     WorkflowConfig,
 )
 from metadata.generated.schema.metadataIngestion.workflow import Source as SourceConfigModel
+from metadata.generated.schema.type.classificationLanguages import (
+    ClassificationLanguage,
+)
 from metadata.ingestion.api.models import Either
+from metadata.ingestion.api.parser import InvalidWorkflowException, ParsingConfigurationError
 from metadata.ingestion.api.steps import Sink, Source
 from metadata.pii.base_processor import AutoClassificationProcessor, UnavailableClassificationProcessor
 from metadata.pii.model_loading import ClassificationModelLoadError
 from metadata.sampler.models import SamplerResponse
 from metadata.workflow.classification import AutoClassificationWorkflow
+from metadata.workflow.profiler import ProfilerWorkflow
 from metadata.workflow.workflow_status_mixin import WorkflowResultStatus
 
 config = OpenMetadataWorkflowConfig(
@@ -111,6 +118,31 @@ class UnavailableWorkflow(AutoClassificationWorkflow):
             ClassificationModelLoadError("en_core_web_md", "en", "en", "local_load"),
         )
         self.steps = (processor, RecordingSink())
+
+
+@pytest.mark.parametrize("level", [LogLevels.DEBUG, LogLevels.INFO])
+def test_workflow_stage_logging_follows_actual_debug_config_and_scope(caplog, level):
+    workflow_config = deepcopy(config)
+    workflow_config.workflowConfig.loggerLevel = level
+    with caplog.at_level(logging.DEBUG, logger="metadata"):
+        workflow = WiredWorkflow(config=workflow_config)
+        try:
+            workflow.source.count = 2
+            workflow.execute_internal()
+            assert len(workflow.steps[-1].received) == 2
+            emitted = [r.getMessage() for r in caplog.records if r.getMessage().startswith("auto_classification.stage")]
+            stages = [message.split()[3].removeprefix("stage=") for message in emitted]
+            expected = ["source_connection", "source_connection", "classifier_setup", "classifier_setup"] + [
+                "asset_classification"
+            ] * 4
+            assert stages == (expected if level is LogLevels.DEBUG else [])
+            caplog.clear()
+            # The ordinary profiler's inherited executor uses the same steps without opting in.
+            ProfilerWorkflow.execute_internal(workflow)
+            assert len(workflow.steps[-1].received) == 4
+            assert not any(r.getMessage().startswith("auto_classification.stage") for r in caplog.records)
+        finally:
+            workflow.stop()
 
 
 @pytest.mark.parametrize("threshold", [0, 80, 100])
@@ -215,3 +247,37 @@ def test_healthy_and_disabled_classification_preserve_service_workflow_wiring(tm
     assert not workflow.get_failures()
     assert workflow.result_status() is WorkflowResultStatus.SUCCESS
     assert json.loads(status_file.read_text())["success"] is True
+
+
+@pytest.mark.parametrize(
+    ("service", "source_type"),
+    [("database", "postgres"), ("storage", "S3"), ("messaging", "Kafka")],
+)
+def test_auto_classification_workflow_rejects_any_language_with_spacy_model_before_init(service, source_type):
+    from metadata.generated.schema.metadataIngestion.messagingServiceAutoClassificationPipeline import (
+        MessagingServiceAutoClassificationPipeline,
+    )
+    from metadata.generated.schema.metadataIngestion.storageServiceAutoClassificationPipeline import (
+        StorageServiceAutoClassificationPipeline,
+    )
+
+    source_configs = {
+        "database": DatabaseServiceAutoClassificationPipeline,
+        "storage": StorageServiceAutoClassificationPipeline,
+        "messaging": MessagingServiceAutoClassificationPipeline,
+    }
+    workflow_config = deepcopy(config)
+    workflow_config.source.type = source_type
+    workflow_config.source.sourceConfig.config = source_configs[service](
+        classificationLanguage=ClassificationLanguage.any,
+        spacyModel="en_core_web_trf",
+    )
+
+    with patch("metadata.workflow.base.create_ometa_client") as create_client:
+        with pytest.raises(InvalidWorkflowException, match=r"spacyModel.*any"):
+            AutoClassificationWorkflow(workflow_config)
+
+        with pytest.raises(ParsingConfigurationError, match=r"spacyModel.*any"):
+            AutoClassificationWorkflow.create(workflow_config.model_dump())
+
+        create_client.assert_not_called()

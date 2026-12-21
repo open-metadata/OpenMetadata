@@ -40,7 +40,8 @@ import {
   getQuickFilterWithDeletedFlag,
 } from '../../utils/ExplorePage/ExplorePageUtils';
 import {
-  getAggregationOptions,
+  getAggregationOptions as getDefaultAggregationOptions,
+  getAggregationOptionsWith,
   getCanonicalEntityType,
   getExploreQueryFilterMust,
 } from '../../utils/ExploreUtils';
@@ -48,8 +49,20 @@ import { translateWithNestedKeys } from '../../utils/i18next/LocalUtil';
 import searchClassBase from '../../utils/SearchClassBase';
 import { showErrorToast } from '../../utils/ToastUtils';
 import { SearchDropdownOption } from '../SearchDropdown/SearchDropdown.interface';
-import { useAdvanceSearch } from './AdvanceSearchProvider/AdvanceSearchProvider.component';
-import { ExploreQuickFiltersProps } from './ExploreQuickFilters.interface';
+import { useAdvanceSearch } from './AdvanceSearchProvider/useAdvanceSearch';
+import ExploreMoreFilters from './ExploreMoreFilters';
+import { ExploreQuickFilterField } from './ExplorePage.interface';
+import { UNCONTROLLED_OPEN } from './ExploreQuickFilters.constants';
+import {
+  ExploreQuickFiltersProps,
+  FilterOpenState,
+} from './ExploreQuickFilters.interface';
+import {
+  focusFilterTrigger,
+  getFieldSelectOptions,
+  splitOverflowFields,
+  toFilterSelectOptions,
+} from './ExploreQuickFilters.utils';
 
 const ENTITY_TYPE_FILTER_KEYS: ReadonlySet<string> = new Set([
   EntityFields.ENTITY_TYPE,
@@ -118,6 +131,7 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   fieldsWithNullValues = [],
   defaultQueryFilter,
   optionPageSize,
+  postAggregation,
   additionalActions,
   immediateApply = false,
   helperText,
@@ -126,10 +140,29 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   searchText: searchTextOverride,
   ignoreHostSearchState = false,
   singleLine = false,
+  maxVisibleFields,
+  moreFilterItems = [],
 }) => {
   const location = useCustomLocation();
   const [options, setOptions] = useState<SearchDropdownOption[]>();
   const [isOptionsLoading, setIsOptionsLoading] = useState<boolean>(false);
+  // The overflow filter just opened from "More filters"; it sits on the bar
+  // while open and goes back to the menu if closed without a value.
+  const [openOverflowKey, setOpenOverflowKey] = useState<string | null>(null);
+  const barRef = useRef<HTMLDivElement>(null);
+
+  // Runs one frame later, after the menu's focus restore, so the opened
+  // filter's trigger keeps focus like a filter opened from the bar.
+  useEffect(() => {
+    if (!openOverflowKey) {
+      return;
+    }
+    const frame = requestAnimationFrame(() =>
+      focusFilterTrigger(barRef.current, openOverflowKey)
+    );
+
+    return () => cancelAnimationFrame(frame);
+  }, [openOverflowKey]);
   const { t } = useTranslation();
 
   // Every dropdown writes into this one `options` state, so only the newest
@@ -202,10 +235,23 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   // aggregation per open. A context change (another selected value, deleted
   // toggle, index, browse path) changes the key, so stale entries are simply
   // never read again; the cap keeps abandoned contexts from accumulating.
+  // Hosts that fetch options elsewhere (the lineage graph) pass postAggregation.
+  const getAggregationOptions = useMemo(
+    () =>
+      postAggregation
+        ? getAggregationOptionsWith(postAggregation)
+        : getDefaultAggregationOptions,
+    [postAggregation]
+  );
   const initialOptionsCacheRef = useRef(
     new Map<string, SearchDropdownOption[]>()
   );
   const INITIAL_OPTIONS_CACHE_MAX = 50;
+  // The key cannot see what a host's postAggregation scopes to (the lineage
+  // graph's root, depth and time window), so a new poster drops the cache.
+  useEffect(() => {
+    initialOptionsCacheRef.current.clear();
+  }, [postAggregation]);
   const getInitialOptionsCacheKey = (key: string) =>
     [
       key,
@@ -498,7 +544,14 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
     return () => {
       isCurrent = false;
     };
-  }, [hasStatusField, index, statusFacetQuery, independent, showDeleted]);
+  }, [
+    hasStatusField,
+    index,
+    statusFacetQuery,
+    independent,
+    showDeleted,
+    getAggregationOptions,
+  ]);
 
   const visibleFields = useMemo(
     () =>
@@ -542,115 +595,153 @@ const ExploreQuickFilters: FC<ExploreQuickFiltersProps> = ({
   // guard, repainting the shared options with the wrong field's values.
   useEffect(() => () => debouncedSearch.cancel(), [debouncedSearch]);
 
+  // Every filter without its own options reads the shared list, so map it
+  // once per update instead of once per rendered filter.
+  const sharedSelectOptions = useMemo(
+    () => toFilterSelectOptions(options ?? []),
+    [options]
+  );
+
+  const renderFilter = (
+    field: ExploreQuickFilterField,
+    openState: FilterOpenState
+  ) => {
+    const hasNullOption = fieldsWithNullValues.includes(
+      field.key as EntityFields
+    );
+    const dropdownOptions = field.options ?? options ?? [];
+    const label = translateWithNestedKeys(field.label, field.labelKeyOptions);
+    const selectedOptions = field.value ?? [];
+    const nullOption = hasNullOption
+      ? {
+          value: NULL_OPTION_KEY,
+          label: t('label.no-entity', { entity: label }),
+        }
+      : undefined;
+
+    const handleChange = (values: string[]) => {
+      // Keep the option objects (labels, counts) for the values that stay
+      // selected; a staged value whose option was repainted away by a
+      // later search falls back to the seen-options record, and only a
+      // value never published at all keeps its key as label.
+      const knownOptions = new Map(
+        [...selectedOptions, ...dropdownOptions].map((option) => [
+          option.key,
+          option,
+        ])
+      );
+      onFieldValueSelect({
+        ...field,
+        value: values.map((value) => {
+          if (value === NULL_OPTION_KEY && nullOption) {
+            return { key: NULL_OPTION_KEY, label: nullOption.label };
+          }
+
+          return (
+            knownOptions.get(value) ??
+            seenOptionsRef.current.get(`${field.key}::${value}`) ?? {
+              key: value,
+              label: value,
+            }
+          );
+        }),
+      });
+    };
+
+    return (
+      <FilterSelect
+        bordered={bordered}
+        className={singleLine ? 'tw:shrink-0' : undefined}
+        commitMode={immediateApply ? 'immediate' : 'staged'}
+        data-testid={`search-dropdown-${field.key}`}
+        // Keep the legacy empty-state copy: specs and users know this
+        // surface as "No data available.", not the library default.
+        emptyState={t('message.no-data-available')}
+        helperText={helperText}
+        hideCounts={field.hideCounts ?? false}
+        isLoading={isOptionsLoading}
+        key={field.key}
+        {...openState.controlProps}
+        label={label}
+        nullOption={nullOption}
+        options={getFieldSelectOptions(field.options, sharedSelectOptions)}
+        resolveMissingLabel={(value) =>
+          selectedOptions.find((option) => option.key === value)?.label ?? value
+        }
+        searchable={!(field.hideSearchBar ?? false)}
+        selectedValues={selectedOptions.map((option) => option.key)}
+        selectionMode={field.singleSelect ? 'single' : 'multiple'}
+        triggerVariant="button"
+        onChange={handleChange}
+        onOpenChange={(open) => {
+          openState.onOpenChange(open);
+          if (open) {
+            getInitialOptions(
+              field.key,
+              field.searchIndex,
+              field.searchKey,
+              getQuickFilterSourceFields(field)
+            );
+          } else {
+            // Drop any keystroke still pending so it can't fetch into the
+            // next opened field's shared options state.
+            debouncedSearch.cancel();
+          }
+        }}
+        onSearch={(value) =>
+          debouncedSearch(
+            value,
+            field.key,
+            field.searchIndex,
+            field.searchKey,
+            getQuickFilterSourceFields(field)
+          )
+        }
+      />
+    );
+  };
+
+  const { primaryFields, addedFields, menuFields } = splitOverflowFields(
+    visibleFields,
+    maxVisibleFields,
+    openOverflowKey
+  );
+
+  const openFromMenu = (field: ExploreQuickFilterField) => {
+    setOpenOverflowKey(field.key);
+    getInitialOptions(
+      field.key,
+      field.searchIndex,
+      field.searchKey,
+      getQuickFilterSourceFields(field)
+    );
+  };
+
+  const menuItems = [
+    ...menuFields.map((field) => ({
+      key: field.key,
+      label: translateWithNestedKeys(field.label, field.labelKeyOptions),
+      onSelect: () => openFromMenu(field),
+    })),
+    ...moreFilterItems,
+  ];
+
   return (
     <div
       className={classNames(
         'explore-quick-filters-container tw:flex tw:items-center tw:gap-2 tw:mt-1',
         singleLine ? 'tw:flex-nowrap' : 'tw:flex-wrap'
-      )}>
-      {visibleFields.map((field) => {
-        const hasNullOption = fieldsWithNullValues.includes(
-          field.key as EntityFields
-        );
-        const dropdownOptions = field.options ?? options ?? [];
-        const label = translateWithNestedKeys(
-          field.label,
-          field.labelKeyOptions
-        );
-        const selectedOptions = field.value ?? [];
-        const nullOption = hasNullOption
-          ? {
-              value: NULL_OPTION_KEY,
-              label: t('label.no-entity', { entity: label }),
-            }
-          : undefined;
-
-        const handleChange = (values: string[]) => {
-          // Keep the option objects (labels, counts) for the values that stay
-          // selected; a staged value whose option was repainted away by a
-          // later search falls back to the seen-options record, and only a
-          // value never published at all keeps its key as label.
-          const knownOptions = new Map(
-            [...selectedOptions, ...dropdownOptions].map((option) => [
-              option.key,
-              option,
-            ])
-          );
-          onFieldValueSelect({
-            ...field,
-            value: values.map((value) => {
-              if (value === NULL_OPTION_KEY && nullOption) {
-                return { key: NULL_OPTION_KEY, label: nullOption.label };
-              }
-
-              return (
-                knownOptions.get(value) ??
-                seenOptionsRef.current.get(`${field.key}::${value}`) ?? {
-                  key: value,
-                  label: value,
-                }
-              );
-            }),
-          });
-        };
-
-        return (
-          <FilterSelect
-            bordered={bordered}
-            className={singleLine ? 'tw:shrink-0' : undefined}
-            commitMode={immediateApply ? 'immediate' : 'staged'}
-            data-testid={`search-dropdown-${field.key}`}
-            // Keep the legacy empty-state copy: specs and users know this
-            // surface as "No data available.", not the library default.
-            emptyState={t('message.no-data-available')}
-            helperText={helperText}
-            hideCounts={field.hideCounts ?? false}
-            isLoading={isOptionsLoading}
-            key={field.key}
-            label={label}
-            nullOption={nullOption}
-            options={dropdownOptions.map((option) => ({
-              value: option.key,
-              label: option.label,
-              textValue: option.label,
-              count: option.count,
-              icon: option.icon,
-            }))}
-            resolveMissingLabel={(value) =>
-              selectedOptions.find((option) => option.key === value)?.label ??
-              value
-            }
-            searchable={!(field.hideSearchBar ?? false)}
-            selectedValues={selectedOptions.map((option) => option.key)}
-            selectionMode={field.singleSelect ? 'single' : 'multiple'}
-            triggerVariant="button"
-            onChange={handleChange}
-            onOpenChange={(open) => {
-              if (open) {
-                getInitialOptions(
-                  field.key,
-                  field.searchIndex,
-                  field.searchKey,
-                  getQuickFilterSourceFields(field)
-                );
-              } else {
-                // Drop any keystroke still pending so it can't fetch into the
-                // next opened field's shared options state.
-                debouncedSearch.cancel();
-              }
-            }}
-            onSearch={(value) =>
-              debouncedSearch(
-                value,
-                field.key,
-                field.searchIndex,
-                field.searchKey,
-                getQuickFilterSourceFields(field)
-              )
-            }
-          />
-        );
-      })}
+      )}
+      data-testid="explore-quick-filters"
+      ref={barRef}>
+      {primaryFields.map((field) => renderFilter(field, UNCONTROLLED_OPEN))}
+      <ExploreMoreFilters items={menuItems} />
+      {addedFields.map((field) =>
+        renderFilter(field, {
+          controlProps: { isOpen: field.key === openOverflowKey },
+          onOpenChange: (open) => setOpenOverflowKey(open ? field.key : null),
+        })
+      )}
       {additionalActions}
     </div>
   );

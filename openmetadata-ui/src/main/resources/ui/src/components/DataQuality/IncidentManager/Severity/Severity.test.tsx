@@ -33,9 +33,6 @@ jest.mock('./SeverityModal.component', () =>
     </div>
   ))
 );
-jest.mock('../../../common/Badge/Badge.component', () =>
-  jest.fn().mockImplementation(({ label }) => <div>{label}</div>)
-);
 jest.mock('../../../../utils/PermissionsUtils', () => ({
   checkPermission: jest.fn().mockReturnValue(true),
 }));

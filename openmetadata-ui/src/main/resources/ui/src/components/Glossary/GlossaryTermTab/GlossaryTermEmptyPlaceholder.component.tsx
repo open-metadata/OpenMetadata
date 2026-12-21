@@ -41,7 +41,7 @@ const GlossaryTermEmptyPlaceholder = ({
 
   return (
     <div
-      className="tw:relative tw:flex tw:items-center tw:justify-center glossary-terms-empty-container"
+      className="tw:relative tw:flex tw:items-center tw:justify-center glossary-terms-empty-container tw:min-h-90 tw:flex-1 tw:overflow-auto"
       ref={containerRef}>
       <NoDataPlaceholder
         data-testid={`create-error-placeholder-${t('label.glossary-term')}`}

@@ -12,7 +12,7 @@
  */
 
 import { InfoCircle } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Alert } from '../components/base/alert/alert';
 import { Button } from '../components/base/buttons/button';
 
@@ -25,7 +25,9 @@ const actions = (...buttons: React.ReactNode[]) => (
 const meta = {
   title: 'Components/Alert',
   component: Alert,
-  parameters: { layout: 'padded' },
+  parameters: {
+    layout: 'padded',
+  },
   tags: ['autodocs'],
   argTypes: {
     variant: {

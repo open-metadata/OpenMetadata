@@ -11,7 +11,7 @@
   <packaging>jar</packaging>
   <properties>
     <maven.surefire.version>3.1.2</maven.surefire.version>
-    <maven.failsafe.version>3.6.1</maven.failsafe.version>
+    <maven.failsafe.version>3.7.0</maven.failsafe.version>
     <junit.jupiter.version>${org.junit.jupiter.version}</junit.jupiter.version>
     <junit.platform.version>${org.junit.platform.version}</junit.platform.version>
     <dockerjava.version>3.7.1</dockerjava.version>
@@ -27,8 +27,8 @@
     <integrationTests.skipIsolated>${skipITs}</integrationTests.skipIsolated>
     <integrationTests.skipParallel>${skipITs}</integrationTests.skipParallel>
     <integrationTests.forkTimeoutSeconds>3600</integrationTests.forkTimeoutSeconds>
-    <integrationTests.globalStateTests>TagRecognizerFeedbackIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,VectorChunkServerDeleteIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryExtractionRequestIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT,NativeOntologyEveryPackInstallIT,DataProductDeleteRaceIT,DataProductPortsAtomicityIT,ContextProcessingConditionalWriteSqlIT,PipelineStatusPaginationSqlIT,DataAssetChartScopeIT,AWSSSMSecretsManagerLocalStackIT,AWSSecretsManagerLocalStackIT,OntologyActiveGraphStorageIT,OntologyHierarchyStorageIT,OntologyConceptStatusStorageIT,OntologyDerivedStatusStorageIT,OntologyPropertyInverseStorageIT,OntologyPublicationStorageIT,OntologyReleaseActivationIT,OntologyReleaseComparisonStorageIT,OntologyReleaseCaptureIT,OntologyReleaseReviewListIT,OntologyServedBindingsStorageIT,OntologyEntityDAOIT</integrationTests.globalStateTests>
-    <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT</integrationTests.multiNodeTests>
+    <integrationTests.globalStateTests>TagRecognizerFeedbackIT,ActivityFeedPipelineIT,WorkflowDefinitionResourceIT,ChangeRequestAdmissionIT,ChangeRequestApplyIT,ChangeRequestDecisionIT,ChangeRequestImportAndBulkIT,ChangeRequestLifecycleIT,ChangeRequestResourceIT,AppsResourceIT,TestSuiteReindexIT,DataContractValidationAppIT,SystemResourceIT,Sso*IT,VectorEmbeddingIntegrationIT,PatchTableEmbeddingIT,VectorChunkServerDeleteIT,VectorChunkParentChangeIT,GlossaryOntologyExportIT,UserMetricsResourceIT,ConversationSchemaMigrationIT,MetricMigrationIT,EntityShapeIT,ContextMemoryExtractionIT,ContextMemoryExtractionRequestIT,ContextMemoryDerivationIT,CredentialDatabaseOutageIT,CredentialRedisNoRoundTripIT,CredentialRedisDownIT,OntologyConcurrentHardDeleteIT,DataProductDeleteRaceIT,TaskAssigneeCleanupConcurrentEdgeEditIT,DataProductPortsAtomicityIT,ContextProcessingConditionalWriteSqlIT,PipelineStatusPaginationSqlIT,PipelineStatusTableSqlIT,DataAssetChartScopeIT,AWSSSMSecretsManagerLocalStackIT,AWSSecretsManagerLocalStackIT,OntologyActiveGraphStorageIT,OntologyHierarchyStorageIT,OntologyConceptStatusStorageIT,OntologyDerivedStatusStorageIT,OntologyPropertyInverseStorageIT,OntologyPublicationStorageIT,OntologyReleaseActivationIT,OntologyReleaseComparisonStorageIT,OntologyReleaseCaptureIT,OntologyReleaseReviewListIT,OntologyServedBindingsStorageIT,OntologyEntityDAOIT</integrationTests.globalStateTests>
+    <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT,DomainAuthContextTwoProcessIT</integrationTests.multiNodeTests>
     <integrationTests.retryQueueTests>SearchIndexRetryQueueIT</integrationTests.retryQueueTests>
     <!-- Tests that need the RDF store. The rdf lane runs them against the published
          openmetadata/fuseki image pinned in FusekiTestImage (override with -DrdfContainerImage);
@@ -190,6 +190,13 @@
       <version>4.4.0</version>
       <scope>test</scope>
     </dependency>
+    <!-- ArchUnit for integration test architecture guardrails -->
+    <dependency>
+      <groupId>com.tngtech.archunit</groupId>
+      <artifactId>archunit-junit5</artifactId>
+      <version>1.5.1</version>
+      <scope>test</scope>
+    </dependency>
     <!-- JWT signing -->
     <dependency>
       <groupId>com.auth0</groupId>
@@ -201,7 +208,7 @@
     <dependency>
       <groupId>com.microsoft.playwright</groupId>
       <artifactId>playwright</artifactId>
-      <version>1.65.1</version>
+      <version>1.65.2</version>
       <scope>test</scope>
     </dependency>
     <!--
@@ -288,27 +295,26 @@
     <dependency>
       <groupId>org.apache.poi</groupId>
       <artifactId>poi</artifactId>
-      <version>6.0.0</version>
+      <version>6.0.1</version>
       <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>org.apache.poi</groupId>
       <artifactId>poi-ooxml</artifactId>
-      <version>6.0.0</version>
+      <version>6.0.1</version>
       <scope>test</scope>
     </dependency>
   </dependencies>
   <build>
     <plugins>
-      <!-- The parent's surefire includes cover org.openmetadata.service.* packages, where ITs that
-           need package-private access live; they run only in the failsafe lanes. -->
+      <!-- All tests in this module (*IT.java and *Test.java) execute under maven-failsafe-plugin.
+           Skip surefire so mvn verify does not launch a zero-test JUnit session that boots and
+           tears down TestSuiteBootstrap containers before failsafe starts. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
-          <excludes>
-            <exclude>**/*IT.java</exclude>
-          </excludes>
+          <skip>true</skip>
         </configuration>
       </plugin>
       <plugin>
@@ -384,6 +390,19 @@
       <properties>
         <integrationTests.skipIsolated>true</integrationTests.skipIsolated>
         <integrationTests.skipParallel>false</integrationTests.skipParallel>
+      </properties>
+    </profile>
+    <profile>
+      <id>integration-lane-isolated</id>
+      <activation>
+        <property>
+          <name>integrationTests.lane</name>
+          <value>isolated</value>
+        </property>
+      </activation>
+      <properties>
+        <integrationTests.skipIsolated>false</integrationTests.skipIsolated>
+        <integrationTests.skipParallel>true</integrationTests.skipParallel>
       </properties>
     </profile>
     <profile>
@@ -482,6 +501,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -492,6 +512,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -510,7 +531,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -519,6 +539,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/RdfDisabledMarkLifecycleIT.java</include>
@@ -527,6 +548,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>mysql</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -569,6 +591,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/OntologyConcurrentHardDeleteIT.java</exclude>
@@ -581,6 +604,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -599,7 +623,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -608,6 +631,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/RdfDisabledMarkLifecycleIT.java</exclude>
@@ -625,7 +649,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -690,6 +714,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -700,6 +725,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -718,7 +744,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -727,6 +752,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/RdfDisabledMarkLifecycleIT.java</include>
@@ -735,10 +761,11 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
-                    <searchImage>opensearchproject/opensearch:3.4.0</searchImage>
+                    <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
 
                     <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>
                     <junit.jupiter.execution.parallel.enabled>false</junit.jupiter.execution.parallel.enabled>
@@ -777,6 +804,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -788,6 +816,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -806,7 +835,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -815,6 +843,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/RdfDisabledMarkLifecycleIT.java</exclude>
@@ -832,12 +861,12 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
-                    <searchImage>opensearchproject/opensearch:3.4.0</searchImage>
+                    <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
 
                     <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>
                     <junit.jupiter.execution.parallel.enabled>true</junit.jupiter.execution.parallel.enabled>
@@ -898,6 +927,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -908,6 +938,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -926,7 +957,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -935,6 +965,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/RdfDisabledMarkLifecycleIT.java</include>
@@ -943,10 +974,11 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
-                    <searchImage>opensearchproject/opensearch:3.4.0</searchImage>
+                    <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
                     <cacheProvider>redis</cacheProvider>
                     <redisImage>redis:7-alpine</redisImage>
 
@@ -986,6 +1018,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -997,6 +1030,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -1015,7 +1049,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1024,6 +1057,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/RdfDisabledMarkLifecycleIT.java</exclude>
@@ -1041,12 +1075,12 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
-                    <searchImage>opensearchproject/opensearch:3.4.0</searchImage>
+                    <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
                     <cacheProvider>redis</cacheProvider>
                     <redisImage>redis:7-alpine</redisImage>
 
@@ -1107,6 +1141,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -1117,6 +1152,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -1135,7 +1171,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1144,6 +1179,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/RdfDisabledMarkLifecycleIT.java</include>
@@ -1152,6 +1188,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -1194,6 +1231,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1205,6 +1243,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -1223,7 +1262,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1232,6 +1270,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/RdfDisabledMarkLifecycleIT.java</exclude>
@@ -1249,7 +1288,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -1314,6 +1353,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -1324,6 +1364,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -1342,7 +1383,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1351,6 +1391,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/RdfDisabledMarkLifecycleIT.java</include>
@@ -1359,10 +1400,11 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>mysql</databaseType>
                     <searchType>opensearch</searchType>
-                    <searchImage>opensearchproject/opensearch:3.4.0</searchImage>
+                    <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
 
                     <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>
                     <junit.jupiter.execution.parallel.enabled>false</junit.jupiter.execution.parallel.enabled>
@@ -1401,6 +1443,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1412,6 +1455,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -1430,7 +1474,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1439,6 +1482,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/RdfDisabledMarkLifecycleIT.java</exclude>
@@ -1456,12 +1500,12 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
                     <searchType>opensearch</searchType>
-                    <searchImage>opensearchproject/opensearch:3.4.0</searchImage>
+                    <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
 
                     <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>
                     <junit.jupiter.execution.parallel.enabled>true</junit.jupiter.execution.parallel.enabled>
@@ -1520,6 +1564,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -1530,6 +1575,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -1548,7 +1594,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1557,6 +1602,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/RdfDisabledMarkLifecycleIT.java</include>
@@ -1565,6 +1611,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>mysql</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -1608,6 +1655,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1619,6 +1667,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -1637,7 +1686,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1646,6 +1694,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/RdfDisabledMarkLifecycleIT.java</exclude>
@@ -1663,7 +1712,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -1744,6 +1793,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -1754,6 +1804,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -1772,7 +1823,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1781,6 +1831,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/RdfDisabledMarkLifecycleIT.java</include>
@@ -1789,6 +1840,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -1833,6 +1885,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -1844,6 +1897,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -1862,7 +1916,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -1871,6 +1924,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/RdfDisabledMarkLifecycleIT.java</exclude>
@@ -1888,7 +1942,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -1960,6 +2014,7 @@
                     <include>**/AppsResourceIT.java</include>
                     <include>**/TestSuiteReindexIT.java</include>
                     <include>**/DataContractValidationAppIT.java</include>
+                    <include>**/ActivityFeedPipelineIT.java</include>
                     <include>**/SystemResourceIT.java</include>
                     <include>**/Sso*IT.java</include>
                     <include>**/VectorEmbeddingIntegrationIT.java</include>
@@ -1970,6 +2025,7 @@
                     <include>**/MetricMigrationIT.java</include>
                     <include>**/ContextProcessingConditionalWriteSqlIT.java</include>
                     <include>**/PipelineStatusPaginationSqlIT.java</include>
+                    <include>**/PipelineStatusTableSqlIT.java</include>
                     <include>**/DataAssetChartScopeIT.java</include>
                     <include>**/AWSSSMSecretsManagerLocalStackIT.java</include>
                     <include>**/AWSSecretsManagerLocalStackIT.java</include>
@@ -1988,7 +2044,6 @@
                     <include>**/EntityShapeIT.java</include>
                     <include>**/ContextMemoryExtractionIT.java</include>
                     <include>**/ContextMemoryExtractionRequestIT.java</include>
-                    <include>**/NativeOntologyEveryPackInstallIT.java</include>
                     <include>**/DataProductDeleteRaceIT.java</include>
                     <include>**/DataProductPortsAtomicityIT.java</include>
                     <include>**/ContextMemoryDerivationIT.java</include>
@@ -1997,6 +2052,7 @@
                     <include>**/CredentialRedisDownIT.java</include>
                     <include>**/SessionMultiNodeIT.java</include>
                     <include>**/SessionRedisMultiNodeIT.java</include>
+                    <include>**/DomainAuthContextTwoProcessIT.java</include>
                     <include>**/CredentialRevocationTwoProcessIT.java</include>
                     <include>**/RevokeWaitForPropagationIT.java</include>
                     <include>**/RdfDisabledMarkLifecycleIT.java</include>
@@ -2005,6 +2061,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>true</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -2048,6 +2105,7 @@
                     <exclude>**/AppsResourceIT.java</exclude>
                     <exclude>**/TestSuiteReindexIT.java</exclude>
                     <exclude>**/DataContractValidationAppIT.java</exclude>
+                    <exclude>**/ActivityFeedPipelineIT.java</exclude>
                     <exclude>**/SystemResourceIT.java</exclude>
                     <exclude>**/Sso*IT.java</exclude>
                     <exclude>**/tests/search/*IT.java</exclude>
@@ -2059,6 +2117,7 @@
                     <exclude>**/MetricMigrationIT.java</exclude>
                     <exclude>**/ContextProcessingConditionalWriteSqlIT.java</exclude>
                     <exclude>**/PipelineStatusPaginationSqlIT.java</exclude>
+                    <exclude>**/PipelineStatusTableSqlIT.java</exclude>
                     <exclude>**/DataAssetChartScopeIT.java</exclude>
                     <exclude>**/AWSSSMSecretsManagerLocalStackIT.java</exclude>
                     <exclude>**/AWSSecretsManagerLocalStackIT.java</exclude>
@@ -2077,7 +2136,6 @@
                     <exclude>**/EntityShapeIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionIT.java</exclude>
                     <exclude>**/ContextMemoryExtractionRequestIT.java</exclude>
-                    <exclude>**/NativeOntologyEveryPackInstallIT.java</exclude>
                     <exclude>**/DataProductDeleteRaceIT.java</exclude>
                     <exclude>**/DataProductPortsAtomicityIT.java</exclude>
                     <exclude>**/ContextMemoryDerivationIT.java</exclude>
@@ -2086,6 +2144,7 @@
                     <exclude>**/CredentialRedisDownIT.java</exclude>
                     <exclude>**/SessionMultiNodeIT.java</exclude>
                     <exclude>**/SessionRedisMultiNodeIT.java</exclude>
+                    <exclude>**/DomainAuthContextTwoProcessIT.java</exclude>
                     <exclude>**/CredentialRevocationTwoProcessIT.java</exclude>
                     <exclude>**/RevokeWaitForPropagationIT.java</exclude>
                     <exclude>**/RdfDisabledMarkLifecycleIT.java</exclude>
@@ -2103,7 +2162,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>true</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -2213,6 +2272,9 @@
                     <include>**/tests/search/scale/*IT.java</include>
                     <include>**/tests/security/scale/*IT.java</include>
                     <include>**/tests/dataquality/scale/*IT.java</include>
+                    <include>**/tests/csv/scale/*IT.java</include>
+                    <include>**/tests/LineageCountVisibilityIT.java</include>
+                    <include>**/tests/OntologyCheckReconcileCostIT.java</include>
                   </includes>
                   <includedGroups>scale</includedGroups>
                   <systemPropertyVariables>
@@ -2373,6 +2435,42 @@
                   <systemPropertyVariables>
                     <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>
                     <junit.jupiter.execution.parallel.enabled>false</junit.jupiter.execution.parallel.enabled>
+                  </systemPropertyVariables>
+                  <trimStackTrace>false</trimStackTrace>
+                  <reportFormat>plain</reportFormat>
+                  <useFile>true</useFile>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <!-- Fast bytecode architecture guardrails for integration tests (no Docker containers). -->
+    <profile>
+      <id>test-guardrails</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-failsafe-plugin</artifactId>
+            <version>${maven.failsafe.version}</version>
+            <executions>
+              <execution>
+                <id>test-guardrails</id>
+                <goals>
+                  <goal>integration-test</goal>
+                  <goal>verify</goal>
+                </goals>
+                <configuration>
+                  <forkCount>1</forkCount>
+                  <reuseForks>true</reuseForks>
+                  <includes>
+                    <include>**/architecture/*ArchitectureTest.java</include>
+                  </includes>
+                  <systemPropertyVariables>
+                    <skip.embedded.bootstrap>true</skip.embedded.bootstrap>
+                    <junit.jupiter.extensions.autodetection.enabled>false</junit.jupiter.extensions.autodetection.enabled>
                   </systemPropertyVariables>
                   <trimStackTrace>false</trimStackTrace>
                   <reportFormat>plain</reportFormat>

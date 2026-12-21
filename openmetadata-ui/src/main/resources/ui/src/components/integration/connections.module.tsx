@@ -17,7 +17,8 @@ import {
 } from '@openmetadata/ui-core-components/icons';
 import React from 'react';
 import { Navigate, useLocation, useParams } from 'react-router-dom';
-import { ROUTES } from '../../constants/constants';
+import { LEGACY_INGESTIONS_TAB, ROUTES } from '../../constants/constants';
+import { EntityTabs } from '../../enums/entity.enum';
 import { ExtensionPointRegistry } from '../../utils/ExtensionPointRegistry';
 import {
   EXTENSION_POINTS,
@@ -136,7 +137,10 @@ const ServiceToConnectionsRedirect = () => {
   // `agents/metadata` URL produced by openmetadata-ui's AddIngestionPage
   // after save) is intentionally dropped on redirect.
   const base = getConnectionsServiceBase(serviceCategory, fqn);
-  const target = tab ? `${base}/${encodeRouteParam(tab)}` : base;
+  const resolvedTab = tab === LEGACY_INGESTIONS_TAB ? EntityTabs.AGENTS : tab;
+  const target = resolvedTab
+    ? `${base}/${encodeRouteParam(resolvedTab)}`
+    : base;
 
   return <RedirectPreservingLocation to={target} />;
 };

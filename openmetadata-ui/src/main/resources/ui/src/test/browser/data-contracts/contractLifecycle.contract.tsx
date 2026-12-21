@@ -28,12 +28,19 @@ import { Operation } from 'fast-json-patch';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
+  CustomizeEntityType,
+  ENTITY_PAGE_TYPE_MAP,
+} from '../../../constants/Customize.constants';
+import {
   DataContract,
   EntityStatus,
 } from '../../../generated/entity/data/dataContract';
 import { Column } from '../../../generated/entity/data/table';
 import { Topic } from '../../../generated/entity/data/topic';
 import { ContractExecutionStatus } from '../../../generated/entity/datacontract/dataContractResult';
+import { useApplicationStore } from '../../../hooks/useApplicationStore';
+import { API_COLLECTION_PAGE } from '../custom-properties/customPropertyValues.contract';
+import { PERSONA, serveDocStore } from '../customize-page/customizePage';
 import {
   entityConfig,
   EntityLabel,
@@ -43,6 +50,7 @@ import {
   TEAMS,
   USERS,
 } from '../entity-matrix/entityMatrix';
+import { serviceConfigOf } from '../entity-matrix/serviceEntity.contract';
 import {
   contractResult,
   ContractServer,
@@ -51,6 +59,7 @@ import {
   serveSuggestions,
 } from '../fixtures/dataContracts';
 import { ADMIN } from '../fixtures/personas';
+import { networkIdle } from '../network';
 import { suiteTimeout } from '../timeouts';
 import {
   editorTab,
@@ -90,7 +99,7 @@ const DESCRIPTION_IS_SET = '{"!=":[{"var":"description"},null]}';
  * (DataContractUtils.getDataContractTabByEntity); the spec's
  * `entitySupportsSchema` lists the same four.
  */
-const SCHEMA_TYPES = new Set<EntityLabel>([
+const SCHEMA_TYPES = new Set<ContractLabel>([
   'Table',
   'Topic',
   'DashboardDataModel',
@@ -195,11 +204,39 @@ const withResponseSchema = (config: PageConfig): PageConfig => ({
   },
 });
 
-export const describeContractLifecycle = (label: EntityLabel) => {
-  const config =
-    label === 'ApiEndpoint'
-      ? withResponseSchema(entityConfig(label))
-      : entityConfig(label);
+/** The data assets plus the database, schema and API collection pages a contract can sit on. */
+export type ContractLabel =
+  | EntityLabel
+  | 'Database'
+  | 'DatabaseSchema'
+  | 'ApiCollection';
+
+const contractConfigOf = (label: ContractLabel): PageConfig => {
+  switch (label) {
+    case 'ApiEndpoint':
+      return withResponseSchema(entityConfig(label));
+    case 'ApiCollection':
+      return API_COLLECTION_PAGE;
+    case 'Database':
+    case 'DatabaseSchema':
+      return serviceConfigOf(label);
+    default:
+      return entityConfig(label);
+  }
+};
+
+/** A persona document whose `pageType` page shows only `tabs`. */
+const layoutWith = (pageType: string, tabs: string[]) => ({
+  pages: [
+    {
+      pageType,
+      tabs: tabs.map((id) => ({ id, name: id, layout: [], editable: false })),
+    },
+  ],
+});
+
+export const describeContractLifecycle = (label: ContractLabel) => {
+  const config = contractConfigOf(label);
 
   describe(`Data contract on ${label}`, suiteTimeout(120_000), () => {
     let server: ContractServer;
@@ -313,7 +350,7 @@ export const describeContractLifecycle = (label: EntityLabel) => {
     });
 
     test('a run shows the semantics status on the tab and in the header', async () => {
-      const { reload } = await mount((e) => savedContract(e));
+      await mount((e) => savedContract(e));
       server.setLatestResult(
         contractResult(
           `${entity.fullyQualifiedName}.dataContract_orders_contract`,
@@ -325,16 +362,95 @@ export const describeContractLifecycle = (label: EntityLabel) => {
 
       await expect.poll(() => server.validations).toEqual([CONTRACT_ID]);
 
-      // The header reads the contract once, so reload as the spec does.
-      await reload();
-      await openContractTab();
-
+      // No reload: the header reads the same contract query the tab refreshes.
       await expect
         .element(page.getByTestId('contract-status-card-item-semantics-status'))
         .toHaveTextContent('Failed');
       await expect
         .element(page.getByTestId('data-contract-latest-result-btn'))
         .toHaveTextContent('Contract Failed');
+    });
+
+    test.each([
+      ['keeps', true],
+      ['leaves out', false],
+    ])(
+      'a persona layout that %s the Contract tab shows the header badge only with it',
+      async (_, withContract) => {
+        const route = config.url.split('/')[1] as CustomizeEntityType;
+        serveDocStore(
+          PERSONA,
+          layoutWith(ENTITY_PAGE_TYPE_MAP[route], [
+            'activity_feed',
+            'custom_properties',
+            ...(withContract ? ['contract'] : []),
+          ])
+        );
+        useApplicationStore.setState({
+          selectedPersona: {
+            id: PERSONA.id,
+            type: 'persona',
+            name: PERSONA.name,
+            fullyQualifiedName: PERSONA.fullyQualifiedName,
+          },
+        });
+        const made = config.make();
+        entity = {
+          id: made.id,
+          type: route,
+          fullyQualifiedName: (made as { fullyQualifiedName?: string })
+            .fullyQualifiedName,
+        };
+        server = serveDataContracts(entity, {
+          ...savedContract(entity),
+          latestResult: {
+            status: ContractExecutionStatus.Failed,
+            resultId: CONTRACT_ID,
+            timestamp: 1,
+          },
+        });
+        serveSuggestions({ user: USERS, team: TEAMS });
+        await mountEntityPage(config, ADMIN);
+
+        await expect
+          .element(page.getByRole('tab').getByTestId('activity_feed'))
+          .toBeVisible();
+        await expect
+          .element(page.getByRole('tab').getByTestId('custom_properties'))
+          .toBeVisible();
+
+        const tab = page.getByRole('tab').getByTestId('contract');
+        const badge = page.getByTestId('data-contract-latest-result-btn');
+        if (withContract) {
+          await expect.element(tab).toBeVisible();
+          await expect.element(badge).toHaveTextContent('Contract Failed');
+        } else {
+          await expect.element(tab).not.toBeInTheDocument();
+          // The badge would be absent anyway until the contract, with its
+          // latest result, has been answered.
+          await networkIdle();
+
+          expect(badge.query()).toBeNull();
+        }
+      }
+    );
+
+    test('a run still going shows Running on the tab and in the header', async () => {
+      await mount((e) => savedContract(e));
+      server.setLatestResult(
+        contractResult(
+          `${entity.fullyQualifiedName}.dataContract_orders_contract`,
+          ContractExecutionStatus.Running
+        )
+      );
+      await pickAction('contract-run-now-button');
+
+      await expect
+        .element(page.getByTestId('contract-running-badge'))
+        .toHaveTextContent('Contract Running');
+      await expect
+        .element(page.getByTestId('data-contract-latest-result-btn'))
+        .toHaveTextContent('Contract Running');
     });
 
     test('YAML view and the native and ODCS exports', async () => {

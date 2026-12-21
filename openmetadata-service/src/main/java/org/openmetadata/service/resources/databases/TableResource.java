@@ -31,6 +31,8 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
+import jakarta.ws.rs.BadRequestException;
+import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -85,10 +87,11 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TableRepository;
-import org.openmetadata.service.jdbi3.TableRepository.ColumnTagFilter;
+import org.openmetadata.service.jdbi3.TableRepository.ColumnFilter;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.monitoring.LatencyPhase;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.EntityListSortParams;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ColumnFieldAccess;
@@ -268,7 +271,8 @@ public class TableResource extends EntityResource<Table, TableRepository> {
               schema = @Schema(implementation = RegexMode.class))
           @QueryParam("regexMode")
           @DefaultValue("include")
-          RegexMode regexMode) {
+          RegexMode regexMode,
+      @BeanParam EntityListSortParams sort) {
     ListFilter filter = new ListFilter(include);
     if (serviceParam != null) {
       filter.addQueryParam("service", serviceParam);
@@ -295,10 +299,13 @@ public class TableResource extends EntityResource<Table, TableRepository> {
     }
     // Only add includeEmptyTestSuite when it's explicitly false (default is true)
     if (!includeEmptyTestSuite) {
+      if (sort.isSorted()) {
+        throw new BadRequestException("sortBy cannot be combined with includeEmptyTestSuite=false");
+      }
       filter.addQueryParam("includeEmptyTestSuite", false);
     }
     return super.listInternal(
-        uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+        uriInfo, securityContext, fieldsParam, sort.applyTo(filter), limitParam, before, after);
   }
 
   @GET
@@ -1760,11 +1767,23 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           Include include,
       @Parameter(
               description =
-                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition'",
+                  "Sort columns by field. Supported values: 'name' (default), 'displayName'"
+                      + " (falling back to name), 'ordinalPosition',"
+                      + " 'dataType', and the latest profile's 'nullProportion',"
+                      + " 'uniqueProportion', 'distinctProportion' or 'valuesCount'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {
+                        "name",
+                        "displayName",
+                        "ordinalPosition",
+                        "dataType",
+                        "nullProportion",
+                        "uniqueProportion",
+                        "distinctProportion",
+                        "valuesCount"
+                      }))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -1789,7 +1808,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             offsetParam,
             readableColumnFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
             resourceContext.getOwners(),
             authorizer,
@@ -1848,11 +1867,23 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           Include include,
       @Parameter(
               description =
-                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition'",
+                  "Sort columns by field. Supported values: 'name' (default), 'displayName'"
+                      + " (falling back to name), 'ordinalPosition',"
+                      + " 'dataType', and the latest profile's 'nullProportion',"
+                      + " 'uniqueProportion', 'distinctProportion' or 'valuesCount'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {
+                        "name",
+                        "displayName",
+                        "ordinalPosition",
+                        "dataType",
+                        "nullProportion",
+                        "uniqueProportion",
+                        "distinctProportion",
+                        "valuesCount"
+                      }))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -1878,7 +1909,7 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             offsetParam,
             readableColumnFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
             resourceContext.getOwners(),
             authorizer,
@@ -2075,11 +2106,23 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           Include include,
       @Parameter(
               description =
-                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition'",
+                  "Sort columns by field. Supported values: 'name' (default), 'displayName'"
+                      + " (falling back to name), 'ordinalPosition',"
+                      + " 'dataType', and the latest profile's 'nullProportion',"
+                      + " 'uniqueProportion', 'distinctProportion' or 'valuesCount'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {
+                        "name",
+                        "displayName",
+                        "ordinalPosition",
+                        "dataType",
+                        "nullProportion",
+                        "uniqueProportion",
+                        "distinctProportion",
+                        "valuesCount"
+                      }))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -2103,7 +2146,16 @@ public class TableResource extends EntityResource<Table, TableRepository> {
                   "Filter by glossary terms at column level (comma-separated glossary term FQNs)",
               example = "Business.CustomerData,Business.Revenue")
           @QueryParam("glossaryTerms")
-          String glossaryTerms) {
+          String glossaryTerms,
+      @Parameter(
+              description =
+                  "Filter by whether the column has a description: true returns described"
+                      + " columns, false returns columns whose description is null or blank, and"
+                      + " leaving it out does not filter. Combines with the other filters with AND;"
+                      + " a nested match is returned under its ancestors.",
+              schema = @Schema(type = "boolean"))
+          @QueryParam("hasDescription")
+          Boolean hasDescription) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     ResourceContext<Table> resourceContext = getResourceContextById(id);
@@ -2116,9 +2168,9 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             offsetParam,
             readableColumnSearchFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
-            parseColumnTagFilters(tags, glossaryTerms),
+            parseColumnFilters(tags, glossaryTerms, hasDescription),
             authorizer,
             securityContext);
     TableColumnList tableColumnList = new TableColumnList();
@@ -2178,11 +2230,23 @@ public class TableResource extends EntityResource<Table, TableRepository> {
           Include include,
       @Parameter(
               description =
-                  "Sort columns by field. Supported values: 'name' (default), 'ordinalPosition'",
+                  "Sort columns by field. Supported values: 'name' (default), 'displayName'"
+                      + " (falling back to name), 'ordinalPosition',"
+                      + " 'dataType', and the latest profile's 'nullProportion',"
+                      + " 'uniqueProportion', 'distinctProportion' or 'valuesCount'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {
+                        "name",
+                        "displayName",
+                        "ordinalPosition",
+                        "dataType",
+                        "nullProportion",
+                        "uniqueProportion",
+                        "distinctProportion",
+                        "valuesCount"
+                      }))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -2206,7 +2270,16 @@ public class TableResource extends EntityResource<Table, TableRepository> {
                   "Filter by glossary terms at column level (comma-separated glossary term FQNs)",
               example = "Business.CustomerData,Business.Revenue")
           @QueryParam("glossaryTerms")
-          String glossaryTerms) {
+          String glossaryTerms,
+      @Parameter(
+              description =
+                  "Filter by whether the column has a description: true returns described"
+                      + " columns, false returns columns whose description is null or blank, and"
+                      + " leaving it out does not filter. Combines with the other filters with AND;"
+                      + " a nested match is returned under its ancestors.",
+              schema = @Schema(type = "boolean"))
+          @QueryParam("hasDescription")
+          Boolean hasDescription) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     ResourceContext<Table> resourceContext = getResourceContextByName(fqn);
@@ -2219,9 +2292,9 @@ public class TableResource extends EntityResource<Table, TableRepository> {
             offsetParam,
             readableColumnSearchFields(securityContext, resourceContext, fieldsParam),
             include,
-            sortBy,
+            readableColumnSortBy(securityContext, resourceContext, sortBy),
             sortOrder,
-            parseColumnTagFilters(tags, glossaryTerms),
+            parseColumnFilters(tags, glossaryTerms, hasDescription),
             authorizer,
             securityContext);
     TableColumnList tableColumnList = new TableColumnList();
@@ -2236,14 +2309,20 @@ public class TableResource extends EntityResource<Table, TableRepository> {
         viewPermissionFilter, securityContext, table, fieldsParam);
   }
 
+  private String readableColumnSortBy(
+      SecurityContext securityContext, ResourceContext<Table> table, String sortBy) {
+    return ColumnFieldAccess.readableSortBy(viewPermissionFilter, securityContext, table, sortBy);
+  }
+
   private String readableColumnSearchFields(
       SecurityContext securityContext, ResourceContext<Table> table, String fieldsParam) {
     return ColumnFieldAccess.readableSearchFields(
         viewPermissionFilter, securityContext, table, fieldsParam);
   }
 
-  private ColumnTagFilter parseColumnTagFilters(String tags, String glossaryTerms) {
-    return new ColumnTagFilter(parseFqnCsv(tags), parseFqnCsv(glossaryTerms));
+  private ColumnFilter parseColumnFilters(
+      String tags, String glossaryTerms, Boolean hasDescription) {
+    return new ColumnFilter(parseFqnCsv(tags), parseFqnCsv(glossaryTerms), hasDescription);
   }
 
   private Set<String> parseFqnCsv(String csv) {

@@ -43,7 +43,7 @@ def _api_error(status_code: int, message: str = "boom") -> PowerBiApiError:
     Previously this built an ometa APIError from {"code": ..., "message": ...} - a
     TOP-LEVEL code, which is the OM server's own error contract, not Power BI's wire
     format. Power BI nests code under "error", so ometa never builds an APIError for
-    it; the shape was unreachable. PowerBiApiError is what _test_get raises, and it
+    it; the shape was unreachable. PowerBiApiError is what the API client raises, and it
     carries the status on .status_code where the http_status matcher reads it.
     """
     return PowerBiApiError(status_code, "/myorg/admin/dashboards", message)

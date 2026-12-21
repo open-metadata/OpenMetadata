@@ -20,6 +20,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.EntityInterface;
@@ -822,7 +823,10 @@ class EntityUtilTest {
     assertEquals("customProperties.retention.value", EntityUtil.getCustomField(property, "value"));
 
     try (MockedStatic<DefaultAuthorizer> authorizer =
-        org.mockito.Mockito.mockStatic(DefaultAuthorizer.class)) {
+            org.mockito.Mockito.mockStatic(DefaultAuthorizer.class);
+        MockedStatic<Entity> entity =
+            org.mockito.Mockito.mockStatic(Entity.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+      stubSubDomainIds(entity, List.of());
       ListFilter unrestrictedFilter = new ListFilter();
       ListFilter domainFilter = new ListFilter();
       ListFilter noDomainFilter = new ListFilter();
@@ -854,7 +858,7 @@ class EntityUtilTest {
       EntityUtil.addDomainQueryParam(securityContext, noDomainFilter, "table");
 
       assertTrue(unrestrictedFilter.getQueryParams().isEmpty());
-      assertEquals("'" + domainRef.getId() + "'", domainFilter.getQueryParam("domainId"));
+      assertEquals(domainRef.getId().toString(), domainFilter.getQueryParam("domainId"));
       assertEquals("true", domainFilter.getQueryParam("domainAccessControl"));
       assertEquals("null", noDomainFilter.getQueryParam("domainId"));
       assertEquals("table", noDomainFilter.getQueryParam("entityType"));
@@ -957,7 +961,8 @@ class EntityUtilTest {
       assertTrue(excludedFilter.getQueryParams().isEmpty());
       assertEquals("'explicit'", explicitFilter.getQueryParam("domainId"));
       assertTrue(botFilter.getQueryParams().isEmpty());
-      assertEquals("'" + id + "'", restrictedFilter.getQueryParam("domainId"));
+      // the role's scope covers the domain's sub-domains too
+      assertEquals(id + "," + subDomainId, restrictedFilter.getQueryParam("domainId"));
       assertEquals("true", restrictedFilter.getQueryParam("domainAccessControl"));
     }
   }
@@ -1020,6 +1025,7 @@ class EntityUtilTest {
             org.mockito.Mockito.mockStatic(DefaultAuthorizer.class);
         MockedStatic<Entity> entity =
             org.mockito.Mockito.mockStatic(Entity.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+      stubSubDomainIds(entity, List.of());
       for (EntityReference domain : List.of(finance, sales, other, salesEmea)) {
         entity
             .when(() -> Entity.getEntityReferenceById("domain", domain.getId(), NON_DELETED))
@@ -1046,10 +1052,10 @@ class EntityUtilTest {
       EntityUtil.addDomainQueryParam(securityContext, subNarrowed, "table");
 
       // The pick narrows the list within the role's scope.
-      assertEquals("'" + sales.getId() + "'", narrowed.getQueryParam("domainId"));
+      assertEquals(sales.getId().toString(), narrowed.getQueryParam("domainId"));
       assertEquals("true", narrowed.getQueryParam("domainAccessControl"));
       // A pick outside the role's scope never widens it.
-      assertEquals("'" + finance.getId() + "'", guarded.getQueryParam("domainId"));
+      assertEquals(finance.getId().toString(), guarded.getQueryParam("domainId"));
       assertEquals("true", guarded.getQueryParam("domainAccessControl"));
       // No pick keeps the full scope.
       String fullScope = full.getQueryParam("domainId");
@@ -1057,7 +1063,7 @@ class EntityUtilTest {
       assertTrue(fullScope.contains(sales.getId().toString()));
       assertEquals("true", full.getQueryParam("domainAccessControl"));
       // A sub-domain of an allowed domain is within scope too.
-      assertEquals("'" + salesEmea.getId() + "'", subNarrowed.getQueryParam("domainId"));
+      assertEquals(salesEmea.getId().toString(), subNarrowed.getQueryParam("domainId"));
       assertEquals("true", subNarrowed.getQueryParam("domainAccessControl"));
     }
   }
@@ -1093,6 +1099,7 @@ class EntityUtilTest {
             org.mockito.Mockito.mockStatic(DefaultAuthorizer.class);
         MockedStatic<Entity> entity =
             org.mockito.Mockito.mockStatic(Entity.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+      stubSubDomainIds(entity, List.of());
       for (EntityReference domain : List.of(finance, sales)) {
         entity
             .when(() -> Entity.getEntityReferenceById("domain", domain.getId(), NON_DELETED))
@@ -1109,7 +1116,7 @@ class EntityUtilTest {
       EntityUtil.addDomainQueryParam(securityContext, tasks, Entity.TASK);
       ActiveDomainContext.clear();
 
-      assertEquals("'" + sales.getId() + "'", tables.getQueryParam("domainId"));
+      assertEquals(sales.getId().toString(), tables.getQueryParam("domainId"));
       String taskScope = tasks.getQueryParam("domainId");
       assertTrue(taskScope.contains(finance.getId().toString()), taskScope);
       assertTrue(taskScope.contains(sales.getId().toString()), taskScope);
@@ -1680,13 +1687,63 @@ class EntityUtilTest {
     assertEquals(unicodeFqn, encodeEntityFqnSafe(unicodeFqn));
   }
 
+  @Test
+  void domainsAndSubDomainIds_resolvesEveryDomainInOneQueryPerRequest() {
+    EntityReference sales =
+        new EntityReference().withId(UUID.randomUUID()).withFullyQualifiedName("Sales");
+    EntityReference salesEmea =
+        new EntityReference().withId(UUID.randomUUID()).withFullyQualifiedName("Sales.EMEA");
+    EntityReference finance =
+        new EntityReference().withId(UUID.randomUUID()).withFullyQualifiedName("Finance");
+    String financeChild = UUID.randomUUID().toString();
+    List<EntityReference> domains = List.of(sales, salesEmea, finance);
+
+    try (MockedStatic<Entity> entity =
+        org.mockito.Mockito.mockStatic(Entity.class, org.mockito.Mockito.CALLS_REAL_METHODS)) {
+      CollectionDAO collectionDAO = mock(CollectionDAO.class);
+      GovernanceDAOs.DomainDAO domainDAO = mock(GovernanceDAOs.DomainDAO.class);
+      when(collectionDAO.domainDAO()).thenReturn(domainDAO);
+      when(domainDAO.listSubtreesIds(
+              org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyMap()))
+          .thenReturn(List.of(financeChild));
+      entity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
+
+      String first = EntityUtil.domainsAndSubDomainIds(domains);
+      String again = EntityUtil.domainsAndSubDomainIds(domains);
+
+      @SuppressWarnings("unchecked")
+      org.mockito.ArgumentCaptor<Map<String, String>> bindings =
+          org.mockito.ArgumentCaptor.forClass(Map.class);
+      org.mockito.Mockito.verify(domainDAO, org.mockito.Mockito.times(1))
+          .listSubtreesIds(org.mockito.ArgumentMatchers.anyString(), bindings.capture());
+      // Sales.EMEA is inside Sales' subtree, so only Sales and Finance are looked up.
+      assertEquals(
+          Set.of(FullyQualifiedName.buildHash("Sales"), FullyQualifiedName.buildHash("Finance")),
+          bindings.getValue().entrySet().stream()
+              .filter(e -> e.getKey().startsWith("h"))
+              .map(Map.Entry::getValue)
+              .collect(java.util.stream.Collectors.toSet()));
+      for (String id :
+          List.of(
+              sales.getId().toString(),
+              salesEmea.getId().toString(),
+              finance.getId().toString(),
+              financeChild)) {
+        assertTrue(first.contains(id), first);
+      }
+      assertEquals(first, again);
+    } finally {
+      EntityUtil.clearRequestDomainSubtrees();
+    }
+  }
+
   // Stands in for the sub-domain lookup; an empty result leaves just the selected domain.
   private static void stubSubDomainIds(MockedStatic<Entity> entity, List<String> ids) {
     CollectionDAO collectionDAO = mock(CollectionDAO.class);
     GovernanceDAOs.DomainDAO domainDAO = mock(GovernanceDAOs.DomainDAO.class);
     when(collectionDAO.domainDAO()).thenReturn(domainDAO);
-    when(domainDAO.listSubtreeIds(
-            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyString()))
+    when(domainDAO.listSubtreesIds(
+            org.mockito.ArgumentMatchers.anyString(), org.mockito.ArgumentMatchers.anyMap()))
         .thenReturn(ids);
     entity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
   }
@@ -1772,5 +1829,68 @@ class EntityUtilTest {
 
     assertEquals(List.of("a_col", "b_col"), fk.getColumns());
     assertEquals(List.of("parent.x", "parent.y", "parent.z"), fk.getReferredColumns());
+  }
+
+  private static final String DOTTED_TABLE_FQN = "\"dot.svc\".db.schema.\"orders.v2\"";
+
+  private static MockedStatic<Entity> withExistingDottedTable() {
+    MockedStatic<Entity> entity = Mockito.mockStatic(Entity.class);
+    entity
+        .when(() -> Entity.findByNameOrNull(Entity.TABLE, DOTTED_TABLE_FQN, Include.ALL))
+        .thenReturn(new Table().withFullyQualifiedName(DOTTED_TABLE_FQN));
+    return entity;
+  }
+
+  @ParameterizedTest
+  @ValueSource(
+      strings = {
+        "order_id",
+        "address.city",
+        "\"order.no\"",
+        // Not a column of the table: rejected the same way, so the answer never tells whether a
+        // column exists on a table the caller may not be allowed to view.
+        "no_such_column"
+      })
+  void dotNotationLinkUnderAnExistingTableIsRejectedWithTheColumnLink(String columnPart) {
+    MessageParser.EntityLink link =
+        new MessageParser.EntityLink(Entity.TABLE, DOTTED_TABLE_FQN + "." + columnPart);
+
+    try (MockedStatic<Entity> entity = withExistingDottedTable()) {
+      IllegalArgumentException error =
+          assertThrows(
+              IllegalArgumentException.class,
+              () -> EntityUtil.rejectColumnInTableFqn(link, Include.ALL));
+
+      String expectedLink = "<#E::table::%s::columns::%s>".formatted(DOTTED_TABLE_FQN, columnPart);
+      assertTrue(error.getMessage().contains(expectedLink), error.getMessage());
+    }
+  }
+
+  @ParameterizedTest
+  @CsvSource(
+      delimiter = '|',
+      value = {
+        "table | \"dot.svc\".db.schema.\"orders.v2\"",
+        "table | dot.svc.db.schema.orders.v2",
+        "table | \"dot.svc\".db.schema.missing_table.order_id",
+        "glossaryTerm | glossary.parent.child.grandchild.leaf"
+      })
+  void linksThatAreNotUnderAnExistingTableFallThroughToTheLookup(String entityType, String fqn) {
+    MessageParser.EntityLink link = new MessageParser.EntityLink(entityType, fqn);
+
+    try (MockedStatic<Entity> entity = withExistingDottedTable()) {
+      assertDoesNotThrow(() -> EntityUtil.rejectColumnInTableFqn(link, Include.ALL));
+    }
+  }
+
+  @Test
+  void aTableTheCallerWouldNotFindIsLeftToItsLookup() {
+    MessageParser.EntityLink link =
+        new MessageParser.EntityLink(Entity.TABLE, DOTTED_TABLE_FQN + ".order_id");
+
+    // Soft-deleted: found with ALL, not with the NON_DELETED a task create resolves with.
+    try (MockedStatic<Entity> entity = withExistingDottedTable()) {
+      assertDoesNotThrow(() -> EntityUtil.rejectColumnInTableFqn(link, Include.NON_DELETED));
+    }
   }
 }

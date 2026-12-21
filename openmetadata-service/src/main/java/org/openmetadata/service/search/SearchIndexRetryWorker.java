@@ -40,8 +40,10 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
 import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.jdbi3.TestSuiteRepository;
+import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
+import org.openmetadata.service.util.PerRequestContextCleaner;
 import org.openmetadata.service.workflows.searchIndex.ReindexingUtil;
 import os.org.opensearch.client.opensearch._types.OpenSearchException;
 
@@ -165,12 +167,22 @@ public class SearchIndexRetryWorker implements Managed {
           if (!running.get()) {
             return;
           }
-          processRecord(record);
+          PerRequestContextCleaner.runInCleanContext(() -> processRecord(record));
         }
-      } catch (Exception e) {
-        LOG.error("Unexpected error in search index retry worker {}", workerId, e);
+      } catch (Throwable failure) {
+        // Nothing restarts this thread, so an Error (an OutOfMemoryError, say) must not end it.
+        logLoopFailure(workerId, failure);
         sleep(POLL_INTERVAL_SECONDS);
       }
+    }
+  }
+
+  private static void logLoopFailure(final int workerId, final Throwable failure) {
+    try {
+      LOG.error("Unexpected error in search index retry worker {}", workerId, failure);
+    } catch (Throwable loggingFailure) {
+      // Logging allocates and can fail again while the heap is exhausted. Dropping this line is
+      // better than letting the error end the worker.
     }
   }
 
@@ -193,6 +205,7 @@ public class SearchIndexRetryWorker implements Managed {
         EntityInterface<?> rootEntity = reindexEntityCascade(root);
         propagateAfterRetry(rootEntity, record.getFailureReason());
         removeChunksUnlessEmbedded(normalize(record.getEntityId()), root.getType(), rootEntity);
+        refreshChunkAccess(rootEntity);
         completeClaim(record);
         return;
       }
@@ -679,12 +692,12 @@ public class SearchIndexRetryWorker implements Managed {
             .getSearchIndexFactory()
             .buildIndex(entityType, entity)
             .buildSearchIndexDoc();
-    searchRepository
-        .getSearchClient()
-        .createEntity(
-            searchRepository.getWriteIndexName(indexMapping),
-            entity.getId().toString(),
-            JsonUtils.pojoToJson(doc));
+    String docJson = JsonUtils.pojoToJson(doc);
+    for (String indexName : searchRepository.getWriteIndexNames(indexMapping)) {
+      searchRepository
+          .getSearchClient()
+          .createEntity(indexName, entity.getId().toString(), docJson);
+    }
   }
 
   private void addChildrenByRelation(
@@ -746,6 +759,30 @@ public class SearchIndexRetryWorker implements Managed {
     if (!entityId.isEmpty() && !embedded) {
       removeChunksOf(entityId, entityType);
     }
+  }
+
+  /**
+   * A retried entity can hold chunks whose access fields are older than the entity, such as when
+   * the refresh that follows a parent's owner, domain or tag change failed or was shed for it. They
+   * are rewritten from the entity read again, not from {@code entity}: the reindex read it without
+   * some of the fields its chunks are filtered on, and an entity whose chunk 0 another writer
+   * changed meanwhile has to be read again to be compared. Chunks already current are left alone.
+   */
+  void refreshChunkAccess(EntityInterface<?> entity) {
+    VectorIndexService vectorService = searchRepository.getVectorIndexService();
+    if (vectorService != null
+        && searchRepository.isVectorEmbeddingEnabled()
+        && holdsChunks(entity)) {
+      ChildChunkAccessRefresh.rewriteFromDatabase(
+          vectorService, entity.getEntityReference().getType(), List.of(entity.getId()));
+    }
+  }
+
+  private static boolean holdsChunks(EntityInterface<?> entity) {
+    return entity != null
+        && EmbeddedEntityTypes.isDataAsset(entity.getEntityReference().getType())
+        && !Boolean.TRUE.equals(entity.getDeleted())
+        && Entity.isVectorEmbeddable(entity);
   }
 
   private void removeChunksOf(String entityId, String entityType) {
