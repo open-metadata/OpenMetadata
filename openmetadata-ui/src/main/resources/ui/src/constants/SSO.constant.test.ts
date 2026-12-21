@@ -11,7 +11,11 @@
  *  limitations under the License.
  */
 
-import { getPublicClientUISchema, getSSOUISchema } from './SSO.constant';
+import {
+  getPublicClientUISchema,
+  getSSOUISchema,
+  PROVIDER_UI_SCHEMAS,
+} from './SSO.constant';
 
 jest.mock('../utils/i18next/LocalUtil', () => ({
   __esModule: true,
@@ -66,6 +70,41 @@ describe('SSO placeholders', () => {
     expect(authenticationConfiguration.oidcConfiguration['ui:title']).toBe(
       'OIDC Configuration'
     );
+  });
+
+  it("keeps the provider's own settings on fields that get an example", () => {
+    const hidden = { 'ui:widget': 'hidden', 'ui:hideError': true };
+    const azureSchema = PROVIDER_UI_SCHEMAS.azure;
+    PROVIDER_UI_SCHEMAS.azure = {
+      ...azureSchema,
+      authority: hidden,
+      clientId: hidden,
+      oidcConfiguration: {
+        ...(azureSchema.oidcConfiguration as object),
+        id: hidden,
+        discoveryUri: hidden,
+      },
+    };
+
+    try {
+      const { authenticationConfiguration } = getSSOUISchema('azure');
+      const oidc =
+        authenticationConfiguration.oidcConfiguration as unknown as Schema[string];
+
+      for (const field of [
+        authenticationConfiguration.authority,
+        authenticationConfiguration.clientId,
+        oidc.id,
+        oidc.discoveryUri,
+      ]) {
+        expect(field['ui:widget']).toBe('hidden');
+      }
+
+      // the provider's other OIDC fields are kept too
+      expect(oidc.tenant['ui:title']).toBe('OIDC Tenant');
+    } finally {
+      PROVIDER_UI_SCHEMAS.azure = azureSchema;
+    }
   });
 
   it('shows no provider example for providers without one', () => {
