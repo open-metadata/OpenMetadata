@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -99,27 +100,26 @@ class ContextMemoryEvidenceAccessTest {
   }
 
   @Test
-  void searchEvidenceBeyondThePageBudgetKeepsOnlyIdentity() {
+  void searchEvidenceBeyondThePageBudgetAuthorizesEveryDistinctQuery() {
     final List<EntityReference> batch =
         IntStream.rangeClosed(1, 500).mapToObj(index -> query("query " + index)).toList();
     final EntityReference overflow = query("query 501");
     final ArrayNode first = (ArrayNode) JsonUtils.valueToTree(batch);
     final ArrayNode second = (ArrayNode) JsonUtils.valueToTree(List.of(overflow, batch.getFirst()));
+    final List<Integer> batchSizes = new ArrayList<>();
 
-    assertTrue(
+    assertFalse(
         ContextMemoryEvidenceAccess.redactSearchReferences(
             List.of(first, second),
             references -> {
-              assertEquals(500, references.size());
+              batchSizes.add(references.size());
               return references.stream().map(EntityReference::getId).collect(Collectors.toSet());
             }));
 
+    assertEquals(List.of(500, 1), batchSizes);
     assertEquals(JsonUtils.valueToTree(batch.getLast()), first.get(499));
     assertEquals(JsonUtils.valueToTree(batch.getFirst()), second.get(1));
-    assertEquals(
-        JsonUtils.valueToTree(
-            new EntityReference().withId(overflow.getId()).withType(Entity.QUERY)),
-        second.get(0));
+    assertEquals(JsonUtils.valueToTree(overflow), second.get(0));
   }
 
   /**

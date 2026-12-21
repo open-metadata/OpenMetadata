@@ -21,6 +21,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -77,11 +78,11 @@ public final class ContextMemoryEvidenceAccess {
     redactUnviewableQueries(memories, callerAccess(authorizer, securityContext));
   }
 
-  /** Search pages check up to 500 distinct Query IDs in one ViewBasic batch. */
+  /** Search pages authorize distinct Query IDs in bounded ViewBasic batches. */
   public static boolean redactSearchReferences(
       List<ArrayNode> groups, Function<List<EntityReference>, Set<UUID>> visible) {
     final List<EntityReference> references = distinctSearchQueries(groups);
-    final Set<UUID> viewable = references.isEmpty() ? Set.of() : visible.apply(references);
+    final Set<UUID> viewable = visibleSearchQueries(references, visible);
     boolean changed = false;
     for (final ArrayNode group : groups) {
       for (final JsonNode ref : group) {
@@ -105,9 +106,18 @@ public final class ContextMemoryEvidenceAccess {
         .map(ContextMemoryEvidenceAccess::searchReferenceId)
         .filter(Objects::nonNull)
         .distinct()
-        .limit(MAX_QUERY_DECISIONS)
         .map(id -> new EntityReference().withId(id).withType(Entity.QUERY))
         .toList();
+  }
+
+  private static Set<UUID> visibleSearchQueries(
+      List<EntityReference> references, Function<List<EntityReference>, Set<UUID>> visible) {
+    Set<UUID> viewable = new HashSet<>();
+    for (int start = 0; start < references.size(); start += MAX_QUERY_DECISIONS) {
+      int end = Math.min(start + MAX_QUERY_DECISIONS, references.size());
+      viewable.addAll(visible.apply(references.subList(start, end)));
+    }
+    return viewable;
   }
 
   private static boolean hidesSearchReference(ObjectNode reference, Set<UUID> viewable) {
