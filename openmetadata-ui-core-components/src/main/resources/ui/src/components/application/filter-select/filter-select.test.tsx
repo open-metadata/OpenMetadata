@@ -951,8 +951,6 @@ describe('FilterSelect', () => {
     }
   );
 
-  // Issue 41045: removing a chip skipped Apply, and the parent echoing that
-  // commit back reset the staged set to it.
   describe('staged chips', () => {
     const chipLabels = () =>
       screen.queryAllByTestId('filter-chip').map((chip) => chip.textContent);
@@ -973,6 +971,7 @@ describe('FilterSelect', () => {
       initialProps: Partial<FilterSelectProps> = {}
     ) => {
       const onChange = vi.fn();
+      // Feeds each commit back, as a form does.
       const EchoingParent = (props: Partial<FilterSelectProps>) => {
         const [selected, setSelected] = useState(['snowflake', 'bigquery']);
 
@@ -1047,6 +1046,22 @@ describe('FilterSelect', () => {
         'BigQuery',
         'Resolved redshift',
       ]);
+    });
+
+    it('stays open when losing a chip moves its field in a scrolled dialog', () => {
+      renderStagedChips();
+      openFilter();
+      const field = screen.getByTestId('chips-trigger')
+        .parentElement as HTMLElement;
+      vi.spyOn(field, 'getBoundingClientRect').mockImplementation(
+        () => new DOMRect(0, chipLabels().length === 1 ? 22 : 0, 256, 40)
+      );
+
+      removeChip('Snowflake');
+      fireEvent.scroll(document.body);
+
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+      expect(chipLabels()).toEqual(['BigQuery']);
     });
 
     it('removing a chip while closed commits at once, as there is no Apply', () => {

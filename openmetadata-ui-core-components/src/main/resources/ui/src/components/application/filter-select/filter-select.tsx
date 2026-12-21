@@ -616,6 +616,16 @@ const FilterSelect = ({
     }));
   }, [isChips, nullOption, mergedOptions, chipValues, resolveMissingLabel]);
 
+  // A chip added or removed can make the field a line taller or shorter, which
+  // moves it when the dialog around it is scrolled to its end. That is no
+  // scroll to close on, so the field is compared with where it landed.
+  useLayoutEffect(() => {
+    if (isOpen && isChips) {
+      openAnchorRectRef.current = placementRef.current?.getBoundingClientRect();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [chips]);
+
   const selectedKeySet = useMemo<Selection>(() => new Set(current), [current]);
 
   const commit = isStaged ? setStaged : onChange;

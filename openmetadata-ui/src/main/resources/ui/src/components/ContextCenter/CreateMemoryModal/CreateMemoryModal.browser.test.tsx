@@ -101,6 +101,20 @@ const assetCard = () =>
     hasText: TABLE.displayName,
   });
 
+const scrollParent = (element: Element): HTMLElement => {
+  const parent = element.parentElement as HTMLElement;
+
+  return getComputedStyle(parent).overflowY === 'auto'
+    ? parent
+    : scrollParent(parent);
+};
+
+/** A scroll event is dispatched on the frame after the scroll. */
+const twoFrames = () =>
+  new Promise((resolve) =>
+    requestAnimationFrame(() => requestAnimationFrame(resolve))
+  );
+
 const openMemoriesPage = async (memories: ContextMemory[], search = '') => {
   const served = serveMemories(ADMIN, { memories });
   await renderApp(`/context-center/memories${search}`, ADMIN.user);
@@ -389,7 +403,6 @@ describe(
         .toBeVisible();
     });
 
-    // Issue 41045: pressing the chip closed the picker and lost the ticked tag.
     test('ticking a tag and removing another before Apply saves both changes', async () => {
       const edited = memory(9, {
         shareConfig: { visibility: ShareVisibility.Shared },
@@ -422,6 +435,37 @@ describe(
       expect(server.current().tags?.map((tag) => tag.tagFQN)).toEqual([
         PII_NONE.fullyQualifiedName,
       ]);
+    });
+
+    test('the tag picker stays open when removing a tag makes its field a line shorter', async () => {
+      // Each chip is too wide to share a line with the other.
+      const wideTags = ['first', 'second'].map((name) => ({
+        ...PERSONAL_LABEL,
+        tagFQN: `PersonalData.${name}`,
+        displayName: `The ${name} tag with a name that fills its line`,
+      }));
+      const edited = memory(10, { tags: wideTags });
+      serveSearch({ tag: CLASSIFICATION_TAGS });
+      serveEntity('contextCenter/memories', edited);
+      await openMemoriesPage([edited]);
+      await openEditModal(edited);
+      const scroller = scrollParent(button('Add Tag').element());
+      scroller.scrollTop = scroller.scrollHeight;
+      const picked = tagMenu().getByTestId(PII_NONE.fullyQualifiedName ?? '');
+      await openPicker(button('Add Tag'), picked);
+      await setSelected(picked, true);
+      const scrolledTo = scroller.scrollTop;
+
+      await userEvent.click(
+        tagChip('second').getByRole('button', { name: 'Remove filter' })
+      );
+
+      await expect.element(tagChip('second')).not.toBeInTheDocument();
+      // The dialog scrolls back by the lost line, and a scroll closes a menu.
+      await expect.poll(() => scroller.scrollTop).toBeLessThan(scrolledTo);
+      await twoFrames();
+      await expect.element(tagMenu()).toBeVisible();
+      await expect.element(tagChip('None')).toBeVisible();
     });
 
     test('linking an asset while editing saves it and the row shows the asset', async () => {
