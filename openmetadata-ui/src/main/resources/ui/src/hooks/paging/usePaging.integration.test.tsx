@@ -13,8 +13,8 @@
 import { act, renderHook } from '@testing-library/react';
 import { ReactNode, useEffect } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
-import { RouteVisibilityProvider } from '../../context/RouteVisibilityProvider/RouteVisibilityProvider';
 import { APPLICATIONS_PAGE_SIZE_OPTIONS } from '../../constants/constants';
+import { RouteVisibilityProvider } from '../../context/RouteVisibilityProvider/RouteVisibilityProvider';
 import { CursorType } from '../../enums/pagination.enum';
 import { usePersistentStorage } from '../currentUserStore/useCurrentUserStore';
 import { usePaging } from './usePaging';
