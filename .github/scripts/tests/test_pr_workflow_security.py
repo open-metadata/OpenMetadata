@@ -86,6 +86,18 @@ def test_pr_may_write_check_runs(tmp_path):
     assert workflow(tmp_path, {"permissions": permissions}) == []
 
 
+def test_only_codeql_analysis_may_write_security_events(tmp_path):
+    permissions = {"contents": "read", "security-events": "write"}
+    analyze = {"uses": "github/codeql-action/analyze@v4"}
+    assert workflow(tmp_path, {"permissions": permissions, "steps": [analyze]}) == []
+    assert any(
+        "read-only" in error
+        for error in workflow(
+            tmp_path, {"permissions": permissions, "steps": [{"run": "make test"}]}
+        )
+    )
+
+
 def test_read_token_and_explicit_non_pr_jobs_are_allowed(tmp_path):
     assert workflow(tmp_path, {"env": {"TOKEN": "${{ secrets.GITHUB_TOKEN }}"}}) == []
     assert workflow(tmp_path, {"env": {"TOKEN": "${{ SECRETS.github_token }}"}}) == []

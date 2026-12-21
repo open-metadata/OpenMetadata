@@ -103,14 +103,24 @@ def has_secrets(value) -> bool:
 # Check runs report results on the PR's own commit; they cannot change code, releases or
 # secrets. Fork PRs still receive a read-only token, whatever the workflow declares.
 PR_WRITE_SCOPES = frozenset({"checks"})
+# Code scanning uploads need security-events: write, which can also dismiss alerts, so only a job
+# that runs the CodeQL analysis gets it (ADR:2026-12-21-codeql-scans-main-nightly-not-on-every-push).
+CODEQL_WRITE_SCOPES = PR_WRITE_SCOPES | {"security-events"}
 
 
-def read_only(permissions) -> bool:
+def read_only(permissions, write_scopes=PR_WRITE_SCOPES) -> bool:
     if permissions == "read-all":
         return True
     return isinstance(permissions, dict) and all(
-        value in ("read", "none") or (value == "write" and scope in PR_WRITE_SCOPES)
+        value in ("read", "none") or (value == "write" and scope in write_scopes)
         for scope, value in permissions.items()
+    )
+
+
+def runs_codeql_analysis(job) -> bool:
+    return any(
+        step.get("uses", "").startswith("github/codeql-action/analyze@")
+        for step in job.get("steps", [])
     )
 
 
@@ -129,10 +139,14 @@ def check_workflows(root: Path = ROOT) -> list[str]:
                 continue
             location = f"{relative}: jobs.{job_id}"
             permissions = job.get("permissions", workflow_permissions)
-            if not read_only(permissions):
+            write_scopes = (
+                CODEQL_WRITE_SCOPES if runs_codeql_analysis(job) else PR_WRITE_SCOPES
+            )
+            if not read_only(permissions, write_scopes):
                 failures.append(
                     f"{location}: declare read-only permissions for PR execution"
-                    " (only checks: write is allowed)"
+                    " (only checks: write is allowed, and security-events: write"
+                    " for CodeQL analysis)"
                 )
             if job.get("secrets"):
                 failures.append(

@@ -1,23 +1,64 @@
-name: CodeQL Advanced
+#  Copyright 2026 Collate
+#  Licensed under the Apache License, Version 2.0 (the "License");
+#  you may not use this file except in compliance with the License.
+#  You may obtain a copy of the License at
+#  http://www.apache.org/licenses/LICENSE-2.0
+#  Unless required by applicable law or agreed to in writing, software
+#  distributed under the License is distributed on an "AS IS" BASIS,
+#  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+#  See the License for the specific language governing permissions and
+#  limitations under the License.
+
+# Code scanning for main and the pull requests into it. Main is scanned nightly rather than on
+# every push: each main scan stores a ~2 GB base database in the Actions cache, and one per push
+# evicted every other cache in the repository (ADR:2026-12-21-codeql-scans-main-nightly-not-on-every-push).
+# Runs only once a repository admin has turned GitHub's default setup off; while it is on,
+# code scanning rejects these uploads.
+name: CodeQL
 
 on:
+  schedule:
+    - cron: "0 3 * * *"
+  pull_request:
+    branches: [main]
   workflow_dispatch:
-    inputs:
-      branch:
-        description: "Branch to run the workflow on"
-        required: true
-        default: "main"
-        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: codeql-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   analyze:
+    name: Analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
-    if: ${{ !github.event.pull_request.draft }}
+    timeout-minutes: 60
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # The languages and build mode default setup scanned.
+        language: [actions, java-kotlin, javascript-typescript, python]
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ github.event.inputs.branch || github.event.pull_request.head.ref || github.ref }}
-          token: ${{ secrets.GITHUB_TOKEN }}
+          persist-credentials: false
+      - name: Initialize CodeQL
+        # A major tag, as the CodeQL action asks: some of its features are server-side flags
+        # that old pinned versions lose.
+        uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+          # Pull requests restore main's dependency cache but never save their own
+          # (ADR:2026-11-11-pull-request-jobs-restore-caches-but-never-save-them).
+          dependency-caching: ${{ github.event_name == 'pull_request' && 'restore' || 'true' }}
+      - name: Perform CodeQL analysis
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
