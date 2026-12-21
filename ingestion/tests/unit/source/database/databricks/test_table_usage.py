@@ -11,6 +11,7 @@
 
 """Databricks and Unity Catalog usage: counts from system.access.table_lineage, never query text."""
 
+import re
 from collections import namedtuple
 from datetime import date, datetime
 from unittest.mock import MagicMock
@@ -33,11 +34,23 @@ def a_table(name: str) -> MagicMock:
     return table
 
 
-def a_source(source_class, rows, tables, query_error=None):
-    """A usage source whose warehouse answers `rows` and whose OpenMetadata holds `tables`."""
+def a_source(source_class, rows, tables, failing_days=()):
+    """
+    A usage source over 2026-12-01 and 2026-12-02, whose warehouse answers each day's
+    query with that day's `rows` (and fails for `failing_days`), and whose
+    OpenMetadata holds `tables`.
+    """
+
+    def execute(statement):
+        day = re.search(r"event_date >= DATE'([0-9-]+)'", str(statement)).group(1)
+        if day in failing_days:
+            raise RuntimeError("permission denied")
+        result = MagicMock()
+        result.fetchall.return_value = [row for row in rows if str(row.usage_date) == day]
+        return result
+
     connection = MagicMock()
-    connection.execute.side_effect = query_error
-    connection.execute.return_value.fetchall.return_value = rows
+    connection.execute.side_effect = execute
     engine = MagicMock()
     engine.connect.return_value.__enter__.return_value = connection
 
@@ -80,11 +93,13 @@ def test_counts_are_published_per_table_and_day(source_class):
         ("svc.cat.sch.orders", UsageRequest(date="2026-12-02", count=5)),
         ("svc.cat.sch.users", UsageRequest(date="2026-12-02", count=1)),
     ]
-    query = str(connection.execute.call_args.args[0])
-    assert "system.access.table_lineage" in query
-    assert "query.history" not in query
-    assert "statement_text" not in query
-    assert "event_date >= DATE'2026-12-01' AND event_date < DATE'2026-12-03'" in query
+    queries = [str(call.args[0]) for call in connection.execute.call_args_list]
+    assert all("system.access.table_lineage" in query for query in queries)
+    assert not any("query.history" in query or "statement_text" in query for query in queries)
+    assert [re.findall(r"DATE'([0-9-]+)'", query)[:2] for query in queries] == [
+        ["2026-12-01", "2026-12-02"],
+        ["2026-12-02", "2026-12-03"],
+    ]
 
 
 def test_query_counts_each_event_once_on_both_sides_without_the_ingestion_principal(source_class):
@@ -102,7 +117,7 @@ def test_query_counts_each_event_once_on_both_sides_without_the_ingestion_princi
     assert "WHERE created_by IS DISTINCT FROM current_user()" in query
 
 
-def test_the_warehouse_result_is_closed_before_anything_is_published(source_class):
+def test_each_day_is_read_and_closed_before_it_is_published(source_class):
     orders = a_table("cat.sch.orders")
     source, _ = a_source(
         source_class, [UsageRow("cat.sch.orders", date(2026, 12, 1), 3)], {"svc.cat.sch.orders": orders}
@@ -113,7 +128,7 @@ def test_the_warehouse_result_is_closed_before_anything_is_published(source_clas
 
     list(source._iter())
 
-    assert events == ["closed", "published"]
+    assert events == ["closed", "published", "closed"]
 
 
 def test_tables_not_ingested_or_unnamed_are_skipped(source_class):
@@ -159,6 +174,19 @@ def test_a_failed_day_is_reported_and_the_other_days_of_the_table_still_publishe
     assert source.status.records == ["Table: svc.cat.sch.orders"]
 
 
+def test_a_failed_publish_is_not_counted_as_scanned(source_class):
+    orders = a_table("cat.sch.orders")
+    source, _ = a_source(
+        source_class, [UsageRow("cat.sch.orders", date(2026, 12, 1), 3)], {"svc.cat.sch.orders": orders}
+    )
+    source.metadata.publish_table_usage.side_effect = RuntimeError("boom")
+
+    results = list(source._iter())
+
+    assert len(results) == 1
+    assert source.status.records == []
+
+
 def test_a_failed_table_lookup_is_reported_and_the_next_table_still_published(source_class):
     users = a_table("cat.sch.users")
     rows = [
@@ -174,10 +202,17 @@ def test_a_failed_table_lookup_is_reported_and_the_next_table_still_published(so
     assert published(source) == [("svc.cat.sch.users", UsageRequest(date="2026-12-01", count=1))]
 
 
-def test_an_unreadable_lineage_table_is_a_failure_not_an_empty_run(source_class):
-    source, _ = a_source(source_class, [], {}, query_error=RuntimeError("permission denied"))
+def test_an_unreadable_day_is_a_failure_and_the_other_days_still_published(source_class):
+    orders = a_table("cat.sch.orders")
+    rows = [
+        UsageRow("cat.sch.orders", date(2026, 12, 1), 3),
+        UsageRow("cat.sch.orders", date(2026, 12, 2), 5),
+    ]
+    source, _ = a_source(source_class, rows, {"svc.cat.sch.orders": orders}, failing_days=("2026-12-01",))
 
     results = list(source._iter())
 
     assert len(results) == 1
+    assert "2026-12-01" in results[0].left.error
     assert "permission denied" in results[0].left.error
+    assert published(source) == [("svc.cat.sch.orders", UsageRequest(date="2026-12-02", count=5))]
