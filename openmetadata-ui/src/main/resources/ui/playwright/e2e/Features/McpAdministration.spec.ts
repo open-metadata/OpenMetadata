@@ -12,14 +12,8 @@
  */
 
 import { Page } from '@playwright/test';
-import { migratedTo } from '../../constant/migration';
 import { createAdminApiContext } from '../../utils/admin';
 import { expect, test } from '../fixtures/pages';
-
-const MIGRATED = migratedTo.split(
-  'src/test/browser/settings/McpAdministration.browser.test.tsx',
-  'McpAvailabilityIT#turningTheSettingOffStopsMcpUntilItIsOn, McpAvailabilityIT#turningRegistrationOffRefusesNewClientsUntilItIsOn, McpOAuthClientIT#adminCanInventoryAndRemoveClientButOrdinaryUserCannot'
-);
 
 const saveConfiguration = async (page: Page) => {
   const saved = page.waitForResponse(
@@ -33,7 +27,7 @@ const saveConfiguration = async (page: Page) => {
 
 test(
   'admin controls MCP access and revokes registered clients',
-  { ...MIGRATED, tag: ['@Features', '@Platform', ...MIGRATED.tag] },
+  { tag: ['@Features', '@Platform'] },
   async ({ page }) => {
     const { apiContext, afterAction } = await createAdminApiContext();
     const response = await apiContext.get('/api/v1/system/mcp/config');

@@ -161,24 +161,16 @@ const DataInsightProvider = ({ children }: DataInsightProviderProps) => {
     }
   };
 
-  const handleTierSearch = async (query: string) => {
-    if (query) {
-      setTierOptions((prev) => ({
-        ...prev,
-        options: prev.options.filter(
-          (value) =>
-            value.label
-              .toLocaleLowerCase()
-              .includes(query.toLocaleLowerCase()) ||
-            value.key.toLocaleLowerCase().includes(query.toLocaleLowerCase())
-        ),
-      }));
-    } else {
-      setTierOptions((prev) => ({
-        ...prev,
-        options: defaultTierOptions,
-      }));
-    }
+  const handleTierSearch = (query: string) => {
+    const search = query.toLocaleLowerCase();
+    setTierOptions((prev) => ({
+      ...prev,
+      options: defaultTierOptions.filter(
+        (value) =>
+          value.label.toLocaleLowerCase().includes(search) ||
+          value.key.toLocaleLowerCase().includes(search)
+      ),
+    }));
   };
 
   const fetchDefaultTeamOptions = async () => {

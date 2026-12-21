@@ -54,6 +54,31 @@ class GlossaryTermPropertyGuardExemptionTest {
   }
 
   @Test
+  void aRestoreWhoseOnlyDefinitionDeltaIsFlagRepresentationIsExempt() {
+    // A term whose stored definition carries inheritable=true; the restore PUT re-sends the flag
+    // absent. The stored definition is required, and the term holds no value for it — the restore
+    // must still be exempt and skip the required-value check.
+    final GlossaryTerm stored =
+        term(
+            "G.T",
+            List.of(
+                property("days", GlossaryTermPropertyDatatype.INTEGER)
+                    .withInheritable(true)
+                    .withRequired(true)),
+            null);
+    final GlossaryTerm restored =
+        JsonUtils.deepCopy(stored, GlossaryTerm.class)
+            .withDeleted(false)
+            .withPropertyDefinitions(
+                List.of(
+                    property("days", GlossaryTermPropertyDatatype.INTEGER)
+                        .withInheritable(null)
+                        .withRequired(true)));
+
+    assertTrue(GlossaryTermPropertyGuard.isExempt(stored.withDeleted(true), restored));
+  }
+
+  @Test
   void anEditOfALiveTermIsNeverExempt() {
     assertFalse(
         GlossaryTermPropertyGuard.isExempt(
