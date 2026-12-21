@@ -198,6 +198,18 @@ public interface CoreRelationshipDAOs {
     List<ExtensionWithIdAndSchemaObject> getAllWithExtension(@Bind("extension") String extension);
 
     @SqlQuery(
+        "SELECT id, extension FROM entity_extension "
+            + "WHERE extension IN (<extensions>) "
+            + "AND (extension, id) > (:afterExtension, :afterId) "
+            + "ORDER BY extension, id LIMIT :limit")
+    @RegisterRowMapper(ExtensionKeyMapper.class)
+    List<ExtensionKey> listExtensionKeys(
+        @BindList("extensions") List<String> extensions,
+        @Bind("afterExtension") String afterExtension,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
+
+    @SqlQuery(
         "SELECT id, extension, json, jsonschema "
             + "FROM entity_extension "
             + "WHERE extension LIKE :extension "
@@ -645,6 +657,15 @@ public interface CoreRelationshipDAOs {
   }
 
   record ExtensionRecord(String extensionName, String extensionJson) {}
+
+  record ExtensionKey(UUID id, String extension) {}
+
+  class ExtensionKeyMapper implements RowMapper<ExtensionKey> {
+    @Override
+    public ExtensionKey map(final ResultSet rs, final StatementContext ctx) throws SQLException {
+      return new ExtensionKey(UUID.fromString(rs.getString("id")), rs.getString("extension"));
+    }
+  }
 
   record ExtensionRecordWithId(UUID id, String extensionName, String extensionJson) {}
 

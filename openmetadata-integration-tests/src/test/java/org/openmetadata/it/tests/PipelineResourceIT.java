@@ -83,6 +83,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.alerting.matching.AlertMatching;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.PipelineRepository;
+import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.FullyQualifiedName;
@@ -2321,6 +2322,57 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
         () -> assertEquals(List.of(table.getId()), observedTableIds(client, observed)),
         () -> assertEquals(List.of(), observedTableIds(client, prefixNamesake)),
         () -> assertEquals(List.of(), observedTableIds(client, caseVariant)));
+  }
+
+  @Test
+  void listPipelineSummaries_groupsSharedTablesAcrossExtensionPages(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final String baseName = ns.prefix("shared");
+    final Pipeline first = createPipelineNamed(service, baseName + "_a");
+    final Pipeline second = createPipelineNamed(service, baseName + "_b");
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    final Table shared = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    final Table other =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "other");
+    final PipelineObservability observation =
+        new PipelineObservability().withPipeline(first.getEntityReference());
+    client
+        .tables()
+        .addPipelineObservability(
+            shared.getId(),
+            List.of(
+                observation,
+                new PipelineObservability().withPipeline(second.getEntityReference())));
+    client.tables().addPipelineObservability(other.getId(), List.of(observation));
+
+    final var summaries =
+        listPipelineSummaries(client, service.getName(), baseName, 10, null).getData().stream()
+            .collect(toMap(PipelineSummary::getPipelineName, PipelineSummary::getImpactedAssets));
+    assertEquals(
+        Set.of(shared.getFullyQualifiedName(), other.getFullyQualifiedName()),
+        Set.copyOf(summaries.get(first.getName())));
+    assertEquals(List.of(shared.getFullyQualifiedName()), summaries.get(second.getName()));
+
+    final var dao = Entity.getCollectionDAO().entityExtensionDAO();
+    final List<String> keys =
+        List.of(first, second).stream()
+            .map(
+                p ->
+                    TableRepository.TABLE_PIPELINE_OBSERVABILITY_EXTENSION
+                        + "."
+                        + p.getFullyQualifiedName())
+            .toList();
+    final var page = dao.listExtensionKeys(keys, "", "", 1);
+    assertEquals(1, page.size());
+    final var cursor = page.getFirst();
+    final var rest = dao.listExtensionKeys(keys, cursor.extension(), cursor.id().toString(), 2);
+    assertEquals(2, rest.size());
+    assertEquals(keys.getFirst(), rest.getFirst().extension());
+    assertEquals(Set.of(shared.getId(), other.getId()), Set.of(cursor.id(), rest.getFirst().id()));
+    assertEquals(keys.getLast(), rest.getLast().extension());
+    assertEquals(shared.getId(), rest.getLast().id());
   }
 
   private static List<UUID> observedTableIds(
