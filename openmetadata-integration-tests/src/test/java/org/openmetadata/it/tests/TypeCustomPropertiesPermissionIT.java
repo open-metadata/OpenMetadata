@@ -2,6 +2,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.ArrayDeque;
@@ -32,7 +33,9 @@ import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.CustomProperty;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -42,6 +45,9 @@ import org.openmetadata.sdk.network.HttpMethod;
  * entity type, where no asset exists. A conditional deny (e.g. !matchTeam()) must not refuse it
  * (#37759), while it keeps guarding the assets themselves; an unconditional deny still refuses it.
  * ADR:2026-11-16-entity-type-reads-skip-conditional-deny-rules
+ *
+ * <p>Adding or changing a custom property (PUT /metadata/types/{id}) needs Create on {@code type};
+ * ViewAll alone is refused.
  */
 @Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
@@ -140,6 +146,104 @@ class TypeCustomPropertiesPermissionIT {
     OpenMetadataClient client = clientForPrincipalWithRules(ns, "cporg", List.of(deny));
 
     assertEquals(DATA_PRODUCT, getTypeWithCustomProperties(client).getName());
+  }
+
+  @Test
+  void customPropertyIsAddedAndEditedWithCreateAndEditAllOnType(TestNamespace ns) throws Exception {
+    OpenMetadataClient client =
+        clientForPrincipalWithRules(
+            ns,
+            "cpedit",
+            List.of(
+                typeRule(
+                    ns.shortPrefix() + "cpEdit",
+                    MetadataOperation.CREATE,
+                    MetadataOperation.EDIT_ALL)));
+    CustomProperty property = stringProperty(ns.shortPrefix() + "cpEditable", "Added");
+    fixtureCleanups.push(() -> removeDataProductProperty(property.getName()));
+
+    putProperty(client, property);
+    putProperty(client, property.withDescription("Edited"));
+
+    assertTrue(
+        getTypeWithCustomProperties(SdkClients.adminClient()).getCustomProperties().stream()
+            .anyMatch(
+                saved ->
+                    saved.getName().equals(property.getName())
+                        && "Edited".equals(saved.getDescription())),
+        "the property is saved with its edited description");
+  }
+
+  @Test
+  void customPropertyCannotBeAddedWithViewAllOnTypeOnly(TestNamespace ns) throws Exception {
+    OpenMetadataClient client =
+        clientForPrincipalWithRules(
+            ns,
+            "cpview",
+            List.of(typeRule(ns.shortPrefix() + "cpView", MetadataOperation.VIEW_ALL)));
+    CustomProperty property = stringProperty(ns.shortPrefix() + "cpRefused", "Refused");
+
+    assertThrows(ForbiddenException.class, () -> putProperty(client, property));
+  }
+
+  private static Rule typeRule(String name, MetadataOperation... operations) {
+    return new Rule()
+        .withName(name)
+        .withResources(List.of("type"))
+        .withOperations(List.of(operations))
+        .withEffect(Rule.Effect.ALLOW);
+  }
+
+  private static CustomProperty stringProperty(String name, String description) throws Exception {
+    return new CustomProperty()
+        .withName(name)
+        .withDescription(description)
+        .withPropertyType(typeByName("string").getEntityReference());
+  }
+
+  private static void putProperty(OpenMetadataClient client, CustomProperty property)
+      throws Exception {
+    client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/metadata/types/" + typeByName(DATA_PRODUCT).getId(),
+            property,
+            Type.class);
+  }
+
+  private static Type typeByName(String name) throws Exception {
+    String response =
+        SdkClients.adminClient()
+            .getHttpClient()
+            .executeForString(HttpMethod.GET, "/v1/metadata/types/name/" + name, null);
+    return OBJECT_MAPPER.readValue(response, Type.class);
+  }
+
+  // The "test" op makes the removal fail rather than drop another property if the index moved.
+  private static void removeDataProductProperty(String property) {
+    try {
+      Type type = getTypeWithCustomProperties(SdkClients.adminClient());
+      List<CustomProperty> properties = type.getCustomProperties();
+      for (int index = 0; index < properties.size(); index++) {
+        if (property.equals(properties.get(index).getName())) {
+          SdkClients.adminClient()
+              .getHttpClient()
+              .execute(
+                  HttpMethod.PATCH,
+                  "/v1/metadata/types/" + type.getId(),
+                  JsonUtils.readTree(
+                      """
+                      [{"op":"test","path":"/customProperties/%1$d/name","value":"%2$s"},
+                       {"op":"remove","path":"/customProperties/%1$d"}]
+                      """
+                          .formatted(index, property)),
+                  Type.class);
+        }
+      }
+    } catch (Exception e) {
+      throw new IllegalStateException("Could not remove custom property " + property, e);
+    }
   }
 
   private static Type getTypeWithCustomProperties(OpenMetadataClient client) throws Exception {
