@@ -421,50 +421,48 @@ test.describe('Table & Data Model columns table pagination', () => {
     }
   );
 
-  test(
-    'expand / collapse should not appear after updating nested fields table',
-    migratedTo.browser(TABLE_PAGE_TEST),
-    async ({ page }) => {
-      // A page of rich-text column descriptions mounts at once on this page; on a
-      // busy CI runner that stalls the browser long enough to outlast the default
-      // tag-picker open retry and the 60s budget for two tag round-trips.
-      test.slow();
+  test('expand / collapse should not appear after updating nested fields table', async ({
+    page,
+  }) => {
+    // A page of rich-text column descriptions mounts at once on this page; on a
+    // busy CI runner that stalls the browser long enough to outlast the default
+    // tag-picker open retry and the 60s budget for two tag round-trips.
+    test.slow();
 
-      await page.goto(
-        '/table/sample_data.ecommerce_db.shopify.performance_test_table',
-        { waitUntil: 'domcontentloaded' }
-      );
+    await page.goto(
+      '/table/sample_data.ecommerce_db.shopify.performance_test_table',
+      { waitUntil: 'domcontentloaded' }
+    );
 
-      await waitForAllLoadersToDisappear(page);
+    await waitForAllLoadersToDisappear(page);
 
-      await assignTagToChildren({
-        page,
-        tag: 'PersonalData.Personal',
-        rowId:
-          'sample_data.ecommerce_db.shopify.performance_test_table.test_col_0004',
-        entityEndpoint: 'tables',
-        pickerTimeout: LONG_ACTION_TIMEOUT,
-      });
+    await assignTagToChildren({
+      page,
+      tag: 'PersonalData.Personal',
+      rowId:
+        'sample_data.ecommerce_db.shopify.performance_test_table.test_col_0004',
+      entityEndpoint: 'tables',
+      pickerTimeout: LONG_ACTION_TIMEOUT,
+    });
 
-      // Should not show expand icon for non-nested columns
-      await expect(
-        page
-          .locator(
-            '[data-row-key="sample_data.ecommerce_db.shopify.performance_test_table.test_col_0004"]'
-          )
-          .getByTestId('expand-icon')
-      ).not.toBeVisible();
+    // Should not show expand icon for non-nested columns
+    await expect(
+      page
+        .locator(
+          '[data-row-key="sample_data.ecommerce_db.shopify.performance_test_table.test_col_0004"]'
+        )
+        .getByTestId('expand-icon')
+    ).not.toBeVisible();
 
-      await removeTagsFromChildren({
-        page,
-        tags: ['PersonalData.Personal'],
-        rowId:
-          'sample_data.ecommerce_db.shopify.performance_test_table.test_col_0004',
-        entityEndpoint: 'tables',
-        pickerTimeout: LONG_ACTION_TIMEOUT,
-      });
-    }
-  );
+    await removeTagsFromChildren({
+      page,
+      tags: ['PersonalData.Personal'],
+      rowId:
+        'sample_data.ecommerce_db.shopify.performance_test_table.test_col_0004',
+      entityEndpoint: 'tables',
+      pickerTimeout: LONG_ACTION_TIMEOUT,
+    });
+  });
 });
 
 test.describe('Tags and glossary terms should be consistent for search ', () => {
@@ -506,214 +504,210 @@ test.describe('Tags and glossary terms should be consistent for search ', () => 
     }
   });
 
-  test(
-    'Glossary term should be consistent for search',
-    migratedTo.browser(TABLE_PAGE_TEST),
-    async ({ dataConsumerPage: page }) => {
-      const tableRoute = '/table/sample_data.ecommerce_db.shopify.dim_customer';
-      const glossaryRowSelector =
-        '[data-row-key="sample_data.ecommerce_db.shopify.dim_customer.customer_id"]';
+  test('Glossary term should be consistent for search', async ({
+    dataConsumerPage: page,
+  }) => {
+    const tableRoute = '/table/sample_data.ecommerce_db.shopify.dim_customer';
+    const glossaryRowSelector =
+      '[data-row-key="sample_data.ecommerce_db.shopify.dim_customer.customer_id"]';
 
-      await page.goto(tableRoute, { waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page).catch(() => undefined);
-      await page.locator(glossaryRowSelector).waitFor({ state: 'visible' });
+    await page.goto(tableRoute, { waitUntil: 'domcontentloaded' });
+    await waitForAllLoadersToDisappear(page).catch(() => undefined);
+    await page.locator(glossaryRowSelector).waitFor({ state: 'visible' });
 
-      const glossaryTagsCell = page.locator(
-        `${glossaryRowSelector} [data-testid*="glossary-tags"]`
-      );
-      await expect(glossaryTagsCell).toBeVisible({ timeout: ACTION_TIMEOUT });
+    const glossaryTagsCell = page.locator(
+      `${glossaryRowSelector} [data-testid*="glossary-tags"]`
+    );
+    await expect(glossaryTagsCell).toBeVisible({ timeout: ACTION_TIMEOUT });
 
-      // Check if add button exists and is visible
-      const rowSelector =
-        '[data-row-key="sample_data.ecommerce_db.shopify.dim_customer.customer_id"] [data-testid*="glossary-tags"]';
+    // Check if add button exists and is visible
+    const rowSelector =
+      '[data-row-key="sample_data.ecommerce_db.shopify.dim_customer.customer_id"] [data-testid*="glossary-tags"]';
 
-      const addButton = glossaryTagsCell.getByTestId('add-tag');
-      await openGlossaryPicker(
-        page,
-        (await addButton.isVisible().catch(() => false))
-          ? addButton
-          : glossaryTagsCell.getByTestId('edit-button')
-      );
+    const addButton = glossaryTagsCell.getByTestId('add-tag');
+    await openGlossaryPicker(
+      page,
+      (await addButton.isVisible().catch(() => false))
+        ? addButton
+        : glossaryTagsCell.getByTestId('edit-button')
+    );
 
-      await toggleGlossaryTermInPicker(page, {
-        name: glossaryTerm.data.name,
-        displayName: glossaryTerm.data.displayName,
-        fullyQualifiedName: glossaryTerm.responseData.fullyQualifiedName,
-      });
+    await toggleGlossaryTermInPicker(page, {
+      name: glossaryTerm.data.name,
+      displayName: glossaryTerm.data.displayName,
+      fullyQualifiedName: glossaryTerm.responseData.fullyQualifiedName,
+    });
 
-      await applyGlossaryPicker(
-        page,
-        (response) =>
-          response.url().includes('/api/v1/columns/name/') &&
-          ['PUT', 'PATCH'].includes(response.request().method()) &&
-          response.ok()
-      );
-      await waitForAllLoadersToDisappear(page);
-      await expect(glossaryTagsCell).toBeVisible({ timeout: ACTION_TIMEOUT });
+    await applyGlossaryPicker(
+      page,
+      (response) =>
+        response.url().includes('/api/v1/columns/name/') &&
+        ['PUT', 'PATCH'].includes(response.request().method()) &&
+        response.ok()
+    );
+    await waitForAllLoadersToDisappear(page);
+    await expect(glossaryTagsCell).toBeVisible({ timeout: ACTION_TIMEOUT });
 
-      // Scoped to the cell: the select keeps its overlay mounted after closing, so the
-      // matching dropdown option carries the same testid and an unscoped locator is
-      // ambiguous under strict mode.
-      await expect(
-        glossaryTagsCell.getByTestId(
-          `tag-${glossaryTerm.responseData.fullyQualifiedName}`
-        )
-      ).toBeVisible();
+    // Scoped to the cell: the select keeps its overlay mounted after closing, so the
+    // matching dropdown option carries the same testid and an unscoped locator is
+    // ambiguous under strict mode.
+    await expect(
+      glossaryTagsCell.getByTestId(
+        `tag-${glossaryTerm.responseData.fullyQualifiedName}`
+      )
+    ).toBeVisible();
 
-      await page
-        .getByTestId('search-bar-container')
-        .getByTestId('searchbar')
-        .fill('customer_id');
-      await waitForAllLoadersToDisappear(page.getByTestId('entity-table'));
+    await page
+      .getByTestId('search-bar-container')
+      .getByTestId('searchbar')
+      .fill('customer_id');
+    await waitForAllLoadersToDisappear(page.getByTestId('entity-table'));
 
-      await expect(
-        page
-          .getByTestId('glossary-tags-0')
-          .getByTestId(`tag-${glossaryTerm.responseData.fullyQualifiedName}`)
-      ).toBeVisible();
+    await expect(
+      page
+        .getByTestId('glossary-tags-0')
+        .getByTestId(`tag-${glossaryTerm.responseData.fullyQualifiedName}`)
+    ).toBeVisible();
 
-      await openGlossaryPicker(
-        page,
-        page.locator(`${rowSelector} [data-testid="edit-button"]`)
-      );
+    await openGlossaryPicker(
+      page,
+      page.locator(`${rowSelector} [data-testid="edit-button"]`)
+    );
 
-      await toggleGlossaryTermInPicker(page, {
-        name: glossaryTerm.data.name,
-        displayName: glossaryTerm.data.displayName,
-        fullyQualifiedName: glossaryTerm.responseData.fullyQualifiedName,
-      });
+    await toggleGlossaryTermInPicker(page, {
+      name: glossaryTerm.data.name,
+      displayName: glossaryTerm.data.displayName,
+      fullyQualifiedName: glossaryTerm.responseData.fullyQualifiedName,
+    });
 
-      await applyGlossaryPicker(
-        page,
-        (response) =>
-          response.url().includes('/api/v1/columns/name/') &&
-          ['PUT', 'PATCH'].includes(response.request().method()) &&
-          response.ok()
-      );
-      await waitForAllLoadersToDisappear(page);
+    await applyGlossaryPicker(
+      page,
+      (response) =>
+        response.url().includes('/api/v1/columns/name/') &&
+        ['PUT', 'PATCH'].includes(response.request().method()) &&
+        response.ok()
+    );
+    await waitForAllLoadersToDisappear(page);
 
-      await expect(
-        glossaryTagsCell.getByTestId(
-          `tag-${glossaryTerm.responseData.fullyQualifiedName}`
-        )
-      ).not.toBeVisible();
-    }
-  );
+    await expect(
+      glossaryTagsCell.getByTestId(
+        `tag-${glossaryTerm.responseData.fullyQualifiedName}`
+      )
+    ).not.toBeVisible();
+  });
 
-  test(
-    'Tags term should be consistent for search',
-    migratedTo.browser(TABLE_PAGE_TEST),
-    async ({ dataConsumerPage: page }) => {
-      const columnName = 'shop_id';
-      const columnFqn = `sample_data.ecommerce_db.shopify.dim_customer.${columnName}`;
-      const rowSelector = `[data-row-key="${columnFqn}"] [data-testid*="classification-tags"]`;
+  test('Tags term should be consistent for search', async ({
+    dataConsumerPage: page,
+  }) => {
+    const columnName = 'shop_id';
+    const columnFqn = `sample_data.ecommerce_db.shopify.dim_customer.${columnName}`;
+    const rowSelector = `[data-row-key="${columnFqn}"] [data-testid*="classification-tags"]`;
 
-      const columnSearchUrl =
-        'api/v1/tables/name/sample_data.ecommerce_db.shopify.dim_customer/columns/*';
+    const columnSearchUrl =
+      'api/v1/tables/name/sample_data.ecommerce_db.shopify.dim_customer/columns/*';
 
-      const columnsResponse = page.waitForResponse(
-        '/api/v1/tables/name/sample_data.ecommerce_db.shopify.dim_customer/columns?*fields=tags*&include=all*'
-      );
+    const columnsResponse = page.waitForResponse(
+      '/api/v1/tables/name/sample_data.ecommerce_db.shopify.dim_customer/columns?*fields=tags*&include=all*'
+    );
 
-      await page.goto('/table/sample_data.ecommerce_db.shopify.dim_customer', {
-        waitUntil: 'domcontentloaded',
-      });
+    await page.goto('/table/sample_data.ecommerce_db.shopify.dim_customer', {
+      waitUntil: 'domcontentloaded',
+    });
 
-      // Wait for page to be fully loaded
-      await columnsResponse;
-      await waitForAllLoadersToDisappear(page);
+    // Wait for page to be fully loaded
+    await columnsResponse;
+    await waitForAllLoadersToDisappear(page);
 
-      // Searching first finds the row whatever the column page size or sort order.
-      const searchResponse = page.waitForResponse(columnSearchUrl);
-      await page
-        .getByTestId('search-bar-container')
-        .getByTestId('searchbar')
-        .fill(columnName);
-      await searchResponse;
+    // Searching first finds the row whatever the column page size or sort order.
+    const searchResponse = page.waitForResponse(columnSearchUrl);
+    await page
+      .getByTestId('search-bar-container')
+      .getByTestId('searchbar')
+      .fill(columnName);
+    await searchResponse;
 
-      const addButton = page.locator(`${rowSelector} [data-testid="add-tag"]`);
-      const editButton = page.locator(
-        `${rowSelector} [data-testid="edit-button"]`
-      );
+    const addButton = page.locator(`${rowSelector} [data-testid="add-tag"]`);
+    const editButton = page.locator(
+      `${rowSelector} [data-testid="edit-button"]`
+    );
 
-      await expect(addButton.or(editButton)).toBeVisible({ timeout: 15000 });
+    await expect(addButton.or(editButton)).toBeVisible({ timeout: 15000 });
 
-      await openClassificationTagPicker(page, addButton.or(editButton));
+    await openClassificationTagPicker(page, addButton.or(editButton));
 
-      const addSearchResponse = page.waitForResponse(
-        `/api/v1/search/query?q=*${encodeURIComponent(
-          escapeESReservedCharacters(testTag.data.name)
-        )}*`
-      );
-      await page
-        .getByTestId('classification-tag-picker-search')
-        .fill(testTag.data.name);
-      await addSearchResponse;
+    const addSearchResponse = page.waitForResponse(
+      `/api/v1/search/query?q=*${encodeURIComponent(
+        escapeESReservedCharacters(testTag.data.name)
+      )}*`
+    );
+    await page
+      .getByTestId('classification-tag-picker-search')
+      .fill(testTag.data.name);
+    await addSearchResponse;
 
-      await page
-        .getByTestId(`tree-node-${testTag.responseData.fullyQualifiedName}`)
-        .click();
+    await page
+      .getByTestId(`tree-node-${testTag.responseData.fullyQualifiedName}`)
+      .click();
 
-      const saveTagResponse = page.waitForResponse('api/v1/columns/name/*');
-      await page.getByTestId('update-btn').waitFor({ state: 'visible' });
-      await expect(page.getByTestId('update-btn')).toBeEnabled();
-      await page.getByTestId('update-btn').click();
-      await saveTagResponse;
-      await expect(page.getByTestId('update-btn')).not.toBeVisible();
+    const saveTagResponse = page.waitForResponse('api/v1/columns/name/*');
+    await page.getByTestId('update-btn').waitFor({ state: 'visible' });
+    await expect(page.getByTestId('update-btn')).toBeEnabled();
+    await page.getByTestId('update-btn').click();
+    await saveTagResponse;
+    await expect(page.getByTestId('update-btn')).not.toBeVisible();
 
-      await expect(
-        page
-          .locator(rowSelector)
-          .getByTestId(`tag-${testTag.responseData.fullyQualifiedName}`)
-      ).toBeVisible();
+    await expect(
+      page
+        .locator(rowSelector)
+        .getByTestId(`tag-${testTag.responseData.fullyQualifiedName}`)
+    ).toBeVisible();
 
-      // The search is kept in the URL, so the reload re-runs it.
-      const reloadSearchResponse = page.waitForResponse(columnSearchUrl);
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await reloadSearchResponse;
-      await waitForAllLoadersToDisappear(page);
+    // The search is kept in the URL, so the reload re-runs it.
+    const reloadSearchResponse = page.waitForResponse(columnSearchUrl);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await reloadSearchResponse;
+    await waitForAllLoadersToDisappear(page);
 
-      await expect(
-        page
-          .getByTestId('classification-tags-0')
-          .getByTestId(`tag-${testTag.responseData.fullyQualifiedName}`)
-      ).toBeVisible();
+    await expect(
+      page
+        .getByTestId('classification-tags-0')
+        .getByTestId(`tag-${testTag.responseData.fullyQualifiedName}`)
+    ).toBeVisible();
 
-      await openClassificationTagPicker(
-        page,
-        page.locator(
-          `[data-row-key="${columnFqn}"] [data-testid="classification-tags-0"] [data-testid="edit-button"]`
-        )
-      );
+    await openClassificationTagPicker(
+      page,
+      page.locator(
+        `[data-row-key="${columnFqn}"] [data-testid="classification-tags-0"] [data-testid="edit-button"]`
+      )
+    );
 
-      const removeSearchResponse = page.waitForResponse(
-        `/api/v1/search/query?q=*${encodeURIComponent(
-          escapeESReservedCharacters(testTag.data.name)
-        )}*`
-      );
-      await page
-        .getByTestId('classification-tag-picker-search')
-        .fill(testTag.data.name);
-      await removeSearchResponse;
+    const removeSearchResponse = page.waitForResponse(
+      `/api/v1/search/query?q=*${encodeURIComponent(
+        escapeESReservedCharacters(testTag.data.name)
+      )}*`
+    );
+    await page
+      .getByTestId('classification-tag-picker-search')
+      .fill(testTag.data.name);
+    await removeSearchResponse;
 
-      // Tag is currently selected — clicking again unchecks it
-      await page
-        .getByTestId(`tree-node-${testTag.responseData.fullyQualifiedName}`)
-        .click();
+    // Tag is currently selected — clicking again unchecks it
+    await page
+      .getByTestId(`tree-node-${testTag.responseData.fullyQualifiedName}`)
+      .click();
 
-      const removeTagResponse = page.waitForResponse('api/v1/columns/name/*');
-      await page.getByTestId('update-btn').waitFor({ state: 'visible' });
-      await expect(page.getByTestId('update-btn')).toBeEnabled();
-      await page.getByTestId('update-btn').click();
-      await removeTagResponse;
+    const removeTagResponse = page.waitForResponse('api/v1/columns/name/*');
+    await page.getByTestId('update-btn').waitFor({ state: 'visible' });
+    await expect(page.getByTestId('update-btn')).toBeEnabled();
+    await page.getByTestId('update-btn').click();
+    await removeTagResponse;
 
-      await expect(
-        page
-          .getByTestId('classification-tags-0')
-          .getByTestId(`tag-${testTag.responseData.fullyQualifiedName}`)
-      ).not.toBeVisible();
-    }
-  );
+    await expect(
+      page
+        .getByTestId('classification-tags-0')
+        .getByTestId(`tag-${testTag.responseData.fullyQualifiedName}`)
+    ).not.toBeVisible();
+  });
 });
 
 test.describe('Large Table Column Search & Copy Link', () => {
