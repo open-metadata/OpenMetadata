@@ -448,10 +448,12 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
                 yield Either(right=edge)  # pyright: ignore[reportCallIssue]
         logger.info(
             "ACCESS_HISTORY lineage: emitted %d edges (%d with SQL text), "
-            "skipped %d (unresolvable downstream/upstream tables), failed %d (row errors)",
+            "skipped %d (unresolvable downstream/upstream tables; %d distinct edges kept "
+            "for temp-table stitching), failed %d (row errors)",
             emitted,
             emitted_with_sql,
             skipped,
+            self.graph.number_of_edges() if self.graph is not None else 0,
             failed,
         )
 
@@ -559,6 +561,7 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
         table) in the temp-table lineage graph, so
         `get_lineage_by_graph` can join `A -> tmp -> B` into `A -> B` once the run ends.
         Nodes use Snowflake's fully qualified names, which every ACCESS_HISTORY row carries.
+        Temporary views stay unresolved: ADR:2026-12-21-snowflake-temp-views-are-not-stitched-from-base-objects-accessed.
         """
         for name, entity in ((upstream_name, upstream_entity), (downstream_name, downstream_entity)):
             self.graph.add_node(name, fqns=[model_str(entity.fullyQualifiedName)] if entity else [])

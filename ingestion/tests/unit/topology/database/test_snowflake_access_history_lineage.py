@@ -1166,7 +1166,11 @@ def test_temp_lineage_stitches_through_temp_tables():
         temp_lineage=True,
     )
 
-    assert list(src._yield_combined_access_history()) == []
+    with patch("metadata.ingestion.source.database.snowflake.lineage.logger") as mock_logger:
+        assert list(src._yield_combined_access_history()) == []
+    summary = mock_logger.info.call_args.args
+    assert "kept for temp-table stitching" in summary[0]
+    assert summary[4] == 2
 
     stitched = [either.right for either in get_lineage_by_graph(graph=src.graph, metadata=metadata)]
     assert [(r.from_entity_fqn, r.to_entity_fqn) for r in stitched] == [
