@@ -9,7 +9,8 @@
   `test_probe_first_moves_past_a_refusal_the_connector_lists`),
   `ingestion/tests/unit/source/database/glue/test_connection.py`
 - **Related:** ADR:2026-10-27-glue-test-connection-probes-what-ingestion-reads,
-  open-metadata/openmetadata-collate#8106, open-metadata/OpenMetadata#28142
+  open-metadata/openmetadata-collate#8016, open-metadata/OpenMetadata#32453,
+  open-metadata/OpenMetadata#28142
 
 ## Context
 Each connector chose its test-connection targets on its own: the first database listed, the first
