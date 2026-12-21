@@ -2839,8 +2839,10 @@ public class TaskResourceIT extends BaseEntityIT<Task, CreateTask> {
   void testColumnTaskIsListedUnderItsTablesAboutEntity(TestNamespace ns) throws Exception {
     DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-    Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
-    Table otherTable = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    Table table =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "column_task_table");
+    Table otherTable =
+        TableTestFactory.createWithName(ns, schema.getFullyQualifiedName(), "other_column_table");
     Task columnTask = createColumnDescriptionTask(ns, "column-task", table);
     Task otherColumnTask = createColumnDescriptionTask(ns, "other-column-task", otherTable);
 
