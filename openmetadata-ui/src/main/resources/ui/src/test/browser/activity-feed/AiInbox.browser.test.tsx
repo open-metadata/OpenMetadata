@@ -153,15 +153,20 @@ describe('The AI-mode Inbox', suiteTimeout(300_000), () => {
     const { reads } = await openInbox();
     await networkIdle();
     const allReads = () => reads.filter(({ view }) => view === '');
-    const defaultDays = allReads()[0]?.query.get('days');
+    const daysOf = (read?: { query: URLSearchParams }) =>
+      Number(read?.query.get('days'));
+    const defaultDays = daysOf(allReads()[0]);
     const lastWeek = page.getByRole('menuitemradio', { name: 'Last 7 days' });
     await openPicker(dateFilter(), lastWeek);
     await userEvent.click(lastWeek);
 
     await expect.element(dateFilter()).toHaveTextContent('Last 7 days');
+    // A narrower window is a present, positive `days` below the default's.
     await expect
-      .poll(() => allReads().at(-1)?.query.get('days'))
-      .not.toBe(defaultDays);
+      .poll(() => daysOf(allReads().at(-1)))
+      .toBeLessThan(defaultDays);
+
+    expect(daysOf(allReads().at(-1))).toBeGreaterThan(0);
 
     await switchTo(inboxTab('Triage'));
 

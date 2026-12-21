@@ -150,6 +150,7 @@ const openAiEntity = async (
     events: (typeof EVENT)[];
     conversations: (typeof CONVERSATION)[];
     tasks: (typeof TABLE_TASK)[];
+    mentions?: (typeof EVENT)[];
   }
 ) => {
   queryClient.clear();
