@@ -23,8 +23,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = ROOT / "ingestion"
 BOOTSTRAP = PROJECT / ".nox/bootstrap"
-UV_ENV = PROJECT / ".nox/uv"
-UV_REQUIREMENTS = PROJECT / "requirements-uv.txt"
 
 
 def required_version():
@@ -70,46 +68,16 @@ def find_uv(version):
         return executable
     application = Path(os.environ.get("OM_PYTHON_ENVIRONMENT") or ROOT / (os.environ.get("OM_VENV_DIR") or "env"))
     application = application.expanduser().resolve()
-    managed = UV_ENV / "bin/uv"
-    candidates = [Path(directory) / "uv" for directory in os.get_exec_path()] + [managed]
+    candidates = [Path(directory) / "uv" for directory in os.get_exec_path()] + [BOOTSTRAP / "bin/uv"]
     for candidate in candidates:
         executable = candidate.expanduser().resolve()
         if executable.is_relative_to(application) or (
-            executable.is_relative_to(PROJECT / ".nox") and executable != managed
+            executable.is_relative_to(PROJECT / ".nox") and not executable.is_relative_to(BOOTSTRAP)
         ):
             continue
         if matches_version(executable, version):
             return executable
     return None
-
-
-def install_uv(environment, version):
-    """Install the repository-approved uv wheel into a dedicated environment."""
-    if not re.search(rf"(?m)^uv=={re.escape(version)}(?:\s|$)", UV_REQUIREMENTS.read_text()):
-        raise RuntimeError(f"{UV_REQUIREMENTS}: expected hashed wheel pins for uv=={version}")
-    python = environment / "bin/python"
-    if not python.exists():
-        subprocess.run([sys.executable, "-m", "venv", str(environment)], check=True, stdout=sys.stderr)
-    subprocess.run(
-        [
-            str(python),
-            "-I",
-            "-m",
-            "pip",
-            "install",
-            "--require-hashes",
-            "--only-binary=:all:",
-            "--force-reinstall",
-            "-r",
-            str(UV_REQUIREMENTS),
-        ],
-        check=True,
-        stdout=sys.stderr,
-    )
-    executable = environment / "bin/uv"
-    if not matches_version(executable, version):
-        raise RuntimeError(f"Failed to install uv {version} in {environment}")
-    return executable
 
 
 def ensure_uv():
@@ -124,7 +92,15 @@ def ensure_uv():
         executable = find_uv(version)
         if executable:
             return executable
-        return install_uv(UV_ENV, version)
+        python = BOOTSTRAP / "bin/python"
+        if not python.exists():
+            subprocess.run([sys.executable, "-m", "venv", str(BOOTSTRAP)], check=True, stdout=sys.stderr)
+        subprocess.run([str(python), "-I", "-m", "ensurepip", "--upgrade"], check=True, stdout=sys.stderr)
+        subprocess.run([str(python), "-I", "-m", "pip", "install", f"uv=={version}"], check=True, stdout=sys.stderr)
+        executable = BOOTSTRAP / "bin/uv"
+        if not matches_version(executable, version):
+            raise RuntimeError(f"Failed to install uv {version} in {BOOTSTRAP}")
+        return executable
 
 
 def bootstrap_nox():
@@ -155,17 +131,11 @@ def bootstrap_nox():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("bootstrap")
-    commands.add_parser("uv-path")
-    install = commands.add_parser("install-uv")
-    install.add_argument("environment", type=Path)
+    parser.add_argument("command", choices=("bootstrap", "uv-path"))
     args = parser.parse_args()
     try:
         if args.command == "bootstrap":
             bootstrap_nox()
-        elif args.command == "install-uv":
-            sys.stdout.write(f"{install_uv(args.environment.resolve(), required_version())}\n")
         else:
             sys.stdout.write(f"{ensure_uv()}\n")
     except (RuntimeError, subprocess.CalledProcessError) as error:
