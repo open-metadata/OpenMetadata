@@ -12,13 +12,12 @@
  */
 
 import { Page, Response } from '@playwright/test';
-import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { Domain } from '../../support/domain/Domain';
 import { expect, test as base } from '../../support/fixtures/base';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
-import { getApiContext, NAME_VALIDATION_ERROR } from '../../utils/common';
+import { getApiContext } from '../../utils/common';
 import {
   clearDomainFromNavbar,
   selectDomain,
@@ -29,10 +28,7 @@ import { fillStyleIconUrl } from '../../utils/glossaryForm';
 import { loginAsIsolatedAdmin } from '../../utils/isolatedDomainUser';
 import { waitForSearchIndexed } from '../../utils/polling';
 import { sidebarClick } from '../../utils/sidebar';
-import {
-  waitForAriaOverlayToSettle,
-  waitForResponseWithStatus,
-} from '../../utils/waitHelpers';
+import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 
 const test = base.extend<{
   page: Page;
@@ -329,74 +325,6 @@ test.describe('Domain Style Editing', () => {
       await afterAction();
     }
   });
-});
-
-test.describe('Domain Form Validation', () => {
-  test(
-    'Domain name validation - special characters',
-    migratedTo.browser(
-      'src/test/browser/domains/AddDomainForm.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      await sidebarClick(page, SidebarItem.DOMAIN);
-
-      await page.click('[data-testid="add-domain"]');
-      await page.getByTestId('form-heading').waitFor();
-      // A Save press while the drawer slides in lands on a moving button and is dropped.
-      await waitForAriaOverlayToSettle(page);
-
-      await page.locator('#root\\/name').fill('Invalid::Name');
-      await page.locator('#root\\/displayName').fill('Test Domain');
-
-      await page.getByRole('button', { name: 'Save' }).click();
-
-      await expect(page.getByText(NAME_VALIDATION_ERROR)).toBeVisible();
-    }
-  );
-
-  test(
-    'Domain name validation - max length',
-    migratedTo.browser(
-      'src/test/browser/domains/AddDomainForm.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      await sidebarClick(page, SidebarItem.DOMAIN);
-
-      await page.click('[data-testid="add-domain"]');
-      await page.getByTestId('form-heading').waitFor();
-      await waitForAriaOverlayToSettle(page);
-
-      const longName = 'a'.repeat(150);
-      await page.locator('#root\\/name').fill(longName);
-
-      await page.getByRole('button', { name: 'Save' }).click();
-
-      await expect(
-        page.getByText('Name size must be between 1 and 128')
-      ).toBeVisible();
-    }
-  );
-
-  test(
-    'Domain description required validation',
-    migratedTo.browser(
-      'src/test/browser/domains/AddDomainForm.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      await sidebarClick(page, SidebarItem.DOMAIN);
-
-      await page.click('[data-testid="add-domain"]');
-      await expect(page.getByTestId('form-heading')).toHaveText('Add Domain');
-      await waitForAriaOverlayToSettle(page);
-
-      await page.locator('#root\\/name').fill('ValidName');
-      await page.locator('#root\\/displayName').fill('Valid Display Name');
-
-      await page.getByRole('button', { name: 'Save' }).click();
-
-      await expect(page.getByText('Description is required')).toBeVisible();
-    }
-  );
 });
 
 test.describe('Domain Global Dropdown', () => {
