@@ -37,10 +37,6 @@ test.beforeEach(async ({ page }) => {
 
 test(
   'Table custom metric',
-  migratedTo.split(
-    CUSTOM_METRIC_BROWSER_TEST,
-    'TableResourceIT#putDelete_tableCustomMetricIsStoredUpdatedAndRemoved_200'
-  ),
   async ({ page }) => {
     const table = new TableClass();
     await redirectToHomePage(page);
@@ -95,10 +91,6 @@ test(
 
 test(
   'Column custom metric',
-  migratedTo.split(
-    CUSTOM_METRIC_BROWSER_TEST,
-    'TableResourceIT#putDelete_columnCustomMetricIsStoredUpdatedAndRemoved_200'
-  ),
   async ({ page }) => {
     const table = new TableClass();
     await redirectToHomePage(page);

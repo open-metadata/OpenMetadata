@@ -36,6 +36,26 @@ import {
 } from './importUtils';
 import { waitForResponseWithStatus } from './waitHelpers';
 
+export const getFailedRowsData = (table: TableClass) => {
+  const columns = table.entity.columns.map((col) => col.name);
+  const columnCount = columns.length;
+  const sampleRows = [
+    ['2345', 'facf92d7-05ea-43d2-ba2a-067d63dee60c', 'Amber Albert'],
+    ['3456', 'd4e5f6a7-8b9c-4d0e-9c2b-fa3e4c5d6e7f', 'John Doe'],
+    ['4567', 'b2d112f5-5d7e-4b11-9c0e-490f8a5a8b5a', 'Jane Smith'],
+  ];
+
+  return {
+    columns,
+    rows: sampleRows.map((row) => {
+      if (row.length < columnCount) {
+        return [...row, ...Array(columnCount - row.length).fill('-')];
+      }
+      return row.slice(0, columnCount);
+    }),
+  };
+};
+
 export const verifyTestCaseLastRunBanner = async (
   page: Page,
   status: TestCaseLastRunBannerStatus
@@ -68,6 +88,25 @@ const createCsvExportDownload = (
   },
   text: async () => csvContent,
 });
+
+export const setupTestCaseWithFailedRows = async (
+  apiContext: APIRequestContext,
+  table: TableClass
+) => {
+  const testCaseId = table.testCasesResponseData[0].id;
+  const testCaseFqn = table.testCasesResponseData[0].fullyQualifiedName;
+
+  await table.addTestCaseResult(apiContext, testCaseFqn, {
+    result: 'Test failed with sample data',
+    testCaseStatus: 'Failed',
+    timestamp: Date.now(),
+  });
+
+  await apiContext.put(
+    `/api/v1/dataQuality/testCases/${testCaseId}/failedRowsSample`,
+    { data: getFailedRowsData(table) }
+  );
+};
 
 export const deleteTestCase = async (page: Page, testCaseName: string) => {
   await page.getByTestId(`action-dropdown-${testCaseName}`).click();
@@ -103,6 +142,29 @@ export const submitTestCaseForm = async (page: Page) => {
 
   return response;
 };
+
+export const waitForPermissionsResponse = (page: Page) =>
+  waitForResponseWithStatus(
+    page,
+    (res) => {
+      const url = res.url();
+      return (
+        url.includes('/api/v1/permissions') &&
+        !url.includes('/api/v1/permissions/table/name/') &&
+        res.request().method() === 'GET'
+      );
+    },
+    200
+  );
+
+export const waitForTableEntityPermissionsResponse = (page: Page) =>
+  waitForResponseWithStatus(
+    page,
+    (res) =>
+      res.url().includes('/api/v1/permissions/table/name/') &&
+      res.request().method() === 'GET',
+    200
+  );
 
 export const waitForTestCaseListResponse = (page: Page) =>
   waitForResponseWithStatus(
@@ -155,6 +217,14 @@ export const confirmIngestionPipelineHardDelete = async (page: Page) => {
   );
   await page.getByTestId('confirm-button').click();
   await deleteResponse;
+};
+
+export const visitTestSuitesPage = async (page: Page) => {
+  const listPromise = waitForTestSuiteListResponse(page);
+  await page.goto('/data-quality/test-suites', {
+    waitUntil: 'domcontentloaded',
+  });
+  await listPromise;
 };
 
 export const waitForTestSuiteDetailsResponse = (page: Page) =>
@@ -244,6 +314,46 @@ export const verifyIncidentBreadcrumbsFromTablePageRedirect = async (
   await Promise.all([tableResponsePromise, testCaseResponsePromise]);
 };
 
+export const findSystemTestDefinition = async (page: Page) => {
+  const responsePromise = page.waitForResponse(
+    (response) =>
+      response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+      response.request().method() === 'GET'
+  );
+
+  await page.goto('/test-library', { waitUntil: 'domcontentloaded' });
+  let response = await responsePromise;
+  let data = await response.json();
+
+  while (true) {
+    const systemTest = data.data.find(
+      (def: { provider: string }) => def.provider === 'system'
+    );
+
+    if (systemTest) {
+      return systemTest;
+    }
+
+    const nextButton = page.getByTestId('next');
+
+    if ((await nextButton.isVisible()) && (await nextButton.isEnabled())) {
+      const nextResponsePromise = page.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/dataQuality/testDefinitions') &&
+          response.request().method() === 'GET'
+      );
+      await nextButton.click();
+      response = await nextResponsePromise;
+      data = await response.json();
+      await page.getByTestId('test-definition-table').waitFor({
+        state: 'visible',
+      });
+    } else {
+      throw new Error('System test definition not found');
+    }
+  }
+};
+
 /**
  * Click the manage button in the Data Quality tab
  * @param page - Playwright page object
@@ -283,6 +393,17 @@ export const visitTestSuitePage = async (page: Page, testSuiteFqn: string) => {
   await page.getByTestId('manage-button').waitFor({
     state: 'visible',
   });
+};
+
+/**
+ * Navigate to global data quality test cases page
+ * @param page - Playwright page object
+ */
+export const navigateToGlobalDataQuality = async (page: Page) => {
+  await page.goto('/data-quality/test-cases', {
+    waitUntil: 'domcontentloaded',
+  });
+  await page.getByTestId('manage-button').waitFor();
 };
 
 /**
@@ -368,6 +489,44 @@ export const verifyPageAccess = async (
     const currentUrl = page.url();
     const isRedirected = currentUrl.includes('404');
     expect(isRedirected).toBeTruthy();
+  }
+};
+
+/**
+ * Verify button visibility in manage menu
+ * @param page - Playwright page object
+ * @param buttons - Object specifying which buttons should be visible
+ */
+export const verifyButtonVisibility = async (
+  page: Page,
+  buttons: {
+    export?: boolean;
+    import?: boolean;
+    bulkEdit?: boolean;
+  }
+) => {
+  if (buttons.export !== undefined) {
+    if (buttons.export) {
+      await expect(page.getByTestId('export-button')).toBeVisible();
+    } else {
+      await expect(page.getByTestId('export-button')).not.toBeVisible();
+    }
+  }
+
+  if (buttons.import !== undefined) {
+    if (buttons.import) {
+      await expect(page.getByTestId('import-button')).toBeVisible();
+    } else {
+      await expect(page.getByTestId('import-button')).not.toBeVisible();
+    }
+  }
+
+  if (buttons.bulkEdit !== undefined) {
+    if (buttons.bulkEdit) {
+      await expect(page.getByTestId('bulk-edit-button')).toBeVisible();
+    } else {
+      await expect(page.getByTestId('bulk-edit-button')).not.toBeVisible();
+    }
   }
 };
 
@@ -758,6 +917,27 @@ export const createUnscheduledTestSuitePipeline = async (
 
   return { id: id as string, name: name as string };
 };
+
+export const patchIngestionPipeline = async (
+  apiContext: APIRequestContext,
+  pipelineId: string,
+  path: string,
+  value: unknown
+) => {
+  const patchResponse = await apiContext.patch(
+    `/api/v1/services/ingestionPipelines/${pipelineId}`,
+    {
+      data: [{ op: 'add', path, value }],
+      headers: { 'Content-Type': 'application/json-patch+json' },
+    }
+  );
+  expect(patchResponse.status()).toBe(200);
+};
+
+export const isPipelinePermissionResponse =
+  (pipelineName: string) => (response: Response) =>
+    response.url().includes('/api/v1/permissions/ingestionPipeline/name/') &&
+    response.url().includes(pipelineName);
 
 export const isRunTestCaseResponse = (response: Response) =>
   response.url().endsWith('/api/v1/services/ingestionPipelines/run') &&

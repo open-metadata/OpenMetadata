@@ -107,6 +107,17 @@ test.describe(
       });
     };
 
+    test('shows the inspection query to a user who cannot create queries, without Add to table', async ({
+      dataConsumerPage,
+    }) => {
+      await openTestCase(dataConsumerPage, 'sql-query');
+
+      await expectInspectionQuery(dataConsumerPage);
+      await expect(
+        dataConsumerPage.getByTestId('add-to-table-button')
+      ).toHaveCount(0);
+    });
+
     // The required-query check and the prefilled, disabled table field are in
     // src/test/browser/data-quality/incident-manager/TestCaseSqlQueryTab.browser.test.tsx.
     test('saves the edited SQL for its table', async ({ page, browser }) => {
