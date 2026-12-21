@@ -189,9 +189,10 @@ class OmniSource(DashboardServiceSource):
         # prevents deletion -- and marking it failed would skip the base-class call
         # entirely. ``is True`` avoids a truthy ``MagicMock`` client (which
         # attributes every access) falsely marking the listing failed. The listing
-        # is marked complete once every data model has been yielded (in
-        # ``_yield_bulk_datamodel_lineage``), not here -- mirroring PowerBI, which
-        # confirms the listing at the end of the data-model stage.
+        # is intentionally never marked complete: a missing model listing or YAML
+        # response can look empty, and confirming it would send
+        # ``allowEmptySeenFqns=true`` and let the server soft-delete every saved
+        # data model in the Omni service.
         if self.topics and getattr(self.client, "models_listing_failed", False) is True:
             self.datamodel_listing.mark_failed()
         logger.info("Fetched %d Omni topics across models", len(self.topics))
@@ -363,15 +364,13 @@ class OmniSource(DashboardServiceSource):
         Runs in the bulk data-model stage (before any dashboard is processed), so
         table lineage is emitted even for models/topics that no dashboard uses.
         """
-        # Every topic has been yielded, so the listing is complete -- mark it so
-        # an empty seen-set is sent as authoritative (``allowEmptySeenFqns=True``).
-        # Don't override a failure flag set during ``prepare`` or signal an
-        # incomplete listing (both per-kind requests failed): those runs must stay
-        # ambiguous. The ``is True`` guard mirrors ``prepare`` and keeps a truthy
-        # ``MagicMock`` client from marking the listing either way.
-        if not self.datamodel_listing.has_failed and getattr(self.client, "models_listing_failed", False) is not True:
-            self.datamodel_listing.mark_complete()
-        # Persist the data models buffered by this stage before resolving them.
+        # The listing is intentionally not marked complete here. A missing model
+        # listing or YAML response can look empty, and confirming the listing
+        # would send ``allowEmptySeenFqns=true`` and let the server soft-delete
+        # every saved data model in the Omni service. Existing stale cleanup for
+        # non-empty runs works without it -- the server diffs the seen-set against
+        # the in-scope entities -- and an empty seen-set is already kept ambiguous
+        # by the base class's ``allow_empty_seen`` guard.
         yield Either(right=Barrier(reason="omni_datamodel_lineage_flush"))
         for db_service_prefix in self.get_db_service_prefixes() or [None]:
             for lineage in self._yield_datamodel_table_lineage(db_service_prefix) or []:

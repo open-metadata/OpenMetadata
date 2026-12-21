@@ -2069,21 +2069,24 @@ def test_mark_datamodels_as_deleted_runs_when_listing_succeeded(omni_source):
     assert kwargs["entity_source_state"] == {"mock_omni.sales.orders"}
 
 
-def test_prepare_marks_datamodel_listing_complete_on_successful_listing(omni_source):
-    """A successful model listing marks ``datamodel_listing`` complete so the
-    server can treat an empty seen-set as authoritative (rather than ambiguous).
-    The listing is confirmed at the end of the data-model stage (the sentinel
-    handler), not in ``prepare()``, mirroring PowerBI."""
+def test_prepare_leaves_datamodel_listing_unconfirmed_on_successful_listing(omni_source):
+    """A successful model listing does NOT mark ``datamodel_listing`` complete.
+    The listing is intentionally never confirmed: a missing model listing or
+    YAML response can look empty, and confirming it would send
+    ``allowEmptySeenFqns=true`` and let the server soft-delete every saved
+    data model in the Omni service. Existing stale cleanup for non-empty runs
+    works without it, and the base class's ``allow_empty_seen`` guard keeps
+    an empty seen-set ambiguous (the server deletes nothing for it)."""
     from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
 
     omni_source.client.get_models = lambda *_: [OmniModel(id="m1", name="sales")]
     omni_source.client.get_model_topics = lambda *_: [MOCK_TOPIC]
     omni_source._yield_datamodel_table_lineage = lambda *_: []
     omni_source.prepare()
-    # Not yet confirmed -- the sentinel handler marks the listing complete.
+    # Not yet confirmed -- and never confirmed, by design.
     assert omni_source.datamodel_listing.is_complete is False
     list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
-    assert omni_source.datamodel_listing.is_complete is True
+    assert omni_source.datamodel_listing.is_complete is False
     assert omni_source.datamodel_listing.has_failed is False
 
 
@@ -2104,11 +2107,15 @@ def test_prepare_leaves_listing_unconfirmed_when_client_failed_and_no_topics(omn
     assert omni_source.datamodel_listing.has_failed is False
 
 
-def test_listing_marked_complete_even_when_client_is_a_mock(omni_source):
+def test_listing_not_marked_complete_even_when_client_is_a_mock(omni_source):
     """A test that stubs the client with a ``MagicMock`` (which auto-attributes
-    every access, including ``models_listing_failed``) must still mark the listing
-    complete at the end of the data-model stage: the ``is True`` guard collapses
-    the truthy ``MagicMock`` to False so the sentinel handler fires."""
+    every access, including ``models_listing_failed``) must not mark the listing
+    complete: the listing is intentionally never confirmed in
+    ``_yield_bulk_datamodel_lineage`` because a missing model listing or YAML
+    response can look empty, and confirming it would send
+    ``allowEmptySeenFqns=true`` and let the server soft-delete every saved data
+    model in the Omni service. The ``is True`` guard in ``prepare`` keeps a
+    truthy ``MagicMock`` from marking the listing failed either."""
     from unittest.mock import MagicMock
 
     from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
@@ -2120,13 +2127,17 @@ def test_listing_marked_complete_even_when_client_is_a_mock(omni_source):
     omni_source.prepare()
     list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
     assert omni_source.datamodel_listing.has_failed is False
-    assert omni_source.datamodel_listing.is_complete is True
+    assert omni_source.datamodel_listing.is_complete is False
 
 
-def test_mark_datamodels_as_deleted_marks_empty_run_authoritative_when_listing_complete(omni_source):
-    """A confirmed-empty listing (listing complete, nothing indexed) is passed
-    through to the server as authoritative so it soft-deletes what earlier runs
-    ingested -- ``confirms_nothing_to_ingest`` is True."""
+def test_mark_datamodels_as_deleted_does_not_authorize_empty_run(omni_source):
+    """An empty run (no models fetched, no topics indexed) is NOT passed through
+    to the server as authoritative: the listing is intentionally never marked
+    complete, so ``confirms_nothing_to_ingest`` stays False. A missing model
+    listing or YAML response can look empty, and confirming it would send
+    ``allowEmptySeenFqns=true`` and let the server soft-delete every saved data
+    model in the Omni service. The base class's ``allow_empty_seen`` guard keeps
+    the empty seen-set ambiguous so the server deletes nothing for it."""
     from metadata.ingestion.source.dashboard.omni.metadata import _DATAMODEL_LINEAGE_SENTINEL
 
     omni_source.source_config.markDeletedDataModels = True
@@ -2137,7 +2148,7 @@ def test_mark_datamodels_as_deleted_marks_empty_run_authoritative_when_listing_c
     omni_source._yield_datamodel_table_lineage = lambda *_: []
     omni_source.prepare()
     list(omni_source.yield_bulk_datamodel(_DATAMODEL_LINEAGE_SENTINEL))
-    assert omni_source.datamodel_listing.is_complete is True
+    assert omni_source.datamodel_listing.is_complete is False
 
     with patch("metadata.ingestion.source.dashboard.dashboard_service.delete_entity_from_source") as patched:
         patched.return_value = iter([])
@@ -2146,7 +2157,7 @@ def test_mark_datamodels_as_deleted_marks_empty_run_authoritative_when_listing_c
     assert patched.called
     _, kwargs = patched.call_args
     assert kwargs["source_listing"] is omni_source.datamodel_listing
-    assert kwargs["source_listing"].confirms_nothing_to_ingest is True
+    assert kwargs["source_listing"].confirms_nothing_to_ingest is False
 
 
 def test_failed_model_yaml_reads_do_not_confirm_an_empty_listing(omni_source):
