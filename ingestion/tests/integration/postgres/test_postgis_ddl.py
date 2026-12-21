@@ -8,7 +8,10 @@
 #  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 #  See the License for the specific language governing permissions and
 #  limitations under the License.
-"""A PostGIS column with type modifiers must not cost its schema its table DDL."""
+"""Table DDL on PostgreSQL: typed PostGIS columns, and the per-table fallback when a table can't be reflected."""
+
+import logging
+from typing import NamedTuple
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
@@ -16,6 +19,7 @@ from sqlalchemy.types import TypeEngine
 from testcontainers.postgres import PostgresContainer
 
 import metadata.ingestion.source.database.postgres.metadata  # noqa: F401  # pylint: disable=unused-import
+from metadata.utils import sqlalchemy_utils
 
 POSTGIS_IMAGE = "postgis/postgis:16-3.4@sha256:44126d872ac91993766c341e369c539e8196614321765d36a6f1bab0419a5fa5"
 
@@ -30,7 +34,13 @@ def postgis_engine():
             connection.execute(text("CREATE TABLE public.typed_geometry (id INTEGER, location geometry(Point,4326))"))
             connection.execute(text("CREATE TABLE public.bare_geometry (id INTEGER, shape geometry)"))
             connection.execute(text("CREATE SCHEMA other"))
-            connection.execute(text("CREATE TABLE other.referenced (id INTEGER PRIMARY KEY)"))
+            connection.execute(text("CREATE TABLE other.unreflectable (id INTEGER PRIMARY KEY, price money)"))
+            connection.execute(
+                text(
+                    "CREATE TABLE other.referenced ("
+                    " id INTEGER PRIMARY KEY, unreflectable_id INTEGER REFERENCES other.unreflectable (id))"
+                )
+            )
             connection.execute(text("CREATE SCHEMA fallback"))
             connection.execute(text("CREATE TABLE fallback.unreflectable (id INTEGER PRIMARY KEY, price money)"))
             connection.execute(
@@ -64,14 +74,43 @@ class UnbuildableType(TypeEngine):
         raise ValueError("cannot build this type")
 
 
-def test_the_per_table_fallback_keeps_foreign_keys_to_other_schemas(postgis_engine, monkeypatch):
+class FallbackResult(NamedTuple):
+    ddls: dict[tuple[str, str], str]
+    warnings: list[str]
+
+
+@pytest.fixture
+def fallback_ddls(postgis_engine, monkeypatch, caplog) -> FallbackResult:
+    """Table DDL for the fallback schema, where fallback.unreflectable fails to reflect.
+
+    other.referenced is reached only as a foreign key target, and its own key
+    points at a table that also fails.
+    """
+    caplog.set_level(logging.WARNING, logger=sqlalchemy_utils.logger.name)
     with postgis_engine.connect() as connection:
         monkeypatch.setattr(
             connection.dialect, "ischema_names", {**connection.dialect.ischema_names, "money": UnbuildableType}
         )
         inspector = inspect(connection)
-        ddl = inspector.get_table_ddl(connection, "referencing", "fallback")
+        inspector.get_table_ddl(connection, "referencing", "fallback")
+    # Read here: in a test, caplog.records holds only what the test body logged.
+    return FallbackResult(inspector.all_table_ddls, [record.getMessage() for record in caplog.records])
 
-    assert "REFERENCES other.referenced (id)" in ddl
+
+def test_the_fallback_keeps_a_foreign_key_to_another_schema(fallback_ddls):
+    assert "REFERENCES other.referenced (id)" in fallback_ddls.ddls[("fallback", "referencing")]
+
+
+def test_the_fallback_leaves_out_only_the_key_to_the_unreflectable_table(fallback_ddls):
+    ddl = fallback_ddls.ddls[("fallback", "referencing")]
+
     assert "REFERENCES fallback.unreflectable" not in ddl
     assert "unreflectable_id INTEGER" in ddl
+
+
+def test_the_fallback_keeps_ddl_for_the_requested_schema_only(fallback_ddls):
+    assert {schema for schema, _ in fallback_ddls.ddls} == {"fallback"}
+
+
+def test_the_fallback_does_not_report_a_healthy_target_as_unreflectable(fallback_ddls):
+    assert not [message for message in fallback_ddls.warnings if "other.referenced" in message]
