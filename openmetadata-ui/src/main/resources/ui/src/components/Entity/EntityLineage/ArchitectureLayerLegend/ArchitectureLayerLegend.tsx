@@ -10,7 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Box, Toggle, Typography } from '@openmetadata/ui-core-components';
+import {
+  Box,
+  Card,
+  Toggle,
+  Typography,
+} from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { useArchitectureLayers } from '../../../../hooks/lineage/useArchitectureLayers';
 import { useLineageStore } from '../../../../hooks/useLineageStore';
@@ -32,25 +37,25 @@ export const ArchitectureLayerLegend = () => {
   }
 
   return (
-    <Box
-      className="tw:rounded-lg tw:border tw:border-secondary tw:bg-primary tw:p-3 tw:shadow-xs"
-      data-testid="architecture-layer-legend"
-      direction="col"
-      gap={2}>
-      <Typography size="text-xs" weight="semibold">
-        {t('label.architecture-layer-plural')}
-      </Typography>
-      <Box direction="col" gap={1}>
-        {layers.map((layer, index) => (
-          <ArchitectureLayerTag key={layer.name} match={{ layer, index }} />
-        ))}
-      </Box>
-      <Toggle
-        isSelected={isGrouped}
-        label={t('label.group-by-layer')}
-        size="sm"
-        onChange={setGrouped}
-      />
-    </Box>
+    <Card data-testid="architecture-layer-legend" size="sm">
+      <Card.Content>
+        <Box direction="col" gap={2}>
+          <Typography size="text-xs" weight="semibold">
+            {t('label.architecture-layer-plural')}
+          </Typography>
+          <Box direction="col" gap={1}>
+            {layers.map((layer, index) => (
+              <ArchitectureLayerTag key={layer.name} match={{ layer, index }} />
+            ))}
+          </Box>
+          <Toggle
+            isSelected={isGrouped}
+            label={t('label.group-by-layer')}
+            size="sm"
+            onChange={setGrouped}
+          />
+        </Box>
+      </Card.Content>
+    </Card>
   );
 };

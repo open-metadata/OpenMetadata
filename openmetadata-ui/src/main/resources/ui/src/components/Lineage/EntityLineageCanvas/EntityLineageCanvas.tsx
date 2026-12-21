@@ -43,8 +43,8 @@ import {
 } from '../../../utils/Lineage/handlers/edgeMutations';
 import { onPaneClick } from '../../../utils/Lineage/handlers/nodeMutations';
 import { showErrorToast } from '../../../utils/ToastUtils';
-import { ArchitectureLayerBands } from '../../Entity/EntityLineage/ArchitectureLayerBands/ArchitectureLayerBands.component';
-import { ArchitectureLayerLegend } from '../../Entity/EntityLineage/ArchitectureLayerLegend/ArchitectureLayerLegend.component';
+import { ArchitectureLayerBands } from '../../Entity/EntityLineage/ArchitectureLayerBands/ArchitectureLayerBands';
+import { ArchitectureLayerLegend } from '../../Entity/EntityLineage/ArchitectureLayerLegend/ArchitectureLayerLegend';
 import LineageControlButtons from '../../Entity/EntityLineage/LineageControlButtons/LineageControlButtons';
 import LineageLayers from '../../Entity/EntityLineage/LineageLayers/LineageLayers';
 import { SourceType } from '../../SearchedData/SearchedData.interface';

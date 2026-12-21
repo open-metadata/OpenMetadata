@@ -10,64 +10,27 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Typography } from '@openmetadata/ui-core-components';
-import { CSSProperties, useMemo } from 'react';
+import { useMemo } from 'react';
 import { useNodes, useViewport } from 'reactflow';
 import { useArchitectureLayers } from '../../../../hooks/lineage/useArchitectureLayers';
 import { useLineageStore } from '../../../../hooks/useLineageStore';
-import { getArchitectureLayerColor } from '../../../../utils/Lineage/architectureLayer.utils';
-import {
-  ArchitectureLayerBand,
-  getArchitectureLayerBands,
-} from '../../../../utils/Lineage/architectureLayerLayout.utils';
-
-// A light tint and a dashed border in the layer colour.
-const BAND_CLASS_NAME = [
-  'tw:absolute tw:rounded-2xl tw:border tw:border-dashed',
-  'tw:border-[color-mix(in_srgb,var(--architecture-layer-color)_40%,transparent)]',
-  'tw:bg-[color-mix(in_srgb,var(--architecture-layer-color)_8%,transparent)]',
-].join(' ');
-
-/** Places a column on the canvas, in canvas coordinates, in its layer colour. */
-const getBandStyle = (band: ArchitectureLayerBand): CSSProperties =>
-  ({
-    left: band.x,
-    top: band.y,
-    width: band.width,
-    height: band.height,
-    '--architecture-layer-color': getArchitectureLayerColor(band),
-  } as CSSProperties);
-
-const Band = ({ band }: { band: ArchitectureLayerBand }) => {
-  const style = useMemo(() => getBandStyle(band), [band]);
-
-  return (
-    <div
-      className={BAND_CLASS_NAME}
-      data-testid={`architecture-layer-band-${band.index}`}
-      style={style}>
-      <Typography
-        as="span"
-        className="tw:absolute tw:top-3 tw:left-4 tw:text-(--architecture-layer-color)"
-        size="text-sm"
-        weight="semibold">
-        {band.layer.name}
-      </Typography>
-    </div>
-  );
-};
+import { getArchitectureLayerBands } from '../../../../utils/Lineage/architectureLayerLayout.utils';
+import { ArchitectureLayerTag } from '../ArchitectureLayerTag/ArchitectureLayerTag.component';
+import { ARCHITECTURE_LAYER_BAND_CLASS_NAME } from './ArchitectureLayerBands.constants';
+import { getBandStyle, getViewportStyle } from './ArchitectureLayerBands.utils';
 
 /**
  * Draws a tinted column behind each architecture layer while the canvas is
  * grouped by layer. It sits under the edges and nodes, and follows the
- * viewport as the canvas pans and zooms.
+ * viewport as the canvas pans and zooms. The PNG export draws the same bands
+ * itself (drawArchitectureLayerBandsForExport).
  */
 export const ArchitectureLayerBands = () => {
   const { isEnabled, layers, matchLayer } = useArchitectureLayers();
   const isGrouped = useLineageStore((s) => s.isGroupedByArchitectureLayer);
   const partitions = useLineageStore((s) => s.architectureLayerPartitions);
   const nodes = useNodes();
-  const { x, y, zoom } = useViewport();
+  const viewport = useViewport();
 
   const bands = useMemo(
     () =>
@@ -76,10 +39,7 @@ export const ArchitectureLayerBands = () => {
         : [],
     [isEnabled, isGrouped, nodes, partitions, layers, matchLayer]
   );
-  const viewportStyle = useMemo(
-    () => ({ transform: `translate(${x}px, ${y}px) scale(${zoom})` }),
-    [x, y, zoom]
-  );
+  const viewportStyle = useMemo(() => getViewportStyle(viewport), [viewport]);
 
   if (bands.length === 0) {
     return null;
@@ -96,7 +56,15 @@ export const ArchitectureLayerBands = () => {
         className="tw:absolute tw:top-0 tw:left-0 tw:origin-top-left"
         style={viewportStyle}>
         {bands.map((band) => (
-          <Band band={band} key={band.index} />
+          <div
+            className={ARCHITECTURE_LAYER_BAND_CLASS_NAME}
+            data-testid={`architecture-layer-band-${band.index}`}
+            key={band.index}
+            style={getBandStyle(band)}>
+            <div className="tw:absolute tw:top-3 tw:left-4">
+              <ArchitectureLayerTag match={band} />
+            </div>
+          </div>
         ))}
       </div>
     </div>
