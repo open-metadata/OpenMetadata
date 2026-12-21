@@ -91,6 +91,11 @@ export const getWebChartSummary = (
   return updatedSummary;
 };
 
+const KPI_CHART_LABEL = {
+  [KPIChartType.Description]: 'label.description-kpi',
+  [KPIChartType.Owner]: 'label.owner-kpi',
+};
+
 export const getKpiResultFeedback = (
   day: number,
   isTargetMet: boolean,
@@ -100,11 +105,7 @@ export const getKpiResultFeedback = (
     return t('message.kpi-target-achieved-before-time');
   } else if (day < 0 && !isTargetMet) {
     return t('message.kpi-target-overdue', {
-      kpi: t(
-        chartType === KPIChartType.Owner
-          ? 'label.owner-kpi'
-          : 'label.description-kpi'
-      ),
+      kpi: t(chartType ? KPI_CHART_LABEL[chartType] : 'label.kpi'),
       date: formatDate(endDate),
     });
   } else if (isTargetMet) {

@@ -369,7 +369,8 @@ export const getEpochMillisForFutureDays = (days: number) =>
   DateTime.now().plus({ days }).toMillis();
 export const getUnixSecondsForPastDays = (days: number) =>
   DateTime.now().minus({ days }).toUnixInteger();
-// Floored, so an end date that passed less than a day ago is already -1, not 0.
+// Floored, so an end date that passed less than a day ago is already -1, not 0
+// (ADR:2026-12-21-an-unmet-kpi-is-overdue-once-its-end-date-has-passed).
 export const getDaysRemaining = (timestamp: number) =>
   Math.floor(DateTime.fromMillis(timestamp).diff(DateTime.now(), 'days').days);
 

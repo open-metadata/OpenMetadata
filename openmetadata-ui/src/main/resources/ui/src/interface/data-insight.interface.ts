@@ -50,7 +50,8 @@ export interface UIKpiResult extends KpiResult {
   startDate: number;
   endDate: number;
   displayName: string;
-  chartType: KPIChartType;
+  // Unset when the KPI points at a chart other than the four KPI charts.
+  chartType?: KPIChartType;
 }
 
 export enum DataInsightTabs {

@@ -291,33 +291,44 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
     await expect.element(mostActiveUser).toHaveTextContent(/^\s*--\s*$/);
   });
 
-  test('an overdue KPI says when it ended and names its own chart', async () => {
-    const end = Date.now() - 3 * DAY_MS;
-    const overdue = {
-      ...makeKpi(3, 'owner', 'Owner coverage overdue'),
-      endDate: end,
-    };
-    serveDataInsight([overdue]);
-    await openDataInsight();
-    const row = page.getByTestId('kpi-card').getByTestId(overdue.name);
+  test.each([
+    ['percentage_of_data_asset_with_owner_kpi', 'Owner KPI'],
+    ['tier_coverage', 'KPI'],
+  ])(
+    'an overdue KPI on the %s chart says when it ended and calls itself the %s',
+    async (chartFqn, kpiLabel) => {
+      const end = Date.now() - 3 * DAY_MS;
+      const kpi = makeKpi(3, 'owner', 'Owner coverage overdue');
+      const overdue = {
+        ...kpi,
+        endDate: end,
+        dataInsightChart: {
+          ...kpi.dataInsightChart,
+          fullyQualifiedName: chartFqn,
+        },
+      };
+      serveDataInsight([overdue]);
+      await openDataInsight();
+      const row = page.getByTestId('kpi-card').getByTestId(overdue.name);
 
-    await expect
-      .element(row.getByTestId('kpi-days-remaining'))
-      .toHaveTextContent('0');
+      await expect
+        .element(row.getByTestId('kpi-days-remaining'))
+        .toHaveTextContent('0');
 
-    // react-aria opens a tooltip on hover only once a pointer has been used on
-    // the page; a press on the KPI's name stands in for that.
-    await userEvent.click(row.getByText(overdue.displayName));
-    await userEvent.hover(row.getByTestId('kpi-result-info'));
+      // react-aria opens a tooltip on hover only once a pointer has been used on
+      // the page; a press on the KPI's name stands in for that.
+      await userEvent.click(row.getByText(overdue.displayName));
+      await userEvent.hover(row.getByTestId('kpi-result-info'));
 
-    await expect.element(page.getByRole('tooltip')).toHaveTextContent(
-      `The Owner KPI ended on ${new Date(end).toLocaleDateString('en-US', {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-      })} without meeting its target.`
-    );
-  });
+      await expect.element(page.getByRole('tooltip')).toHaveTextContent(
+        `The ${kpiLabel} ended on ${new Date(end).toLocaleDateString('en-US', {
+          month: 'short',
+          day: 'numeric',
+          year: 'numeric',
+        })} without meeting its target.`
+      );
+    }
+  );
 
   test('KPIs tab lists one row per KPI', async () => {
     serveDataInsight();
