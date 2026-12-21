@@ -153,7 +153,7 @@ def lineage_source():
 
 
 class FakeResult:
-    """A query result: iterable, or read in one call with `fetchall` as the native lineage read is"""
+    """A query result: iterable, or read in one call with `fetchall`"""
 
     def __init__(self, rows):
         self._rows = rows
@@ -163,6 +163,18 @@ class FakeResult:
 
     def fetchall(self):
         return list(self._rows)
+
+
+class FakeNativeLineageResult(FakeResult):
+    """
+    A native lineage read, which must be read with `fetchall`.
+
+    Iterating fetches one row per driver call, and the Databricks connector makes that
+    slow enough on a large read for the warehouse to drop the result part-way (#39975).
+    """
+
+    def __iter__(self):
+        raise AssertionError("the native lineage read is iterated row by row instead of read with fetchall")
 
 
 def rows_of_read(sql, rows):
@@ -200,7 +212,7 @@ def stub_rows(lineage_source, rows=(), external_rows=(), probe_error=None):
         if "information_schema.tables" in sql:
             return FakeResult(external_rows)
         if "system.access.table_lineage" in sql:
-            return FakeResult(rows_of_read(sql, rows))
+            return FakeNativeLineageResult(rows_of_read(sql, rows))
         return FakeResult([])
 
     mock_conn = MagicMock()
@@ -1297,7 +1309,11 @@ def drop_read_of(lineage_source, catalog, after_rows, error):
 
     def execute(statement, *args, **kwargs):
         rows = answer(statement, *args, **kwargs)
-        return FakeResult(dropped(list(rows))) if native_lineage_target_in_catalog(catalog) in str(statement) else rows
+        return (
+            FakeNativeLineageResult(dropped(rows.fetchall()))
+            if native_lineage_target_in_catalog(catalog) in str(statement)
+            else rows
+        )
 
     conn.execute.side_effect = execute
 
@@ -1316,7 +1332,11 @@ def expire_read_when_left_unread(lineage_source):
 
     def execute(statement, *args, **kwargs):
         rows = answer(statement, *args, **kwargs)
-        return FakeResult(expiring(list(rows), lookups.call_count)) if native_reads([str(statement)]) else rows
+        return (
+            FakeNativeLineageResult(expiring(rows.fetchall(), lookups.call_count))
+            if native_reads([str(statement)])
+            else rows
+        )
 
     conn.execute.side_effect = execute
 

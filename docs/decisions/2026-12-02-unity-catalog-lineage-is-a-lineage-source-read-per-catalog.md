@@ -52,12 +52,14 @@ lineage on every run. The connector now reads a catalog's rows in full with `fet
 the connection, then looks up and emits. Measured on a test workspace, an unread result survived
 15 minutes idle and was dropped at 30. Iterating the result is not a full read: SQLAlchemy then
 fetches one row per call, which read 50k rows in 11s against `fetchall`'s 2s, and a 500k-row read
-spent over 30 minutes converting rows on the client until the result was dropped mid-read. The consequence above that a single catalog can still be dropped no longer
-holds; a read now fails only if the query itself does, and then the catalog emits nothing rather
-than the targets before the drop.
+spent over 30 minutes converting rows on the client until the result was dropped mid-read. The
+consequence above that a single catalog can still be dropped no longer holds; a read now fails
+only if the query itself does, and then the catalog emits nothing rather than the targets before
+the drop.
 
 The cost is memory: one catalog's aggregated edges, `column_pairs` and `statement_text` included,
-are held at once (an estimate, not a measurement: about 150 MB for 30k edges at 5 KB each). The
+are held at once. Measured on the test workspace, a 500k-row read peaked at 2.0 GB RSS (about
+4 KB a row) and was read in 35 seconds; a catalog of 30k to 50k edges is then 120 to 200 MB. The
 whole-window spool stays rejected, because only one catalog is held at a time and excluded
 catalogs are never read. If a catalog outgrows the ingestion container's memory, page its read by
 target-name range, at the price of one more scan of the lookback window per page.
