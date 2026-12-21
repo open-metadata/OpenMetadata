@@ -651,8 +651,8 @@ class BigquerySource(LifeCycleQueryMixin, CommonDbSourceService, MultiDBSource):
             expiration_ms = partitioning.expiration_ms if partitioning else None
             if expiration_ms is not None and expiration_ms > 0:
                 return Duration(duration_isoformat(timedelta(milliseconds=expiration_ms)))
-        except (TypeError, ValueError, OverflowError) as exc:
-            logger.warning("Invalid partition expiration for %s: %s", table_name, exc)
+        except Exception as exc:
+            logger.warning("Could not read partition expiration for %s: %s", table_name, exc)
         return None
 
     def prepare_table_request(self, request: CreateTableRequest) -> CreateTableRequest:
