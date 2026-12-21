@@ -60,14 +60,17 @@ interface AgentRequests {
 }
 
 /** Serves the service's one agent, and records every deploy and patch the tab sends. */
-const servePipeline = (pipeline: IngestionPipeline): AgentRequests => {
+const servePipeline = (
+  pipeline: IngestionPipeline,
+  platform: string
+): AgentRequests => {
   const requests: AgentRequests = { deployed: [], patches: [] };
   worker.use(
     http.get('/api/v1/services/ingestionPipelines', () =>
       HttpResponse.json({ data: [pipeline], paging: { total: 1 } })
     ),
     http.get('/api/v1/services/ingestionPipelines/status', () =>
-      HttpResponse.json({ code: 200, platform: 'airflow' })
+      HttpResponse.json({ code: 200, platform })
     ),
     http.get(
       '/api/v1/services/ingestionPipelines/progress/service/:type/:fqn/stream',
@@ -108,9 +111,10 @@ const actions = () => page.getByTestId('actions-dropdown');
 /** Opens the Agents tab of a service whose connection sets `connectionConfig`. */
 const openAgents = async (
   pipeline: IngestionPipeline,
-  connectionConfig: Record<string, unknown> = {}
+  connectionConfig: Record<string, unknown> = {},
+  platform = 'Airflow'
 ) => {
-  const requests = servePipeline(pipeline);
+  const requests = servePipeline(pipeline, platform);
   await mountEntityPage(
     {
       ...serviceConfigOf('DatabaseService'),
@@ -154,6 +158,20 @@ describe('Agents tab configuration state', suiteTimeout(120_000), () => {
     await userEvent.click(card.getByTestId('deploy-agent-button'));
 
     await expect.poll(() => requests.deployed).toEqual([pipeline.id]);
+  });
+
+  test('on Kubernetes an undeployed agent keeps Run, since a run does not need a deploy there', async () => {
+    const pipeline = makePipeline({ deployed: false });
+    await openAgents(pipeline, {}, 'Kubernetes');
+    const card = agentCard(pipeline);
+
+    await expect.element(card.getByTestId('run-agent-button')).toBeVisible();
+    await expect
+      .element(card.getByTestId('agent-not-deployed-badge'))
+      .not.toBeInTheDocument();
+    await expect
+      .element(card.getByTestId('deploy-agent-button'))
+      .not.toBeInTheDocument();
   });
 
   test('a deployed agent shows Run and no Not deployed badge', async () => {

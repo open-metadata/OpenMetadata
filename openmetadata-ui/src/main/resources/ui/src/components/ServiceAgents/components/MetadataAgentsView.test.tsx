@@ -646,4 +646,27 @@ describe('MetadataAgentsView', () => {
 
     expect(mockRedeployAgent).toHaveBeenCalledWith(baseAgent);
   });
+
+  describe('deploy state', () => {
+    const undeployed: Agent = { ...baseAgent, deployed: false };
+    const groupAgent = () =>
+      (mockAgentGroup.mock.calls.at(-1)?.[0].agents as Agent[])[0];
+
+    it('should keep an undeployed agent undeployed on Airflow', () => {
+      render(viewWithAgents([undeployed]));
+
+      expect(groupAgent().deployed).toBe(false);
+    });
+
+    it('should drop the deploy state on a platform that runs without a deploy', () => {
+      mockAirflowStatus.mockReturnValue({
+        isAirflowAvailable: true,
+        isFetchingStatus: false,
+        platform: 'Kubernetes',
+      });
+      render(viewWithAgents([undeployed]));
+
+      expect(groupAgent().deployed).toBeUndefined();
+    });
+  });
 });

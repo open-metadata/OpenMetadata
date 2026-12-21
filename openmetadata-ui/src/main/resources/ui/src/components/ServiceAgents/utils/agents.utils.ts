@@ -54,7 +54,8 @@ export const isAgentActive = (status?: AgentStatus): boolean =>
 // queue a duplicate run behind the one still waiting. A paused agent is not
 // triggerable either; `enabled` defaults to true in the IngestionPipeline
 // schema, so only an explicit false means paused. Nor is an agent that was
-// never deployed: the pipeline service has nothing to run until it is.
+// never deployed: Airflow has nothing to run until it is. `deployed` is left
+// unset on platforms that run without a deploy, so this applies to Airflow only.
 export const canRunAgent = (
   agent: Agent,
   permissions: AgentActionPermissions = NO_AGENT_PERMISSIONS

@@ -24,6 +24,7 @@ import {
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
 import { DISABLED } from '../../../constants/constants';
+import { PIPELINE_SERVICE_PLATFORM } from '../../../constants/ServiceType.constant';
 import { useAirflowStatus } from '../../../context/AirflowStatusProvider/AirflowStatusProvider';
 import { ServiceCategory } from '../../../enums/service.enum';
 import {
@@ -165,18 +166,30 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
 
     return driftFields;
   }, [connectionConfig, ingestionPipelineList, serviceCategory]);
+  // Only Airflow runs a pipeline from what deploy put there. Other platforms
+  // (Kubernetes runs a Job with the saved config inline) can run an undeployed
+  // agent, so their deploy state must not hide Run or show the badge.
+  const runNeedsDeploy = platform === PIPELINE_SERVICE_PLATFORM;
+  const withRunState = useCallback(
+    (agent: Agent): Agent =>
+      runNeedsDeploy || agent.deployed === undefined
+        ? agent
+        : { ...agent, deployed: undefined },
+    [runNeedsDeploy]
+  );
   const lastPage = Math.max(1, Math.ceil(agents.length / pageSize));
   const page = Math.min(currentPage, lastPage);
   const pageAgents = useMemo(
     () =>
       agents
         .slice((page - 1) * pageSize, page * pageSize)
+        .map(withRunState)
         .map((agent) =>
           driftFieldsById.has(agent.id)
             ? { ...agent, filtersDifferFromConnection: true }
             : agent
         ),
-    [agents, driftFieldsById, page, pageSize]
+    [agents, driftFieldsById, page, pageSize, withRunState]
   );
   // Write the clamped page back, so the URL does not keep a page past the end that the view would
   // jump back to once the list grows again. An empty list is skipped: before the first response it
@@ -204,11 +217,12 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
 
   // Same reason for the run history drawer — its "Run now" guard has to see the
   // status the agent has now, not the one it had when the drawer was opened.
-  const liveRunsAgent = useMemo(
-    () =>
-      agents.find((agent) => agent.id === runsFor?.agent.id) ?? runsFor?.agent,
-    [agents, runsFor]
-  );
+  const liveRunsAgent = useMemo(() => {
+    const agent =
+      agents.find(({ id }) => id === runsFor?.agent.id) ?? runsFor?.agent;
+
+    return agent && withRunState(agent);
+  }, [agents, runsFor, withRunState]);
 
   const {
     rawText,
