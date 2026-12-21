@@ -36,8 +36,12 @@ import {
   makeIncident,
   makeTestCase,
   serveTestCasePage,
+  TABLE_TESTS_EDITOR,
+  TEST_CASE_EDITOR,
+  TEST_CASE_VIEWER,
 } from '../../fixtures/dataQuality';
 import { uid } from '../../fixtures/entities';
+import { Persona, servePersona } from '../../fixtures/personas';
 import { worker } from '../../msw';
 import { networkIdle } from '../../network';
 import { renderApp } from '../../renderWithApp';
@@ -81,16 +85,26 @@ const INCIDENT_TASK = taskOf(1, TEST_CASE_REF, {
 const panel = () => page.getByTestId('task-detail-panel');
 const timeline = () => panel().getByTestId('task-activity-timeline');
 
-/** `serveMore` adds handlers that take precedence over the page's own. */
+/**
+ * `serveMore` adds handlers that take precedence over the page's own. Without a
+ * `persona` the viewer is an admin.
+ */
 const openIncidentTab = async (
   serveMore?: (tasks: TaskServer) => void,
-  incidentTask = INCIDENT_TASK
+  incidentTask = INCIDENT_TASK,
+  persona?: Persona
 ) => {
   queryClient.clear();
   serveTestCasePage(TEST_CASE, { incident: INCIDENT });
   const tasks = serveTasks([incidentTask]);
   serveMore?.(tasks);
-  await renderApp(`/test-case/${TEST_CASE.fullyQualifiedName}/issues`);
+  if (persona) {
+    servePersona(persona);
+  }
+  await renderApp(
+    `/test-case/${TEST_CASE.fullyQualifiedName}/issues`,
+    persona?.user
+  );
 
   await expect.element(panel(), { timeout: scaled(60_000) }).toBeVisible();
 
@@ -465,5 +479,38 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
     await expect
       .element(panel())
       .not.toHaveTextContent(earlierIncident.taskId ?? '');
+  });
+
+  // The server resolves an incident for ResolveTask on the task, or for
+  // EditStatus/EditTests/EditAll on the test case or EditTests/EditAll on its
+  // table; that it refuses anyone else is TaskResourceIT's job.
+  describe('incident actions follow the viewer’s permission', () => {
+    const transition = (id: string) =>
+      panel().getByTestId(`task-transition-${id}`);
+
+    test('a user who can only view the test case gets none', async () => {
+      await openIncidentTab(undefined, INCIDENT_TASK, TEST_CASE_VIEWER);
+
+      // The composer renders once the full task has loaded, which is also
+      // when the actions would.
+      await expect
+        .element(panel().getByTestId('inbox-comment-composer'))
+        .toBeVisible();
+
+      await networkIdle();
+
+      await expect.element(transition('ack')).not.toBeInTheDocument();
+      await expect.element(transition('resolve')).not.toBeInTheDocument();
+    });
+
+    test.each([
+      ['edits the test case', TEST_CASE_EDITOR],
+      ['edits the tests of its table', TABLE_TESTS_EDITOR],
+    ])('a user who %s gets Acknowledge and Resolve', async (_, persona) => {
+      await openIncidentTab(undefined, INCIDENT_TASK, persona);
+
+      await expect.element(transition('ack')).toBeVisible();
+      await expect.element(transition('resolve')).toBeVisible();
+    });
   });
 });
