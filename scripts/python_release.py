@@ -180,7 +180,7 @@ def main():
     check_parser.add_argument(
         "--sdist",
         action="store_true",
-        help="Install both sdists. The managed API check uses the SDK wheel to preserve the SDK build pins.",
+        help="Install the SDK sdist separately and the managed API sdist with the SDK wheel.",
     )
     check_parser.add_argument("--sdk-versions", help="Comma-separated Python versions for the SDK install checks")
     commands.add_parser("check-metadata")
