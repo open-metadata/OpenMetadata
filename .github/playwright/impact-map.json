@@ -202,6 +202,7 @@
       "specs": [
         "playwright/e2e/Features/Glossary/**/*.spec.ts",
         "playwright/e2e/Pages/Glossary*.spec.ts",
+        "playwright/e2e/VersionPages/GlossaryVersionPage.spec.ts",
         "playwright/e2e/Pages/Tag*.spec.ts",
         "playwright/e2e/Pages/ClassificationConditionalRendering.spec.ts",
         "playwright/e2e/Features/Classification*.spec.ts",
@@ -1091,7 +1092,19 @@
       "projects": ["chromium", "Basic", "ImportExport"],
       "specs": [
         "playwright/e2e/Features/Glossary/**/*.spec.ts",
-        "playwright/e2e/Pages/*Glossary*.spec.ts"
+        "playwright/e2e/Pages/*Glossary*.spec.ts",
+        "playwright/e2e/VersionPages/GlossaryVersionPage.spec.ts"
+      ]
+    },
+    {
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/pages/GlossaryTermRelationSettings/**",
+        "openmetadata-service/src/main/java/org/openmetadata/service/resources/system/**",
+        "openmetadata-spec/src/main/resources/json/schema/configuration/glossaryTermRelationSettings.json"
+      ],
+      "projects": ["chromium", "Basic"],
+      "specs": [
+        "playwright/e2e/Pages/GlossaryTermRelationSettings.spec.ts"
       ]
     },
     {
@@ -1640,6 +1653,7 @@
       ],
       "projects": ["chromium"],
       "specs": [
+        "playwright/e2e/Features/Glossary/GlossaryPersonaCustomization.spec.ts",
         "playwright/e2e/Pages/Glossary.spec.ts"
       ]
     },
