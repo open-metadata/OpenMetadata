@@ -171,28 +171,31 @@ const CalloutBox: React.FC<{ callout: TaskDetailCallout }> = ({ callout }) => {
   const { Icon, className } = CALLOUT_TONE_ICON[tone];
 
   return (
-    // A surface of its own, not a layout Box. With no border it must differ
-    // from both panes it sits on in dark, the Inbox's bg-secondary and the
-    // task page's bg-surface: bg-secondary_alt sinks below either.
+    // The div is only the surface: Box stays colourless and no Card variant
+    // fits. With no border it must differ from both panes it sits on in dark,
+    // the Inbox's bg-secondary and the task page's bg-surface:
+    // bg-secondary_alt sinks below either.
     <div
-      className="tw:flex tw:flex-col tw:gap-1 tw:rounded-xl tw:bg-secondary_alt tw:px-4 tw:py-3"
+      className="tw:rounded-xl tw:bg-secondary_alt tw:px-4 tw:py-3"
       data-testid="task-detail-callout">
-      <Box align="center" gap={2}>
-        <Icon
-          className={classNames('tw:shrink-0', className)}
-          data-testid="task-detail-callout-icon"
-          size={16}
+      <Box direction="col" gap={1}>
+        <Box align="center" gap={2}>
+          <Icon
+            className={classNames('tw:shrink-0', className)}
+            data-testid="task-detail-callout-icon"
+            size={16}
+          />
+          <Typography color="secondary" size="text-sm">
+            {callout.label}
+          </Typography>
+        </Box>
+        {/* Descriptions, reasons and suggestions are markdown, with mentions. */}
+        <RichTextEditorPreviewerV1
+          className="tw:break-words tw:text-sm"
+          enableSeeMoreVariant={false}
+          markdown={getFrontEndFormat(callout.text)}
         />
-        <Typography color="secondary" size="text-sm">
-          {callout.label}
-        </Typography>
       </Box>
-      {/* Descriptions, reasons and suggestions are markdown, with mentions. */}
-      <RichTextEditorPreviewerV1
-        className="tw:break-words tw:text-sm"
-        enableSeeMoreVariant={false}
-        markdown={getFrontEndFormat(callout.text)}
-      />
     </div>
   );
 };
