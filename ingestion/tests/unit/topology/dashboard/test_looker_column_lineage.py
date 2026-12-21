@@ -171,18 +171,34 @@ view: orders {{
     }
 
 
-def test_untyped_group_in_an_extending_view_is_not_expanded(looker_source: LookerSource) -> None:
-    view = _parse_view(
-        """
-view: orders_child {
-  extends: [orders]
-  dimension_group: created { label: "Ordered" }
-}
-"""
-    )
+@pytest.mark.parametrize(
+    ("lookml", "expected_columns", "expected_lineage"),
+    [
+        ('view: c { extends: [p] dimension_group: created { label: "Ordered" } }', [], set()),
+        (
+            "view: c { extends: [p] dimension: created { sql: ${TABLE}.created_flag ;; }"
+            " dimension_group: created { hidden: yes } }",
+            ["created"],
+            {("created_flag", "created")},
+        ),
+        (
+            "view: c { extends: [] dimension_group: created { timeframes: [date] sql: ${TABLE}.created_at ;; } }",
+            ["created_date"],
+            {("created_at", "created_date")},
+        ),
+    ],
+    ids=["group-only", "dimension-of-the-same-name", "empty-extends"],
+)
+def test_untyped_group_in_an_extending_view_is_skipped(
+    looker_source: LookerSource,
+    lookml: str,
+    expected_columns: list[str],
+    expected_lineage: set[tuple[str, str]],
+) -> None:
+    view = _parse_view(lookml)
 
-    assert [model_str(column.name) for column in get_columns_from_model(view)] == ["created"]
-    assert looker_source._extract_column_lineage(view) == []
+    assert [model_str(column.name) for column in get_columns_from_model(view)] == expected_columns
+    assert set(looker_source._extract_column_lineage(view)) == expected_lineage
 
 
 LABEL_COLLISION_VIEW = """

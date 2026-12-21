@@ -21,6 +21,9 @@ from looker_sdk.sdk.api40.models import LookmlModelExplore, LookmlModelExploreFi
 from metadata.generated.schema.entity.data.table import Column, DataType
 from metadata.ingestion.source.dashboard.looker.models import LookMlField, LookMlView
 from metadata.ingestion.source.database.column_helpers import truncate_column_name
+from metadata.utils.logger import ingestion_logger
+
+logger = ingestion_logger()
 
 # Some docs on types https://cloud.google.com/looker/docs/reference/param-dimension-filter-parameter-types
 LOOKER_TYPE_MAP = {
@@ -168,9 +171,13 @@ def _(model: LookmlModelExplore) -> list[LookmlModelExploreField]:
 @get_model_fields.register
 def _(model: LookMlView) -> list[LookMlField]:
     fields = list(model.dimensions or [])
+    extends_a_view = any(model.extends__all or [])
     for group in model.dimension_groups or []:
-        # An untyped group in a view that `extends` another may inherit its type, which is not resolved here.
-        if group.type != "time" and (group.type is not None or model.extends__all):
+        if group.type is None and extends_a_view:
+            # Its type and timeframes may be inherited through `extends`, which is not resolved here.
+            logger.debug("Skipping dimension group [%s] in view [%s]: may be inherited", group.name, model.name)
+            continue
+        if group.type not in (None, "time"):
             fields.append(group)
             continue
         for timeframe in dict.fromkeys(group.timeframes or DEFAULT_TIMEFRAMES):

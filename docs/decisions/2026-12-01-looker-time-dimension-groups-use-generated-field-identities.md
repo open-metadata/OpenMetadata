@@ -42,5 +42,6 @@ the view → Explore edge.
 - A dimension group without `type` is expanded as a time group, unless its view `extends` another.
   Looker's reference lists `time`, `duration` and `custom_calendar` without stating a default; the
   other two cannot work without their own parameters, so `time` is the only valid reading. In a view
-  that `extends` another, the type may be inherited, and the connector does not resolve `extends`, so
-  the group stays one column as before. A refinement that omits `type` keeps its base group's.
+  that `extends` another, the type and timeframes may be inherited, and the connector does not resolve
+  `extends`, so the group is skipped rather than guessed. A refinement that omits `type` keeps its base
+  group's.
