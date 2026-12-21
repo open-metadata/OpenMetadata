@@ -78,6 +78,9 @@ export const LIST_PAGE_SIZE_OPTIONS = [
 ];
 export const GRID_PAGE_SIZE_BASE = 12;
 export const GRID_PAGE_SIZE_OPTIONS = [GRID_PAGE_SIZE_BASE, 24, 48];
+// Installed and marketplace apps are a small set; one large page avoids an
+// empty band above the pager on tall screens.
+export const APPLICATIONS_PAGE_SIZE = 48;
 export const PAGE_SIZE_EXTRA_LARGE = 100;
 export const AGGREGATE_PAGE_SIZE_LARGE = 1000;
 export const ES_MAX_PAGE_SIZE = 10000;

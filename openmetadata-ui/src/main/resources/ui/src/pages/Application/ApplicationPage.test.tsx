@@ -12,7 +12,7 @@
  */
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { ROUTES } from '../../constants/constants';
+import { GRID_PAGE_SIZE_OPTIONS, ROUTES } from '../../constants/constants';
 import { CursorType } from '../../enums/pagination.enum';
 import LimitWrapper from '../../hoc/LimitWrapper';
 import { usePaging } from '../../hooks/paging/usePaging';
@@ -123,6 +123,14 @@ describe('ApplicationPage', () => {
     expect(screen.getByText('NextPrevious')).toBeInTheDocument();
 
     (usePaging as jest.Mock).mockReturnValue(paging);
+  });
+
+  it('starts at 48 apps per page', async () => {
+    await act(async () => {
+      render(<ApplicationPage />);
+    });
+
+    expect(usePaging).toHaveBeenCalledWith(48, GRID_PAGE_SIZE_OPTIONS);
   });
 
   it('should render all necessary elements', async () => {

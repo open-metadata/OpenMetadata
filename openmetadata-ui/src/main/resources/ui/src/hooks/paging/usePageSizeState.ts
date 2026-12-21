@@ -14,10 +14,11 @@ import { useCallback, useState } from 'react';
 import { useSavedPageSize } from './useSavedPageSize';
 
 export const usePageSizeState = (
-  pageSizeOptions?: number[]
+  pageSizeOptions?: number[],
+  initialPageSize?: number
 ): [number, (size: number) => void] => {
   const { savedPageSize, savePageSize } = useSavedPageSize(pageSizeOptions);
-  const [pageSize, setPageSize] = useState(savedPageSize);
+  const [pageSize, setPageSize] = useState(initialPageSize ?? savedPageSize);
 
   const changePageSize = useCallback(
     (size: number) => {

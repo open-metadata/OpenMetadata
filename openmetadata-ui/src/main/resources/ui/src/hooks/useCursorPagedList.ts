@@ -52,12 +52,16 @@ export const useCursorPagedList = <T>(
     data: T[];
     paging: Paging;
   }>,
-  pageSizeOptions: number[] = LIST_PAGE_SIZE_OPTIONS
+  pageSizeOptions: number[] = LIST_PAGE_SIZE_OPTIONS,
+  initialPageSize?: number
 ) => {
   const [items, setItems] = useState<T[]>([]);
   const [paging, setPaging] = useState<Paging>({ total: 0 });
   const [page, setPage] = useState(1);
-  const [pageSize, onPageSizeChange] = usePageSizeState(pageSizeOptions);
+  const [pageSize, onPageSizeChange] = usePageSizeState(
+    pageSizeOptions,
+    initialPageSize
+  );
   const [isLoading, setIsLoading] = useState(true);
   // Only the latest request may write state: a slow earlier response (e.g. the
   // list before a filter flipped) must not overwrite the newer one.
