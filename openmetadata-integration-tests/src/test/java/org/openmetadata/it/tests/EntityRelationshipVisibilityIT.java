@@ -8,7 +8,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
@@ -134,6 +136,7 @@ class EntityRelationshipVisibilityIT {
       assertThat(nodes(graph)).as(label + " " + path).isEqualTo(reachable);
       assertThat(edges(graph)).as(label + " " + path).isEqualTo(edgesAmong(everything, reachable));
       assertNothingDeniedIsNamed(label, graph, f);
+      assertCountsFollowWhatIsReturned(label + " " + path, graph);
     }
 
     JsonNode everything = get(admin, schemaRoute(f));
@@ -162,7 +165,58 @@ class EntityRelationshipVisibilityIT {
       assertThat(actual.path("paging").path("total").asInt())
           .as(label)
           .isEqualTo(expected.path("paging").path("total").asInt());
+      assertThat(relationshipEntries(actual.has("data") ? actual.path("data") : actual))
+          .as(label + " " + path)
+          .isEqualTo(relationshipEntries(expected.has("data") ? expected.path("data") : expected));
     }
+  }
+
+  private static Map<String, String> relationshipEntries(JsonNode graph) {
+    Map<String, String> entries = new TreeMap<>();
+    graph
+        .path("nodes")
+        .fields()
+        .forEachRemaining(
+            node ->
+                entries.put(
+                    node.getKey(),
+                    node.getValue().path("entity").path("upstreamEntityRelationship").toString()));
+    return entries;
+  }
+
+  /** A node never reports more neighbours than the graph and its own document still show. */
+  private static void assertCountsFollowWhatIsReturned(String label, JsonNode graph) {
+    JsonNode data = graph.has("data") ? graph.path("data") : graph;
+    data.path("nodes")
+        .fields()
+        .forEachRemaining(
+            node -> {
+              String fqn = node.getKey();
+              JsonNode paging = node.getValue().path("paging");
+              Set<String> upstream = new TreeSet<>();
+              Set<String> downstream = new TreeSet<>();
+              for (String edge : edges(data)) {
+                String[] ends = edge.split("\\|");
+                if (ends[1].equals(fqn)) {
+                  upstream.add(ends[0]);
+                }
+                if (ends[0].equals(fqn)) {
+                  downstream.add(ends[1]);
+                }
+              }
+              node.getValue()
+                  .path("entity")
+                  .path("upstreamEntityRelationship")
+                  .forEach(
+                      entry ->
+                          upstream.add(entry.path("entity").path("fullyQualifiedName").asText()));
+              assertThat(paging.path("entityUpstreamCount").asInt(0))
+                  .as(label + " upstream count of " + fqn)
+                  .isLessThanOrEqualTo(upstream.size());
+              assertThat(paging.path("entityDownstreamCount").asInt(0))
+                  .as(label + " downstream count of " + fqn)
+                  .isLessThanOrEqualTo(downstream.size());
+            });
   }
 
   private static Set<String> edgesAmong(JsonNode graph, Set<String> kept) {

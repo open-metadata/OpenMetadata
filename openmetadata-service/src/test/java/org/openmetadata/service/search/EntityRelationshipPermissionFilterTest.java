@@ -21,6 +21,7 @@ import org.openmetadata.schema.api.entityRelationship.RelationshipRef;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.entityRelationship.SearchSchemaEntityRelationshipResult;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.LayerPaging;
 import org.openmetadata.schema.type.Paging;
 import org.openmetadata.schema.type.entityRelationship.NodeInformation;
 import org.openmetadata.service.security.ViewPermissionFilter;
@@ -62,6 +63,64 @@ class EntityRelationshipPermissionFilterTest {
             ((Map<?, ?>) graph.getNodes().get(fqn("root")).getEntity())
                 .get("upstreamEntityRelationship");
     assertEquals(1, held.size());
+  }
+
+  @Test
+  void nodeCountsNeverExceedTheNeighboursThatAreLeft() {
+    SearchEntityRelationshipResult graph = graph();
+    graph.getNodes().get(fqn("root")).setPaging(counts(10, 10));
+    graph.getNodes().get(fqn("viewable")).setPaging(counts(10, 10));
+    viewableAre(viewableId, behindDeniedId);
+
+    filter.filter(securityContext, subject(false), graph, Set.of(fqn("root")));
+
+    LayerPaging root = graph.getNodes().get(fqn("root")).getPaging();
+    assertEquals(1, root.getEntityUpstreamCount());
+    assertEquals(0, root.getEntityDownstreamCount());
+    LayerPaging viewable = graph.getNodes().get(fqn("viewable")).getPaging();
+    assertEquals(0, viewable.getEntityUpstreamCount());
+    assertEquals(1, viewable.getEntityDownstreamCount());
+  }
+
+  @Test
+  void aCountBelowTheNeighboursThatAreLeftIsKept() {
+    SearchEntityRelationshipResult graph = graph();
+    graph.getNodes().get(fqn("root")).setPaging(counts(0, 0));
+    viewableAre(viewableId);
+
+    filter.filter(securityContext, subject(false), graph, Set.of(fqn("root")));
+
+    assertEquals(0, graph.getNodes().get(fqn("root")).getPaging().getEntityUpstreamCount());
+  }
+
+  @Test
+  void referencesToTablesOutsideTheGraphAreKeptOnlyWhenViewable() {
+    SearchEntityRelationshipResult graph = graph();
+    UUID outsideViewable = UUID.randomUUID();
+    UUID outsideDenied = UUID.randomUUID();
+    Map<String, Object> root = (Map<String, Object>) graph.getNodes().get(fqn("root")).getEntity();
+    root.put(
+        "upstreamEntityRelationship",
+        List.of(
+            Map.<String, Object>of("entity", ref(viewableId, "viewable")),
+            Map.<String, Object>of("entity", ref(deniedId, "denied")),
+            Map.<String, Object>of("entity", ref(outsideViewable, "outsideViewable")),
+            Map.<String, Object>of("entity", ref(outsideDenied, "outsideDenied"))));
+    graph.getNodes().get(fqn("root")).setPaging(counts(10, 10));
+    viewableAre(viewableId, outsideViewable);
+
+    filter.filter(securityContext, subject(false), graph, Set.of(fqn("root")));
+
+    List<?> held =
+        (List<?>)
+            ((Map<?, ?>) graph.getNodes().get(fqn("root")).getEntity())
+                .get("upstreamEntityRelationship");
+    assertEquals(
+        Set.of(viewableId.toString(), outsideViewable.toString()),
+        held.stream()
+            .map(entry -> ((Map<?, ?>) ((Map<?, ?>) entry).get("entity")).get("id").toString())
+            .collect(Collectors.toSet()));
+    assertEquals(2, graph.getNodes().get(fqn("root")).getPaging().getEntityUpstreamCount());
   }
 
   @Test
@@ -115,6 +174,12 @@ class EntityRelationshipPermissionFilterTest {
                         .map(EntityReference::getId)
                         .filter(viewable::contains)
                         .collect(Collectors.toSet()));
+  }
+
+  private static LayerPaging counts(int upstream, int downstream) {
+    return new LayerPaging()
+        .withEntityUpstreamCount(upstream)
+        .withEntityDownstreamCount(downstream);
   }
 
   private static SubjectContext subject(boolean admin) {

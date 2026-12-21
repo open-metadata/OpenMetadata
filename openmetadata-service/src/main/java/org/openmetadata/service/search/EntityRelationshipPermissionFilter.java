@@ -22,6 +22,7 @@ import java.util.Collection;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -31,6 +32,7 @@ import org.openmetadata.schema.api.entityRelationship.RelationshipRef;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.entityRelationship.SearchSchemaEntityRelationshipResult;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.LayerPaging;
 import org.openmetadata.schema.type.entityRelationship.NodeInformation;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
@@ -122,11 +124,17 @@ public class EntityRelationshipPermissionFilter {
   }
 
   private static boolean needsFiltering(SubjectContext subjectContext) {
-    return subjectContext != null && !subjectContext.isAdmin();
+    return subjectContext == null || !subjectContext.isAdmin();
   }
 
   /** What the caller may view among the nodes and edge ends of a graph. */
-  private record Visibility(Map<String, UUID> nodeIds, Set<UUID> viewable, Set<UUID> reachable) {
+  private record Visibility(
+      Map<String, UUID> nodeIds, Set<UUID> graphIds, Set<UUID> viewable, Set<UUID> reachable) {
+    /** A node of this graph is kept by reachability; any other asset by its own view decision. */
+    boolean keepsEntryEnd(UUID id) {
+      return graphIds.contains(id) ? reachable.contains(id) : viewable.contains(id);
+    }
+
     boolean isViewable(String fqn) {
       UUID id = nodeIds.get(fqn);
       return id != null && viewable.contains(id);
@@ -160,7 +168,11 @@ public class EntityRelationshipPermissionFilter {
     }
     Set<UUID> startingPoints = new HashSet<>(rootIds);
     startingPoints.retainAll(viewable);
-    return new Visibility(nodeIds, viewable, reachableFrom(startingPoints, viewable, graph));
+    return new Visibility(
+        nodeIds,
+        new HashSet<>(nodeIds.values()),
+        viewable,
+        reachableFrom(startingPoints, viewable, graph));
   }
 
   private static void addIfPresent(Set<UUID> ids, UUID id) {
@@ -196,24 +208,71 @@ public class EntityRelationshipPermissionFilter {
   }
 
   private static void retainOnly(SearchEntityRelationshipResult graph, Visibility visibility) {
-    if (graph.getNodes() != null) {
-      graph.getNodes().keySet().removeIf(fqn -> !visibility.keeps(fqn));
-      graph.getNodes().values().forEach(node -> withoutHiddenRelationships(node, visibility));
-    }
     retainEdges(graph.getUpstreamEdges(), visibility);
     retainEdges(graph.getDownstreamEdges(), visibility);
+    if (graph.getNodes() != null) {
+      graph.getNodes().keySet().removeIf(fqn -> !visibility.keeps(fqn));
+      Map<UUID, Set<UUID>> upstream = new HashMap<>();
+      Map<UUID, Set<UUID>> downstream = new HashMap<>();
+      allEdges(graph)
+          .forEach(
+              edge -> {
+                addNeighbour(upstream, idOf(edge.getRelatedEntity()), idOf(edge.getEntity()));
+                addNeighbour(downstream, idOf(edge.getEntity()), idOf(edge.getRelatedEntity()));
+              });
+      graph
+          .getNodes()
+          .values()
+          .forEach(node -> restrictNode(node, visibility, upstream, downstream));
+    }
   }
 
-  /** A kept node's document lists the tables it refers to; those the caller cannot view go. */
-  private static void withoutHiddenRelationships(NodeInformation node, Visibility visibility) {
-    if (node != null
-        && node.getEntity() instanceof Map<?, ?> entity
+  private static void addNeighbour(Map<UUID, Set<UUID>> neighbours, UUID node, UUID neighbour) {
+    if (node != null && neighbour != null) {
+      neighbours.computeIfAbsent(node, id -> new HashSet<>()).add(neighbour);
+    }
+  }
+
+  /**
+   * A kept node's document lists the tables it refers to; those the caller cannot view go. Its
+   * neighbour counts never exceed the neighbours that are left, so they do not tell how many were
+   * removed.
+   */
+  private static void restrictNode(
+      NodeInformation node,
+      Visibility visibility,
+      Map<UUID, Set<UUID>> upstream,
+      Map<UUID, Set<UUID>> downstream) {
+    UUID id = idOf(node);
+    Set<UUID> upstreamNeighbours = new LinkedHashSet<>(upstream.getOrDefault(id, Set.of()));
+    withoutHiddenRelationships(node, visibility, upstreamNeighbours);
+    LayerPaging paging = node.getPaging();
+    if (paging != null && paging.getEntityUpstreamCount() != null) {
+      paging.setEntityUpstreamCount(
+          Math.min(paging.getEntityUpstreamCount(), upstreamNeighbours.size()));
+    }
+    if (paging != null && paging.getEntityDownstreamCount() != null) {
+      paging.setEntityDownstreamCount(
+          Math.min(
+              paging.getEntityDownstreamCount(), downstream.getOrDefault(id, Set.of()).size()));
+    }
+  }
+
+  private static void withoutHiddenRelationships(
+      NodeInformation node, Visibility visibility, Set<UUID> upstreamNeighbours) {
+    if (node.getEntity() instanceof Map<?, ?> entity
         && entity.get(UPSTREAM_RELATIONSHIPS) instanceof List<?> entries) {
+      List<?> kept = entries.stream().filter(entry -> isViewableEntry(entry, visibility)).toList();
       Map<Object, Object> cleaned = new HashMap<>(entity);
-      cleaned.put(
-          UPSTREAM_RELATIONSHIPS,
-          entries.stream().filter(entry -> isViewableEntry(entry, visibility)).toList());
+      cleaned.put(UPSTREAM_RELATIONSHIPS, kept);
       node.setEntity(cleaned);
+      kept.forEach(
+          entry -> {
+            UUID upstreamId = entry instanceof Map<?, ?> map ? endId(map.get("entity")) : null;
+            if (upstreamId != null) {
+              upstreamNeighbours.add(upstreamId);
+            }
+          });
     }
   }
 
@@ -225,14 +284,23 @@ public class EntityRelationshipPermissionFilter {
 
   private static boolean isViewableEnd(Object end, Visibility visibility) {
     boolean viewable = end == null;
-    if (end instanceof Map<?, ?> ref && ref.get(ID) != null) {
-      try {
-        viewable = visibility.reachable().contains(UUID.fromString(ref.get(ID).toString()));
-      } catch (IllegalArgumentException e) {
-        viewable = false;
-      }
+    if (end != null) {
+      UUID id = endId(end);
+      viewable = id != null && visibility.keepsEntryEnd(id);
     }
     return viewable;
+  }
+
+  private static UUID endId(Object end) {
+    UUID id = null;
+    if (end instanceof Map<?, ?> ref && ref.get(ID) != null) {
+      try {
+        id = UUID.fromString(ref.get(ID).toString());
+      } catch (IllegalArgumentException e) {
+        id = null;
+      }
+    }
+    return id;
   }
 
   private static void retainEdges(
@@ -270,6 +338,7 @@ public class EntityRelationshipPermissionFilter {
     Map<UUID, EntityReference> references = new HashMap<>();
     if (graph.getNodes() != null) {
       graph.getNodes().values().forEach(node -> addReference(references, referenceOf(node)));
+      graph.getNodes().values().forEach(node -> addEntryReferences(references, node));
     }
     allEdges(graph)
         .forEach(
@@ -278,6 +347,30 @@ public class EntityRelationshipPermissionFilter {
               addReference(references, referenceOf(edge.getRelatedEntity()));
             });
     return references;
+  }
+
+  private static void addEntryReferences(
+      Map<UUID, EntityReference> references, NodeInformation node) {
+    entriesOf(node)
+        .forEach(
+            entry -> {
+              if (entry instanceof Map<?, ?> map) {
+                addReference(references, entryReference(map.get("entity")));
+                addReference(references, entryReference(map.get("relatedEntity")));
+              }
+            });
+  }
+
+  private static List<?> entriesOf(NodeInformation node) {
+    return node != null
+            && node.getEntity() instanceof Map<?, ?> entity
+            && entity.get(UPSTREAM_RELATIONSHIPS) instanceof List<?> entries
+        ? entries
+        : List.of();
+  }
+
+  private static EntityReference entryReference(Object end) {
+    return end instanceof Map<?, ?> ref ? reference(ref.get(ID), ref.get(TYPE)) : null;
   }
 
   private static void addReference(Map<UUID, EntityReference> references, EntityReference ref) {
