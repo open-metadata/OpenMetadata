@@ -22,6 +22,7 @@ import { expect, test as base } from '../../fixtures/pages';
 const WORKFLOW_DEFINITIONS_API = '/api/v1/governance/workflowDefinitions';
 const SECRET_MASK = '*********';
 const STORED_TOKEN = 'ghp_playwrightStoredToken';
+const REPLACEMENT_TOKEN = '*hunter2*';
 
 interface SinkNode {
   subType?: string;
@@ -193,6 +194,33 @@ test.describe(
       const { sentToken, returnedToken } = await saveSinkAndWorkflow(page);
 
       expect(sentToken).toBe(SECRET_MASK);
+      expect(returnedToken).toBe(SECRET_MASK);
+
+      const { apiContext, afterAction } = await getApiContext(page);
+
+      expect(await getStoredSinkToken(apiContext, workflowName)).toBe(
+        SECRET_MASK
+      );
+
+      await afterAction();
+    });
+
+    test('a token typed over the mask is saved verbatim', async ({
+      page,
+      workflowName,
+    }) => {
+      await redirectToHomePage(page);
+      const { tokenInput } = await openSinkTokenInput(page, workflowName);
+
+      await expect(tokenInput).toHaveValue(SECRET_MASK);
+
+      await tokenInput.fill(REPLACEMENT_TOKEN);
+
+      await expect(tokenInput).toHaveValue(REPLACEMENT_TOKEN);
+
+      const { sentToken, returnedToken } = await saveSinkAndWorkflow(page);
+
+      expect(sentToken).toBe(REPLACEMENT_TOKEN);
       expect(returnedToken).toBe(SECRET_MASK);
 
       const { apiContext, afterAction } = await getApiContext(page);
