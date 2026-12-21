@@ -192,11 +192,6 @@
       "count": 1
     }
   },
-  "playwright/e2e/Pages/Domains.spec.ts": {
-    "om-playwright/justified-rule-disable": {
-      "count": 1
-    }
-  },
   "playwright/e2e/Pages/ExploreTree.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
@@ -220,6 +215,11 @@
   "playwright/e2e/Pages/ODCSImportExport.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 3
+    }
+  },
+  "playwright/e2e/Pages/Policies.spec.ts": {
+    "om-playwright/no-positional-locator": {
+      "count": 8
     }
   },
   "playwright/e2e/Pages/Tags.spec.ts": {
