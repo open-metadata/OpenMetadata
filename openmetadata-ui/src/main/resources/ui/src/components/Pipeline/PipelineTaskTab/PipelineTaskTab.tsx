@@ -55,13 +55,14 @@ import { usePaging } from '../../../hooks/paging/usePaging';
 import { useColumnSearch } from '../../../hooks/useColumnSearch';
 import { useFqn } from '../../../hooks/useFqn';
 import { useFqnDeepLink } from '../../../hooks/useFqnDeepLink';
+import { useNameSort } from '../../../hooks/useNameSort';
 import { useTreeTagFilter } from '../../../hooks/useTreeTagFilter';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import {
   highlightSearchText,
   renderHighlightedText,
 } from '../../../utils/EntitySearchUtils';
-import { getColumnSorter } from '../../../utils/EntitySortUtils';
+import { columnSorter } from '../../../utils/EntitySortUtils';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getSafeHttpUrl } from '../../../utils/StringUtils';
 import {
@@ -182,11 +183,32 @@ export const PipelineTaskTab = () => {
     }
   }, [searchedData.length, pageSize]);
 
+  const resetToFirstPage = useCallback(
+    () =>
+      handlePageChange(INITIAL_PAGING_VALUE, {
+        cursorType: null,
+        cursorValue: undefined,
+      }),
+    [handlePageChange]
+  );
+  const { nameSort, nameColumnSortOrder, handleNameSortChange } =
+    useNameSort(resetToFirstPage);
+
+  // The table only ever holds one page, so the Name sort orders every task before slicing.
+  const sortedTasks = useMemo(() => {
+    if (!nameSort) {
+      return searchedData;
+    }
+    const ascending = [...searchedData].sort(columnSorter);
+
+    return nameSort === 'desc' ? ascending.reverse() : ascending;
+  }, [searchedData, nameSort]);
+
   const tasksInternal = useMemo(() => {
     const start = (currentPage - 1) * pageSize;
 
-    return searchedData.slice(start, start + pageSize);
-  }, [searchedData, currentPage, pageSize]);
+    return sortedTasks.slice(start, start + pageSize);
+  }, [sortedTasks, currentPage, pageSize]);
 
   const taskSearchProps = useMemo(
     () => ({
@@ -320,7 +342,8 @@ export const PipelineTaskTab = () => {
         width: 220,
         fixed: 'left',
         className: 'cursor-pointer',
-        sorter: getColumnSorter<Task, 'name'>('name'),
+        sorter: true,
+        sortOrder: nameColumnSortOrder,
         onCell: (record: Task) => ({
           onClick: (event) =>
             !getSafeHttpUrl(record.sourceUrl) && handleTaskClick(record, event),
@@ -442,6 +465,7 @@ export const PipelineTaskTab = () => {
       editDescriptionPermission,
       searchText,
       tagFilterState,
+      nameColumnSortOrder,
     ]
   );
 
@@ -502,7 +526,11 @@ export const PipelineTaskTab = () => {
           searchProps={taskSearchProps}
           size="small"
           staticVisibleColumns={COMMON_STATIC_TABLE_VISIBLE_COLUMNS}
-          onChange={handleTableChange}
+          onChange={(pagination, filters, sorter, extra) =>
+            extra.action === 'sort'
+              ? handleNameSortChange(pagination, filters, sorter, extra)
+              : handleTableChange(pagination, filters)
+          }
         />
       ) : (
         tasksDAGView

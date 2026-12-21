@@ -118,6 +118,9 @@ export interface DataModelColumnParams {
   offset?: number;
   fields?: string;
   include?: Include;
+  /** Omit to keep the stored column order. */
+  sortBy?: 'name' | 'displayName' | 'ordinalPosition';
+  sortOrder?: 'asc' | 'desc';
 }
 
 export interface SearchDataModelColumnsParams extends DataModelColumnParams {

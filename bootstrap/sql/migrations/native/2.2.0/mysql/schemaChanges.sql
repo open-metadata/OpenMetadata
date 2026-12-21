@@ -182,3 +182,8 @@ SET @change_revision_staging_bot_ddl = (
 PREPARE change_revision_staging_bot_stmt FROM @change_revision_staging_bot_ddl;
 EXECUTE change_revision_staging_bot_stmt;
 DEALLOCATE PREPARE change_revision_staging_bot_stmt;
+
+-- The display-name sort key of the entity lists (displayNameSort column and index on MySQL, an
+-- expression index on PostgreSQL) is added by the v220 Java data migration
+-- (migration/utils/v220/DisplayNameSortKeys), per
+-- ADR:2026-10-22-guarded-index-ddl-runs-from-a-java-data-migration.

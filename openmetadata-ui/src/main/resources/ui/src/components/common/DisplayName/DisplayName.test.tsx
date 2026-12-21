@@ -80,6 +80,42 @@ describe('Test DisplayName Component', () => {
     expect(editButton).toBeInTheDocument();
   });
 
+  it('Should lead with the display name and show the name as secondary text', () => {
+    render(
+      <MemoryRouter>
+        <DisplayName {...mockProps} />
+      </MemoryRouter>
+    );
+
+    const displayNameField = screen.getByTestId('column-display-name');
+    const nameField = screen.getByTestId('column-entity-name');
+
+    expect(displayNameField).toHaveTextContent('Sample Display Name');
+    expect(displayNameField.querySelector('a')).toHaveTextContent(
+      'Sample Display Name'
+    );
+    expect(nameField).toHaveTextContent('Sample Entity');
+    expect(nameField.querySelector('a')).toBeNull();
+    expect(
+      displayNameField.compareDocumentPosition(nameField) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+  });
+
+  it('Should render only the name when display name is empty', () => {
+    render(
+      <MemoryRouter>
+        <DisplayName {...mockProps} displayName="" />
+      </MemoryRouter>
+    );
+
+    expect(screen.getByTestId('column-name')).toHaveTextContent(
+      'Sample Entity'
+    );
+    expect(screen.queryByTestId('column-display-name')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('column-entity-name')).not.toBeInTheDocument();
+  });
+
   it('Should render the component with name when display name is empty', async () => {
     render(
       <MemoryRouter>
