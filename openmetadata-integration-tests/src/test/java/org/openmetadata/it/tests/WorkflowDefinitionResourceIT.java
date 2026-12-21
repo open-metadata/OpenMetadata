@@ -9163,6 +9163,119 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
         "the second step has nobody to ask, so it must not open a task");
   }
 
+  /**
+   * An approval step whose reviewers resolve to nobody takes its approve branch: the data product
+   * has no reviewers, so the step approves on its own and the approve branch sets its status.
+   */
+  @Test
+  void test_AutoApprovalForEntitiesWithoutReviewers(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    assertWorkflowEventConsumerIsActive(client);
+    Domain domain =
+        client
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix("autoApproveDomain"))
+                    .withDescription("Domain of a data product without reviewers")
+                    .withDomainType(CreateDomain.DomainType.AGGREGATE));
+    DataProduct dataProduct =
+        client
+            .dataProducts()
+            .create(
+                new CreateDataProduct()
+                    .withName(ns.prefix("autoApproveProduct"))
+                    .withDescription("Data product without reviewers")
+                    .withReviewers(List.of())
+                    .withDomains(List.of(domain.getFullyQualifiedName())));
+    assertNotEquals(
+        EntityStatus.APPROVED,
+        client
+            .dataProducts()
+            .getByName(dataProduct.getFullyQualifiedName(), "entityStatus")
+            .getEntityStatus());
+
+    String workflowName = "autoApproval" + ns.uniqueShortId();
+    String json =
+        """
+        {
+          "name": "%s",
+          "description": "Approval of data products that have no reviewers",
+          "trigger": {
+            "type": "eventBasedEntity",
+            "config": {
+              "entityTypes": ["dataProduct"],
+              "events": ["Updated"],
+              "exclude": ["reviewers"],
+              "filter": %s
+            },
+            "output": ["relatedEntity", "updatedBy"]
+          },
+          "nodes": [
+            {"type": "startEvent", "subType": "startEvent", "name": "StartNode"},
+            {
+              "type": "userTask",
+              "subType": "userApprovalTask",
+              "name": "UserApproval",
+              "config": {
+                "assignees": {"addReviewers": true, "addOwners": false, "candidates": []},
+                "approvalThreshold": 1,
+                "rejectionThreshold": 1
+              },
+              "input": ["relatedEntity"],
+              "inputNamespaceMap": {"relatedEntity": "global"},
+              "output": ["updatedBy"],
+              "branches": ["true", "false"]
+            },
+            {
+              "type": "automatedTask",
+              "subType": "setEntityAttributeTask",
+              "name": "SetStatusApproved",
+              "config": {"fieldName": "entityStatus", "fieldValue": "Approved"},
+              "input": ["relatedEntity", "updatedBy"],
+              "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "UserApproval"},
+              "output": []
+            },
+            {"type": "endEvent", "subType": "endEvent", "name": "EndApproved"},
+            {"type": "endEvent", "subType": "endEvent", "name": "EndRejected"}
+          ],
+          "edges": [
+            {"from": "StartNode", "to": "UserApproval"},
+            {"from": "UserApproval", "to": "SetStatusApproved", "condition": "approve"},
+            {"from": "SetStatusApproved", "to": "EndApproved"},
+            {"from": "UserApproval", "to": "EndRejected", "condition": "reject"}
+          ],
+          "config": {"storeStageStatus": false}
+        }
+        """
+            .formatted(
+                workflowName,
+                ownEntitiesFilterJson(Entity.DATA_PRODUCT, dataProduct.getFullyQualifiedName()));
+    createWorkflow((ObjectNode) MAPPER.readTree(json), workflowName);
+
+    client
+        .dataProducts()
+        .patch(
+            dataProduct.getId(),
+            MAPPER.readTree(
+                "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"edited\"}]"));
+
+    await("data product " + dataProduct.getName() + " approved by the approve branch")
+        .atMost(Duration.ofSeconds(120))
+        .pollInterval(Duration.ofSeconds(2))
+        .untilAsserted(
+            () ->
+                assertEquals(
+                    EntityStatus.APPROVED,
+                    client
+                        .dataProducts()
+                        .getByName(dataProduct.getFullyQualifiedName(), "entityStatus")
+                        .getEntityStatus()));
+    assertTrue(
+        listOpenApprovalTasks(client, dataProduct.getFullyQualifiedName()).getData().isEmpty(),
+        "a data product without reviewers must not get an approval task");
+  }
+
   @Test
   void test_taskWithoutAssigneesNeverFallsBackToItsCreator(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
