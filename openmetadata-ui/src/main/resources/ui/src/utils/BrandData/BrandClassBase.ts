@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 import {
+  AppModeOmd,
   LogoMonogramOmd,
   LogoOmd,
 } from '@openmetadata/ui-core-components/icons';
@@ -74,6 +75,14 @@ class BrandClassBase {
    */
   public getSidebarMonogram() {
     return this.getMonogram();
+  }
+
+  /**
+   * Option and trigger icons of the Classic/AI interface switcher. They carry
+   * the product mark, so a downstream build (e.g. Collate) overrides this.
+   */
+  public getAppModeIcons() {
+    return { classic: AppModeOmd, ai: AppModeOmd };
   }
 
   public getReleaseLink(version: string) {

@@ -810,6 +810,7 @@ export { AppMicrosoftTeamsColored } from './AppMicrosoftTeamsColored';
 export { AppMicrosoftTeams } from './AppMicrosoftTeams';
 export { AppModeAi } from './AppModeAi';
 export { AppModeClassic } from './AppModeClassic';
+export { AppModeOmd } from './AppModeOmd';
 export { AppOnboardingColored } from './AppOnboardingColored';
 export { AppQueryRunnerColored } from './AppQueryRunnerColored';
 export { AppRdfGraphIndexingColored } from './AppRdfGraphIndexingColored';
