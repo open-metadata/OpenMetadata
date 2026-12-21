@@ -5,11 +5,13 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import java.util.List;
 import java.util.UUID;
 import org.jdbi.v3.core.Handle;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.util.ScratchDatabase;
 import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.CreateBot;
@@ -29,7 +31,11 @@ import org.openmetadata.service.migration.utils.v1114.MigrationUtil;
  * <p>The step runs on a scratch database holding this test's bot user and the two roles. It still
  * lists the bots through the server's bot repository, read only; the bot users of the other bots
  * are not in the scratch database, so it skips them and writes nothing for them.
+ *
+ * <p>Serial: that listing reads every bot on the server with all its fields, and a bot another test
+ * deletes meanwhile can fail it; the step swallows the failure and restores nothing.
  */
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class BotUserRoleRecoveryIT {
   private static final String DEFAULT_ROLE = "ApplicationBotRole";
