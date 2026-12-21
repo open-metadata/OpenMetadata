@@ -18,8 +18,15 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.UUID;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.type.ChangeDescription;
@@ -60,6 +67,67 @@ class ContextMemoryEvidenceAccessTest {
     assertNull(redacted.getDescription());
     assertEquals(table, related.get(1), "only Query evidence is gated");
     assertEquals(visibleQuery, related.getLast());
+  }
+
+  @Test
+  void searchEvidenceUsesOneDecisionForEachDistinctQueryAndKeepsReferenceOrder() {
+    final ArrayNode first =
+        (ArrayNode) JsonUtils.valueToTree(List.of(hiddenQuery, table, visibleQuery));
+    final ArrayNode second = (ArrayNode) JsonUtils.valueToTree(List.of(hiddenQuery));
+    final ObjectNode partial = second.addObject().put("name", "projected reference");
+    final JsonNode allowed = JsonUtils.valueToTree(visibleQuery);
+
+    assertTrue(
+        ContextMemoryEvidenceAccess.redactSearchReferences(
+            List.of(first, second),
+            references -> {
+              assertEquals(
+                  List.of(hiddenQuery.getId(), visibleQuery.getId()),
+                  references.stream().map(EntityReference::getId).toList());
+              return Set.of(visibleQuery.getId());
+            }));
+
+    final ObjectNode minimal =
+        JsonUtils.getObjectMapper()
+            .createObjectNode()
+            .put("id", hiddenQuery.getId().toString())
+            .put("type", Entity.QUERY);
+    assertEquals(minimal, first.get(0));
+    assertEquals(JsonUtils.valueToTree(table), first.get(1));
+    assertEquals(allowed, first.get(2));
+    assertEquals(minimal, second.get(0));
+    assertTrue(partial.isEmpty());
+  }
+
+  @Test
+  void searchEvidenceBeyondThePageBudgetAuthorizesEveryDistinctQuery() {
+    final List<EntityReference> batch =
+        IntStream.rangeClosed(1, 500).mapToObj(index -> query("query " + index)).toList();
+    final EntityReference overflow = query("query 501");
+    final ArrayNode first = (ArrayNode) JsonUtils.valueToTree(batch);
+    final ArrayNode second = (ArrayNode) JsonUtils.valueToTree(List.of(overflow, batch.getFirst()));
+    final List<Integer> batchSizes = new ArrayList<>();
+
+    assertTrue(
+        ContextMemoryEvidenceAccess.redactSearchReferences(
+            List.of(first, second),
+            references -> {
+              batchSizes.add(references.size());
+              return references.stream()
+                  .map(EntityReference::getId)
+                  .filter(id -> !overflow.getId().equals(id))
+                  .collect(Collectors.toSet());
+            }));
+
+    assertEquals(List.of(500, 1), batchSizes);
+    assertEquals(JsonUtils.valueToTree(batch.getLast()), first.get(499));
+    assertEquals(JsonUtils.valueToTree(batch.getFirst()), second.get(1));
+    assertEquals(
+        JsonUtils.getObjectMapper()
+            .createObjectNode()
+            .put("id", overflow.getId().toString())
+            .put("type", Entity.QUERY),
+        second.get(0));
   }
 
   /**

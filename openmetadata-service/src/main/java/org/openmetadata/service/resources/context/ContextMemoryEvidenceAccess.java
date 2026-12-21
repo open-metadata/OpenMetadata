@@ -21,8 +21,12 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import jakarta.ws.rs.core.SecurityContext;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Objects;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
@@ -49,10 +53,12 @@ import org.openmetadata.service.security.Authorizer;
 @Slf4j
 public final class ContextMemoryEvidenceAccess {
 
-  /** Distinct Queries one response decides on; a page holds few memories, each citing a few. */
+  /** Caps the search batch and the per-response cache of read decisions. */
   private static final int MAX_QUERY_DECISIONS = 500;
 
-  private static final String RELATED_ENTITIES = "relatedEntities";
+  public static final String RELATED_ENTITIES = "relatedEntities";
+  private static final String ID = "id";
+  private static final String TYPE = "type";
   private static final String NAME = "name";
   private static final List<String> CHANGE_DESCRIPTIONS =
       List.of("changeDescription", "incrementalChangeDescription");
@@ -70,6 +76,68 @@ public final class ContextMemoryEvidenceAccess {
   public static void redactUnviewableQueries(
       List<ContextMemory> memories, Authorizer authorizer, SecurityContext securityContext) {
     redactUnviewableQueries(memories, callerAccess(authorizer, securityContext));
+  }
+
+  /** Search pages authorize distinct Query IDs in bounded ViewBasic batches. */
+  public static boolean redactSearchReferences(
+      List<ArrayNode> groups, Function<List<EntityReference>, Set<UUID>> visible) {
+    final List<EntityReference> references = distinctSearchQueries(groups);
+    final Set<UUID> viewable = visibleSearchQueries(references, visible);
+    boolean changed = false;
+    for (final ArrayNode group : groups) {
+      for (final JsonNode ref : group) {
+        if (ref instanceof ObjectNode reference && hidesSearchReference(reference, viewable)) {
+          retainSearchReferenceIdentity(reference);
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  public static void retainSearchReferenceIdentity(ObjectNode reference) {
+    reference.retain(ID, TYPE);
+  }
+
+  private static List<EntityReference> distinctSearchQueries(List<ArrayNode> groups) {
+    return groups.stream()
+        .flatMap(ArrayNode::valueStream)
+        .filter(reference -> Entity.QUERY.equals(reference.path(TYPE).asText()))
+        .map(ContextMemoryEvidenceAccess::searchReferenceId)
+        .filter(Objects::nonNull)
+        .distinct()
+        .map(id -> new EntityReference().withId(id).withType(Entity.QUERY))
+        .toList();
+  }
+
+  private static Set<UUID> visibleSearchQueries(
+      List<EntityReference> references, Function<List<EntityReference>, Set<UUID>> visible) {
+    Set<UUID> viewable = new HashSet<>();
+    for (int start = 0; start < references.size(); start += MAX_QUERY_DECISIONS) {
+      int end = Math.min(start + MAX_QUERY_DECISIONS, references.size());
+      viewable.addAll(visible.apply(references.subList(start, end)));
+    }
+    return viewable;
+  }
+
+  private static boolean hidesSearchReference(ObjectNode reference, Set<UUID> viewable) {
+    final String type = reference.path(TYPE).asText("");
+    final UUID id = searchReferenceId(reference);
+    // A source projection can omit the type or id needed for an authorization decision.
+    return type.isEmpty() || (Entity.QUERY.equals(type) && (id == null || !viewable.contains(id)));
+  }
+
+  private static UUID searchReferenceId(JsonNode reference) {
+    UUID id = null;
+    final JsonNode value = reference.path(ID);
+    if (value.isTextual()) {
+      try {
+        id = UUID.fromString(value.asText());
+      } catch (IllegalArgumentException e) {
+        LOG.debug("Malformed UUID in an indexed memory evidence reference");
+      }
+    }
+    return id;
   }
 
   /** A redacted copy, so the memory passed in, which others may hold, stays whole. */

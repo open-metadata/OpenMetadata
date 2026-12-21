@@ -200,6 +200,7 @@ import org.openmetadata.service.search.nlq.NLQServiceFactory;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.opensearch.OpenSearchEmbeddingMappings;
 import org.openmetadata.service.search.scripts.SoftDeleteScript;
+import org.openmetadata.service.search.security.ContextMemorySearchEvidence;
 import org.openmetadata.service.search.security.FieldVisibility;
 import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.vector.ChildChunkAccessRefresh;
@@ -231,6 +232,8 @@ public class SearchRepository {
   private static final Duration MAPPED_FIELD_CACHE_TTL = Duration.ofMinutes(1);
   private static final int NON_NESTED_OWNER_CACHE_MAX_SIZE = 100;
   private static final Duration NON_NESTED_OWNER_CACHE_TTL = Duration.ofSeconds(30);
+  private static final ContextMemorySearchEvidence MEMORY_EVIDENCE =
+      new ContextMemorySearchEvidence(Entity::getAuthorizer);
 
   private volatile SearchClient searchClient;
   private volatile GatewayBinding gatewayBinding;
@@ -6193,14 +6196,19 @@ public class SearchRepository {
       binding =
           new GatewayBinding(
               client,
-              new SearchGateway(client.searchEngine(), policies, this::targetsDisabledColumnIndex));
+              new SearchGateway(
+                  client.searchEngine(),
+                  policies,
+                  this::targetsDisabledColumnIndex,
+                  MEMORY_EVIDENCE));
       gatewayBinding = binding;
     }
     return binding.gateway();
   }
 
   public Response search(SearchRequest request, SubjectContext subjectContext) throws IOException {
-    return getSearchGateway().search(request, AccessScope.forUser(subjectContext));
+    return MEMORY_EVIDENCE.redact(
+        getSearchGateway().search(request, AccessScope.forUser(subjectContext)), subjectContext);
   }
 
   /** Runs a keyword search using the enforcement decision already captured by the server caller. */
@@ -6209,8 +6217,10 @@ public class SearchRepository {
       SubjectContext subjectContext,
       SearchAccessDecision searchAccessDecision)
       throws IOException {
-    return getSearchGateway()
-        .search(request, AccessScope.forUser(subjectContext), searchAccessDecision);
+    return MEMORY_EVIDENCE.redact(
+        getSearchGateway()
+            .search(request, AccessScope.forUser(subjectContext), searchAccessDecision),
+        subjectContext);
   }
 
   /**
@@ -6396,12 +6406,15 @@ public class SearchRepository {
     if (targetsDisabledColumnIndex(request.getIndex())) {
       return emptySearchResponse();
     }
-    return searchClient.searchWithNLQ(request, AccessScope.forUser(subjectContext));
+    return MEMORY_EVIDENCE.redact(
+        searchClient.searchWithNLQ(request, AccessScope.forUser(subjectContext)), subjectContext);
   }
 
   public Response searchWithDirectQuery(SearchRequest request, SubjectContext subjectContext)
       throws IOException {
-    return searchClient.searchWithDirectQuery(request, AccessScope.forUser(subjectContext));
+    return MEMORY_EVIDENCE.redact(
+        searchClient.searchWithDirectQuery(request, AccessScope.forUser(subjectContext)),
+        subjectContext);
   }
 
   public Response getDocument(String indexName, UUID entityId) throws IOException {
