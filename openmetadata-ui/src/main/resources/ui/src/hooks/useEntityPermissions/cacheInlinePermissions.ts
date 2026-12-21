@@ -10,10 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { QueryClient } from '@tanstack/react-query';
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
 import { ResourceEntity } from '../../enums/permissions.enum';
 import { ResourcePermission } from '../../generated/entity/policies/accessControl/resourcePermission';
-import { QueryClient } from '@tanstack/react-query';
 import { queryClient } from '../../queryClient';
 import { getOperationPermissions } from '../../utils/PermissionsUtils';
 import { permissionQueryKeys } from './permissionQueryKeys';
