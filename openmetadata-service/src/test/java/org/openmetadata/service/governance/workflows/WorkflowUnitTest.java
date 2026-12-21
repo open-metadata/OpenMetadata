@@ -30,6 +30,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.TaskStateConflictException;
+import org.openmetadata.service.governance.workflows.WorkflowUnit.TaskUnit;
 import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
 
@@ -111,6 +112,59 @@ class WorkflowUnitTest {
     assertThrows(
         TaskStateConflictException.class,
         () -> workflowUnit.task(TASK, asRead).requireUndecided(task -> task));
+  }
+
+  @Test
+  void aCloseTheResolutionAsksForSkipsTheTaskItDecided() {
+    Task stored = storedTask(TaskEntityStatus.Open);
+    List<Task> closed = new ArrayList<>();
+
+    workflowUnit
+        .task(TASK, task(TaskEntityStatus.Open))
+        .requireUndecided(
+            resolving -> {
+              assertFalse(workflowUnit.task(TASK, null).ifUndecided(closed::add));
+              stored.setStatus(TaskEntityStatus.Approved);
+              return resolving;
+            });
+
+    assertTrue(closed.isEmpty(), "the entity change never cancels the task resolving it");
+  }
+
+  @Test
+  void aCloseTheResolutionAsksForRunsWhenItLeavesTheTaskOpen() {
+    storedTask(TaskEntityStatus.Open);
+    List<Task> closed = new ArrayList<>();
+
+    workflowUnit
+        .task(TASK, task(TaskEntityStatus.Open))
+        .requireUndecided(
+            resolving -> {
+              workflowUnit.task(TASK, null).ifUndecided(closed::add);
+              assertTrue(closed.isEmpty(), "not while the resolution runs");
+              return resolving;
+            });
+
+    assertEquals(1, closed.size(), "a vote that left the task open lets the close through");
+  }
+
+  @Test
+  void aFailedResolutionDropsTheClosesItDeferred() {
+    storedTask(TaskEntityStatus.Open);
+    List<Task> closed = new ArrayList<>();
+    TaskUnit resolution = workflowUnit.task(TASK, task(TaskEntityStatus.Open));
+
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            resolution.requireUndecided(
+                resolving -> {
+                  workflowUnit.task(TASK, null).ifUndecided(closed::add);
+                  throw new IllegalStateException("the resolution failed");
+                }));
+    workflowUnit.task(TASK, null).ifUndecided(closed::add);
+
+    assertEquals(1, closed.size(), "only the close asked after the failure ran");
   }
 
   @Test

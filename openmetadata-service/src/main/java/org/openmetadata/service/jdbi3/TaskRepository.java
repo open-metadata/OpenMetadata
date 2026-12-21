@@ -41,7 +41,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
@@ -91,6 +90,7 @@ import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TaskCloseRequest;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipObject;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.FieldRelationshipDAO.FieldRelationship;
@@ -2219,27 +2219,17 @@ public class TaskRepository extends EntityRepository<Task> {
                 task.getAbout() != null
                     && EntityUtil.entityReferenceMatch.test(about, task.getAbout()))
         .filter(task -> !ChangeRequestTasks.reviewsChangeRequest(task))
-        .forEach(task -> closeUnlessResolving(task.getId(), user, comment));
+        .forEach(task -> closeIfStillOpen(task.getId(), user, comment, true));
   }
 
   /**
-   * A task being resolved is closed only if its resolution leaves it open
-   * (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
-   */
-  private void closeUnlessResolving(UUID taskId, String user, String comment) {
-    Runnable close = () -> closeIfStillOpen(taskId, user, comment, true);
-    if (!TaskResolutionScope.deferClose(taskId, close)) {
-      close.run();
-    }
-  }
-
-  /**
-   * Re-reads the task and closes it only while it is still open, so an outcome recorded since it
-   * was looked up is never overwritten. Approved counts as non-terminal for the access-request
-   * lifecycle, so "still open" is the open statuses the close looks the task up by. The task is
-   * held against resolutions on every server while it is read and closed, so a reviewer resolving
-   * it finishes first and the close sees the outcome; a resolution this thread cannot wait for
-   * closes it when it ends, if it leaves it open. Returns whether it closed the task now.
+   * Locks and re-reads the task and closes it only while it is still open, so an outcome recorded
+   * since it was looked up is never overwritten. Approved counts as non-terminal for the
+   * access-request lifecycle, so "still open" is the open statuses the close looks the task up by. A
+   * reviewer resolving it on another thread holds its row, so the close sees the outcome; asked
+   * during its resolution on this thread, the close waits until the resolution ends and runs only if
+   * it left the task open (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change).
+   * Returns whether it closed the task now.
    */
   public boolean closeIfStillOpen(UUID taskId, String user, String comment) {
     return closeIfStillOpen(taskId, user, comment, false);
@@ -2247,31 +2237,14 @@ public class TaskRepository extends EntityRepository<Task> {
 
   private boolean closeIfStillOpen(
       UUID taskId, String user, String comment, boolean endStatusReview) {
-    AtomicBoolean closed = new AtomicBoolean();
-    boolean held =
-        TaskResolutionScope.holdOrDefer(
-            taskId, () -> closed.set(closeIfOpenNow(taskId, user, comment, endStatusReview)));
-    if (!held) {
-      LOG.info("[TaskRepository] Task {} is held by another server and stays open", taskId);
-    }
-    return closed.get();
-  }
-
-  private boolean closeIfOpenNow(
-      UUID taskId, String user, String comment, boolean endStatusReview) {
-    return executeInTransaction(
-        () -> {
-          Task current =
-              JsonUtils.readValue(dao.findJsonByIdForUpdate(taskId, NON_DELETED), Task.class);
-          boolean stillOpen = current != null && OPEN_TASK_STATUSES.contains(current.getStatus());
-          if (stillOpen) {
-            Task closed = closeTask(current, user, comment);
-            if (endStatusReview && closed.getWorkflowInstanceId() != null) {
-              PostCommitActionQueue.runOrDefer(() -> endStatusReviewProcess(closed, user));
-            }
-          }
-          return stillOpen;
-        });
+    return WorkflowUnit.forTask(taskId)
+        .ifUndecided(
+            current -> {
+              Task closed = closeTask(current, user, comment);
+              if (endStatusReview && closed.getWorkflowInstanceId() != null) {
+                PostCommitActionQueue.runOrDefer(() -> endStatusReviewProcess(closed, user));
+              }
+            });
   }
 
   /** The catalog cancellation has committed even if the surrounding Flowable command rolls back. */

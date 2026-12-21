@@ -13,10 +13,14 @@
 
 package org.openmetadata.service.governance.workflows;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TaskEntityStatus;
@@ -29,12 +33,22 @@ import org.openmetadata.service.tasks.TaskStatusRules;
  * The only way code takes workflow locks. A caller names its target (a task, a subject); the unit
  * plans the locks ({@link LockPlan}), takes them in the one lock order, reads the rows fresh under
  * them and hands the caller what it asked for.
+ *
+ * <p>A task being resolved is never cancelled by its own entity change
+ * (ADR:2026-12-09-resolving-a-task-is-never-cancelled-by-its-own-entity-change). The resolution,
+ * its workflow step and the entity change run in one unit, so a close the change asks for on this
+ * thread waits until the resolution's body ends and then runs only if the task is still undecided.
+ * A close on any other thread waits for the task's row lock, and by then the decision has
+ * committed.
  */
 public final class WorkflowUnit {
   private static final WorkflowUnit OM = new WorkflowUnit(Units.OM, WorkflowRows.OM);
 
   private final Units units;
   private final WorkflowRows rows;
+  // The tasks this thread is resolving, with the closes asked for meanwhile.
+  private final ThreadLocal<Map<UUID, List<Runnable>>> resolving =
+      ThreadLocal.withInitial(HashMap::new);
 
   WorkflowUnit(Units units, WorkflowRows rows) {
     this.units = units;
@@ -59,6 +73,11 @@ public final class WorkflowUnit {
     return OM.subject(subject, fields);
   }
 
+  /** Whether this thread is resolving the task now. */
+  public static boolean isResolving(UUID taskId) {
+    return OM.resolving.get().containsKey(taskId);
+  }
+
   TaskUnit task(UUID taskId, Task asRead) {
     return new TaskUnit(taskId, asRead);
   }
@@ -75,6 +94,24 @@ public final class WorkflowUnit {
         new LockPlan(subject == null ? List.of() : List.of(subject), List.of(taskId))
             .take(openUnit(), rows);
     return locked.isEmpty() ? null : locked.get(0);
+  }
+
+  private <R> R whileResolving(UUID taskId, Supplier<R> resolution) {
+    Map<UUID, List<Runnable>> open = resolving.get();
+    boolean outermost = open.putIfAbsent(taskId, new ArrayList<>()) == null;
+    R result;
+    try {
+      result = resolution.get();
+    } catch (RuntimeException | Error failure) {
+      if (outermost) {
+        open.remove(taskId);
+      }
+      throw failure;
+    }
+    if (outermost) {
+      open.remove(taskId).forEach(Runnable::run);
+    }
+    return result;
   }
 
   private UnitOfWork openUnit() {
@@ -98,9 +135,18 @@ public final class WorkflowUnit {
 
     /**
      * Runs {@code work} on the task as committed now while no one has decided it; returns whether
-     * it ran. A task decided meanwhile keeps its decision.
+     * it ran. A task decided meanwhile keeps its decision. Asked during the task's resolution on
+     * this thread, it runs once the resolution ends instead, and returns false.
      */
     public boolean ifUndecided(Consumer<Task> work) {
+      List<Runnable> deferred = resolving.get().get(taskId);
+      if (deferred != null) {
+        deferred.add(() -> ifUndecided(work));
+      }
+      return deferred == null && closeIfUndecided(work);
+    }
+
+    private boolean closeIfUndecided(Consumer<Task> work) {
       return units.run(
           () -> {
             Task current = lockTask(taskId);
@@ -122,7 +168,7 @@ public final class WorkflowUnit {
             Task current = lockTask(taskId);
             Task target = asRead == null ? current : asRead;
             requireUnchanged(current, target);
-            return work.apply(target);
+            return whileResolving(taskId, () -> work.apply(target));
           });
     }
 

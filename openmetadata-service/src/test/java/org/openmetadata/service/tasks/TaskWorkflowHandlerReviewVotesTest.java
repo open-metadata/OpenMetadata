@@ -32,6 +32,7 @@ import org.openmetadata.service.governance.workflows.OntologyApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.ApprovalTaskContext;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.TaskResolutionOutcome;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
@@ -97,7 +98,8 @@ class TaskWorkflowHandlerReviewVotesTest {
             Mockito.mockStatic(OntologyApprovalWorkflow.class);
         MockedStatic<ApprovalDecisionService> decisions =
             Mockito.mockStatic(ApprovalDecisionService.class);
-        MockedStatic<SubjectContext> subjects = Mockito.mockStatic(SubjectContext.class)) {
+        MockedStatic<SubjectContext> subjects = Mockito.mockStatic(SubjectContext.class);
+        MockedStatic<WorkflowUnit> units = TaskWorkflowHandlerTest.resolveOnTheTaskAsRead()) {
       workflowStatic.when(WorkflowHandler::getInstance).thenReturn(workflow);
       entityStatic.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(tasks);
       entityStatic

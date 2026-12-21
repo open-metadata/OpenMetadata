@@ -88,6 +88,7 @@ import org.openmetadata.service.governance.workflows.StatusUpdateTasks;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.TaskResolutionOutcome;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.governance.workflows.metadata.MetadataCollectionService;
 import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -298,35 +299,20 @@ public class TaskWorkflowHandler {
   }
 
   private Task resolveTaskInScope(final Task task, final ResolutionRequest request) {
-    Task resolved;
+    // Taken before the row locks, as its other holders do, until they move to WorkflowUnit too.
     try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
-      requireNotCancelled(task);
-      resolved =
-          resolveInScope(
-              task,
-              request.transitionId(),
-              request.requestedResolutionType(),
-              request.newValue(),
-              request.resolvedPayload(),
-              request.comment(),
-              request.user(),
-              request.review());
-    }
-    return resolved;
-  }
-
-  /**
-   * Refuses a task that is Cancelled as committed now: before this request read it, or since, when
-   * a newer run of its workflow superseded it. Checked once the scope holds the task, so no newer
-   * run on any server can cancel it from here on, and before anything records the resolver's
-   * decision or drives the cancelled run.
-   */
-  private static void requireNotCancelled(Task task) {
-    TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
-    Task committed = taskRepository.findCommittedTask(task.getId());
-    if (committed != null && committed.getStatus() == TaskEntityStatus.Cancelled) {
-      throw TaskStateConflictException.of(
-          "Task '%s' is already in status '%s'".formatted(task.getId(), committed.getStatus()));
+      return WorkflowUnit.forTask(task)
+          .requireUndecided(
+              locked ->
+                  resolveInScope(
+                      locked,
+                      request.transitionId(),
+                      request.requestedResolutionType(),
+                      request.newValue(),
+                      request.resolvedPayload(),
+                      request.comment(),
+                      request.user(),
+                      request.review()));
     }
   }
 

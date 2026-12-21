@@ -62,15 +62,16 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.approval.ApprovalDecisionService;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.jdbi3.TaskFormSchemaRepository;
-import org.openmetadata.service.jdbi3.TaskRepository;
 
 class TableConstraintSuggestionTest {
   private static final String ORDERS = "svc.db.schema.orders";
   private static final String CUSTOMERS = "svc.db.schema.customers";
   private MockedStatic<Entity> entity;
+  private MockedStatic<WorkflowUnit> workflowUnit;
   private Table orders;
   private TableRepository tableRepository;
   private TaskFormSchemaRepository formRepository;
@@ -86,9 +87,7 @@ class TableConstraintSuggestionTest {
     entity
         .when(() -> Entity.getEntityRepository(Entity.TASK_FORM_SCHEMA))
         .thenAnswer(i -> formRepository);
-    // A resolution re-reads its task as committed; none is stored, so the request's copy stands.
-    TaskRepository taskRepository = mock(TaskRepository.class);
-    entity.when(() -> Entity.getEntityRepository(Entity.TASK)).thenAnswer(i -> taskRepository);
+    workflowUnit = TaskWorkflowHandlerTest.resolveOnTheTaskAsRead();
     entity
         .when(() -> Entity.getEntity(any(EntityReference.class), anyString(), any(Include.class)))
         .thenAnswer(invocation -> orders);
@@ -106,6 +105,7 @@ class TableConstraintSuggestionTest {
 
   @AfterEach
   void tearDown() {
+    workflowUnit.close();
     entity.close();
   }
 

@@ -45,6 +45,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -72,6 +75,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.TaskStateConflictException;
 import org.openmetadata.service.governance.workflows.LifecycleRestart;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
+import org.openmetadata.service.governance.workflows.WorkflowUnit.TaskUnit;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -91,6 +96,33 @@ import org.openmetadata.service.util.RestUtil.PatchResponse;
  * without requiring the full OpenMetadata application context.
  */
 class TaskWorkflowHandlerTest {
+
+  private MockedStatic<WorkflowUnit> workflowUnit;
+
+  @BeforeEach
+  void stubWorkflowUnit() {
+    workflowUnit = resolveOnTheTaskAsRead();
+  }
+
+  /** WorkflowUnitTest covers the locks and the refusals; with this stub a resolution only runs. */
+  static MockedStatic<WorkflowUnit> resolveOnTheTaskAsRead() {
+    MockedStatic<WorkflowUnit> stub = Mockito.mockStatic(WorkflowUnit.class);
+    stub.when(() -> WorkflowUnit.forTask(any(Task.class)))
+        .thenAnswer(invocation -> unitResolving(invocation.getArgument(0)));
+    return stub;
+  }
+
+  @AfterEach
+  void closeWorkflowUnit() {
+    workflowUnit.close();
+  }
+
+  private static TaskUnit unitResolving(Task task) {
+    TaskUnit unit = mock(TaskUnit.class);
+    when(unit.requireUndecided(any()))
+        .thenAnswer(invocation -> invocation.<Function<Task, ?>>getArgument(0).apply(task));
+    return unit;
+  }
 
   @Test
   void testSingletonInstance() {
@@ -527,53 +559,6 @@ class TaskWorkflowHandlerTest {
                           task, "approve", TaskResolutionType.Approved, null, null, null, "alice"));
 
       assertTrue(exception.getMessage().contains("already in status"));
-      verify(taskRepository, never())
-          .resolveTask(any(), any(TaskResolution.class), any(), anyString(), any());
-    }
-  }
-
-  @Test
-  void testResolutionRefusesATaskANewerRunCancelledAfterTheRequestReadIt() {
-    UUID taskId = UUID.randomUUID();
-    UUID instanceId = UUID.randomUUID();
-    Task requested =
-        new Task()
-            .withId(taskId)
-            .withWorkflowInstanceId(instanceId)
-            .withStatus(TaskEntityStatus.Open)
-            .withType(TaskEntityType.RequestApproval);
-    Task superseded =
-        new Task()
-            .withId(taskId)
-            .withWorkflowInstanceId(instanceId)
-            .withStatus(TaskEntityStatus.Cancelled)
-            .withType(TaskEntityType.RequestApproval);
-
-    WorkflowHandler workflowHandler = mock(WorkflowHandler.class);
-    TaskRepository taskRepository = mock(TaskRepository.class);
-
-    try (MockedStatic<WorkflowHandler> workflowMock = Mockito.mockStatic(WorkflowHandler.class);
-        MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
-      workflowMock.when(WorkflowHandler::getInstance).thenReturn(workflowHandler);
-      entityMock.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(taskRepository);
-      when(taskRepository.findCommittedTask(taskId)).thenReturn(superseded);
-
-      TaskStateConflictException exception =
-          assertThrows(
-              TaskStateConflictException.class,
-              () ->
-                  TaskWorkflowHandler.getInstance()
-                      .resolveTask(
-                          requested,
-                          "approve",
-                          TaskResolutionType.Approved,
-                          null,
-                          null,
-                          null,
-                          "alice"));
-
-      assertTrue(exception.getMessage().contains("already in status 'Cancelled'"));
-      verify(workflowHandler, never()).resolveTask(any(UUID.class), any());
       verify(taskRepository, never())
           .resolveTask(any(), any(TaskResolution.class), any(), anyString(), any());
     }
