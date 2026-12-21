@@ -24,6 +24,29 @@ import yaml
 
 from .status import Status
 
+
+class QuotedRef(str):
+    """An env reference the config writes double-quoted, so it stays a string after the CLI expands it.
+
+    The CLI substitutes env vars before parsing YAML: an unquoted all-digit value (an AWS account id)
+    would otherwise parse as a number and fail a string field.
+    """
+
+
+class _ConfigDumper(yaml.SafeDumper):
+    pass
+
+
+_ConfigDumper.add_representer(
+    QuotedRef, lambda dumper, value: dumper.represent_scalar("tag:yaml.org,2002:str", str(value), style='"')
+)
+
+
+def render_config(config: dict[str, Any]) -> str:
+    """The workflow YAML the CLI reads; `QuotedRef` values are written double-quoted."""
+    return yaml.dump(config, Dumper=_ConfigDumper, sort_keys=False)
+
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -67,7 +90,7 @@ class CliRunner:
         run_dir.mkdir(mode=0o700, parents=True)
         config_path = run_dir / "config.yaml"
         config_path.touch(mode=0o600)
-        config_path.write_text(yaml.safe_dump(invocation.config, sort_keys=False), encoding="utf-8")
+        config_path.write_text(render_config(invocation.config), encoding="utf-8")
         status_path = run_dir / "status.json"
         command = [*self.command, invocation.subcommand, "-c", str(config_path), "--status-file", str(status_path)]
         print(f"CLI {invocation.subcommand}: starting", flush=True)

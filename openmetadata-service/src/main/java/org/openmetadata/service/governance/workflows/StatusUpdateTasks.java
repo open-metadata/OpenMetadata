@@ -286,8 +286,8 @@ public final class StatusUpdateTasks {
   private static Optional<WorkflowDefinition> owningPlaybook(EntityInterface<?> entity) {
     EntityInterface<?> full =
         Entity.getEntity(entity.getEntityReference(), "*", Include.NON_DELETED);
-    return EntityStatusWorkflows.ACTIVE
-        .owningStageOf(entityType(full), full)
+    return EntityStatusWorkflows.ACTIVE.owningStageOf(entityType(full), full).stream()
+        .findFirst()
         .flatMap(EntityStatusWorkflows::playbookWithTransitions);
   }
 

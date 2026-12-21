@@ -51,6 +51,7 @@ import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
@@ -89,6 +90,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junitpioneer.jupiter.RetryingTest;
 import org.openmetadata.it.bootstrap.SharedEntities;
@@ -197,6 +199,7 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
+import org.openmetadata.schema.type.TaskResolution;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -224,9 +227,11 @@ import org.openmetadata.service.governance.workflows.elements.nodes.automatedTas
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.util.EntityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -6938,6 +6943,13 @@ public class WorkflowDefinitionResourceIT {
         .atMost(Duration.ofMinutes(1))
         .until(() -> flowableTaskCount(approval) == tables.size());
 
+    // Both children share this catalog approval. A sibling on the same run and asset
+    // cannot identify which child, if any, is waiting on an overwritten ID.
+    String runId = approval.getWorkflowInstanceId().toString();
+    List<String> processes = processInstanceIdsForBusinessKey(runId);
+    closeThroughApi(client, approvalWithoutRuntimeLink(approval, approval.getAbout()));
+    assertEquals(processes, processInstanceIdsForBusinessKey(runId));
+    assertEquals(tables.size(), flowableTaskCount(approval));
     closeThroughApi(client, approval);
 
     assertEquals(0, flowableTaskCount(approval), "No process is left waiting on the closed task");
@@ -6961,8 +6973,11 @@ public class WorkflowDefinitionResourceIT {
    * Two approvals waiting in parallel branches of one run belong to the same process. Closing one
    * ends that process, so the other approval cannot be decided any more and is closed with it.
    */
-  @Test
-  void test_closingOneOfParallelApprovalsClosesItsSibling(TestNamespace ns) throws Exception {
+  @ParameterizedTest
+  @CsvSource({"false, true", "false, false", "true, true", "true, false"})
+  void test_closingOneOfParallelApprovalsClosesItsSibling(
+      boolean statusChangeDuringReview, boolean closeTaskNamedByProcess, TestNamespace ns)
+      throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     SharedEntities shared = SharedEntities.get();
     ensureWorkflowEventConsumerIsActive(client);
@@ -7018,35 +7033,139 @@ public class WorkflowDefinitionResourceIT {
             .classifications()
             .create(
                 new CreateClassification()
-                    .withName(
-                        ns.prefix("parallel")
-                            .substring(0, Math.min(25, ns.prefix("parallel").length())))
+                    .withName(ns.shortPrefix("parallel"))
                     .withDescription("Classification for parallel approvals"));
+    Classification otherClassification =
+        client
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(ns.shortPrefix("control"))
+                    .withDescription("Second classification for approvals of same-named tags"));
+    List<Task> controls =
+        createTagWithParallelApprovals(client, otherClassification, "parallelApprovalTag");
+    List<Task> approvals =
+        createTagWithParallelApprovals(client, classification, "parallelApprovalTag");
+    String workflowInstanceId = approvals.getFirst().getWorkflowInstanceId().toString();
+    await("both approval branches committed")
+        .atMost(Duration.ofSeconds(30))
+        .until(() -> approvals.stream().anyMatch(task -> flowableTaskCount(task) == 2));
+
+    // The run matches, but the same-named tag belongs to a different classification.
+    List<String> processes = processInstanceIdsForBusinessKey(workflowInstanceId);
+    closeThroughApi(
+        client, approvalWithoutRuntimeLink(approvals.getFirst(), controls.getFirst().getAbout()));
+    assertEquals(processes, processInstanceIdsForBusinessKey(workflowInstanceId));
+
+    Task closing =
+        approvals.stream()
+            .filter(task -> (flowableTaskCount(task) > 0) == closeTaskNamedByProcess)
+            .findFirst()
+            .orElseThrow();
+    Task sibling =
+        approvals.stream()
+            .filter(task -> !task.getId().equals(closing.getId()))
+            .findFirst()
+            .orElseThrow();
+    if (statusChangeDuringReview) {
+      TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+      CompletableFuture<Void> statusChange;
+      try (TaskResolutionScope ignored = TaskResolutionScope.open(sibling.getId())) {
+        statusChange =
+            CompletableFuture.runAsync(
+                () ->
+                    tasks.executeInTransaction(
+                        () -> {
+                          tasks.closeApprovalTasksForEntity(
+                              closing.getAbout(), "admin", "Tag left review");
+                          return null;
+                        }));
+        await("the status change committed its cancellation")
+            .atMost(Duration.ofSeconds(30))
+            .until(
+                () ->
+                    client.tasks().get(closing.getId().toString()).getStatus()
+                        == TaskEntityStatus.Cancelled);
+        assertEquals(
+            TaskEntityStatus.Open, client.tasks().get(sibling.getId().toString()).getStatus());
+        assertFalse(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
+        // The reviewer has completed the engine step and still has to record the decision.
+        tasks.resolveTask(
+            sibling,
+            new TaskResolution()
+                .withType(TaskResolutionType.Rejected)
+                .withResolvedBy(shared.USER1_REF)
+                .withResolvedAt(System.currentTimeMillis()),
+            shared.USER1.getName());
+      }
+      statusChange.get(1, TimeUnit.MINUTES);
+    } else {
+      closeThroughApi(client, closing);
+    }
+    Task decidedSibling = client.tasks().get(sibling.getId().toString(), "resolution");
+    assertEquals(
+        statusChangeDuringReview ? TaskEntityStatus.Rejected : TaskEntityStatus.Cancelled,
+        decidedSibling.getStatus());
+    if (statusChangeDuringReview) {
+      assertEquals(shared.USER1.getId(), decidedSibling.getResolution().getResolvedBy().getId());
+    }
+    assertEquals(
+        TaskEntityStatus.Cancelled, client.tasks().get(closing.getId().toString()).getStatus());
+    assertTrue(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
+    ChangeRequestITSupport.awaitWorkflowInstanceOf(
+        closing, WorkflowInstance.WorkflowStatus.CANCELLED);
+    assertTrue(
+        listOpenApprovalTasks(client, closing.getAbout().getFullyQualifiedName())
+            .getData()
+            .isEmpty());
+    for (Task control : controls) {
+      assertEquals(
+          TaskEntityStatus.Open, client.tasks().get(control.getId().toString()).getStatus());
+    }
+    assertFalse(
+        processInstanceIdsForBusinessKey(controls.getFirst().getWorkflowInstanceId().toString())
+            .isEmpty());
+  }
+
+  private List<Task> createTagWithParallelApprovals(
+      OpenMetadataClient client, Classification classification, String tagName) {
     Tag tag =
         client
             .tags()
             .create(
                 new CreateTag()
-                    .withName("parallelApprovalTag")
+                    .withName(tagName)
                     .withClassification(classification.getFullyQualifiedName())
                     .withDescription("Tag approved in two parallel branches"));
-    List<Task> approvals =
-        await("two parallel approval tasks for " + tag.getFullyQualifiedName())
-            .atMost(Duration.ofMinutes(2))
-            .pollInterval(Duration.ofSeconds(1))
-            .ignoreExceptions()
-            .until(
-                () -> listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData(),
-                tasks -> tasks.size() == 2);
-    String workflowInstanceId = approvals.get(0).getWorkflowInstanceId().toString();
+    return await("two parallel approval tasks for " + tag.getFullyQualifiedName())
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () -> listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData(),
+            tasks -> tasks.size() == 2);
+  }
 
-    closeThroughApi(client, approvals.get(0));
-
-    assertTrue(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
-    assertTrue(listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData().isEmpty());
-    assertEquals(
-        TaskEntityStatus.Cancelled,
-        client.tasks().get(approvals.get(1).getId().toString()).getStatus());
+  private Task approvalWithoutRuntimeLink(Task source, EntityReference about) {
+    TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    final long now = System.currentTimeMillis();
+    Task unlinked =
+        tasks.create(
+            null,
+            new Task()
+                .withId(UUID.randomUUID())
+                .withCategory(TaskCategory.Approval)
+                .withType(source.getType())
+                .withCreatedAt(now)
+                .withCreatedBy(SharedEntities.get().USER1_REF)
+                .withAbout(about)
+                .withAssignees(source.getAssignees())
+                .withWorkflowDefinitionId(source.getWorkflowDefinitionId())
+                .withWorkflowInstanceId(source.getWorkflowInstanceId())
+                .withUpdatedBy("admin")
+                .withUpdatedAt(now));
+    assertEquals(0, flowableTaskCount(unlinked));
+    return unlinked;
   }
 
   private Task closeThroughApi(OpenMetadataClient client, Task task) throws IOException {
@@ -7189,6 +7308,7 @@ public class WorkflowDefinitionResourceIT {
     // concurrent change; the term is quiet once it waits on that review.
     awaitGlossaryTermStatus(client, term, EntityStatus.IN_REVIEW);
 
+    final Task statusReview = awaitOwnApprovalTask(client, term);
     String hookWorkflowId =
         deployHookWorkflow(
             client, "glossaryTerm", term.getFullyQualifiedName(), List.of("description"));
@@ -7215,6 +7335,15 @@ public class WorkflowDefinitionResourceIT {
     JsonNode request = onlyChangeRequest(client, term.getId());
     assertEquals("Pending", request.get("status").asText());
     assertEquals("admin", request.get("requestedBy").asText());
+
+    approve(statusReview);
+    awaitGlossaryTermStatus(client, term, EntityStatus.APPROVED);
+    assertEquals(
+        TaskEntityStatus.Approved, client.tasks().get(statusReview.getId().toString()).getStatus());
+    assertEquals(
+        TaskEntityStatus.Open, client.tasks().get(gateTask.getId().toString()).getStatus());
+    assertEquals("Pending", changeRequest(request.get("id").asText()).get("status").asText());
+    assertEquals(published, termById(term).getDescription());
   }
 
   @Test

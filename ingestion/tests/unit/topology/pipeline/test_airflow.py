@@ -565,6 +565,93 @@ class TestAirflow(TestCase):
         result = get_schedule_interval(pipeline_data)
         self.assertEqual("invalid_format", result)
 
+    def test_get_schedule_interval_with_null_timetable(self):
+        """
+        Airflow 3.x serializes unscheduled DAGs (``schedule=None``) as a
+        ``NullTimetable`` whose ``.summary`` is the literal string "None".
+        The function must return Python ``None`` and not the string "None".
+        """
+        pipeline_data = {
+            "timetable": {
+                "__type": "airflow.timetables.simple.NullTimetable",
+                "__var": {},
+            }
+        }
+        self.assertIsNone(get_schedule_interval(pipeline_data))
+
+    def test_get_schedule_interval_normalizes_none_string_summary(self):
+        """
+        Defense in depth: any timetable whose ``.summary`` is the literal
+        string "None" is treated as a no-schedule DAG and normalized to
+        Python ``None`` rather than returning the misleading "None" string.
+        """
+
+        class _NullishTimetable:
+            @property
+            def summary(self) -> str:
+                return "None"
+
+        with patch(
+            "metadata.ingestion.source.pipeline.airflow.utils.import_from_module",
+            return_value=_NullishTimetable,
+        ):
+            pipeline_data = {
+                "timetable": {
+                    "__type": "my.custom.NullishTimetable",
+                    "__var": {},
+                }
+            }
+            self.assertIsNone(get_schedule_interval(pipeline_data))
+
+    def test_get_schedule_interval_preserves_non_none_summary(self):
+        """
+        A custom timetable whose ``.summary`` is a real schedule string is
+        returned unchanged (regression guard for the "None" normalization).
+        """
+
+        class _RealTimetable:
+            @property
+            def summary(self) -> str:
+                return "@hourly"
+
+        with patch(
+            "metadata.ingestion.source.pipeline.airflow.utils.import_from_module",
+            return_value=_RealTimetable,
+        ):
+            pipeline_data = {
+                "timetable": {
+                    "__type": "my.custom.RealTimetable",
+                    "__var": {},
+                }
+            }
+            self.assertEqual(get_schedule_interval(pipeline_data), "@hourly")
+
+    def test_get_schedule_interval_preserves_custom_non_null_timetable(self):
+        """
+        Regression: a custom timetable whose class name contains
+        ``NullTimetable`` (e.g. ``demo_timetables.NonNullTimetable``) but
+        whose ``.summary`` is a real schedule must NOT be caught by the
+        ``airflow.timetables.simple.NullTimetable`` short-circuit. The
+        ``__type`` is matched exactly, so the custom summary is preserved.
+        """
+
+        class _NonNullTimetable:
+            @property
+            def summary(self) -> str:
+                return "0 9 * * MON"
+
+        with patch(
+            "metadata.ingestion.source.pipeline.airflow.utils.import_from_module",
+            return_value=_NonNullTimetable,
+        ):
+            pipeline_data = {
+                "timetable": {
+                    "__type": "demo_timetables.NonNullTimetable",
+                    "__var": {},
+                }
+            }
+            self.assertEqual(get_schedule_interval(pipeline_data), "0 9 * * MON")
+
     @patch("metadata.ingestion.source.pipeline.airflow.metadata.create_and_bind_session")
     def test_get_pipelines_list_reads_pause_state_without_per_dag_queries(self, mock_session):
         rows = [
