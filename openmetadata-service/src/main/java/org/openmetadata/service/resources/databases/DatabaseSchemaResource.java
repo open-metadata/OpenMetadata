@@ -14,6 +14,7 @@
 package org.openmetadata.service.resources.databases;
 
 import static org.openmetadata.common.utils.CommonUtil.listOf;
+import static org.openmetadata.service.security.DefaultAuthorizer.getSubjectContext;
 
 import es.co.elastic.clients.elasticsearch.core.SearchResponse;
 import io.swagger.v3.oas.annotations.ExternalDocumentation;
@@ -72,6 +73,7 @@ import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityListSortParams;
 import org.openmetadata.service.resources.EntityResource;
+import org.openmetadata.service.search.EntityRelationshipPermissionFilter;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.util.CSVExportResponse;
@@ -1042,9 +1044,12 @@ public class DatabaseSchemaResource
         securityContext,
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC),
         getResourceContextByName(fqn, deleted ? Include.ALL : Include.NON_DELETED));
-    return Entity.getSearchRepository()
-        .getSchemaEntityRelationship(
-            fqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted);
+    SearchSchemaEntityRelationshipResult page =
+        Entity.getSearchRepository()
+            .getSchemaEntityRelationship(
+                fqn, queryFilter, includeSourceFields, offset, limit, from, size, deleted);
+    return new EntityRelationshipPermissionFilter(authorizer)
+        .filterSchema(securityContext, getSubjectContext(securityContext), page, fqn);
   }
 
   @Override

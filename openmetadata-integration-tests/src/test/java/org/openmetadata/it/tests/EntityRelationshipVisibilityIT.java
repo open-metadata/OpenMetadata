@@ -1,0 +1,316 @@
+package org.openmetadata.it.tests;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+import static org.openmetadata.it.util.UriTestUtils.encodeURIComponent;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.UnaryOperator;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
+import org.openmetadata.it.util.RestrictedCallers;
+import org.openmetadata.it.util.RestrictedCallers.Caller;
+import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
+import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.TableConstraint;
+import org.openmetadata.schema.type.TagLabel;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
+
+/**
+ * The entity relationship graph of a table or a schema lists only the tables the caller may view,
+ * with the edges between them, and its total counts only those.
+ *
+ * <p>The fixture: the table {@code root} refers to a viewable and to a denied table, and is
+ * referred to by a viewable and a denied one. One table is reachable only through a denied table
+ * on each side:
+ *
+ * <pre>
+ * behindUp <- deniedUp <- root <- deniedDown <- behindDown ... (root refers to deniedUp)
+ * viewableUp <- root <- viewableDown
+ * </pre>
+ */
+@ExtendWith(TestNamespaceExtension.class)
+@Execution(ExecutionMode.CONCURRENT)
+class EntityRelationshipVisibilityIT {
+
+  private static final String PII_SENSITIVE = "PII.Sensitive";
+  private static final String TAG_DENY = "matchAnyTag('" + PII_SENSITIVE + "')";
+  private static final String TABLE_ROUTE = "/v1/tables/entityRelationship";
+  private static final Duration INDEXING_TIMEOUT = Duration.ofSeconds(120);
+
+  private record Fixture(
+      DatabaseSchema schema,
+      Table root,
+      Table viewableUp,
+      Table deniedUp,
+      Table behindUp,
+      Table viewableDown,
+      Table deniedDown,
+      Table behindDown) {
+
+    Set<String> deniedTables() {
+      return fqns(deniedUp, deniedDown);
+    }
+
+    /** Tables only reachable from the root through a denied table. */
+    Set<String> tablesBehindDenied() {
+      return fqns(behindUp, behindDown);
+    }
+  }
+
+  @Test
+  void tagPolicy_everyCallerSeesOnlyTablesItMayView(TestNamespace ns) {
+    Fixture f = fixture(ns, create -> create.withTags(List.of(piiSensitive())), x -> x);
+    User restricted = RestrictedCallers.userDenied(ns, "ertag", Entity.TABLE, TAG_DENY);
+    User impersonated =
+        RestrictedCallers.userDenied(ns, "erimp", Entity.TABLE, "isImpersonated() && " + TAG_DENY);
+    List<Caller> limited =
+        List.of(
+            RestrictedCallers.of(restricted),
+            RestrictedCallers.restrictedBot(ns, Entity.TABLE, TAG_DENY),
+            RestrictedCallers.impersonating(ns, impersonated));
+
+    limited.forEach(caller -> assertRestricted(caller, f));
+    List.of(RestrictedCallers.ordinary(ns), RestrictedCallers.admin())
+        .forEach(caller -> assertSeesEverything(caller, f));
+  }
+
+  @Test
+  void ownerPolicy_restrictedUserSeesOnlyOwnedTables(TestNamespace ns) {
+    User restricted = RestrictedCallers.userDenied(ns, "erowner", Entity.TABLE, "!isOwner()");
+    EntityReference owner = restricted.getEntityReference();
+    Fixture f = fixture(ns, x -> x, create -> create.withOwners(List.of(owner)));
+
+    assertRestricted(RestrictedCallers.of(restricted), f);
+    assertSeesEverything(RestrictedCallers.admin(), f);
+  }
+
+  @Test
+  void domainPolicy_restrictedUserSeesOnlyItsDomain(TestNamespace ns) {
+    Domain own = RestrictedCallers.domain(ns, "er_own");
+    Domain other = RestrictedCallers.domain(ns, "er_other");
+    User restricted = RestrictedCallers.domainOnlyUser(ns, own);
+    Fixture f =
+        fixture(
+            ns,
+            create -> create.withDomains(List.of(other.getFullyQualifiedName())),
+            create -> create.withDomains(List.of(own.getFullyQualifiedName())));
+
+    assertRestricted(RestrictedCallers.of(restricted), f);
+    assertSeesEverything(RestrictedCallers.admin(), f);
+  }
+
+  /** The graph an admin gets, which shows the fixture is indexed and what the others are cut from. */
+  private void assertRestricted(Caller caller, Fixture f) {
+    String label = caller.label();
+    Caller admin = RestrictedCallers.admin();
+    for (String route : List.of("", "/Upstream", "/Downstream")) {
+      String path = TABLE_ROUTE + route + query(f.root());
+      JsonNode everything = get(admin, path);
+      Set<String> reachable = new TreeSet<>(nodes(everything));
+      reachable.removeAll(f.deniedTables());
+      reachable.removeAll(f.tablesBehindDenied());
+
+      JsonNode graph = get(caller, path);
+      assertThat(nodes(graph)).as(label + " " + path).isEqualTo(reachable);
+      assertThat(edges(graph)).as(label + " " + path).isEqualTo(edgesAmong(everything, reachable));
+      assertNothingDeniedIsNamed(label, graph, f);
+    }
+
+    JsonNode everything = get(admin, schemaRoute(f));
+    Set<String> kept = new TreeSet<>(nodes(everything.path("data")));
+    kept.removeAll(f.deniedTables());
+    JsonNode schema = get(caller, schemaRoute(f));
+    assertThat(nodes(schema.path("data"))).as(label).isEqualTo(kept);
+    assertThat(edges(schema.path("data")))
+        .as(label)
+        .isEqualTo(edgesAmong(everything.path("data"), kept));
+    assertThat(schema.path("paging").path("total").asInt())
+        .as(label)
+        .isEqualTo(everything.path("paging").path("total").asInt() - f.deniedTables().size());
+    assertNothingDeniedIsNamed(label, schema, f);
+  }
+
+  private void assertSeesEverything(Caller caller, Fixture f) {
+    String label = caller.label();
+    Caller admin = RestrictedCallers.admin();
+    for (String path : List.of(TABLE_ROUTE + query(f.root()), schemaRoute(f))) {
+      JsonNode expected = get(admin, path);
+      JsonNode actual = get(caller, path);
+      assertThat(nodes(actual.has("data") ? actual.path("data") : actual))
+          .as(label + " " + path)
+          .isEqualTo(nodes(expected.has("data") ? expected.path("data") : expected));
+      assertThat(actual.path("paging").path("total").asInt())
+          .as(label)
+          .isEqualTo(expected.path("paging").path("total").asInt());
+    }
+  }
+
+  private static Set<String> edgesAmong(JsonNode graph, Set<String> kept) {
+    Set<String> among = new TreeSet<>();
+    for (String edge : edges(graph)) {
+      String[] ends = edge.split("\\|");
+      if (kept.contains(ends[0]) && kept.contains(ends[1])) {
+        among.add(edge);
+      }
+    }
+    return among;
+  }
+
+  /** The nodes, the edges, and the references each kept node's document holds to other tables. */
+  private static void assertNothingDeniedIsNamed(String label, JsonNode graph, Fixture f) {
+    JsonNode data = graph.has("data") ? graph.path("data") : graph;
+    StringBuilder named = new StringBuilder();
+    data.path("nodes")
+        .forEach(node -> named.append(node.path("entity").path("upstreamEntityRelationship")));
+    named.append(data.path("upstreamEdges")).append(data.path("downstreamEdges"));
+    nodeNames(data).forEach(named::append);
+    f.deniedTables()
+        .forEach(denied -> assertThat(named.toString()).as(label).doesNotContain(denied));
+  }
+
+  private static Set<String> nodeNames(JsonNode graph) {
+    return nodes(graph);
+  }
+
+  private static String query(Table root) {
+    return "?fqn=" + encodeURIComponent(root.getFullyQualifiedName());
+  }
+
+  private static String schemaRoute(Fixture f) {
+    return "/v1/databaseSchemas/entityRelationship?fqn="
+        + encodeURIComponent(f.schema().getFullyQualifiedName())
+        + "&limit=50";
+  }
+
+  private static JsonNode get(Caller caller, String path) {
+    return JsonUtils.readTree(
+        caller.client().getHttpClient().executeForString(HttpMethod.GET, path, null));
+  }
+
+  private static Set<String> nodes(JsonNode graph) {
+    Set<String> nodes = new TreeSet<>();
+    graph.path("nodes").fieldNames().forEachRemaining(nodes::add);
+    return nodes;
+  }
+
+  private static Set<String> edges(JsonNode graph) {
+    Set<String> edges = new TreeSet<>();
+    for (String side : List.of("upstreamEdges", "downstreamEdges")) {
+      graph
+          .path(side)
+          .forEach(
+              edge ->
+                  edges.add(
+                      pair(
+                          edge.path("entity").path("fullyQualifiedName").asText(),
+                          edge.path("relatedEntity").path("fullyQualifiedName").asText())));
+    }
+    return edges;
+  }
+
+  private Fixture fixture(
+      TestNamespace ns, UnaryOperator<CreateTable> hidden, UnaryOperator<CreateTable> visible) {
+    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
+    Table behindUp = table(ns, schema, "er_behind_up", visible);
+    Table viewableUp = table(ns, schema, "er_viewable_up", visible);
+    Table deniedUp = table(ns, schema, "er_denied_up", hidden, behindUp);
+    Table root = table(ns, schema, "er_root", visible, viewableUp, deniedUp);
+    Table viewableDown = table(ns, schema, "er_viewable_down", visible, root);
+    Table deniedDown = table(ns, schema, "er_denied_down", hidden, root);
+    Table behindDown = table(ns, schema, "er_behind_down", visible, deniedDown);
+    Fixture f =
+        new Fixture(
+            schema, root, viewableUp, deniedUp, behindUp, viewableDown, deniedDown, behindDown);
+    awaitIndexed(f);
+    return f;
+  }
+
+  private void awaitIndexed(Fixture f) {
+    Caller admin = RestrictedCallers.admin();
+    await()
+        .atMost(INDEXING_TIMEOUT)
+        .pollInterval(Duration.ofSeconds(2))
+        .ignoreExceptions()
+        .untilAsserted(
+            () -> {
+              assertThat(nodes(get(admin, TABLE_ROUTE + "/Upstream" + query(f.root()))))
+                  .contains(
+                      f.viewableUp().getFullyQualifiedName(), f.deniedUp().getFullyQualifiedName());
+              assertThat(nodes(get(admin, TABLE_ROUTE + "/Downstream" + query(f.root()))))
+                  .contains(
+                      f.viewableDown().getFullyQualifiedName(),
+                      f.deniedDown().getFullyQualifiedName());
+              assertThat(nodes(get(admin, schemaRoute(f)).path("data")))
+                  .contains(
+                      f.deniedUp().getFullyQualifiedName(), f.behindDown().getFullyQualifiedName());
+            });
+  }
+
+  private static Table table(
+      TestNamespace ns,
+      DatabaseSchema schema,
+      String name,
+      UnaryOperator<CreateTable> marks,
+      Table... referredTables) {
+    List<TableConstraint> constraints = new ArrayList<>();
+    for (Table referred : referredTables) {
+      if (referred != null) {
+        constraints.add(
+            new TableConstraint()
+                .withConstraintType(TableConstraint.ConstraintType.FOREIGN_KEY)
+                .withColumns(List.of("id"))
+                .withReferredColumns(List.of(referred.getFullyQualifiedName() + ".id")));
+      }
+    }
+    return SdkClients.adminClient()
+        .tables()
+        .create(
+            marks.apply(
+                new CreateTable()
+                    .withName(ns.prefix(name))
+                    .withDatabaseSchema(schema.getFullyQualifiedName())
+                    .withTableConstraints(constraints)
+                    .withColumns(
+                        List.of(new Column().withName("id").withDataType(ColumnDataType.BIGINT)))));
+  }
+
+  private static Set<String> fqns(Table... tables) {
+    Set<String> names = new TreeSet<>();
+    for (Table table : tables) {
+      names.add(table.getFullyQualifiedName());
+    }
+    return names;
+  }
+
+  private static String pair(String first, String second) {
+    return first.compareTo(second) < 0 ? first + "|" + second : second + "|" + first;
+  }
+
+  private static TagLabel piiSensitive() {
+    return new TagLabel()
+        .withTagFQN(PII_SENSITIVE)
+        .withSource(TagLabel.TagSource.CLASSIFICATION)
+        .withLabelType(TagLabel.LabelType.MANUAL)
+        .withState(TagLabel.State.CONFIRMED);
+  }
+}
