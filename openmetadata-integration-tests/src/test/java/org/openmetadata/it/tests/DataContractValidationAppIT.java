@@ -7,9 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -20,6 +23,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.search.ReindexHelpers;
+import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.server.ServerHandle;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
@@ -32,9 +36,13 @@ import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.domains.CreateDomain.DomainType;
 import org.openmetadata.schema.entity.app.AppRunRecord;
 import org.openmetadata.schema.entity.data.DataContract;
+import org.openmetadata.schema.entity.data.Database;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.DataProduct;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.services.connections.database.PostgresConnection;
 import org.openmetadata.schema.system.Stats;
 import org.openmetadata.schema.system.StepStats;
 import org.openmetadata.schema.type.Column;
@@ -43,8 +51,14 @@ import org.openmetadata.schema.type.ContractExecutionStatus;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.SemanticsRule;
+import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.exceptions.ConflictException;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
+import org.openmetadata.sdk.fluent.DatabaseSchemas;
+import org.openmetadata.sdk.fluent.DatabaseServices;
+import org.openmetadata.sdk.fluent.Databases;
+import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.service.Entity;
 
 /**
  * The nightly data contract validation app validates every contract, including the ones it
@@ -56,6 +70,8 @@ import org.openmetadata.sdk.exceptions.OpenMetadataException;
 @ExtendWith(TestNamespaceExtension.class)
 public class DataContractValidationAppIT {
   private static final String APP = "DataContractValidationApplication";
+  private static final String RESULT_WINDOW_SETTING = "index.max_result_window";
+  private static final int RESULT_WINDOW = 100;
   private static final Duration RUN_TIMEOUT = Duration.ofMinutes(5);
   private static final SemanticsRule HAS_ONE_OWNER =
       new SemanticsRule()
@@ -69,6 +85,145 @@ public class DataContractValidationAppIT {
   @BeforeAll
   static void setup() {
     server = OssTestServer.defaultHandle();
+  }
+
+  @Test
+  void materializesContractsPastTheSearchResultWindow(final TestNamespace ns) {
+    assumeFalse(TestSuiteBootstrap.isK8sEnabled(), "App trigger needs the embedded scheduler");
+    assumeFalse(server.isExternal(), "Changing the result window requires direct engine access");
+    final ProductAssets fixture = paginationFixture(ns);
+    awaitIndexedAssets(fixture.product(), fixture.assetIds().size());
+
+    final SearchClient search = new SearchClient(server);
+    final String tableIndex = Entity.getSearchRepository().getIndexOrAliasName(Entity.TABLE);
+    final String settingsPath = "/" + tableIndex + "/_settings";
+    final JsonNode originalSettings = search.get(settingsPath + "?flat_settings=true");
+    final JsonNode originalWindow =
+        originalSettings.elements().next().path("settings").path(RESULT_WINDOW_SETTING);
+    try {
+      // A low window exercises the same offset rejection as the default 10,000-hit limit.
+      search.put(settingsPath, "{\"%s\":%d}".formatted(RESULT_WINDOW_SETTING, RESULT_WINDOW));
+      final AppRunRecord run = runApp();
+      assertEquals(AppRunRecord.Status.SUCCESS, run.getStatus());
+      fixture.assetIds().forEach(DataContractValidationAppIT::assertMaterializedContract);
+    } finally {
+      final String originalValue =
+          originalWindow.isMissingNode() ? "null" : originalWindow.asText();
+      search.put(settingsPath, "{\"%s\":%s}".formatted(RESULT_WINDOW_SETTING, originalValue));
+    }
+  }
+
+  private record ProductAssets(DataProduct product, List<UUID> assetIds) {}
+
+  private static ProductAssets paginationFixture(final TestNamespace ns) {
+    final DatabaseSchema schema = paginationSchema(ns);
+    final Domain domain = paginationDomain(ns);
+    final DataProduct product;
+    try {
+      product = approvedPaginationProduct(ns, domain);
+    } finally {
+      // Namespace cleanup deletes roots in registration order. Delete assets before their product
+      // or domain.
+      ns.trackRoot(Entity.DOMAIN, domain);
+    }
+    return new ProductAssets(product, createPaginationAssets(schema, domain, product));
+  }
+
+  private static Domain paginationDomain(final TestNamespace ns) {
+    return SdkClients.adminClient()
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(ns.prefix("multipage_domain"))
+                .withDescription("Domain for Data Product pagination")
+                .withDomainType(DomainType.AGGREGATE));
+  }
+
+  private static DataProduct approvedPaginationProduct(
+      final TestNamespace ns, final Domain domain) {
+    final DataProduct dataProduct =
+        ns.trackRoot(
+            Entity.DATA_PRODUCT,
+            SdkClients.adminClient()
+                .dataProducts()
+                .create(
+                    new CreateDataProduct()
+                        .withName(ns.prefix("multipage_product"))
+                        .withDescription("Data Product with multiple asset pages")
+                        .withDomains(List.of(domain.getFullyQualifiedName()))));
+    SdkClients.adminClient()
+        .dataContracts()
+        .create(
+            new CreateDataContract()
+                .withName(ns.prefix("multipage_contract"))
+                .withEntity(dataProduct.getEntityReference())
+                .withEntityStatus(EntityStatus.APPROVED)
+                .withSemantics(List.of(HAS_ONE_OWNER)));
+    return dataProduct;
+  }
+
+  private static List<UUID> createPaginationAssets(
+      final DatabaseSchema schema, final Domain domain, final DataProduct dataProduct) {
+    final String schemaFqn = schema.getFullyQualifiedName();
+    final List<UUID> assetIds = new ArrayList<>();
+    for (int i = 0; i <= RESULT_WINDOW; i++) {
+      final Table table =
+          SdkClients.adminClient()
+              .tables()
+              .create(
+                  new CreateTable()
+                      .withName("asset_" + i)
+                      .withDatabaseSchema(schemaFqn)
+                      .withDomains(List.of(domain.getFullyQualifiedName()))
+                      .withDataProducts(List.of(dataProduct.getFullyQualifiedName()))
+                      .withColumns(
+                          List.of(
+                              new Column().withName("id").withDataType(ColumnDataType.STRING))));
+      assetIds.add(table.getId());
+    }
+    return List.copyOf(assetIds);
+  }
+
+  private static DatabaseSchema paginationSchema(final TestNamespace ns) {
+    final String tag = ns.uniqueShortId();
+    final PostgresConnection connection =
+        DatabaseServices.postgresConnection().hostPort("localhost:5432").username("test").build();
+    final DatabaseService service =
+        ns.trackRoot(
+            Entity.DATABASE_SERVICE,
+            DatabaseServices.builder()
+                .name("svc_" + tag)
+                .connection(connection)
+                .description("Data Product pagination")
+                .create());
+    final Database database =
+        Databases.create().name("db").in(service.getFullyQualifiedName()).execute();
+    return DatabaseSchemas.create().name("schema").in(database.getFullyQualifiedName()).execute();
+  }
+
+  private static void awaitIndexedAssets(final DataProduct dataProduct, final int totalAssets) {
+    Awaitility.await("Data Product assets indexed")
+        .atMost(RUN_TIMEOUT)
+        .untilAsserted(
+            () -> {
+              final ResultList<?> assets =
+                  SdkClients.adminClient()
+                      .getHttpClient()
+                      .execute(
+                          HttpMethod.GET,
+                          "/v1/dataProducts/" + dataProduct.getId() + "/assets?limit=1&offset=0",
+                          null,
+                          ResultList.class);
+              assertEquals(totalAssets, assets.getPaging().getTotal());
+            });
+  }
+
+  private static void assertMaterializedContract(final UUID assetId) {
+    final DataContract materialized =
+        SdkClients.adminClient().dataContracts().getByEntityId(assetId, Entity.TABLE);
+    assertNotNull(materialized, "Expected a stored results contract for asset " + assetId);
+    assertNotEquals(
+        Boolean.TRUE, materialized.getInherited(), "Expected a stored results contract");
   }
 
   /** The app stores no configuration, so a trigger payload has nothing to be merged into. */

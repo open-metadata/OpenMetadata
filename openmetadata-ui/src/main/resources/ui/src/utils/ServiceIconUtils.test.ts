@@ -12,12 +12,13 @@
  */
 
 jest.mock(
-  '../assets/img/service-icon-clickzetta.svg',
+  '../assets/img/service-icon-clickzetta.webp',
   () => 'clickzetta-icon',
   { virtual: true }
 );
 
-import rill from '@openmetadata/ui-core-components/svg/icons-custom/service-icon-rill.svg';
+import purview from '../assets/img/service-icon-purview.webp';
+import rill from '../assets/img/service-icon-rill.webp';
 import { getServiceIcon, getServiceLogoThemeClass } from './ServiceIconUtils';
 
 describe('ServiceIconUtils', () => {
@@ -25,8 +26,16 @@ describe('ServiceIconUtils', () => {
     expect(getServiceIcon('Clickzetta')).toBe('clickzetta-icon');
   });
 
+  it('should return the Hex service icon', () => {
+    expect(getServiceIcon('Hex')).toBeDefined();
+  });
+
   it('should return the Rill service icon', () => {
     expect(getServiceIcon('Rill')).toBe(rill);
+  });
+
+  it('gives Purview its own icon', () => {
+    expect(getServiceIcon('Purview')).toBe(purview);
   });
 });
 

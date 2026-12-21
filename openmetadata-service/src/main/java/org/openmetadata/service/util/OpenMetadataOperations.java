@@ -145,10 +145,10 @@ import org.openmetadata.service.resources.apps.AppMarketPlaceMapper;
 import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.IndexMappingVersionTracker;
-import org.openmetadata.service.search.QueryCostIndexRebuild;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchRepositoryFactory;
+import org.openmetadata.service.search.TimeSeriesIndexRebuild;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.fitness.FitnessVerdict;
 import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
@@ -156,6 +156,9 @@ import org.openmetadata.service.search.fitness.SearchClusterFitnessReport;
 import org.openmetadata.service.search.opensearch.OpenSearchClient;
 import org.openmetadata.service.search.vector.VectorIndexService;
 import org.openmetadata.service.search.vector.utils.EmbeddedEntityTypes;
+import org.openmetadata.service.secrets.SecretNamespace;
+import org.openmetadata.service.secrets.SecretPathMigration;
+import org.openmetadata.service.secrets.SecretPathMigrationReport;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.secrets.SecretsManagerUpdateService;
@@ -179,7 +182,9 @@ import org.openmetadata.service.util.jdbi.DatabaseAuthenticationProviderFactory;
 import org.openmetadata.service.util.jdbi.JdbiUtils;
 import org.slf4j.LoggerFactory;
 import picocli.CommandLine;
+import picocli.CommandLine.ArgGroup;
 import picocli.CommandLine.Command;
+import picocli.CommandLine.Mixin;
 import picocli.CommandLine.Option;
 
 @Slf4j
@@ -204,6 +209,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
   private static final String STATUS_SKIPPED_DELETED_SERVICE = "SKIPPED - service is soft-deleted";
   private static final int STATUS_COLUMN_INDEX = 3;
   private static final int EXIT_KEY_MISMATCH = 2;
+  private static final int EXIT_REFUSED = 2;
   private static final int DEFAULT_CHUNK_SIZE = 20;
   private static final int DEFAULT_SECONDS_PER_PIPELINE = 30;
 
@@ -233,7 +239,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
             + "'dbServiceCleanup', 'relationshipCleanup', 'tagUsageCleanup', 'drop-indexes', 'remove-security-config', 'create-indexes', "
             + "'setOpenMetadataUrl', 'configureEmailSettings', 'get-security-config', 'update-security-config', 'install-app', 'delete-app', 'create-user', 'reset-password', "
             + "'syncAlertOffset', 'analyze-tables', 'db-tune', 'search-fitness', 'cleanup-flowable-history', 'regenerate-bot-tokens', "
-            + "'rotate-fernet-key'");
+            + "'rotate-fernet-key', 'migrate-secret-paths'");
     LOG.info(
         "Use 'reindex --auto-tune' for automatic performance optimization based on cluster capabilities");
     LOG.info(
@@ -251,6 +257,11 @@ public class OpenMetadataOperations implements Callable<Integer> {
         "Use 'rotate-fernet-key' to see which stored values still need an older Fernet key; add "
             + "--apply to re-encrypt them with the primary key (--yes skips the prompt, "
             + "--every-table also reads the large tables that cannot hold a secret)");
+    LOG.info(
+        "Use 'migrate-secret-paths --from-cluster <old>' after changing the cluster name or the "
+            + "secrets manager prefix to see which secrets still sit at their old ids; add --apply "
+            + "to copy them to the current ids, and --delete-old in a later run to remove the "
+            + "old copies");
     return 0;
   }
 
@@ -1378,7 +1389,7 @@ public class OpenMetadataOperations implements Callable<Integer> {
       WorkflowHandler.initialize(config, true);
       LOG.info("Update Search Indexes.");
       searchRepository.updateIndexes();
-      QueryCostIndexRebuild.rebuildIfStale(searchRepository, collectionDAO);
+      TimeSeriesIndexRebuild.rebuildAccessIndicesOnUpgrade(searchRepository, collectionDAO);
       LOG.info("Update Index Templates.");
       searchRepository.createOrUpdateIndexTemplates();
       detachOrphanedIndexes();
@@ -3270,23 +3281,133 @@ public class OpenMetadataOperations implements Callable<Integer> {
     }
   }
 
-  // A run without a console (automation, a pipe) cannot confirm; it passes --yes instead.
   private static boolean confirmRotation(KeyRing keys) {
+    return confirmOnConsole(
+        String.format(
+            "Every OpenMetadata server must already list key %s first. "
+                + "Re-encrypt every stored value with it?",
+            keys.fingerprints().getFirst()));
+  }
+
+  // A run without a console (automation, a pipe) cannot confirm; it passes --yes instead.
+  private static boolean confirmOnConsole(String question) {
     Console console = System.console();
     boolean confirmed = false;
     if (console == null) {
       LOG.info("There is no console to confirm on; pass --yes to apply without a prompt.");
     } else {
-      String answer =
-          console.readLine(
-              "Every OpenMetadata server must already list key %s first. "
-                  + "Re-encrypt every stored value with it? [y/N] ",
-              keys.fingerprints().getFirst());
+      String answer = console.readLine("%s [y/N] ", question);
       confirmed =
           answer != null
               && (answer.trim().equalsIgnoreCase("y") || answer.trim().equalsIgnoreCase("yes"));
     }
     return confirmed;
+  }
+
+  /** Options of {@code migrate-secret-paths}. */
+  public static final class SecretPathOptions {
+    @Option(
+        names = {"--from-cluster"},
+        required = true,
+        description = "The cluster name the secrets were written under.")
+    String fromCluster;
+
+    @ArgGroup(exclusive = true)
+    OldPrefix oldPrefix;
+
+    @Option(
+        names = {"--apply"},
+        defaultValue = "false",
+        description = "Move the secrets. Without this flag the command only reports.")
+    boolean apply;
+
+    @Option(
+        names = {"--yes", "-y"},
+        defaultValue = "false",
+        description = "Skip the interactive confirmation when applying.")
+    boolean skipPrompt;
+
+    @Option(
+        names = {"--delete-old"},
+        defaultValue = "false",
+        description =
+            "Also delete the old copies an earlier run moved, once nothing in this database "
+                + "refers to them. Needs --apply.")
+    boolean deleteOld;
+
+    static final class OldPrefix {
+      @Option(
+          names = {"--from-prefix"},
+          description =
+              "The secrets manager prefix the secrets were written under. Defaults to the "
+                  + "current prefix.")
+      String prefix;
+
+      @Option(
+          names = {"--from-no-prefix"},
+          description = "The secrets were written without a secrets manager prefix.")
+      boolean none;
+    }
+
+    SecretNamespace from(String currentPrefix) {
+      String prefix;
+      if (oldPrefix == null) {
+        prefix = currentPrefix;
+      } else {
+        prefix = oldPrefix.none ? null : oldPrefix.prefix;
+      }
+      return new SecretNamespace(prefix, fromCluster);
+    }
+
+    SecretPathMigration.Options toMigrationOptions(String currentPrefix) {
+      SecretNamespace from = from(currentPrefix);
+      return new SecretPathMigration.Options(
+          from,
+          apply ? SecretPathMigration.Mode.APPLY : SecretPathMigration.Mode.REPORT,
+          deleteOld,
+          () -> skipPrompt || confirmOnConsole(confirmationQuestion(from, deleteOld)));
+    }
+
+    private static String confirmationQuestion(SecretNamespace from, boolean deleteOld) {
+      String deletion =
+          deleteOld
+              ? " Old copies an earlier run moved are deleted once nothing in this database "
+                  + "refers to them; no other deployment may still use them."
+              : "";
+      return String.format(
+          "Every OpenMetadata server must be stopped or already use the new settings. Copy the "
+              + "secrets written under prefix [%s] and cluster [%s] to the current ids?%s",
+          from.prefix(), from.clusterName(), deletion);
+    }
+  }
+
+  @Command(
+      name = "migrate-secret-paths",
+      description =
+          "After the secrets manager prefix or the cluster name changed, copies the secrets this "
+              + "deployment wrote under the old ones to the ids the current settings build, and "
+              + "updates the references to them. Old copies stay until a later run with "
+              + "--delete-old. Without --apply the command only reports. Stop the servers, run "
+              + "it, start them, then run deploy-pipelines. Exit codes: 0 nothing is left under "
+              + "the old ids, 1 the command failed, 2 refused before reading or writing, 3 work "
+              + "is left (see the report).")
+  public Integer migrateSecretPaths(@Mixin SecretPathOptions options) {
+    int exitCode;
+    try {
+      parseConfig();
+      SecretPathMigrationReport report =
+          SecretPathMigration.forDeployment(config)
+              .run(options.toMigrationOptions(secretsManager.namespace().prefix()));
+      report.print(System.out, OpenMetadataOperations::printToAsciiTable);
+      exitCode = report.exitCode();
+    } catch (SecretPathMigration.Refused refused) {
+      System.err.println("Nothing was changed. " + refused.getMessage());
+      exitCode = EXIT_REFUSED;
+    } catch (Exception e) {
+      LOG.error("Failed to migrate secret paths", e);
+      exitCode = 1;
+    }
+    return exitCode;
   }
 
   /**

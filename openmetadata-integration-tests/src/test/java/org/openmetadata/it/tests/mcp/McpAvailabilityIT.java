@@ -85,6 +85,34 @@ class McpAvailabilityIT extends McpTestBase {
     await().atMost(SWITCH_TIMEOUT).untilAsserted(this::assertMcpAnswers);
   }
 
+  /** With dynamic registration off, /mcp/register refuses a new client until it is back on. */
+  @Test
+  void turningRegistrationOffRefusesNewClientsUntilItIsOn() throws Exception {
+    final ObjectNode stored = storedMcpConfig();
+    try {
+      put(
+          CONFIG_PATH,
+          stored.deepCopy().put("enabled", true).put("dynamicClientRegistrationEnabled", false),
+          JsonNode.class);
+      await()
+          .atMost(SWITCH_TIMEOUT)
+          .untilAsserted(() -> assertThat(register().statusCode()).isEqualTo(403));
+    } finally {
+      put(
+          CONFIG_PATH,
+          stored.deepCopy().put("dynamicClientRegistrationEnabled", true),
+          JsonNode.class);
+    }
+    try {
+      // The positive control: the same request registers once the setting is back on.
+      await()
+          .atMost(SWITCH_TIMEOUT)
+          .untilAsserted(() -> assertThat(register().statusCode()).isBetween(200, 201));
+    } finally {
+      put(CONFIG_PATH, stored, JsonNode.class);
+    }
+  }
+
   /** An MCP change saved through the generic settings API applies on the server that saved it. */
   @Test
   void readOnlySavedThroughTheSettingsApiAppliesOnThisServer() throws Exception {
@@ -165,6 +193,19 @@ class McpAvailabilityIT extends McpTestBase {
             .header("Content-Type", "application/json")
             .header("Accept", "application/json, text/event-stream")
             .header("Authorization", authToken)
+            .POST(HttpRequest.BodyPublishers.ofString(body)));
+  }
+
+  private HttpResponse<String> register() throws Exception {
+    final String body =
+        OBJECT_MAPPER.writeValueAsString(
+            Map.of(
+                "client_name", "MCP registration off IT",
+                "redirect_uris", List.of("http://127.0.0.1:8123/callback"),
+                "token_endpoint_auth_method", "none"));
+    return send(
+        HttpRequest.newBuilder(URI.create(getMcpUrl("/mcp/register")))
+            .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(body)));
   }
 

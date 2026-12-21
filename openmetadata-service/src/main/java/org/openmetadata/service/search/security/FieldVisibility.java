@@ -35,6 +35,7 @@ import org.openmetadata.service.search.SearchAggregation;
 import org.openmetadata.service.search.SearchAggregationNode;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
@@ -79,7 +80,11 @@ public final class FieldVisibility {
   public static final List<RestrictedField> DEFAULT_RULES =
       List.of(
           new RestrictedField(Entity.USER, EMAIL_FIELD, Audience.ADMINS_AND_BOTS),
-          new RestrictedField(Entity.ONTOLOGY_CONCEPT, BOUND_ASSETS_FIELD, Audience.ADMINS));
+          new RestrictedField(Entity.ONTOLOGY_CONCEPT, BOUND_ASSETS_FIELD, Audience.ADMINS),
+          // Older indexes can still carry consumer references without the application's read check.
+          new RestrictedField(Entity.LLM_MODEL, "usedByAgents", Audience.ADMINS),
+          new RestrictedField(Entity.PROMPT_TEMPLATE, "usedByAgents", Audience.ADMINS),
+          new RestrictedField(Entity.MCP_SERVER, "usedByApplications", Audience.ADMINS));
 
   private final List<RestrictedField> rules;
   private final Function<String, IndexMapping> mappingLookup;
@@ -162,6 +167,7 @@ public final class FieldVisibility {
               .map(String::trim)
               .filter(part -> !part.startsWith("-"))
               .map(this::withoutClusterPrefixes)
+              .map(SearchClusterFitnessAnalyzer::stripRebuildSuffix)
               .anyMatch(part -> partMatchesEntity(part, names));
     }
     return targets;

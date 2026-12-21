@@ -342,6 +342,95 @@ public class ConfigSourceIT {
   }
 
   /**
+   * #38496: a save stores what it changes, not the schema defaults the server fills in, so a field
+   * the row leaves out keeps taking the deployment's value.
+   */
+  @Test
+  void aSecuritySaveStoresOnlyWhatItChanges() throws Exception {
+    storeAuthenticationWithout("maxActiveSessionsPerUser");
+    boolean autoRedirect =
+        !currentSecurity().at("/authenticationConfiguration/enableAutoRedirect").asBoolean();
+
+    patchSecurity("replace", "/authenticationConfiguration/enableAutoRedirect", autoRedirect);
+
+    JsonNode stored = JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH));
+    assertEquals(autoRedirect, stored.path("enableAutoRedirect").asBoolean());
+    assertTrue(stored.path("maxActiveSessionsPerUser").isMissingNode(), stored::toString);
+  }
+
+  /** #38496: a field the admin sets is stored even when the value is its default. */
+  @Test
+  void aSecurityFieldSetToItsDefaultIsStored() throws Exception {
+    storeAuthenticationWithout("maxActiveSessionsPerUser");
+
+    patchSecurity("replace", "/authenticationConfiguration/maxActiveSessionsPerUser", 5);
+
+    assertEquals(
+        5,
+        JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH))
+            .path("maxActiveSessionsPerUser")
+            .asInt());
+  }
+
+  /** #38496: a form adds the defaults it displays; an added value at its default is not stored. */
+  @Test
+  void aSecurityFieldAddedAtItsDefaultIsNotStored() throws Exception {
+    storeAuthenticationWithout("maxActiveSessionsPerUser");
+
+    patchSecurity("add", "/authenticationConfiguration/maxActiveSessionsPerUser", 5);
+
+    JsonNode stored = JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH));
+    assertTrue(stored.path("maxActiveSessionsPerUser").isMissingNode(), stored::toString);
+  }
+
+  /** A removed field leaves the row, though the generated class fills its default back in. */
+  @Test
+  void aRemovedSecurityFieldLeavesTheRow() throws Exception {
+    ObjectNode authentication = (ObjectNode) JsonUtils.readTree(originalRow.json());
+    authentication.put("enableSelfSignup", true);
+    dao.insertSettings(AUTH, authentication.toString());
+    reloadSecurity();
+
+    patchSecurity("remove", "/authenticationConfiguration/enableSelfSignup", null);
+
+    JsonNode stored = JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH));
+    assertTrue(stored.path("enableSelfSignup").isMissingNode(), stored::toString);
+  }
+
+  /** A field removed inside a replaced object leaves the row too (Greptile on #40852). */
+  @Test
+  void aFieldRemovedInsideAReplacedObjectLeavesTheRow() throws Exception {
+    ObjectNode authentication = (ObjectNode) JsonUtils.readTree(originalRow.json());
+    authentication.put("enableSelfSignup", true);
+    dao.insertSettings(AUTH, authentication.toString());
+    reloadSecurity();
+    JsonNode current = currentSecurity().get("authenticationConfiguration");
+    String patch =
+        MAPPER.writeValueAsString(
+            List.of(
+                Map.of("op", "replace", "path", "/authenticationConfiguration", "value", current),
+                Map.of("op", "remove", "path", "/authenticationConfiguration/enableSelfSignup")));
+
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH,
+            SECURITY_CONFIG_PATH,
+            patch,
+            RequestOptions.builder().header("Content-Type", "application/json-patch+json").build());
+
+    JsonNode stored = JsonUtils.readTree(dao.getConfigJsonWithKey(AUTH));
+    assertTrue(stored.path("enableSelfSignup").isMissingNode(), stored::toString);
+  }
+
+  private void storeAuthenticationWithout(String field) {
+    ObjectNode authentication = (ObjectNode) JsonUtils.readTree(originalRow.json());
+    authentication.remove(field);
+    dao.insertSettings(AUTH, authentication.toString());
+    reloadSecurity();
+  }
+
+  /**
    * collate#4484: a version that predates {@code maxActiveSessionsPerUser} stored the setting
    * without it, or with the schema default; the upgrade start applies the deployment value.
    */
@@ -484,8 +573,8 @@ public class ConfigSourceIT {
     String storedMcp = dao.getConfigJsonWithKey(MCP_CONFIGURATION.value());
     ObjectNode update =
         storedMcp == null ? MAPPER.createObjectNode() : (ObjectNode) MAPPER.readTree(storedMcp);
-    int connectTimeout = update.path("connectTimeout").asInt(30) + 17;
-    update.put("connectTimeout", connectTimeout);
+    int maxResponseChars = update.path("maxResponseChars").asInt(100000) + 17;
+    update.put("maxResponseChars", maxResponseChars);
     installMcpDeployment(storedMcp);
     try (AutoCloseable env =
         ConfigSources.overrideForTest(MCP_CONFIGURATION, ConfigSourceMode.ENV)) {
@@ -517,7 +606,7 @@ public class ConfigSourceIT {
         DeploymentTemplate.parse(
             """
             mcpConfiguration:
-              connectTimeout: ${MCP_CONNECT_TIMEOUT:-30}
+              maxResponseChars: ${MCP_MAX_RESPONSE_CHARS:-100000}
             """,
             "/mcpConfiguration");
     JsonNode deploymentValue =
@@ -616,8 +705,11 @@ public class ConfigSourceIT {
   }
 
   private void patchSecurity(String op, String path, Object value) throws Exception {
-    String patch =
-        MAPPER.writeValueAsString(List.of(Map.of("op", op, "path", path, "value", value)));
+    Map<String, Object> operation =
+        value == null
+            ? Map.of("op", op, "path", path)
+            : Map.of("op", op, "path", path, "value", value);
+    String patch = MAPPER.writeValueAsString(List.of(operation));
     SdkClients.adminClient()
         .getHttpClient()
         .executeForString(

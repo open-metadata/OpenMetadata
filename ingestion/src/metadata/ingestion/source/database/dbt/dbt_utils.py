@@ -897,12 +897,25 @@ def generate_entity_link(dbt_test):
             )
         return []
 
-    entity_link_str = entity_link.get_entity_link(
-        Table,
-        fqn=primary_table_fqn,
-        column_name=get_manifest_column_name(dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value)),
-    )
+    entity_link_str = get_dbt_test_entity_link(primary_table_fqn, dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value))
     return [entity_link_str]
+
+
+def get_dbt_test_entity_link(table_fqn: str, manifest_node) -> str:
+    """entityLink of a dbt test case on the given table, and on its column for a column test."""
+    return entity_link.get_entity_link(
+        Table,
+        fqn=table_fqn,
+        column_name=get_manifest_column_name(manifest_node),
+    )
+
+
+def get_dbt_test_case_fqn(test_entity_link: str, test_case_name: str) -> str:
+    """
+    FQN the server gives a test case created with this entityLink: the link's table or column FQN,
+    with the column path verbatim, then the quoted test name.
+    """
+    return f"{entity_link.get_table_or_column_fqn(test_entity_link)}{fqn.FQN_SEPARATOR}{fqn.quote_name(test_case_name)}"
 
 
 def get_dbt_compiled_query(mnode) -> str | None:

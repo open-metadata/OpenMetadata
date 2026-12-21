@@ -13,8 +13,15 @@
 
 import { render } from '@testing-library/react';
 import { TAG_CONSTANT } from '../../../constants/Tag.constants';
+import RichTextEditorPreviewerV1 from '../../common/RichTextEditor/RichTextEditorPreviewerV1';
 import TagsViewer from '../../Tag/TagsViewer/TagsViewer';
 import TableDataCardBody from './TableDataCardBody';
+
+const mockIsAiMode = jest.fn().mockReturnValue(false);
+
+jest.mock('../../../hooks/useAppMode', () => ({
+  useIsAiMode: () => mockIsAiMode(),
+}));
 
 jest.mock('../../common/RichTextEditor/RichTextEditorPreviewerV1', () => {
   return jest.fn().mockReturnValue(<p>RichTextEditorPreviewer</p>);
@@ -33,6 +40,10 @@ jest.mock('../../common/EntitySummaryDetails/EntitySummaryDetails', () => {
 });
 
 describe('Test TableDataCardBody Component', () => {
+  afterEach(() => {
+    mockIsAiMode.mockReturnValue(false);
+  });
+
   const extraInfo = [
     { key: 'Owner', value: 'owner' },
     { key: 'Service', value: 'service' },
@@ -48,6 +59,19 @@ describe('Test TableDataCardBody Component', () => {
     { ...TAG_CONSTANT, tagFQN: 'tag 3' },
     { ...TAG_CONSTANT, tagFQN: 'tag 4' },
   ];
+
+  it.each([
+    [true, 'tw:line-clamp-1'],
+    [false, 'max-two-lines'],
+  ])('clamps the description for AI mode %s with %s', (isAiMode, className) => {
+    mockIsAiMode.mockReturnValue(isAiMode);
+    render(<TableDataCardBody description="test" extraInfo={[]} tags={[]} />);
+
+    expect(RichTextEditorPreviewerV1).toHaveBeenLastCalledWith(
+      expect.objectContaining({ className }),
+      expect.anything()
+    );
+  });
 
   it('Component should render', () => {
     const { getByTestId } = render(

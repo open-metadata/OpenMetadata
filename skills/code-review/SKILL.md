@@ -107,6 +107,7 @@ Now review the implementation quality.
 - [ ] Integration tests for new/changed API endpoints
 - [ ] Jest tests for new/changed React components
 - [ ] Browser tests for new UI page behaviour; Playwright E2E for cross-feature journeys (`.claude/rules/frontend-browser-tests.md`)
+- [ ] Impacted Playwright specs run with `make playwright_affected_run`, or listed as pending
 - [ ] Tests verify behavior, not implementation
 
 **Security:**

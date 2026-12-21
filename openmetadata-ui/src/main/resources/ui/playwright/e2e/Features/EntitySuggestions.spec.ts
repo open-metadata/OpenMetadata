@@ -13,25 +13,6 @@
 import { APIRequestContext, Page } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { DataProduct } from '../../support/domain/DataProduct';
-import { ApiCollectionClass } from '../../support/entity/ApiCollectionClass';
-import { ApiEndpointClass } from '../../support/entity/ApiEndpointClass';
-import { ChartClass } from '../../support/entity/ChartClass';
-import { ContainerClass } from '../../support/entity/ContainerClass';
-import { DashboardClass } from '../../support/entity/DashboardClass';
-import { DashboardDataModelClass } from '../../support/entity/DashboardDataModelClass';
-import { DatabaseClass } from '../../support/entity/DatabaseClass';
-import { DatabaseSchemaClass } from '../../support/entity/DatabaseSchemaClass';
-import { DirectoryClass } from '../../support/entity/DirectoryClass';
-import { FileClass } from '../../support/entity/FileClass';
-import { MetricClass } from '../../support/entity/MetricClass';
-import { MlModelClass } from '../../support/entity/MlModelClass';
-import { PipelineClass } from '../../support/entity/PipelineClass';
-import { SearchIndexClass } from '../../support/entity/SearchIndexClass';
-import { SpreadsheetClass } from '../../support/entity/SpreadsheetClass';
-import { StoredProcedureClass } from '../../support/entity/StoredProcedureClass';
-import { TableClass } from '../../support/entity/TableClass';
-import { TopicClass } from '../../support/entity/TopicClass';
-import { WorksheetClass } from '../../support/entity/WorksheetClass';
 import { GlossaryTerm } from '../../support/glossary/GlossaryTerm';
 import { getApiContext, redirectToHomePage, uuid } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
@@ -50,72 +31,11 @@ type TargetCase = {
   build: () => { target: SuggestionTarget; getFqn: () => string };
 };
 
-const fromEntityClass = <
-  T extends SuggestionTarget & {
-    entityResponseData: { fullyQualifiedName?: string };
-  }
->(
-  target: T
-) => ({
-  target,
-  getFqn: () => target.entityResponseData.fullyQualifiedName ?? '',
-});
-
-// Each case mounts its detail page through a different provider path: the
-// shared entity router, the glossary route, or a page outside React Query.
+// These pages render their own header, which the browser test's entity-page
+// helper does not mount, so they stay covered here. The other entity pages
+// moved to EntitySuggestions.browser.test.tsx and
+// TaskEntityTypeResolutionIT#approvedDescriptionSuggestionAppliesToEntity.
 const TARGETS: TargetCase[] = [
-  { entityType: 'table', build: () => fromEntityClass(new TableClass()) },
-  { entityType: 'topic', build: () => fromEntityClass(new TopicClass()) },
-  {
-    entityType: 'dashboard',
-    build: () => fromEntityClass(new DashboardClass()),
-  },
-  { entityType: 'pipeline', build: () => fromEntityClass(new PipelineClass()) },
-  { entityType: 'mlmodel', build: () => fromEntityClass(new MlModelClass()) },
-  {
-    entityType: 'container',
-    build: () => fromEntityClass(new ContainerClass()),
-  },
-  {
-    entityType: 'searchIndex',
-    build: () => fromEntityClass(new SearchIndexClass()),
-  },
-  {
-    entityType: 'apiEndpoint',
-    build: () => fromEntityClass(new ApiEndpointClass()),
-  },
-  { entityType: 'metric', build: () => fromEntityClass(new MetricClass()) },
-  { entityType: 'chart', build: () => fromEntityClass(new ChartClass()) },
-  {
-    entityType: 'dashboardDataModel',
-    build: () => fromEntityClass(new DashboardDataModelClass()),
-  },
-  {
-    entityType: 'apiCollection',
-    build: () => fromEntityClass(new ApiCollectionClass()),
-  },
-  { entityType: 'database', build: () => fromEntityClass(new DatabaseClass()) },
-  {
-    entityType: 'databaseSchema',
-    build: () => fromEntityClass(new DatabaseSchemaClass()),
-  },
-  {
-    entityType: 'storedProcedure',
-    build: () => fromEntityClass(new StoredProcedureClass()),
-  },
-  {
-    entityType: 'directory',
-    build: () => fromEntityClass(new DirectoryClass()),
-  },
-  { entityType: 'file', build: () => fromEntityClass(new FileClass()) },
-  {
-    entityType: 'spreadsheet',
-    build: () => fromEntityClass(new SpreadsheetClass()),
-  },
-  {
-    entityType: 'worksheet',
-    build: () => fromEntityClass(new WorksheetClass()),
-  },
   {
     entityType: 'dataProduct',
     build: () => {
@@ -152,12 +72,11 @@ test.describe(
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
   () => {
     // PR/merge-queue CI runs one representative entity; nightly and local runs
-    // cover every entity. Metric exercises the router-level provider and the
-    // React Query refresh, which is the path most entity pages take.
+    // cover both.
     for (const { entityType, build } of pickEntityMatrix(
       __filename,
       TARGETS,
-      TARGETS.filter(({ entityType }) => entityType === 'metric')
+      TARGETS.filter(({ entityType }) => entityType === 'dataProduct')
     )) {
       test(`accepting a description suggestion on ${entityType} updates the page without a reload`, async ({
         page,

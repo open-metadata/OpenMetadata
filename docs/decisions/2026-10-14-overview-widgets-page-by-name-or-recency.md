@@ -1,11 +1,11 @@
 # The Domains and Data Products overview widgets page by name or by recency, never by relevance
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-14 (initial)
+- **Revisions:** v1 2026-10-14 (initial) · v2 2026-12-11 (Guard: deleted Playwright specs replaced by their browser tests)
 - **Deciders:** anuj-kumary
 - **Guard:** `useDomainOverview.test.tsx` and `useDataProducts.test.tsx` (page size, `name.keyword`
   and `updatedAt` sorts), `DataProductsOverviewWidget.test.tsx` (the card's sort picks the server
-  order), and `DomainDataProductsWidgets.spec.ts`; the page size itself: reviewer
+  order), and `DomainWidgets.browser.test.tsx`; the page size itself: reviewer
 - **Related:** #34770, #35396, ADR:2026-10-10-data-product-picker-pages-50-and-loads-near-the-end
 
 ## Context
@@ -33,3 +33,7 @@ more than 50 entities, "Most assets" and "Needs attention" rank only the first 5
 revisit, rank across the whole estate: choose the top N from the counts map and fetch those rows
 by FQN, the way the "Empty" bucket does. Specs that assume their entity is on the page would then
 have to filter or search for it instead.
+
+## Amendment: Guard moves to the replacement tests (2026-12-11)
+
+`DomainDataProductsWidgets.spec.ts` was migrated in Governance wave 2a + 2b and deleted under #39985. The Guard now names the test that replaced it. The rule is unchanged.

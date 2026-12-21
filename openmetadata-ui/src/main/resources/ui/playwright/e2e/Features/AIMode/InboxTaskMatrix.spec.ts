@@ -12,6 +12,7 @@
  */
 import { Page } from '@playwright/test';
 import { DOMAIN_TAGS } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { TableClass } from '../../../support/entity/TableClass';
 import {
@@ -396,43 +397,46 @@ test.describe(
   'Inbox task matrix',
   { tag: ['@Features', DOMAIN_TAGS.GOVERNANCE] },
   () => {
-    test('shows a Tag request task in every state', async ({
-      isolatedUserPage: page,
-      matrix,
-    }) => {
-      await openTriage(page);
+    test(
+      'shows a Tag request task in every state',
+      migratedTo.browser(
+        'src/test/browser/tasks/AiInboxTaskPanel.browser.test.tsx'
+      ),
+      async ({ isolatedUserPage: page, matrix }) => {
+        await openTriage(page);
 
-      await test.step('Open: waiting on the viewer, with its own actions', async () => {
-        const panel = await openInboxTask(
-          page,
-          matrix.cells.get(cellKey('tag', 'Open')) as InboxTask
-        );
-        await expect(panel.getByTestId('task-type-badge')).toHaveText(
-          'Tag request'
-        );
-        await expect(panel.getByTestId('task-status-badge')).toContainText(
-          'Pending approval'
-        );
-        await expect(panel.getByTestId('task-approve')).toHaveText(
-          'Approve Tag'
-        );
-        await expect(panel.getByTestId('task-reject')).toHaveText('Reject');
-      });
-
-      for (const state of ['Approved', 'Rejected', 'Cancelled'] as const) {
-        await test.step(`${state}: reads as ${state}, with nothing left to do`, async () => {
+        await test.step('Open: waiting on the viewer, with its own actions', async () => {
           const panel = await openInboxTask(
             page,
-            matrix.cells.get(cellKey('tag', state)) as InboxTask
+            matrix.cells.get(cellKey('tag', 'Open')) as InboxTask
+          );
+          await expect(panel.getByTestId('task-type-badge')).toHaveText(
+            'Tag request'
           );
           await expect(panel.getByTestId('task-status-badge')).toContainText(
-            state
+            'Pending approval'
           );
-          await expect(panel.getByTestId('task-approve')).toHaveCount(0);
-          await expect(panel.getByTestId('task-reject')).toHaveCount(0);
+          await expect(panel.getByTestId('task-approve')).toHaveText(
+            'Approve Tag'
+          );
+          await expect(panel.getByTestId('task-reject')).toHaveText('Reject');
         });
+
+        for (const state of ['Approved', 'Rejected', 'Cancelled'] as const) {
+          await test.step(`${state}: reads as ${state}, with nothing left to do`, async () => {
+            const panel = await openInboxTask(
+              page,
+              matrix.cells.get(cellKey('tag', state)) as InboxTask
+            );
+            await expect(panel.getByTestId('task-status-badge')).toContainText(
+              state
+            );
+            await expect(panel.getByTestId('task-approve')).toHaveCount(0);
+            await expect(panel.getByTestId('task-reject')).toHaveCount(0);
+          });
+        }
       }
-    });
+    );
 
     test('approving a tag request tags the asset', async ({
       isolatedUserPage: page,
@@ -520,63 +524,69 @@ test.describe(
         .toContain(matrix.domain.responseData.id);
     });
 
-    test('approving a tier request sets the new tier', async ({
-      isolatedUserPage: page,
-      matrix,
-    }) => {
-      await openTriage(page);
-      const panel = await openInboxTask(page, matrix.act.tier);
+    test(
+      'approving a tier request sets the new tier',
+      migratedTo.javaIT(
+        'TaskResourceIT#testResolveTierUpdateTaskReplacesTierAndRecordsChange'
+      ),
+      async ({ isolatedUserPage: page, matrix }) => {
+        await openTriage(page);
+        const panel = await openInboxTask(page, matrix.act.tier);
 
-      const resolved = waitForResolve(page, matrix.act.tier.id);
-      await panel.getByTestId('task-approve').click();
-      await resolved;
-      await expect(panel.getByTestId('task-status-badge')).toContainText(
-        'Approved'
-      );
+        const resolved = waitForResolve(page, matrix.act.tier.id);
+        await panel.getByTestId('task-approve').click();
+        await resolved;
+        await expect(panel.getByTestId('task-status-badge')).toContainText(
+          'Approved'
+        );
 
-      await expect
-        .poll(async () =>
-          tierTags(
-            (
-              await readTable<{ tags?: { tagFQN: string }[] }>(
-                matrix.tables.tier,
-                'tags'
-              )
-            ).tags
+        await expect
+          .poll(async () =>
+            tierTags(
+              (
+                await readTable<{ tags?: { tagFQN: string }[] }>(
+                  matrix.tables.tier,
+                  'tags'
+                )
+              ).tags
+            )
           )
-        )
-        .toEqual(['Tier.Tier1']);
-    });
+          .toEqual(['Tier.Tier1']);
+      }
+    );
 
     // A TierUpdate must swap the tier, not add a second one: two mutually
     // exclusive tiers block every later write to the asset.
-    test('approving a tier request replaces the previous tier', async ({
-      isolatedUserPage: page,
-      matrix,
-    }) => {
-      await openTriage(page);
-      const panel = await openInboxTask(page, matrix.act.tierReplace);
+    test(
+      'approving a tier request replaces the previous tier',
+      migratedTo.javaIT(
+        'TaskResourceIT#testResolveTierUpdateTaskReplacesTierAndRecordsChange'
+      ),
+      async ({ isolatedUserPage: page, matrix }) => {
+        await openTriage(page);
+        const panel = await openInboxTask(page, matrix.act.tierReplace);
 
-      const resolved = waitForResolve(page, matrix.act.tierReplace.id);
-      await panel.getByTestId('task-approve').click();
-      await resolved;
-      await expect(panel.getByTestId('task-status-badge')).toContainText(
-        'Approved'
-      );
+        const resolved = waitForResolve(page, matrix.act.tierReplace.id);
+        await panel.getByTestId('task-approve').click();
+        await resolved;
+        await expect(panel.getByTestId('task-status-badge')).toContainText(
+          'Approved'
+        );
 
-      await expect
-        .poll(async () =>
-          tierTags(
-            (
-              await readTable<{ tags?: { tagFQN: string }[] }>(
-                matrix.tables.tierReplace,
-                'tags'
-              )
-            ).tags
+        await expect
+          .poll(async () =>
+            tierTags(
+              (
+                await readTable<{ tags?: { tagFQN: string }[] }>(
+                  matrix.tables.tierReplace,
+                  'tags'
+                )
+              ).tags
+            )
           )
-        )
-        .toEqual(['Tier.Tier1']);
-    });
+          .toEqual(['Tier.Tier1']);
+      }
+    );
 
     test('an incident is acknowledged, then resolved with a reason', async ({
       isolatedUserPage: page,

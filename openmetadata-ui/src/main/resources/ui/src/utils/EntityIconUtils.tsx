@@ -117,6 +117,9 @@ const entityIconMapping: Record<string, ElementType> = {
   contextPlugin: ENTITY_ICON_MAPPER.contextPlugin.icon,
   marketplace: ENTITY_ICON_MAPPER.marketplace.icon,
   dynamicAgent: ENTITY_ICON_MAPPER.dynamicAgent.icon,
+  [EntityType.AI_SKILL]: ENTITY_ICON_MAPPER[EntityType.AI_SKILL].icon,
+  [EntityType.PROMPT_TEMPLATE]:
+    ENTITY_ICON_MAPPER[EntityType.PROMPT_TEMPLATE].icon,
   [EntityType.AI_APPLICATION]:
     ENTITY_ICON_MAPPER[EntityType.AI_APPLICATION].icon,
   [EntityType.LLM_MODEL]: ENTITY_ICON_MAPPER[EntityType.LLM_MODEL].icon,

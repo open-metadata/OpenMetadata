@@ -37,8 +37,14 @@ type Props = {
 };
 
 const SearchEmptyState = ({ query }: Props) => {
-  const { showDeleted, search, queryFilter, quickFilter, browsePath } =
-    query ?? {};
+  const {
+    showDeleted,
+    search,
+    queryFilter,
+    quickFilter,
+    customPropertyFilter,
+    browsePath,
+  } = query ?? {};
   const { tab } = useRequiredParams<{ tab: string }>();
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -46,12 +52,20 @@ const SearchEmptyState = ({ query }: Props) => {
   const { theme } = useApplicationStore();
 
   const isQuery = useMemo(() => {
-    const hasActiveSearchInput = search || queryFilter || quickFilter;
+    const hasActiveSearchInput =
+      search || queryFilter || quickFilter || customPropertyFilter;
 
     return Boolean(
       hasActiveSearchInput || browsePath || showDeleted === 'true'
     );
-  }, [search, queryFilter, quickFilter, browsePath, showDeleted]);
+  }, [
+    search,
+    queryFilter,
+    quickFilter,
+    customPropertyFilter,
+    browsePath,
+    showDeleted,
+  ]);
 
   const noRecordForES = useMemo(() => {
     if (isQuery) {

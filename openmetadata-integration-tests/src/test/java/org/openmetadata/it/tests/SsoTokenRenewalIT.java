@@ -16,15 +16,21 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.Consumer;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.sso.MockRequestJournal.RecordedRequest;
 import org.openmetadata.it.sso.MockResponseGate;
 import org.openmetadata.it.sso.browser.SsoBrowser;
@@ -46,6 +52,11 @@ import org.openmetadata.service.security.session.SessionStatus;
  * Renewing a confidential-client session: each {@code /auth/refresh} redeems the provider refresh
  * token the session keeps for the provider's next ID token. What the provider answers decides
  * whether the session lives on (renewed), ends (rejected) or waits (no verdict).
+ *
+ * <p>The world it relies on: the server gives up on the provider's answer after pac4j's {@code
+ * HttpConstants.DEFAULT_READ_TIMEOUT} (5 s)
+ * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). RN-04 waits a held refresh out;
+ * RN-08 must answer its second refresh before the held first one times out.
  */
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)
@@ -57,6 +68,8 @@ class SsoTokenRenewalIT {
   private static final String SESSION_REVOKED = "Session revoked";
   private static final String NO_ACTIVE_SESSION = "No active session";
   private static final Duration HELD_RESPONSE_ARRIVAL = Duration.ofSeconds(10);
+  // A released answer reaches the mock at once; this only bounds a mock that never answers.
+  private static final Duration RELEASED_RESPONSE_COMPLETION = Duration.ofSeconds(10);
 
   private static MockOidcProvider provider;
   private static SecurityConfigSwap securityConfig;
@@ -100,7 +113,16 @@ class SsoTokenRenewalIT {
     assertTrue(body.get("expiryDuration").asLong() > System.currentTimeMillis());
     assertEquals(1, refreshGrants().size(), "one refresh_token grant per refresh");
     assertEquals(200, loggedInUser(browser, body.get("accessToken").asText()).statusCode());
-    assertEquals(200, browser.post(SsoServer.url(SsoServer.REFRESH_PATH)).statusCode());
+  }
+
+  @Test
+  @DisplayName("RN-01 a refresh is also accepted as a POST")
+  void refreshAcceptsAPost(TestNamespace ns) {
+    SsoBrowser browser = loggedInBrowser(ns, "renewpost");
+
+    HttpResponse<String> refresh = browser.post(SsoServer.url(SsoServer.REFRESH_PATH));
+
+    assertEquals(200, refresh.statusCode(), refresh.body());
   }
 
   @Test
@@ -128,45 +150,43 @@ class SsoTokenRenewalIT {
     assertEquals(grants.get(0).parameter(REFRESH_TOKEN), grants.get(1).parameter(REFRESH_TOKEN));
   }
 
-  @Test
-  @DisplayName("RN-03 a refresh token the provider rejects ends the session")
-  void rejectedRefreshTokenEndsTheSession(TestNamespace ns) {
-    for (String verdict : List.of("invalid_grant", "invalid_token")) {
-      SsoBrowser browser = loggedInBrowser(ns, verdict.replace('_', '-'));
-      String sessionId = sessionId(browser).orElseThrow();
-      provider.answerRefreshesWith(RefreshOutcome.reject(verdict));
+  @ParameterizedTest(name = "RN-03 a refresh token the provider rejects with {0} ends the session")
+  @ValueSource(strings = {"invalid_grant", "invalid_token"})
+  void rejectedRefreshTokenEndsTheSession(String verdict, TestNamespace ns) {
+    SsoBrowser browser = loggedInBrowser(ns, "rejected");
+    String sessionId = sessionId(browser).orElseThrow();
+    provider.answerRefreshesWith(RefreshOutcome.reject(verdict));
 
-      assertEquals(401, refresh(browser).statusCode(), verdict);
+    assertEquals(401, refresh(browser).statusCode());
 
-      assertEquals(SessionStatus.REVOKED, StoredSessions.require(sessionId).getStatus(), verdict);
-      HttpResponse<String> again = refresh(browser);
-      assertEquals(401, again.statusCode());
-      assertTrue(isSessionGoneMessage(again.body()), again.body());
-      provider.answerRefreshesWith(RefreshOutcome.renew());
-    }
+    assertEquals(SessionStatus.REVOKED, StoredSessions.require(sessionId).getStatus());
+    HttpResponse<String> again = refresh(browser);
+    assertEquals(401, again.statusCode());
+    assertTrue(isSessionGoneMessage(again.body()), again.body());
   }
 
-  @Test
-  @DisplayName("RN-04 a provider that gives no verdict keeps the session for a later refresh")
-  void providerWithoutAVerdictKeepsTheSession(TestNamespace ns) {
-    List<RefreshOutcome> noVerdicts =
-        List.of(
-            RefreshOutcome.serverError(),
-            RefreshOutcome.gatewayErrorPage(),
-            RefreshOutcome.reject("unauthorized_client"));
-    for (RefreshOutcome noVerdict : noVerdicts) {
-      SsoBrowser browser = loggedInBrowser(ns, "no-verdict");
-      provider.answerRefreshesWith(noVerdict);
+  @ParameterizedTest(name = "RN-04 a provider answering {0} keeps the session for a later refresh")
+  @MethodSource("answersWithoutAVerdict")
+  void providerWithoutAVerdictKeepsTheSession(RefreshOutcome noVerdict, TestNamespace ns) {
+    SsoBrowser browser = loggedInBrowser(ns, "no-verdict");
+    provider.answerRefreshesWith(noVerdict);
 
-      HttpResponse<String> refused = refresh(browser);
+    HttpResponse<String> refused = refresh(browser);
 
-      assertEquals(503, refused.statusCode(), noVerdict + ": " + refused.body());
-      requireActiveSession(browser);
-      provider.answerRefreshesWith(RefreshOutcome.renew());
-      assertEquals(200, refresh(browser).statusCode(), "renews once the provider answers");
-    }
+    assertEquals(503, refused.statusCode(), refused.body());
+    requireActiveSession(browser);
+    provider.answerRefreshesWith(RefreshOutcome.renew());
+    assertEquals(200, refresh(browser).statusCode(), "renews once the provider answers");
   }
 
+  static Stream<Named<RefreshOutcome>> answersWithoutAVerdict() {
+    return Stream.of(
+        Named.of("a server error", RefreshOutcome.serverError()),
+        Named.of("a gateway error page", RefreshOutcome.gatewayErrorPage()),
+        Named.of("unauthorized_client", RefreshOutcome.reject("unauthorized_client")));
+  }
+
+  /** The server gives up on the held refresh after {@code HttpConstants.DEFAULT_READ_TIMEOUT}. */
   @Test
   @DisplayName("RN-04 a provider that does not answer in time keeps the session")
   void providerThatTimesOutKeepsTheSession(TestNamespace ns) {
@@ -175,10 +195,14 @@ class SsoTokenRenewalIT {
     try {
       HttpResponse<String> refused = refresh(browser);
 
+      assertTrue(gate.awaitArrival(Duration.ZERO), "the refresh reached the held token request");
       assertEquals(503, refused.statusCode(), refused.body());
       requireActiveSession(browser);
     } finally {
       gate.release();
+      // The released answer still mints an ID token; let it land before the next test reads the
+      // provider's last issued token.
+      gate.awaitCompletion(RELEASED_RESPONSE_COMPLETION);
     }
   }
 
@@ -192,22 +216,24 @@ class SsoTokenRenewalIT {
     requireActiveSession(browser);
   }
 
-  @Test
-  @DisplayName("RN-06 a renewal without a usable ID token ends the session")
-  void renewalWithoutAUsableIdTokenEndsTheSession(TestNamespace ns) {
-    List<RefreshOutcome> unusable =
-        List.of(
-            RefreshOutcome.renewWithoutIdToken(),
-            RefreshOutcome.renewWithIdTokenValidFor(Duration.ofSeconds(30)));
-    for (RefreshOutcome outcome : unusable) {
-      SsoBrowser browser = loggedInBrowser(ns, "unusable");
-      String sessionId = sessionId(browser).orElseThrow();
-      provider.answerRefreshesWith(outcome);
+  @ParameterizedTest(name = "RN-06 a renewal with {0} ends the session")
+  @MethodSource("renewalsWithoutAUsableIdToken")
+  void renewalWithoutAUsableIdTokenEndsTheSession(RefreshOutcome unusable, TestNamespace ns) {
+    SsoBrowser browser = loggedInBrowser(ns, "unusable");
+    String sessionId = sessionId(browser).orElseThrow();
+    provider.answerRefreshesWith(unusable);
 
-      assertEquals(401, refresh(browser).statusCode(), outcome.toString());
-      assertEquals(SessionStatus.REVOKED, StoredSessions.require(sessionId).getStatus());
-      provider.answerRefreshesWith(RefreshOutcome.renew());
-    }
+    assertEquals(401, refresh(browser).statusCode());
+
+    assertEquals(SessionStatus.REVOKED, StoredSessions.require(sessionId).getStatus());
+  }
+
+  static Stream<Named<RefreshOutcome>> renewalsWithoutAUsableIdToken() {
+    return Stream.of(
+        Named.of("no ID token", RefreshOutcome.renewWithoutIdToken()),
+        Named.of(
+            "an ID token that expires in 30 s",
+            RefreshOutcome.renewWithIdTokenValidFor(Duration.ofSeconds(30))));
   }
 
   @Test
@@ -229,20 +255,22 @@ class SsoTokenRenewalIT {
         });
   }
 
-  @Test
-  @DisplayName("RN-07 an expired OpenMetadata refresh token or session ends the session")
-  void expiredRefreshTokenOrSessionEndsTheSession(TestNamespace ns) {
-    SsoBrowser expiredToken = loggedInBrowser(ns, "expired-token");
-    SessionStateInjector.expireOmRefreshToken(sessionId(expiredToken).orElseThrow());
-    assertEquals(401, refresh(expiredToken).statusCode());
+  @ParameterizedTest(name = "RN-07 a refresh of {0} is refused")
+  @MethodSource("expiries")
+  void expiredRefreshTokenOrSessionIsRefused(Consumer<String> expire, TestNamespace ns) {
+    SsoBrowser browser = loggedInBrowser(ns, "expired");
+    expire.accept(sessionId(browser).orElseThrow());
 
-    SsoBrowser expiredSession = loggedInBrowser(ns, "expired-session");
-    SessionStateInjector.expireAbsolutely(sessionId(expiredSession).orElseThrow());
-    assertEquals(401, refresh(expiredSession).statusCode());
+    assertEquals(401, refresh(browser).statusCode());
+  }
 
-    SsoBrowser idleSession = loggedInBrowser(ns, "idle-session");
-    SessionStateInjector.expireIdle(sessionId(idleSession).orElseThrow());
-    assertEquals(401, refresh(idleSession).statusCode());
+  static Stream<Named<Consumer<String>>> expiries() {
+    return Stream.of(
+        Named.of(
+            "a session whose OpenMetadata refresh token expired",
+            SessionStateInjector::expireOmRefreshToken),
+        Named.of("a session past its absolute expiry", SessionStateInjector::expireAbsolutely),
+        Named.of("a session past its idle expiry", SessionStateInjector::expireIdle));
   }
 
   @Test
@@ -266,6 +294,8 @@ class SsoTokenRenewalIT {
     try {
       assertTrue(
           gate.awaitArrival(HELD_RESPONSE_ARRIVAL), "the first refresh reached the provider");
+      // From here the held first refresh times out after DEFAULT_READ_TIMEOUT, so the second
+      // refresh must be answered, and the first released, sooner.
 
       HttpResponse<String> second = refresh(browser);
 
@@ -279,18 +309,24 @@ class SsoTokenRenewalIT {
   }
 
   @Test
-  @DisplayName("RN-09 a refresh without a live session says so and keeps a pending login")
-  void refreshWithoutALiveSession(TestNamespace ns) {
+  @DisplayName("RN-09 a refresh without a session cookie says there is no active session")
+  void refreshWithoutASessionCookieIsRefused() {
     HttpResponse<String> noCookie = refresh(new SsoBrowser());
+
     assertEquals(401, noCookie.statusCode());
     assertTrue(noCookie.body().contains(NO_ACTIVE_SESSION), noCookie.body());
+  }
 
+  @Test
+  @DisplayName("RN-09 a refresh during a pending login is refused and keeps the login")
+  void refreshDuringAPendingLoginKeepsIt(TestNamespace ns) {
     signInAs(ns, "pending");
     SsoBrowser midLogin = new SsoBrowser();
     loginUpToCallback(midLogin);
     String pendingSession = sessionId(midLogin).orElseThrow();
 
     assertEquals(401, refresh(midLogin).statusCode());
+
     assertEquals(pendingSession, sessionId(midLogin).orElseThrow(), "the pending login survives");
   }
 

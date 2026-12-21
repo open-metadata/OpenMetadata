@@ -1030,25 +1030,6 @@ export const clickLineageNode = async (page: Page, nodeFqn: string) => {
   await nodeTitle.click();
 };
 
-export const updateLineageConfigFromModal = async (
-  page: Page,
-  config: { upstreamDepth: number; downstreamDepth: number }
-) => {
-  await page.getByTestId('lineage-config').click();
-
-  await page.getByTestId('field-upstream').waitFor({ state: 'visible' });
-
-  await page
-    .getByTestId('field-upstream')
-    .fill(config.upstreamDepth.toString());
-  await page
-    .getByTestId('field-downstream')
-    .fill(config.downstreamDepth.toString());
-
-  await page.getByText('OK').click();
-  await page.getByRole('dialog').waitFor({ state: 'hidden' });
-};
-
 export const expectLineageNodeVisible = async (
   page: Page,
   fqn: string | undefined

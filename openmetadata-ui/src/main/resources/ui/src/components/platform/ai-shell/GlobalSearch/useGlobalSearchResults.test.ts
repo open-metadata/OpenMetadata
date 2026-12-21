@@ -14,13 +14,18 @@ import { act, renderHook } from '@testing-library/react';
 import { EntityFields } from '../../../../enums/AdvancedSearch.enum';
 import { SearchIndex } from '../../../../enums/search.enum';
 import { TaskStatus, TaskType } from '../../../../generated/entity/tasks/task';
+import { User } from '../../../../generated/entity/teams/user';
+import { useApplicationStore } from '../../../../hooks/useApplicationStore';
 import {
   searchEntityTypeCounts,
   searchQuery,
 } from '../../../../rest/searchAPI';
 import { listTasks } from '../../../../rest/tasksAPI';
 import { getEntityNameLabel } from '../../../../utils/EntityNameUtils';
-import { GLOBAL_SEARCH_DEBOUNCE_MS } from './GlobalSearch.constants';
+import {
+  GLOBAL_SEARCH_DEBOUNCE_MS,
+  UNUSED_SOURCE_FIELDS,
+} from './GlobalSearch.constants';
 import { GlobalSearchSourceContribution } from './GlobalSearch.types';
 import { getFacetQueryFilter } from './GlobalSearch.utils';
 import {
@@ -28,6 +33,7 @@ import {
   getEntityRowMeta,
   getFqnParents,
   GlobalSearchQuery,
+  resetAssetEntityTypes,
   useGlobalSearchResults,
 } from './useGlobalSearchResults';
 
@@ -116,6 +122,7 @@ describe('getEntityRowMeta', () => {
 describe('useGlobalSearchResults', () => {
   beforeEach(() => {
     jest.useFakeTimers();
+    resetAssetEntityTypes();
     (chatsSource.search as jest.Mock).mockResolvedValue({
       count: 1,
       rows: [{ id: 'c1', title: 'Chat', icon: null }],
@@ -151,6 +158,7 @@ describe('useGlobalSearchResults', () => {
 
   afterEach(() => {
     jest.useRealTimers();
+    useApplicationStore.setState({ currentUser: undefined });
   });
 
   it('does not search for an empty query', async () => {
@@ -221,20 +229,231 @@ describe('useGlobalSearchResults', () => {
     expect(results.glossaryTerm.rows[0].id).toBe('g1');
     expect(searchQuery).toHaveBeenCalledWith(
       expect.objectContaining({
-        searchIndex: SearchIndex.ALL,
-        queryFilter: {
-          query: {
-            bool: {
-              must: [
-                {
-                  term: { [EntityFields.ENTITY_TYPE_KEYWORD]: 'glossaryTerm' },
-                },
-              ],
-            },
-          },
-        },
+        searchIndex: 'glossaryTerm',
+        queryFilter: undefined,
+        includeAggregations: false,
       })
     );
+  });
+
+  it('shows data assets before the type counts settle', async () => {
+    (searchEntityTypeCounts as jest.Mock).mockReturnValue(
+      new Promise(() => undefined)
+    );
+    const { result } = renderHook(() => useGlobalSearchResults(baseParams));
+    await flushDebounce();
+
+    expect(result.current.results.assets.count).toBe(3);
+    expect(result.current.results.tasks.count).toBe(0);
+    expect(result.current.isLoading).toBe(true);
+    expect(result.current.isCounting).toBe(false);
+  });
+
+  it('keeps the previous list until data assets land', async () => {
+    let resolveAssets: ((value: unknown) => void) | undefined;
+    const { result, rerender } = renderHook(
+      (props: GlobalSearchQuery) => useGlobalSearchResults(props),
+      { initialProps: baseParams }
+    );
+    await flushDebounce();
+    (searchQuery as jest.Mock).mockImplementation(({ searchIndex }) =>
+      searchIndex === SearchIndex.DATA_ASSET
+        ? new Promise((resolve) => {
+            resolveAssets = resolve;
+          })
+        : Promise.resolve(hits(1, [hit('g2', 'glossaryTerm')]))
+    );
+
+    rerender({ ...baseParams, query: 'orders' });
+    await flushDebounce();
+
+    expect(result.current.results.assets.rows[0].id).toBe('t1');
+    expect(result.current.results.glossaryTerm.rows[0].id).toBe('g1');
+
+    await act(async () => {
+      resolveAssets?.(hits(1, [hit('o1', 'table')]));
+    });
+
+    expect(result.current.results.assets.rows[0].id).toBe('o1');
+    expect(result.current.results.glossaryTerm.rows[0].id).toBe('g2');
+  });
+
+  it('loads which types are data assets once, not per query', async () => {
+    const { rerender } = renderHook(
+      (props: GlobalSearchQuery) => useGlobalSearchResults(props),
+      { initialProps: baseParams }
+    );
+    await flushDebounce();
+    rerender({ ...baseParams, query: 'orders' });
+    await flushDebounce();
+
+    const calls = (searchEntityTypeCounts as jest.Mock).mock.calls.map(
+      ([request]) => [request.query, request.searchIndex[0]]
+    );
+
+    expect(calls).toEqual([
+      ['*', SearchIndex.DATA_ASSET],
+      ['customer', SearchIndex.ALL],
+      ['orders', SearchIndex.ALL],
+    ]);
+  });
+
+  it('keeps sources, data assets, other types, then tasks in order whichever lands first', async () => {
+    let resolveAssets: ((value: unknown) => void) | undefined;
+    (searchQuery as jest.Mock).mockImplementation(({ searchIndex }) =>
+      searchIndex === SearchIndex.DATA_ASSET
+        ? new Promise((resolve) => {
+            resolveAssets = resolve;
+          })
+        : Promise.resolve(hits(3, [hit('g1', 'glossaryTerm')]))
+    );
+    const { result } = renderHook(() =>
+      useGlobalSearchResults({ ...baseParams, sources: [chatsSource] })
+    );
+    await flushDebounce();
+    await act(async () => {
+      resolveAssets?.(hits(1, [hit('t1', 'table')]));
+    });
+
+    expect(Object.keys(result.current.results)).toEqual([
+      'chats',
+      'assets',
+      'glossaryTerm',
+      'tasks',
+    ]);
+  });
+
+  it('skips the facet aggregations and the large fields no row reads', async () => {
+    renderHook(() => useGlobalSearchResults(baseParams));
+    await flushDebounce();
+
+    expect(searchQuery).toHaveBeenCalledWith(
+      expect.objectContaining({
+        searchIndex: SearchIndex.DATA_ASSET,
+        excludeSourceFields: UNUSED_SOURCE_FIELDS,
+        includeAggregations: false,
+      })
+    );
+  });
+
+  it('keeps a type tab’s rows while a new query loads, until that type lands', async () => {
+    let resolveGlossary: ((value: unknown) => void) | undefined;
+    const onTab: GlobalSearchQuery = { ...baseParams, filter: 'glossaryTerm' };
+    const { result, rerender } = renderHook(
+      (props: GlobalSearchQuery) => useGlobalSearchResults(props),
+      { initialProps: onTab }
+    );
+    await flushDebounce();
+    (searchQuery as jest.Mock).mockImplementation(({ searchIndex }) =>
+      searchIndex === SearchIndex.DATA_ASSET
+        ? Promise.resolve(hits(1, [hit('o1', 'table')]))
+        : new Promise((resolve) => {
+            resolveGlossary = resolve;
+          })
+    );
+
+    rerender({ ...onTab, query: 'orders' });
+    await flushDebounce();
+
+    expect(result.current.results.glossaryTerm.rows[0].id).toBe('g1');
+    expect(result.current.results.assets.rows[0].id).toBe('t1');
+
+    await act(async () => {
+      resolveGlossary?.(hits(1, [hit('g2', 'glossaryTerm')]));
+    });
+
+    expect(result.current.results.glossaryTerm.rows[0].id).toBe('g2');
+    expect(result.current.results.assets.rows[0].id).toBe('o1');
+  });
+
+  it('reloads which types are data assets when the user changes', async () => {
+    useApplicationStore.setState({ currentUser: { name: 'alice' } as User });
+    const { rerender } = renderHook(
+      (props: GlobalSearchQuery) => useGlobalSearchResults(props),
+      { initialProps: baseParams }
+    );
+    await flushDebounce();
+    useApplicationStore.setState({ currentUser: { name: 'bob' } as User });
+    rerender({ ...baseParams, query: 'orders' });
+    await flushDebounce();
+
+    const assetTypeLoads = (
+      searchEntityTypeCounts as jest.Mock
+    ).mock.calls.filter(([request]) => request.query === '*');
+
+    expect(assetTypeLoads).toHaveLength(2);
+  });
+
+  it('keeps the new user’s data-asset types when the previous user’s load fails late', async () => {
+    const counts = searchEntityTypeCounts as jest.Mock;
+    const original = counts.getMockImplementation();
+    let rejectAlice: ((error: Error) => void) | undefined;
+    counts.mockImplementation((request) =>
+      request.query === '*' && !rejectAlice
+        ? new Promise((_, reject) => {
+            rejectAlice = reject;
+          })
+        : original?.(request)
+    );
+    useApplicationStore.setState({ currentUser: { name: 'alice' } as User });
+    const { rerender } = renderHook(
+      (props: GlobalSearchQuery) => useGlobalSearchResults(props),
+      { initialProps: baseParams }
+    );
+    await flushDebounce();
+    useApplicationStore.setState({ currentUser: { name: 'bob' } as User });
+    rerender({ ...baseParams, query: 'orders' });
+    await flushDebounce();
+    await act(async () => rejectAlice?.(new Error('500')));
+    rerender({ ...baseParams, query: 'customers' });
+    await flushDebounce();
+
+    const assetTypeLoads = counts.mock.calls.filter(
+      ([request]) => request.query === '*'
+    );
+
+    expect(assetTypeLoads).toHaveLength(2);
+  });
+
+  it('clears a previous error as soon as the new query’s data assets land', async () => {
+    (searchQuery as jest.Mock).mockRejectedValue(new Error('500'));
+    (searchEntityTypeCounts as jest.Mock).mockRejectedValue(new Error('500'));
+    (listTasks as jest.Mock).mockRejectedValue(new Error('500'));
+    const { result, rerender } = renderHook(
+      (props: GlobalSearchQuery) => useGlobalSearchResults(props),
+      { initialProps: baseParams }
+    );
+    await flushDebounce();
+
+    expect(result.current.hasError).toBe(true);
+
+    (searchQuery as jest.Mock).mockResolvedValue(hits(1, [hit('o1', 'table')]));
+    (searchEntityTypeCounts as jest.Mock).mockReturnValue(
+      new Promise(() => undefined)
+    );
+    rerender({ ...baseParams, query: 'orders' });
+    await flushDebounce();
+
+    expect(result.current.results.assets.rows[0].id).toBe('o1');
+    expect(result.current.hasError).toBe(false);
+  });
+
+  it('retries loading which types are data assets after a failure', async () => {
+    (searchEntityTypeCounts as jest.Mock).mockRejectedValueOnce(
+      new Error('500')
+    );
+    const { result, rerender } = renderHook(
+      (props: GlobalSearchQuery) => useGlobalSearchResults(props),
+      { initialProps: baseParams }
+    );
+    await flushDebounce();
+
+    expect(result.current.results.glossaryTerm).toBeUndefined();
+
+    rerender({ ...baseParams, query: 'orders' });
+    await flushDebounce();
+
+    expect(result.current.results.glossaryTerm.count).toBe(3);
   });
 
   it('keeps the other sources when one fails', async () => {
@@ -252,6 +471,7 @@ describe('useGlobalSearchResults', () => {
 
   it('shows the error when one source fails and nothing else matched', async () => {
     (searchEntityTypeCounts as jest.Mock).mockRejectedValue(new Error('500'));
+    (searchQuery as jest.Mock).mockResolvedValue(hits(0, []));
     const { result } = renderHook(() => useGlobalSearchResults(baseParams));
     await flushDebounce();
 
@@ -402,6 +622,7 @@ describe('useGlobalSearchResults', () => {
   it('reports an error only when every source fails', async () => {
     (chatsSource.search as jest.Mock).mockRejectedValue(new Error('boom'));
     (searchEntityTypeCounts as jest.Mock).mockRejectedValue(new Error('boom'));
+    (searchQuery as jest.Mock).mockRejectedValue(new Error('boom'));
     (listTasks as jest.Mock).mockRejectedValue(new Error('boom'));
     const { result } = renderHook(() =>
       useGlobalSearchResults({ ...baseParams, sources: [chatsSource] })
@@ -475,19 +696,8 @@ describe('useGlobalSearchResults', () => {
 
     expect(searchQuery).toHaveBeenCalledWith(
       expect.objectContaining({
-        searchIndex: SearchIndex.ALL,
-        queryFilter: {
-          query: {
-            bool: {
-              must: [
-                {
-                  term: { [EntityFields.ENTITY_TYPE_KEYWORD]: 'glossaryTerm' },
-                },
-                ...(getFacetQueryFilter(facets)?.query.bool.must ?? []),
-              ],
-            },
-          },
-        },
+        searchIndex: 'glossaryTerm',
+        queryFilter: getFacetQueryFilter(facets),
       })
     );
     // Another type's filters leave the data asset query unfiltered.

@@ -102,13 +102,6 @@ const TestSuiteDetailsPage = withPageSuspenseFallback(
   )
 );
 
-const AddCustomProperty = withPageSuspenseFallback(
-  React.lazy(
-    () =>
-      import('../Settings/CustomProperty/AddCustomProperty/AddCustomProperty')
-  )
-);
-
 const MarketPlacePage = withPageSuspenseFallback(
   React.lazy(() => import('../../pages/MarketPlacePage/MarketPlacePage'))
 );
@@ -203,6 +196,15 @@ const SparqlPlaygroundPage = withPageSuspenseFallback(
   )
 );
 
+const AIRegistryPage = withPageSuspenseFallback(
+  React.lazy(() => import('../../pages/governance/ai-registry/AIRegistryPage'))
+);
+const AIRegistryDetailPage = withPageSuspenseFallback(
+  React.lazy(
+    () => import('../../pages/governance/ai-registry/AIRegistryDetailPage')
+  )
+);
+
 const OntologyExplorerPage = withPageSuspenseFallback(
   React.lazy(
     () =>
@@ -294,6 +296,15 @@ const IncidentManagerDetailPage = withPageSuspenseFallback(
     () =>
       import(
         '../../pages/IncidentManager/IncidentManagerDetailPage/IncidentManagerDetailPage'
+      )
+  )
+);
+
+const DataContractVersionPage = withPageSuspenseFallback(
+  React.lazy(
+    () =>
+      import(
+        '../../pages/data-contract/DataContractVersionPage/DataContractVersionPage'
       )
   )
 );
@@ -393,6 +404,15 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       <Route
         element={<SparqlPlaygroundPage />}
         path={ROUTES.SPARQL_PLAYGROUND}
+      />
+      <Route element={<AIRegistryPage />} path={ROUTES.AI_REGISTRY} />
+      <Route
+        element={<AIRegistryDetailPage />}
+        path={ROUTES.AI_REGISTRY_DETAIL}
+      />
+      <Route
+        element={<AIRegistryDetailPage />}
+        path={`${ROUTES.AI_REGISTRY_DETAIL}/:tab/:subTab?`}
       />
       <Route
         element={<OntologyExplorerPage />}
@@ -538,10 +558,6 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
       <Route element={<BotDetailsPage />} path={ROUTES.BOTS_PROFILE} />
       <Route element={<TaskDetailsPage />} path={ROUTES.TASK_DETAIL} />
       <Route
-        element={<AddCustomProperty />}
-        path={ROUTES.ADD_CUSTOM_PROPERTY}
-      />
-      <Route
         element={
           <RequestDescriptionPage
             pageTitle={t('message.request-description')}
@@ -633,6 +649,11 @@ const AuthenticatedAppRouter: FunctionComponent = () => {
           path={route}
         />
       ))}
+
+      <Route
+        element={<DataContractVersionPage />}
+        path={ROUTES.DATA_CONTRACT_VERSION}
+      />
 
       <Route
         element={<TestCaseVersionPage />}

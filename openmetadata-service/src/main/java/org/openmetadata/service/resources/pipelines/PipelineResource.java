@@ -31,6 +31,7 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import jakarta.ws.rs.BeanParam;
 import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.DELETE;
 import jakarta.ws.rs.DefaultValue;
@@ -72,10 +73,12 @@ import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.PipelineRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.resources.EntityListSortParams;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.util.EntityUtil.Fields;
+import org.openmetadata.service.util.RestUtil;
 
 @Path("/v1/pipelines")
 @Tag(
@@ -153,11 +156,12 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
           @DefaultValue("non-deleted")
           Include include,
       @Parameter(
-              description = "Sort tasks by. Supported values: 'name' (default), 'ordinalPosition'",
+              description =
+                  "Sort tasks by. Supported values: 'name' (default), 'displayName' (falling back to name), 'ordinalPosition'",
               schema =
                   @Schema(
                       type = "string",
-                      allowableValues = {"name", "ordinalPosition"}))
+                      allowableValues = {"name", "displayName", "ordinalPosition"}))
           @QueryParam("sortBy")
           @DefaultValue("name")
           String sortBy,
@@ -243,10 +247,11 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
               schema = @Schema(implementation = Include.class))
           @QueryParam("include")
           @DefaultValue("non-deleted")
-          Include include) {
+          Include include,
+      @BeanParam EntityListSortParams sort) {
     ListFilter filter = new ListFilter(include).addQueryParam("service", serviceParam);
     return super.listInternal(
-        uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
+        uriInfo, securityContext, fieldsParam, sort.applyTo(filter), limitParam, before, after);
   }
 
   @GET
@@ -681,13 +686,15 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
           @PathParam("fqn")
           String fqn,
       @Parameter(
-              description = "Filter pipeline statues after the given start timestamp",
+              description =
+                  "Return the runs that started at or after this time, in epoch milliseconds",
               schema = @Schema(type = "number"))
           @NotNull
           @QueryParam("startTs")
           Long startTs,
       @Parameter(
-              description = "Filter pipeline statues before the given end timestamp",
+              description =
+                  "Return the runs that started at or before this time, in epoch milliseconds",
               schema = @Schema(type = "number"))
           @NotNull
           @QueryParam("endTs")
@@ -743,7 +750,20 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
               description = "Filter pipeline statuses by maximum duration in milliseconds",
               schema = @Schema(type = "number"))
           @QueryParam("maxDuration")
-          Long maxDuration) {
+          Long maxDuration,
+      @Parameter(
+              description =
+                  "Return only the runs whose key (`timestamp`) is at or after this value. For "
+                      + "clients that look a run up by its key, which is not when it ran",
+              schema = @Schema(type = "number"))
+          @QueryParam("minTimestamp")
+          Long minTimestamp,
+      @Parameter(
+              description =
+                  "Return only the runs whose key (`timestamp`) is at or before this value",
+              schema = @Schema(type = "number"))
+          @QueryParam("maxTimestamp")
+          Long maxTimestamp) {
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
     authorizer.authorize(securityContext, operationContext, getResourceContextByName(fqn));
@@ -758,7 +778,9 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
         search,
         taskStatus,
         minDuration,
-        maxDuration);
+        maxDuration,
+        minTimestamp,
+        maxTimestamp);
   }
 
   @DELETE
@@ -941,6 +963,7 @@ public class PipelineResource extends EntityResource<Pipeline, PipelineRepositor
           @QueryParam("include")
           @DefaultValue("non-deleted")
           Include include) {
+    RestUtil.validateCursors(before, after);
 
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.VIEW_BASIC);

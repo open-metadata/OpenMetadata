@@ -38,6 +38,11 @@ jest.mock(
   () => jest.fn(() => <div />)
 );
 
+// The real tag picker searches tags over the API.
+jest.mock('../../components/common/TagSuggestion/TagSuggestion', () =>
+  jest.fn(() => <div data-testid="tag-suggestion" />)
+);
+
 jest.mock('../../rest/settingConfigAPI', () => ({
   getSettingsByType: jest.fn(),
   updateSettingsConfig: jest.fn(),
@@ -144,5 +149,47 @@ describe('LineageConfigPage', () => {
     expect(
       screen.getByText('message.entity-size-less-than')
     ).toBeInTheDocument();
+  });
+
+  it('adds an architecture layer and saves it', async () => {
+    await act(async () => {
+      render(<LineageConfigPage pageTitle="lineage" />);
+    });
+
+    fireEvent.click(screen.getByTestId('add-architecture-layer'));
+    fireEvent.change(screen.getByTestId('architecture-layer-0-name'), {
+      target: { value: 'bronze' },
+    });
+    fireEvent.change(
+      screen
+        .getByTestId('architecture-layer-0-fqn-patterns')
+        .querySelector('textarea') as HTMLTextAreaElement,
+      { target: { value: '*.*.bronze.*' } }
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('save-button'));
+    });
+
+    expect(updateSettingsConfig).toHaveBeenCalledWith({
+      config_type: 'lineageSettings',
+      config_value: {
+        ...savedConfig,
+        architectureLayers: [{ name: 'bronze', fqnPatterns: ['*.*.bronze.*'] }],
+      },
+    });
+  });
+
+  it('does not save a layer without a name', async () => {
+    await act(async () => {
+      render(<LineageConfigPage pageTitle="lineage" />);
+    });
+
+    fireEvent.click(screen.getByTestId('add-architecture-layer'));
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('save-button'));
+    });
+
+    expect(updateSettingsConfig).not.toHaveBeenCalled();
+    expect(screen.getByTestId('architecture-layers-error')).toBeInTheDocument();
   });
 });

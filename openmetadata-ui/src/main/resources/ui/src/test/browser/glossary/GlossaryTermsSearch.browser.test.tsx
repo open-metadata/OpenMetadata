@@ -14,7 +14,7 @@
 /**
  * Searching a glossary's, or a term's, terms. The page sends the text as
  * typed, scoped to the glossary or term it shows; that the server matches
- * any case, within that scope only, is GlossaryTermResourceIT's job.
+ * any case, within that scope only, is GlossaryTermSearchIT's job.
  */
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';

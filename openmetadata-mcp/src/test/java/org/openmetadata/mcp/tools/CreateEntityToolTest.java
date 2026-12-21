@@ -52,6 +52,7 @@ import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Page;
 import org.openmetadata.schema.entity.data.PageType;
+import org.openmetadata.schema.entity.data.Spreadsheet;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.services.DatabaseService;
@@ -579,6 +580,19 @@ class CreateEntityToolTest {
 
     assertEquals("EntityReference", attribute(described, "glossary").get("type"));
     assertTrue(described.get("alsoRequired").toString().contains("glossary"));
+  }
+
+  @Test
+  void spreadsheetRestParentMapsToTheDirectory() {
+    EntityReference directory = persisted(Entity.DIRECTORY, "drive.folder");
+    EntityReference service = persisted(Entity.DRIVE_SERVICE, "drive");
+    Map<String, Object> input = params(Entity.SPREADSHEET);
+    input.put("attributes", Map.of("service", service, "parent", directory));
+
+    Spreadsheet spreadsheet =
+        (Spreadsheet) authorizedEntity(input, new Spreadsheet(), List.of(directory, service));
+
+    assertEquals(directory.getId(), spreadsheet.getDirectory().getId());
   }
 
   @Test

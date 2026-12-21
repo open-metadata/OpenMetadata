@@ -29,10 +29,13 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.schema.api.lineage.EsLineageData;
+import org.openmetadata.schema.api.lineage.SearchLineageRequest;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -70,6 +73,20 @@ class RootCauseAnalysisToolTest {
     ref.put("type", type);
     ref.put("fqnHash", fqnHash);
     return ref;
+  }
+
+  @Test
+  void downstreamWalkStartsAtTheAnalysedEntity() {
+    UUID rootId = UUID.randomUUID();
+    RootCauseAnalysisTool.RcaRequest request =
+        new RootCauseAnalysisTool.RcaRequest(
+            "svc.db.schema.t", "table", 3, 2, null, false, false, null, null, null, null);
+
+    SearchLineageRequest downstream = RootCauseAnalysisTool.downstreamRequest(request, rootId);
+
+    assertEquals(rootId, downstream.getRootId());
+    assertEquals("table", downstream.getEntityType());
+    assertEquals(2, downstream.getDownstreamDepth());
   }
 
   @Test
@@ -390,5 +407,19 @@ class RootCauseAnalysisToolTest {
 
     String clean = RootCauseAnalysisTool.summarize(fqn, 0, false);
     assertTrue(clean.contains("No failing tests found"), clean);
+  }
+
+  @Test
+  void producerFlagsOnlySoftDeletedNodes() {
+    EntityReference live =
+        new EntityReference().withFullyQualifiedName("svc.db.raw").withType("table");
+    EntityReference deleted =
+        new EntityReference()
+            .withFullyQualifiedName("svc.db.old")
+            .withType("table")
+            .withDeleted(true);
+
+    assertFalse(RootCauseAnalysisTool.producerOf(live).containsKey("deleted"));
+    assertEquals(Boolean.TRUE, RootCauseAnalysisTool.producerOf(deleted).get("deleted"));
   }
 }

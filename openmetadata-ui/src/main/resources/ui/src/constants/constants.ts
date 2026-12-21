@@ -78,6 +78,9 @@ export const LIST_PAGE_SIZE_OPTIONS = [
 ];
 export const GRID_PAGE_SIZE_BASE = 12;
 export const GRID_PAGE_SIZE_OPTIONS = [GRID_PAGE_SIZE_BASE, 24, 48];
+// Installed and marketplace apps are a small set, so their grids use one fixed
+// large page with no size picker (ADR:2026-10-13-ui-page-sizes-lists-15-25-50-grids-12-24-48).
+export const APPLICATIONS_PAGE_SIZE_OPTIONS = [48];
 export const PAGE_SIZE_EXTRA_LARGE = 100;
 export const AGGREGATE_PAGE_SIZE_LARGE = 1000;
 export const ES_MAX_PAGE_SIZE = 10000;
@@ -169,6 +172,8 @@ export const ROUTES = {
   REPORTS: '/reports',
   EXPLORE: '/explore',
   EXPLORE_WITH_TAB: `/explore/${PLACEHOLDER_ROUTE_TAB}`,
+  AI_REGISTRY: '/ai-registry',
+  AI_REGISTRY_DETAIL: `/ai-registry/${PLACEHOLDER_ROUTE_ENTITY_TYPE}/${PLACEHOLDER_ROUTE_FQN}`,
   ONTOLOGY_EXPLORER: '/governance/ontology',
   SPARQL_PLAYGROUND: '/governance/sparql',
   WORKFLOWS: '/workflows',
@@ -234,6 +239,7 @@ export const ROUTES = {
   ENTITY_DETAILS_WITH_SUB_TAB: `/${PLACEHOLDER_ROUTE_ENTITY_TYPE}/${PLACEHOLDER_ROUTE_FQN}/${PLACEHOLDER_ROUTE_TAB}/${PLACEHOLDER_ROUTE_SUB_TAB}`,
   ENTITY_VERSION_DETAILS: `/${PLACEHOLDER_ROUTE_ENTITY_TYPE}/${PLACEHOLDER_ROUTE_FQN}/versions/${PLACEHOLDER_ROUTE_VERSION}`,
   ENTITY_VERSION_DETAILS_WITH_TAB: `/${PLACEHOLDER_ROUTE_ENTITY_TYPE}/${PLACEHOLDER_ROUTE_FQN}/versions/${PLACEHOLDER_ROUTE_VERSION}/${PLACEHOLDER_ROUTE_TAB}`,
+  DATA_CONTRACT_VERSION: `/dataContract/${PLACEHOLDER_ROUTE_FQN}/versions/${PLACEHOLDER_ROUTE_VERSION}`,
 
   CREATE_USER: '/create-user',
   CREATE_USER_WITH_BOT: `/create-user/${PLACEHOLDER_USER_BOT}`,
@@ -281,8 +287,6 @@ export const ROUTES = {
   GLOSSARY_TERMS_VERSION: `/glossary-term/${PLACEHOLDER_ROUTE_ID}/versions/${PLACEHOLDER_ROUTE_VERSION}`,
   GLOSSARY_TERMS_VERSION_TAB: `/glossary-term/${PLACEHOLDER_ROUTE_ID}/versions/${PLACEHOLDER_ROUTE_VERSION}/${PLACEHOLDER_ROUTE_TAB}`,
   BOTS_PROFILE: `/bots/${PLACEHOLDER_ROUTE_FQN}`,
-
-  ADD_CUSTOM_PROPERTY: `/custom-properties/${PLACEHOLDER_ROUTE_ENTITY_TYPE}/add-field`,
 
   // Query Routes
   QUERY_FULL_SCREEN_VIEW: `/query-view/${PLACEHOLDER_ROUTE_FQN}/${PLACEHOLDER_ROUTE_QUERY_ID}`,
@@ -434,6 +438,7 @@ export const ENTITY_PATH = {
   column: 'tableColumn',
   topicFields: 'topicField',
   aiApplications: 'aiApplication',
+  aiSkills: 'aiSkill',
   llmModels: 'llmModel',
   mcpServers: 'mcpServer',
   agentExecutions: 'agentExecution',

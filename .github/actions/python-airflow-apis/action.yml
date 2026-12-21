@@ -1,5 +1,5 @@
 name: Run Airflow API tests
-description: Start an OpenMetadata test stack, run the Airflow APIs suite, and report its results.
+description: Validate the dependency lock, then run and report the API test suite.
 inputs:
   python-version:
     description: Python interpreter for the API tests.
@@ -13,6 +13,16 @@ inputs:
 runs:
   using: composite
   steps:
+    - uses: ./.github/actions/setup-python
+      with:
+        python-version: ${{ inputs.python-version }}
+    - name: Check Airflow API lock
+      id: lock
+      shell: bash
+      run: >-
+        "$OM_UV_EXECUTABLE" run --no-project --isolated --python "$(command -v python)"
+        --with "tomli==2.5.0; python_version < '3.11'"
+        python .github/scripts/check_airflow_api_lock.py
     - name: Restore Maven dependencies
       if: inputs.use-backend-image != 'true'
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -27,9 +37,6 @@ runs:
         use-backend-image: ${{ inputs.use-backend-image }}
         args: -m no-ui -i false -s ${{ inputs.use-backend-image }}
         maven-args: -Dmaven.test.skip=true
-    - uses: ./.github/actions/setup-python
-      with:
-        python-version: ${{ inputs.python-version }}
     - name: Prepare generated models
       run: |
         sudo make install_antlr_cli
@@ -48,7 +55,7 @@ runs:
         make -C openmetadata-airflow-apis test ARGS="${args[*]}" 2>&1 | tee openmetadata-airflow-apis/airflow-apis-test-run.log
       shell: bash
     - name: Report test results
-      if: ${{ always() }}
+      if: ${{ always() && steps.lock.outcome == 'success' }}
       uses: ./.github/actions/report-test-results
       with:
         step-outcome: ${{ steps.tests.outcome }}

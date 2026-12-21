@@ -30,6 +30,9 @@ from ..features.database.source import SqlSourceBaseline, TableSeed
 NATIVE_TABLE = "all_datatypes"
 NATIVE_VIEW = "view_all_datatypes"
 PARTITIONED_TABLE = "persons"
+# v1's `SELECT *` view over persons: the stored definition names no column, so its
+# column lineage has to come from expanding the star against the base table.
+STAR_VIEW = "view_persons"
 ACTIVE_CUSTOMER_PROCEDURE = "usp_active_customer_count"
 
 # The 30-YEAR TIME-UNIT window v1 configured, kept so the seeds, the profiler
@@ -218,6 +221,7 @@ def build_mssql_baseline(schema: str, *, reference_date: date) -> SqlSourceBasel
             # Columns are projected by name rather than with SELECT *, so the stored
             # view definition carries every column edge on its own.
             f"CREATE VIEW {owned}.{NATIVE_VIEW} AS SELECT {native_columns} FROM {owned}.{NATIVE_TABLE}",
+            f"CREATE VIEW {owned}.{STAR_VIEW} AS SELECT * FROM {owned}.{PARTITIONED_TABLE}",
             # Named usp_ rather than sp_: the connector's default stored-procedure
             # filter excludes ^sp_, ^xp_ and ^ms_.
             f"""

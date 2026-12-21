@@ -93,6 +93,12 @@ public final class SearchGateway {
     return execute(new ReadOperation.Search(request), scope);
   }
 
+  public Response search(
+      SearchRequest request, AccessScope scope, SearchAccessDecision searchAccessDecision)
+      throws IOException {
+    return execute(new ReadOperation.Search(request, searchAccessDecision), scope);
+  }
+
   public SearchResultListMapper searchForExport(SearchRequest request, AccessScope scope)
       throws IOException {
     return execute(new ReadOperation.SearchForExport(request), scope);
@@ -173,6 +179,11 @@ public final class SearchGateway {
     return execute(
         new ReadOperation.DataInsightChart(DataInsightChartQuery.of(chart, start, end, live)),
         scope);
+  }
+
+  /** Whether a read in {@code scope} is filtered by the caller's search policy. */
+  public boolean filtersRows(AccessScope scope) {
+    return policies.filtersRows(scope);
   }
 
   private void requireExactWhenNeeded(ReadOperation<?> operation, ReadPolicy policy) {

@@ -19,11 +19,10 @@
 #   * `playwright-summary`    — the required PR check + PR-comment
 #                               payload uploader (comment forwarding lives
 #                               in playwright-postgresql-pr-comment.yml).
-#   * `refresh-timing-baseline` — full workflow_dispatch on main; direct commit
-#                                 that keeps `.github/playwright/timing-baseline.json`
-#                                 fresh from that run (merge groups upload no
-#                                 timing metrics, so they cannot feed it)
-#                                 (materiality-gated; see the job comment).
+#   * `refresh-timing-baseline` — daily scheduled run, or a full dispatch, on
+#                                 main; keeps the timing baseline on
+#                                 `ci/playwright-timing` fresh (see the job
+#                                 comment).
 #
 # Reusable jobs are reported as `<caller-job> / <sub-job>` — GH always
 # prefixes — so a required check named `playwright-summary` could never
@@ -37,6 +36,8 @@
 name: Postgresql PR Playwright E2E Tests
 on:
   merge_group:
+  # No push trigger: the queue runs the specs each merge affects, and the daily run
+  # below covers the rest (ADR:2026-12-04-playwright-specs-are-selected-by-product-area-and-the-queue-runs-the-plan).
   # Daily full run on main. Merge groups upload no timing metrics, so this (plus manual
   # full dispatches) is what feeds ci/playwright-timing and the full-suite timing
   # artifacts PR planning downloads.
@@ -158,9 +159,6 @@ jobs:
       # Reads shard annotations for the merge-queue flaky alert.
       checks: read
       contents: read
-      # For the budget-breach tracked issue (Signal Playwright budget
-      # breaches step below).
-      issues: write
     steps:
       - name: Gate verified merge-group shards
         if: ${{ github.event_name == 'merge_group' }}
@@ -296,8 +294,8 @@ jobs:
         with:
           persist-credentials: false
 
-      # Shadow mode runs the full suite in the queue; this records whether any
-      # failed test fell outside the computed plan (an escape).
+      # Shadow mode runs the full suite; this records whether any failed test
+      # fell outside the computed plan (an escape).
       - name: Download the Playwright selection
         id: download-selection
         if: ${{ always() && github.event_name == 'merge_group' }}
@@ -376,13 +374,6 @@ jobs:
         continue-on-error: true
         run: python3 .github/scripts/keep_latest_playwright_attempt.py results
 
-      # Diagnostic: log the actual on-disk layout the renderer sees. The
-      # explicit merge-multiple pin above matches the documented default,
-      # so if single-shard runs still fail the same way we need this
-      # trace to see whether download-artifact placed files at
-      # `results/playwright-results-json-<shardId>/results.json` (expected)
-      # or somewhere else. Remove once single-shard runs are consistently
-      # green.
       - name: Validate and normalize execution artifacts
         id: normalize-results
         # Checks every shard's results came from this commit and run, collapses
@@ -393,18 +384,6 @@ jobs:
         env:
           EXPECTED_HEAD_SHA: ${{ github.sha }}
         run: node .github/scripts/normalize_playwright_artifacts.cjs results "$EXPECTED_HEAD_SHA"
-
-      - name: Diagnose downloaded results layout
-        if: ${{ always() && github.event_name != 'merge_group' && needs.playwright.outputs.playwright_ci_result != 'skipped' }}
-        continue-on-error: true
-        run: |
-          echo "=== results/ tree ==="
-          ls -laR results 2>&1 || echo "(results/ does not exist)"
-          echo
-          echo "=== expected shardIds (from plan-playwright.matrix) ==="
-          echo '${{ needs.playwright.outputs.plan_playwright_matrix }}' \
-            | jq -r '.include[].shardId' \
-            || echo "(jq parse failed)"
 
       - name: Setup Node.js
         id: setup-node
@@ -437,7 +416,7 @@ jobs:
         continue-on-error: true
         working-directory: openmetadata-ui/src/main/resources/ui
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           timeout --foreground --signal=TERM --kill-after=30s 5m \
             yarn install --mode=skip-build --immutable
 
@@ -553,20 +532,11 @@ jobs:
       # check (see evaluate_playwright_performance.py — run 32500973433
       # ejected a PR with zero test failures); instead every breach is:
       #   * a ::warning annotation on this run,
-      #   * a section in the job summary,
-      #   * an upsert into the tracked issue "Playwright CI over time budget"
-      #     (merge_group full runs only, comment throttled to one per 20 h)
-      # so capacity problems page a human through the issue, not by ejecting
-      # innocent PRs from the merge queue.
+      #   * a section in the job summary.
       - name: Signal Playwright budget breaches
         id: budget-signal
         if: ${{ always() && github.event_name != 'merge_group' && needs.playwright.outputs.gate_should_run == 'true' && needs.playwright.outputs.playwright_ci_result != 'skipped' }}
         continue-on-error: true
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          EXECUTION_MODE: ${{ needs.playwright.outputs.detect_changes_mode }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          ISSUE_TITLE: "Playwright CI over time budget"
         run: |
           performance="$RUNNER_TEMP/playwright-timing-history/playwright-performance.json"
           [[ -f "$performance" ]] || { echo "No performance payload; nothing to signal."; exit 0; }
@@ -601,36 +571,8 @@ jobs:
             [[ -n "$detail_lines" ]] && echo "$detail_lines"
             [[ -n "$plain_lines" ]] && echo "$plain_lines"
             echo
-            echo "Budget breaches do not fail this check; investigate via the tracked issue."
+            echo "Budget breaches do not fail this check."
           } >> "$GITHUB_STEP_SUMMARY"
-
-          # Tracked issue: only authoritative (merge_group + full) runs feed
-          # it — PR-time targeted runs measure a subset and would be noise.
-          if [[ "${GITHUB_EVENT_NAME}" != "merge_group" || "$EXECUTION_MODE" != "full" ]]; then
-            exit 0
-          fi
-
-          body=$(printf 'Latest breach: [run %s](%s)\n\n%s\n%s\n\nThe merge-queue check stays green on budget breaches; this issue is the signal. Investigate shard packing (`build_playwright_shards.py`), the timing baseline, or runaway specs. Close when runs stay within budget.\n' \
-            "${GITHUB_RUN_ID}" "$RUN_URL" "$detail_lines" "$plain_lines")
-
-          existing=$(gh issue list --state open --search "in:title \"$ISSUE_TITLE\"" \
-            --json number,title --jq --arg t "$ISSUE_TITLE" '[.[] | select(.title == $t)][0].number // empty')
-          if [[ -z "$existing" ]]; then
-            gh issue create --title "$ISSUE_TITLE" --body "$body"
-            echo "Opened budget-breach issue."
-          else
-            # Throttle: at most one comment per 20 h so a breached week does
-            # not bury the issue in per-run comments.
-            last_comment=$(gh issue view "$existing" --json comments \
-              --jq '.comments[-1].createdAt // ""')
-            cutoff=$(date -u -d '20 hours ago' +%FT%TZ)
-            if [[ -z "$last_comment" || "$last_comment" < "$cutoff" ]]; then
-              gh issue comment "$existing" --body "$body"
-              echo "Commented on budget-breach issue #$existing."
-            else
-              echo "Issue #$existing already updated within 20 h; skipping comment."
-            fi
-          fi
 
       - name: Upload timing history
         id: upload-timing-history
@@ -715,8 +657,6 @@ jobs:
           REPORT_UPLOAD_OUTCOME: ${{ steps.upload-report.outcome }}
           REPORT_DURATION_OUTCOME: ${{ steps.record-report-duration.outcome }}
           REPORT_HISTORY_OUTCOME: ${{ steps.upload-timing-history.outcome }}
-          E2E_CHANGED: ${{ needs.playwright.outputs.check_changes_e2e }}
-          DOCKER_COMPOSE_CHANGED: ${{ needs.playwright.outputs.check_changes_docker_compose }}
           EXPECTED_MATRIX: ${{ needs.playwright.outputs.plan_playwright_matrix }}
           COMMENT_PAYLOAD_PATH: ${{ runner.temp }}/playwright-pr-comment/summary.json
         with:
@@ -736,35 +676,6 @@ jobs:
           retention-days: 5
           if-no-files-found: ignore
 
-  # Auto-refresh the checked-in timing baseline from successful full-mode
-  # workflow_dispatch runs on main. Merge groups upload no timing metrics (their
-  # shards verify coverage locally), so they cannot be the source. Without this, `.github/playwright/timing-baseline.json`
-  # only gets updated by hand — and it drifts fast (see PR #30871 for the
-  # 12-day, 23%-dead-title snapshot that triggered this workflow addition).
-  #
-  # COMMITS DIRECTLY TO MAIN (no PR). The previous auto-PR design
-  # deadlocked with the merge queue: the refresh PR had to pass through the
-  # very queue whose activity kept invalidating it, and concurrent refresh
-  # runs raced on the bot branch (`cannot lock ref`, run 32354038772). A
-  # data-only JSON regenerated from a known-good run doesn't need review —
-  # the guards below are the review. `[skip ci]` keeps the push from
-  # burning a CI cycle; note any push to main still resets in-flight
-  # merge-queue entries, which is why the materiality threshold exists.
-  #
-  # Guards:
-  #   * workflow_dispatch on main only (merge groups upload no timing metrics;
-  #     a PR run is not a known-good snapshot of main)
-  #   * full execution mode only (targeted PR plans do not exercise every
-  #     spec — a targeted refresh would lose coverage)
-  #   * playwright-summary success only (no partial data on gate failures)
-  #   * a drift cap in refresh_timing_baseline.py refuses > 40 % churn as
-  #     a safety valve against an accidentally-broken source run
-  #   * a materiality threshold (--min-materiality-percent) skips commits
-  #     for run-to-run jitter — only structural changes (files gained or
-  #     lost, zero-duration entries recovering) or ≥ 10 % of entries
-  #     drifting/shifting significantly produce a commit
-  #   * fetch → regenerate → push retry loop (3 attempts) absorbs races
-  #     with the queue landing merges mid-refresh
   # After each full run on main, record what main itself does not reliably
   # pass and alert #pw-health on any failure or flaky pass (failed first, passed
   # on retry). #ci-cleanup is reserved for merge-queue failures. The flake baseline lives next to the timing
@@ -932,6 +843,53 @@ jobs:
           errors: true
           payload-file-path: ${{ runner.temp }}/slack.json
 
+  # `main-health` skips a run whose shards never started, so a broken build, plan or
+  # fixture would leave main untested for a day with no alert. This posts it.
+  main-setup-failure:
+    name: Main setup failure
+    needs: [playwright]
+    if: |
+      always() &&
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' &&
+      needs.playwright.result == 'failure' &&
+      needs.playwright.outputs.playwright_ci_result == 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      - name: Build the Slack message
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.conclusion == "failure" and .name != "playwright-summary") | .name' || true)
+          # C0C008ZAK0V is #pw-health.
+          # shellcheck disable=SC2016 # \(...) is jq interpolation, not shell
+          jq -n --arg channel C0C008ZAK0V --arg jobs "$jobs" --arg run "$RUN_URL" '
+            {channel: $channel, text: ([
+              ":red_circle: *Playwright on main* — setup failed, so no tests ran"
+            ] + [$jobs | split("\n")[] | select(length > 0) | "• FAILED `\(.)`"]
+              + ["<\($run)|run>"] | join("\n"))}' > "$RUNNER_TEMP/slack.json"
+
+      - name: Post to Slack
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
+        with:
+          method: chat.postMessage
+          token: ${{ secrets.COLLATE_BOT_SLACK_TOKEN }}
+          errors: true
+          payload-file-path: ${{ runner.temp }}/slack.json
+
+  # Refresh the timing baseline the shard planner balances on. It drifts fast (PR
+  # #30871 found a 12-day-old snapshot with 23 % dead titles). Merge groups upload
+  # no timing metrics, so the daily scheduled run (or a full dispatch) on main is
+  # the source.
+  #
+  # Guards: full mode only, playwright-summary success only, a drift cap that refuses
+  # > 40 % churn, and --min-materiality-percent to skip run-to-run jitter.
   refresh-timing-baseline:
     name: Refresh timing baseline
     needs: [playwright, playwright-summary]

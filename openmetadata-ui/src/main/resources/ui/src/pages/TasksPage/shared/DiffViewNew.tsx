@@ -35,7 +35,7 @@ export const DiffViewNew = ({
     const checkHeight = () => {
       if (contentRef.current) {
         const computedStyle = window.getComputedStyle(contentRef.current);
-        const lineHeight = parseInt(computedStyle.lineHeight, 10);
+        const lineHeight = Number.parseInt(computedStyle.lineHeight, 10);
 
         // Force the content to be unclamped temporarily for measurement
         (contentRef.current.style as unknown as Record<string, string>)[

@@ -7,6 +7,7 @@ import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
@@ -57,6 +58,16 @@ public final class SearchIndexRetryQueue {
         entity.getFullyQualifiedName(),
         entityType,
         withPropagationContext(failureReason, propagationChangeDescription));
+  }
+
+  /** As above, for an entity known only by its reference. */
+  public static void enqueueWithPropagation(
+      EntityReference entity, ChangeDescription propagationChangeDescription, String reason) {
+    enqueue(
+        String.valueOf(entity.getId()),
+        entity.getFullyQualifiedName(),
+        entity.getType() == null ? "" : entity.getType(),
+        withPropagationContext(reason, propagationChangeDescription));
   }
 
   public static void enqueueWithPropagation(

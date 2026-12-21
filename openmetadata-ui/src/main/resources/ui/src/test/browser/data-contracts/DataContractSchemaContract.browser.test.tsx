@@ -15,7 +15,8 @@
  * A data contract on a database schema, from
  * playwright/e2e/Pages/DataContractSchemaContract.spec.ts: links to the
  * contract land on its asset's Contract tab, a table shows an inherited schema
- * contract (and, with none, offers to add one), and the asset activity feeds
+ * contract (and, with none, offers to add one), its contract header carries
+ * the APPROVED stamp only when approved, and the asset activity feeds
  * show and link the contract's events. Real pages; only the network is
  * mocked. That only an approved schema contract is inherited, and what the
  * server answers, is
@@ -177,6 +178,29 @@ describe('Data contract on a database schema', suiteTimeout(120_000), () => {
       .toHaveTextContent(SCHEMA_CONTRACT.name);
     await expect.element(headerIcon()).toBeVisible();
   });
+
+  test.each([
+    [EntityStatus.Approved, true],
+    [EntityStatus.Draft, false],
+    [EntityStatus.InReview, false],
+    [EntityStatus.Rejected, false],
+  ])(
+    'a table contract in %s shows the APPROVED stamp: %s',
+    async (status, stamped) => {
+      serveDataContracts(TABLE, contractOn(TABLE, 'table_contract', status));
+      await mountEntityPage(entityConfig('Table'), ADMIN);
+      await openContractTab();
+
+      await expect
+        .element(page.getByTestId('contract-header-container'), {
+          timeout: scaled(30_000),
+        })
+        .toHaveTextContent(status);
+
+      const stamp = expect.element(page.getByTestId('contract-approved-stamp'));
+      await (stamped ? stamp.toBeVisible() : stamp.not.toBeInTheDocument());
+    }
+  );
 
   test('a table with no contract offers to add one', async () => {
     serveDataContracts(TABLE);

@@ -17,6 +17,7 @@ The rule: ADR:2026-10-28-page-behaviour-is-tested-in-vitest-browser-mode-and-e2e
 | A page or feature with its real children: paging, search, sort, URL state, forms and validation, permission-driven controls, pickers, empty/error states, visuals | **Browser test** (`*.browser.test.tsx`) |
 | What the API does: CRUD, PATCH semantics, permissions, cursors, search results, propagation | Java IT (`openmetadata-integration-tests`) |
 | A journey across features against a real server; the real search index, cross-page state, auth/SSO, async jobs, the production build | Playwright (`playwright/e2e/**`) |
+| A change made through the UI then checked (reload, re-open, another user, list refresh), or a shipped role (Data Consumer, Data Steward) | Playwright, never tagged `migratedTo` (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright) |
 
 A Playwright test must fail for a reason no cheaper layer could catch. If the assertion would still mean
 something with the backend mocked, write a browser test. If it would still mean something without a

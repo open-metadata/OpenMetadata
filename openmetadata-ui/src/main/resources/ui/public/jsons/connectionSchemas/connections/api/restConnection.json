@@ -7,9 +7,7 @@
     "restType": {
       "description": "REST API type",
       "type": "string",
-      "enum": [
-        "Rest"
-      ],
+      "enum": ["Rest"],
       "default": "Rest"
     }
   },
@@ -19,13 +17,11 @@
       "description": "REST API Type",
       "default": "Rest",
       "type": "string",
-      "enum": [
-        "Rest"
-      ]
+      "enum": ["Rest"]
     },
     "openAPISchemaConnection": {
       "title": "OpenAPI Schema Connection",
-      "description": "OpenAPI Schema source config. Either a URL or a file path must be provided.",
+      "description": "OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with awsCredentials).",
       "oneOf": [
         {
           "title": "OpenAPISchemaURL",
@@ -41,9 +37,7 @@
               "format": "uri"
             }
           },
-          "required": [
-            "openAPISchemaURL"
-          ],
+          "required": ["openAPISchemaURL"],
           "additionalProperties": false
         },
         {
@@ -59,9 +53,7 @@
               "type": "string"
             }
           },
-          "required": [
-            "openAPISchemaFilePath"
-          ],
+          "required": ["openAPISchemaFilePath"],
           "additionalProperties": false
         },
         {
@@ -140,15 +132,10 @@
                 }
               },
               "additionalProperties": false,
-              "required": [
-                "awsRegion"
-              ]
+              "required": ["awsRegion"]
             }
           },
-          "required": [
-            "openAPISchemaS3URL",
-            "awsCredentials"
-          ],
+          "required": ["openAPISchemaS3URL", "awsCredentials"],
           "additionalProperties": false
         }
       ]
@@ -218,11 +205,7 @@
       "title": "Verify SSL",
       "javaType": "org.openmetadata.schema.security.ssl.VerifySSL",
       "type": "string",
-      "enum": [
-        "no-ssl",
-        "ignore",
-        "validate"
-      ]
+      "enum": ["no-ssl", "ignore", "validate"]
     },
     "sslConfig": {
       "title": "SSL Config",
@@ -242,11 +225,7 @@
               "description": "The CA certificate used for SSL validation.",
               "type": "string",
               "format": "password",
-              "accept": [
-                ".pem",
-                ".crt",
-                ".cer"
-              ],
+              "accept": [".pem", ".crt", ".cer"],
               "uiFieldType": "fileOrInput"
             },
             "sslCertificate": {
@@ -254,11 +233,7 @@
               "description": "The SSL certificate used for client authentication.",
               "type": "string",
               "format": "password",
-              "accept": [
-                ".pem",
-                ".crt",
-                ".cer"
-              ],
+              "accept": [".pem", ".crt", ".cer"],
               "uiFieldType": "fileOrInput"
             },
             "sslKey": {
@@ -266,11 +241,7 @@
               "description": "The private key associated with the SSL certificate.",
               "type": "string",
               "format": "password",
-              "accept": [
-                ".pem",
-                ".crt",
-                ".cer"
-              ],
+              "accept": [".pem", ".crt", ".cer"],
               "uiFieldType": "fileOrInput"
             }
           }
@@ -285,7 +256,5 @@
     }
   },
   "additionalProperties": false,
-  "required": [
-    "openAPISchemaConnection"
-  ]
+  "required": ["openAPISchemaConnection"]
 }

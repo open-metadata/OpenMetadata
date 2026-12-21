@@ -78,6 +78,9 @@ List the user-visible scenarios this PR exercises. Example:
 - [ ] Not applicable (no backend API changes).
 - Files added/updated:
 
+(For now the integration tests run nightly and on a `java` dispatch, not in the merge queue:
+ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit. Delete
+these three lines when they are back in the merge queue.)
 PR checks run only the Java unit tests; the integration tests run in the merge queue and JavaUIIT /
 search-it nightly. For PR creation, record focused checks and list broader checks as pending. Merge readiness
 requires the full impacted plan. Tests are selected from
@@ -107,7 +110,7 @@ and post `target/java-tests/local-pr-results-details.md` as a PR comment.
 - [ ] Not applicable (no UI changes).
 - Files added/updated:
 
-PR checks do not run Playwright; the merge queue runs the full suite. Before requesting review, run
+PR checks do not run Playwright; the merge queue runs only the specs the plan selects. Before requesting review, run
 the specs impacted by this PR locally (selected from `.github/playwright/impact-map.json`):
 
   make playwright_affected                            # list the impacted specs + the command

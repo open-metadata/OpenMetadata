@@ -22,13 +22,38 @@ import org.openmetadata.schema.utils.JsonUtils;
  * The value each field of a setting takes when the stored JSON leaves it out: the schema default
  * the generated class initializes it with.
  */
-final class SchemaDefaults {
+public final class SchemaDefaults {
   private SchemaDefaults() {}
 
   /** Defaults for every object present in {@code shape}, nested objects included. */
   static JsonNode of(Class<?> valueClass, JsonNode shape) {
     Object defaults = JsonUtils.convertValueLenient(skeletonOf(shape), valueClass);
     return JsonUtils.valueToTree(defaults);
+  }
+
+  /**
+   * {@code value} as the server reads it, with the defaults of every object present in it or in
+   * {@code shape}, so an object a write adds compares with its defaults rather than with nothing.
+   */
+  public static <T> T filledIn(JsonNode value, JsonNode shape, Class<T> valueClass) {
+    return JsonUtils.convertValueLenient(overlaid(skeletonOf(shape), value), valueClass);
+  }
+
+  private static ObjectNode overlaid(ObjectNode skeleton, JsonNode value) {
+    if (value instanceof ObjectNode objectValue) {
+      objectValue
+          .fields()
+          .forEachRemaining(
+              field -> {
+                JsonNode inSkeleton = skeleton.get(field.getKey());
+                skeleton.set(
+                    field.getKey(),
+                    inSkeleton instanceof ObjectNode objectInSkeleton && field.getValue().isObject()
+                        ? overlaid(objectInSkeleton, field.getValue())
+                        : field.getValue());
+              });
+    }
+    return skeleton;
   }
 
   /** The objects of {@code shape} with their fields left out. */

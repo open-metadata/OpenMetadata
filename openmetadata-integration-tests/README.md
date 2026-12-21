@@ -207,5 +207,4 @@ PRs. Each setup is a job that runs its lanes. In the merge queue the required
 `backend-checks-status` check fails when a selected setup does not succeed:
 
 - `it-mysql-elasticsearch` - MySQL + Elasticsearch
-- `it-postgres-opensearch` - PostgreSQL + OpenSearch
-- `it-postgres-elasticsearch-redis` - PostgreSQL + Elasticsearch + Redis cache
+- `it-postgres-opensearch-redis` - PostgreSQL + OpenSearch + Redis cache

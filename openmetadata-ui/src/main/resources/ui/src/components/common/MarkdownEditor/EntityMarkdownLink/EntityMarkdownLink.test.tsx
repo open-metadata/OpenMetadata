@@ -51,7 +51,7 @@ jest.mock('../../PopOverCard/EntityPopOverCard', () => ({
   ),
 }));
 
-const mockHasEntityLink = jest.fn().mockReturnValue(false);
+const mockIsPagelessEntityType = jest.fn().mockReturnValue(false);
 const mockGetEntityLink = jest.fn(
   (
     type: string,
@@ -98,12 +98,12 @@ jest.mock('../../../../utils/EntityUtilClassBase', () => ({
         serviceFqn
       ),
     getEntityTypes: () => Object.values(EntityType),
-    hasEntityLink: (type: string) => mockHasEntityLink(type),
+    isPagelessEntityType: (type: string) => mockIsPagelessEntityType(type),
   },
 }));
 
 describe('EntityMarkdownLink', () => {
-  afterEach(() => mockHasEntityLink.mockReturnValue(false));
+  afterEach(() => mockIsPagelessEntityType.mockReturnValue(false));
 
   const renderWithRouter = (component: React.ReactElement) => {
     const queryClient = new QueryClient({
@@ -321,6 +321,10 @@ describe('EntityMarkdownLink', () => {
   ])(
     'keeps the hover card but no link for %s, a type with no page',
     (href, text) => {
+      const [entityType] = href.slice(1).split('/');
+      mockIsPagelessEntityType.mockImplementation(
+        (type: string) => type === entityType
+      );
       renderWithRouter(
         <EntityMarkdownLink href={href}>{text}</EntityMarkdownLink>
       );
@@ -330,12 +334,10 @@ describe('EntityMarkdownLink', () => {
     }
   );
 
-  it('links a type with no OpenMetadata page once a downstream build routes it', () => {
-    // Collate routes its AI asset pages, and says so through hasEntityLink.
-    mockHasEntityLink.mockImplementation(
-      (type: string) => type === EntityType.LLM_MODEL
+  it('links a type that is not pageless', () => {
+    mockIsPagelessEntityType.mockImplementation(
+      (type: string) => type === EntityType.TASK
     );
-
     renderWithRouter(
       <EntityMarkdownLink href="#llmModel/ai_llm.claude_sonnet">
         claude-sonnet

@@ -586,10 +586,7 @@ public class TagRepository extends EntityRepository<Tag> {
   @Override
   protected void postDelete(Tag entity, boolean hardDelete) {
     super.postDelete(entity, hardDelete);
-    // Cleanup all the tag labels using this tag
-    daoCollection
-        .tagUsageDAO()
-        .deleteTagLabels(TagSource.CLASSIFICATION.ordinal(), entity.getFullyQualifiedName());
+    removeDeletedLabelFromAssets(TagSource.CLASSIFICATION, entity.getFullyQualifiedName());
 
     // Remove this tag from policy rule conditions
     PolicyConditionUpdater.updateAllPolicyConditions(

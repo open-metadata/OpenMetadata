@@ -15,23 +15,39 @@ package org.openmetadata.service.secrets;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType.Mysql;
 import static org.openmetadata.service.secrets.SecretsManager.SECRET_FIELD_PREFIX;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.lang.reflect.Field;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
+import org.openmetadata.schema.api.services.DatabaseConnection;
+import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.ServiceType;
 import org.openmetadata.schema.security.secrets.Parameters;
 import org.openmetadata.schema.services.connections.database.SnowflakeConnection;
+import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
+import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.fernet.Fernet;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityExtensionDAO;
+import org.openmetadata.service.secrets.SecretHolder.StoredRow;
+import org.openmetadata.service.secrets.SecretsManager.SecretInventory;
 import software.amazon.awssdk.auth.credentials.AwsBasicCredentials;
 import software.amazon.awssdk.auth.credentials.StaticCredentialsProvider;
 import software.amazon.awssdk.regions.Region;
@@ -39,6 +55,7 @@ import software.amazon.awssdk.services.secretsmanager.SecretsManagerClient;
 import software.amazon.awssdk.services.secretsmanager.model.ListSecretsRequest;
 import software.amazon.awssdk.services.secretsmanager.model.ListSecretsResponse;
 import software.amazon.awssdk.services.secretsmanager.model.SecretListEntry;
+import software.amazon.awssdk.services.secretsmanager.model.Tag;
 
 /**
  * End-to-end test of {@link AWSSecretsManager} against a real AWS Secrets Manager backend emulated
@@ -92,6 +109,47 @@ class AWSSecretsManagerLocalStackIT {
     assertFalse(
         secretsManager.existSecret(secretName),
         "a secret held under its ARN must be deleted with its owner");
+  }
+
+  @Test
+  void aSecretWrittenUnderAnotherClusterMovesToTheCurrentIdWithTheConfiguredTags() {
+    String service = "moved-" + UUID.randomUUID().toString().substring(0, 8);
+    SecretNamespace before = new SecretNamespace("prefix", "before");
+    String oldId =
+        secretsManager.buildSecretId(
+            false, secretsManager.serviceRoot(before, ServiceType.DATABASE, service), "password");
+    secretsManager.upsertSecret(oldId, "aws-password");
+    String arn = rawClient.describeSecret(request -> request.secretId(oldId)).arn();
+    ServiceRow row = new ServiceRow(service, SECRET_FIELD_PREFIX + arn);
+
+    SecretPathMigrationReport report =
+        new SecretPathMigration(
+                new SecretPathMigration.Deployment(
+                    secretsManager,
+                    List.of(row),
+                    new MovedSecrets(AWSSecretsManagerLocalStackIT::recordsDao, secretsManager),
+                    EntityCacheEviction::none,
+                    List::of,
+                    OpenMetadataConnection::new))
+            .run(
+                new SecretPathMigration.Options(
+                    before, SecretPathMigration.Mode.APPLY, false, () -> true));
+
+    String newId =
+        secretsManager.buildSecretId(
+            false,
+            secretsManager.serviceRoot(secretsManager.namespace(), ServiceType.DATABASE, service),
+            "password");
+    assertEquals(SecretPathMigrationReport.EXIT_DONE, report.exitCode());
+    assertEquals(newId, row.reference());
+    assertEquals("aws-password", secretsManager.getSecret(newId));
+    assertTrue(secretsManager.existSecret(oldId), "the old copy stays until --delete-old");
+    assertTrue(
+        rawClient
+            .describeSecret(request -> request.secretId(newId))
+            .tags()
+            .contains(Tag.builder().key("managed-by").value("openmetadata").build()),
+        "a moved secret is created with the configured tags");
   }
 
   @Test
@@ -221,6 +279,76 @@ class AWSSecretsManagerLocalStackIT {
     return Fernet.getInstance()
         .decryptIfApplies(stored.getPassword())
         .substring(SECRET_FIELD_PREFIX.length());
+  }
+
+  private static EntityExtensionDAO recordsDao() {
+    EntityExtensionDAO dao = mock(EntityExtensionDAO.class);
+    when(dao.listExtensionIds(anyString(), anyString(), anyInt())).thenReturn(List.of());
+    return dao;
+  }
+
+  /** One Snowflake service row, saved through the same encryption as the service repository. */
+  private final class ServiceRow implements SecretHolder {
+    private final UUID id = UUID.randomUUID();
+    private final String name;
+    private String json;
+
+    private ServiceRow(String name, String reference) {
+      this.name = name;
+      this.json =
+          JsonUtils.pojoToJson(
+              new DatabaseService()
+                  .withId(id)
+                  .withName(name)
+                  .withFullyQualifiedName(name)
+                  .withServiceType(DatabaseServiceType.Snowflake)
+                  .withConnection(
+                      new DatabaseConnection()
+                          .withConfig(
+                              Map.of(
+                                  "type",
+                                  "Snowflake",
+                                  "password",
+                                  Fernet.getInstance().encrypt(reference)))));
+    }
+
+    String reference() {
+      return StoredReferences.at(
+              JsonUtils.readTree(json), "/connection/config/password", Fernet.getInstance())
+          .orElseThrow();
+    }
+
+    @Override
+    public String entityType() {
+      return Entity.DATABASE_SERVICE;
+    }
+
+    @Override
+    public void forEachRow(Consumer<StoredRow> visitor) {
+      visitor.accept(new StoredRow(id, json));
+    }
+
+    @Override
+    public Optional<SecretInventory> inventory(StoredRow row, SecretNamespace namespace) {
+      DatabaseService service = JsonUtils.readValue(row.json(), DatabaseService.class);
+      return Optional.of(secretsManager.secretInventory(service, ServiceType.DATABASE, namespace));
+    }
+
+    @Override
+    public boolean saveIfUnchanged(StoredRow row, JsonNode updated, Consumer<JsonNode> afterStore) {
+      boolean unchanged = row.json().equals(json);
+      if (unchanged) {
+        DatabaseService service = JsonUtils.treeToValue(updated, DatabaseService.class);
+        service
+            .getConnection()
+            .setConfig(
+                secretsManager.encryptServiceConnectionConfig(
+                    service.getConnection().getConfig(), "Snowflake", name, ServiceType.DATABASE));
+        json = JsonUtils.pojoToJson(service);
+        afterStore.accept(JsonUtils.readTree(json));
+      }
+      return unchanged;
+    }
   }
 
   private static void resetSingleton() throws Exception {

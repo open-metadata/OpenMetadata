@@ -14,6 +14,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.openmetadata.it.tests.ontology.EntityRegistrySnapshot;
 import org.openmetadata.it.util.ScratchDatabase;
 import org.openmetadata.schema.entity.context.MemoryShareConfig;
 import org.openmetadata.schema.entity.context.MemoryVisibility;
@@ -29,26 +30,21 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 
-@Isolated("replaces the static Entity collection DAO and the page/contextFile repositories")
+@Isolated("replaces the static Entity DAO and repositories with scratch-database ones")
 class ContextProcessingConditionalWriteSqlIT {
-  private CollectionDAO originalDao;
-  private EntityRepository<Page> originalPageRepository;
-  private EntityRepository<ContextFile> originalContextFileRepository;
+  // A repository registers itself when it is built, and ContextFileRepository also builds and
+  // registers a contextFileContent repository. Restoring the whole registry keeps the suite's
+  // server off the scratch database once it is dropped.
+  private EntityRegistrySnapshot registry;
 
   @BeforeEach
-  @SuppressWarnings("unchecked")
   void captureSharedRegistry() {
-    originalDao = Entity.getCollectionDAO();
-    originalPageRepository = (EntityRepository<Page>) Entity.getEntityRepository(Entity.PAGE);
-    originalContextFileRepository =
-        (EntityRepository<ContextFile>) Entity.getEntityRepository(Entity.CONTEXT_FILE);
+    registry = EntityRegistrySnapshot.capture();
   }
 
   @AfterEach
   void restoreSharedRegistry() {
-    Entity.setCollectionDAO(originalDao);
-    Entity.registerEntity(Page.class, Entity.PAGE, originalPageRepository);
-    Entity.registerEntity(ContextFile.class, Entity.CONTEXT_FILE, originalContextFileRepository);
+    registry.restore();
   }
 
   @Test

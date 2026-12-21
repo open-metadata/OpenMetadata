@@ -304,6 +304,24 @@ class TestGoogleDriveRealMethods:
         assert directory_request.description.root == "Test directory for unit tests"
         assert directory_request.sourceUrl.root == "https://drive.google.com/drive/folders/dir_001"
 
+    def test_nested_folder_goes_out_while_its_parent_waits_in_the_bulk_buffer(self, googledrive_source):
+        """A parent sent this run may not be stored yet: the bulk client stores parents first"""
+        source, _ = googledrive_source
+        source._directories_cache = {
+            "p": GoogleDriveDirectoryInfo(id="p", name="Parent", path=["Parent"]),
+            "c": GoogleDriveDirectoryInfo(id="c", name="Child", parents=["p"], path=["Parent", "Child"]),
+            "o": GoogleDriveDirectoryInfo(id="o", name="Orphan", parents=["c2"], path=["Gone", "Orphan"]),
+            "c2": GoogleDriveDirectoryInfo(id="c2", name="Gone", path=["Gone"]),
+        }
+
+        sent = [(e.right.name.root, e.right.parent) for d in ("p", "c", "o") for e in source.yield_directory(d)]
+
+        # Gone was never sent this run and is not stored, so Orphan is still skipped
+        assert [(name, parent.root if parent else None) for name, parent in sent] == [
+            ("Parent", None),
+            ("Child", "test_googledrive.Parent"),
+        ]
+
     def test_yield_file_real_execution(self, googledrive_source):
         """Test yield_file method execution"""
         source, mock_client = googledrive_source  # noqa: RUF059

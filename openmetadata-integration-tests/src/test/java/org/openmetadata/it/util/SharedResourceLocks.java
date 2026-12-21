@@ -16,5 +16,11 @@ public final class SharedResourceLocks {
   public static final String CUSTOM_PROPERTY_REFERENCE_MIGRATION =
       "migration:customPropertyReferences";
 
+  /**
+   * Native-ontology imports and the hard deletes that clean them up deadlock one another on
+   * MySQL's shared definition tables when they overlap, more often than the deadlock retry absorbs.
+   */
+  public static final String NATIVE_ONTOLOGY_IMPORTS = "nativeOntologyImports";
+
   private SharedResourceLocks() {}
 }

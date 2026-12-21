@@ -108,6 +108,10 @@ export interface CreateLLMModel {
      */
     remediationActions?: RemediationAction[];
     /**
+     * Users or teams responsible for reviewing this asset.
+     */
+    reviewers?: EntityReference[];
+    /**
      * Link to the LLM service where this model is hosted
      */
     service: string;

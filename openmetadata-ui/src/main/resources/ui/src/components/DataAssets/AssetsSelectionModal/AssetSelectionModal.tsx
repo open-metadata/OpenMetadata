@@ -42,18 +42,26 @@ export const AssetSelectionModal = ({
     useQueryPost,
   });
 
+  // Closing while a saved change waits to be indexed would skip the page's refresh.
+  const handleCancel = () => {
+    if (!state.isRefreshPending) {
+      onCancel?.();
+    }
+  };
+
   return (
     <ModalOverlay
       isOpen={open}
-      onOpenChange={(isOpen) => !isOpen && onCancel?.()}>
+      onOpenChange={(isOpen) => !isOpen && handleCancel()}>
       <Modal>
         <Dialog
           data-testid="asset-selection-modal"
           title={t('label.add-entity', { entity: t('label.asset-plural') })}
           width={675}
-          onClose={onCancel}>
+          onClose={handleCancel}>
           <Dialog.Content>
             <AssetSelectionContentBody
+              activeFilter={state.activeFilter}
               aggregations={state.aggregations}
               assetJobResponse={state.assetJobResponse}
               assetsFilter={state.assetsFilter}
@@ -89,9 +97,10 @@ export const AssetSelectionModal = ({
               errorCount={state.failedStatus?.failedRequest?.length ?? 0}
               hasAssetJobResponse={!isUndefined(state.assetJobResponse)}
               isLoading={state.isLoading || isUndefined(state.activeEntity)}
+              isRefreshPending={state.isRefreshPending}
               isSaveLoading={state.isSaveLoading}
               selectedCount={state.selectedItems?.size ?? 0}
-              onCancel={onCancel}
+              onCancel={handleCancel}
               onSave={state.onSaveAction}
             />
           </Dialog.Footer>

@@ -22,7 +22,8 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import { InfoCircle } from '@openmetadata/ui-core-components/icons';
-import React, { useEffect, useState } from 'react';
+import { omit } from 'lodash';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Node } from 'reactflow';
 import { useWorkflowModeContext } from '../../../../contexts/WorkflowModeContext';
@@ -141,8 +142,9 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
   const [allowPartialDecisions, setAllowPartialDecisions] = useState(false);
   const { t } = useTranslation();
   const { isFormDisabled, isNoOp } = useWorkflowModeContext();
+  const initialState = useMemo(() => buildInitialState(node), [node]);
   const strategyChoices =
-    buildInitialState(node).emptyAssigneeStrategy === EmptyAssigneeStrategy.Wait
+    initialState.emptyAssigneeStrategy === EmptyAssigneeStrategy.Wait
       ? [...SELECTABLE_EMPTY_ASSIGNEE_STRATEGIES, EmptyAssigneeStrategy.Wait]
       : SELECTABLE_EMPTY_ASSIGNEE_STRATEGIES;
   const strategyOption = (strategy: EmptyAssigneeStrategy) =>
@@ -154,17 +156,16 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
     if (!node?.data) {
       return;
     }
-    const initial = buildInitialState(node);
-    setDisplayName(initial.displayName);
-    setDescription(initial.description);
-    setApprovalThreshold(initial.approvalThreshold);
-    setRejectionThreshold(initial.rejectionThreshold);
-    setAddReviewers(initial.addReviewers);
-    setAddOwners(initial.addOwners);
-    setEmptyAssigneeStrategy(initial.emptyAssigneeStrategy);
-    setCandidates(initial.candidates);
-    setAllowPartialDecisions(initial.allowPartialDecisions);
-  }, [node]);
+    setDisplayName(initialState.displayName);
+    setDescription(initialState.description);
+    setApprovalThreshold(initialState.approvalThreshold);
+    setRejectionThreshold(initialState.rejectionThreshold);
+    setAddReviewers(initialState.addReviewers);
+    setAddOwners(initialState.addOwners);
+    setEmptyAssigneeStrategy(initialState.emptyAssigneeStrategy);
+    setCandidates(initialState.candidates);
+    setAllowPartialDecisions(initialState.allowPartialDecisions);
+  }, [node, initialState]);
 
   const handleSave = () => {
     const candidatesPayload: AssigneeCandidate[] = candidates.map((c) => ({
@@ -202,7 +203,12 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
         approvalThreshold,
         rejectionThreshold,
         assignees: {
-          ...(savedConfig.assignees as AssigneesConfigSlice | undefined),
+          // A definition stored or opened before 2.1.2 may still carry cascadeOwners, which the
+          // schema no longer accepts.
+          ...omit(
+            savedConfig.assignees as AssigneesConfigSlice,
+            'cascadeOwners'
+          ),
           addReviewers,
           addOwners,
           emptyAssigneeStrategy,
@@ -267,7 +273,7 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
               if (value === '') {
                 setApprovalThreshold(0);
               } else {
-                const numValue = parseInt(value);
+                const numValue = Number.parseInt(value);
                 setApprovalThreshold(isNaN(numValue) ? 0 : numValue);
               }
             }}
@@ -286,7 +292,7 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
               if (value === '') {
                 setRejectionThreshold(0);
               } else {
-                const numValue = parseInt(value);
+                const numValue = Number.parseInt(value);
                 setRejectionThreshold(isNaN(numValue) ? 0 : numValue);
               }
             }}
@@ -383,7 +389,7 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
             label={t('label.if-no-one-else-can-approve')}
             value={emptyAssigneeStrategy}
             onChange={(key) =>
-              setEmptyAssigneeStrategy(key as EmptyAssigneeStrategy)
+              key && setEmptyAssigneeStrategy(key as EmptyAssigneeStrategy)
             }>
             {strategyChoices.map((strategy) => (
               <Select.Item

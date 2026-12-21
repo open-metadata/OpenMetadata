@@ -292,7 +292,6 @@ export-snyk-pdf-report:  ## export json file from security-report/ to HTML
 	@echo "Reading all results"
 	npm install snyk-to-html -g
 	ls security-report | xargs -I % snyk-to-html -i security-report/% -o security-report/%.html
-	pip install pdfkit
 	pip install PyPDF2
 	python scripts/html_to_pdf.py
 

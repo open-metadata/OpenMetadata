@@ -1,9 +1,11 @@
 package org.openmetadata.it.util;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.awaitility.core.ConditionTimeoutException;
 import org.awaitility.pollinterval.IterativePollInterval;
@@ -22,9 +24,11 @@ import org.slf4j.LoggerFactory;
  * databases/schemas/tables/columns with it), so only roots are tracked and deleted. Best-effort:
  * failures are logged, never thrown, so cleanup never fails a green test.
  *
- * <p>Hierarchical roots use asynchronous deletion so a large cascade cannot outlive the client's
- * read timeout. Leaf resources without that endpoint use their root DELETE route. Both paths
- * wait for the root, including a soft-deleted record, to disappear before the next test seeds.
+ * <p>Normal runs delete roots synchronously so cleanup never spends extra HTTP polls or blocks on
+ * a failed async job. Scale runs (opt-in via {@code -Djpw.cleanup.async=true} or raising {@code
+ * -Djpw.cleanup.cascadeTimeoutMin} above the default) use asynchronous deletion for hierarchical
+ * roots so a 100k-entity cascade cannot outlive the client's read timeout, then wait for each root
+ * to return 404 before the next test seeds.
  */
 public final class NamespaceCleanup {
 
@@ -39,8 +43,17 @@ public final class NamespaceCleanup {
   // so the cap is billed in full to a test that is already doomed to leak. Two runs measured
   // 2 x 15 idle minutes on one UIIT lane from a single unreachable-Airflow abort. Suites that
   // really do delete a 100k-table service raise it explicitly.
+  // Scale runs delete 100k-entity services that would outlive the client's HTTP read timeout, so
+  // they opt into /async/ + polling. Normal ITs delete tiny fixtures synchronously so cleanup never
+  // issues polling GETs or blocks for 2 minutes waiting on a failed async delete job.
+  private static final int DEFAULT_CASCADE_TIMEOUT_MIN = 2;
   private static final Duration CASCADE_TIMEOUT =
-      Duration.ofMinutes(Integer.getInteger("jpw.cleanup.cascadeTimeoutMin", 2));
+      Duration.ofMinutes(
+          Integer.getInteger("jpw.cleanup.cascadeTimeoutMin", DEFAULT_CASCADE_TIMEOUT_MIN));
+  private static final boolean USE_ASYNC_CLEANUP =
+      Boolean.getBoolean("jpw.cleanup.async")
+          || Integer.getInteger("jpw.cleanup.cascadeTimeoutMin", DEFAULT_CASCADE_TIMEOUT_MIN)
+              > DEFAULT_CASCADE_TIMEOUT_MIN;
 
   // A normal test's cascade completes in tens of milliseconds, so poll fast at first and back off.
   // The interval must not be fixed: Awaitility derives the poll *delay* — the wait before the very
@@ -63,6 +76,7 @@ public final class NamespaceCleanup {
           Map.entry(Entity.PIPELINE_SERVICE, "services/pipelineServices"),
           Map.entry(Entity.MLMODEL_SERVICE, "services/mlmodelServices"),
           Map.entry(Entity.MCP_SERVICE, "services/mcpServices"),
+          Map.entry(Entity.LLM_SERVICE, "services/llmServices"),
           Map.entry(Entity.STORAGE_SERVICE, "services/storageServices"),
           Map.entry(Entity.SEARCH_SERVICE, "services/searchServices"),
           Map.entry(Entity.API_SERVICE, "services/apiServices"),
@@ -71,6 +85,10 @@ public final class NamespaceCleanup {
           Map.entry(Entity.WORKFLOW_DEFINITION, "governance/workflowDefinitions"),
           Map.entry(Entity.CLASSIFICATION, "classifications"),
           Map.entry(Entity.DOMAIN, "domains"),
+          Map.entry(Entity.AI_SKILL, "aiSkills"),
+          Map.entry(Entity.AI_APPLICATION, "aiApplications"),
+          Map.entry(Entity.AI_GOVERNANCE_FRAMEWORK, "aiGovernanceFrameworks"),
+          Map.entry(Entity.PROMPT_TEMPLATE, "promptTemplates"),
           Map.entry(Entity.DATA_PRODUCT, "dataProducts"),
           Map.entry(Entity.TEAM, "teams"),
           Map.entry(Entity.USER, "users"),
@@ -86,44 +104,80 @@ public final class NamespaceCleanup {
           Map.entry(Entity.BOT, "bots"),
           Map.entry(Entity.TEST_SUITE, "dataQuality/testSuites"));
 
-  // These leaf resources do not expose the asynchronous deletion endpoint.
+  // These leaf resources do not expose the /async/ deletion endpoint.
   private static final Set<String> DIRECT_DELETE_TYPES =
       Set.of(
           Entity.CONTEXT_MEMORY,
+          Entity.AI_SKILL,
+          Entity.AI_GOVERNANCE_FRAMEWORK,
           Entity.CONTEXT_FILE,
           Entity.ONTOLOGY_CHANGE_SET,
           Entity.METRIC_GROUP);
 
+  // ContextFileResource#delete(..., hardDelete=true) always delegates to deleteByIdAsync (202),
+  // even on DELETE /{id}, so callers must await 404 even in synchronous cleanup mode.
+  private static final Set<String> ALWAYS_ASYNC_DELETE_TYPES = Set.of(Entity.CONTEXT_FILE);
+
   private NamespaceCleanup() {}
 
   public static void deleteRoots(final List<EntityRoot> roots) {
-    if (roots.isEmpty()) {
-      return;
+    if (!roots.isEmpty()) {
+      deleteNonEmptyRoots(roots, SdkClients.adminClient().getHttpClient(), USE_ASYNC_CLEANUP);
     }
-    final HttpClient http = SdkClients.adminClient().getHttpClient();
+  }
+
+  static void deleteNonEmptyRoots(
+      final List<EntityRoot> roots, final HttpClient http, final boolean useAsync) {
+    final List<PendingAsyncDelete> pendingAsync = new ArrayList<>();
     int deleted = 0;
     for (final EntityRoot root : roots) {
-      final String collection = COLLECTION_PATHS.get(root.entityType());
-      if (collection == null) {
-        LOG.warn(
-            "No cleanup collection mapping for entity type '{}' — skipping", root.entityType());
-        continue;
+      if (deleteRoot(root, http, useAsync, pendingAsync)) {
+        deleted++;
       }
-      final String deletionPath = DIRECT_DELETE_TYPES.contains(root.entityType()) ? "/" : "/async/";
-      final String path =
-          "/v1/" + collection + deletionPath + root.id() + "?hardDelete=true&recursive=true";
+    }
+    for (final PendingAsyncDelete pending : pendingAsync) {
+      if (awaitGone(http, pending.collection(), pending.root())) {
+        deleted++;
+      }
+    }
+    LOG.info("Namespace cleanup deleted {}/{} root entities", deleted, roots.size());
+  }
+
+  private static boolean deleteRoot(
+      final EntityRoot root,
+      final HttpClient http,
+      final boolean useAsync,
+      final List<PendingAsyncDelete> pendingAsync) {
+    final String collection = COLLECTION_PATHS.get(root.entityType());
+    boolean deletedImmediately = false;
+    if (collection == null) {
+      LOG.warn("No cleanup collection mapping for entity type '{}' — skipping", root.entityType());
+    } else {
+      final boolean asyncRoute = useAsync && !DIRECT_DELETE_TYPES.contains(root.entityType());
+      final boolean awaitsAsync =
+          asyncRoute || ALWAYS_ASYNC_DELETE_TYPES.contains(root.entityType());
+      final String path = deletePath(collection, root.id(), asyncRoute);
       try {
         http.execute(HttpMethod.DELETE, path, null, Object.class);
-        if (awaitGone(http, collection, root)) {
-          deleted++;
+        if (awaitsAsync) {
+          pendingAsync.add(new PendingAsyncDelete(collection, root));
+        } else {
+          deletedImmediately = true;
         }
       } catch (final RuntimeException e) {
         LOG.warn(
             "Cleanup delete failed for {} {}: {}", root.entityType(), root.id(), e.getMessage());
       }
     }
-    LOG.info("Namespace cleanup deleted {}/{} root entities", deleted, roots.size());
+    return deletedImmediately;
   }
+
+  private static String deletePath(final String collection, final UUID id, final boolean async) {
+    final String deletionPath = async ? "/async/" : "/";
+    return "/v1/" + collection + deletionPath + id + "?hardDelete=true&recursive=true";
+  }
+
+  private record PendingAsyncDelete(String collection, EntityRoot root) {}
 
   /**
    * Blocks until the root is actually gone. The next test in the JVM seeds into this same cluster,

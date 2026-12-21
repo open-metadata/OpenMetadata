@@ -23,7 +23,12 @@ on:
       connectors:
         description: CLI E2E connectors as a JSON array (subset of the default list)
         type: string
-        default: &default-connectors '["mysql", "postgres", "bigquery", "oracle", "snowflake", "mssql", "redshift", "exasol", "metabase", "redash", "powerbi", "tableau", "dbt_redshift", "hive", "dbt_cloud"]'
+        default: &default-connectors '["mysql", "postgres", "bigquery", "oracle", "snowflake", "mssql", "redshift", "exasol", "metabase", "redash", "powerbi", "tableau", "dbt_redshift", "hive", "dbt_cloud", "datalake_s3", "athena", "quicksight"]'
+      slack_notify:
+        description: "Alert on-duty on Slack: auto = only on main, always, never"
+        type: choice
+        options: [auto, always, never]
+        default: auto
 permissions:
   contents: read
   packages: read
@@ -242,7 +247,7 @@ jobs:
         uses: ./.github/actions/java-integration-build
         with:
           # The maven_profile of each it-* job below; a test keeps the two in step.
-          profiles: '["mysql-elasticsearch", "postgres-opensearch", "cache-tests"]'
+          profiles: '["mysql-elasticsearch", "postgres-os-redis"]'
 
   it-mysql-elasticsearch:
     needs: integration-test-build
@@ -254,34 +259,22 @@ jobs:
       profile_label: mysql-elasticsearch
       maven_profile: mysql-elasticsearch
       artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel","global-state","multi-node","retry-queue","rdf"]'
+      lanes_json: '["parallel-1","parallel-2","parallel-3","parallel-4","parallel-5","parallel-6","isolated-1","isolated-2","isolated-3","isolated-4","rdf-1","rdf-2","multi-node"]'
       store_database_version: oldest
 
-  # The merge queue runs these two only when Java paths change, and pushes to
-  # main do not run them, so the nightly is their daily run on main.
-  it-postgres-opensearch:
+  # The merge queue runs this profile only when Java paths change, and pushes to
+  # main do not run it, so the nightly is its daily run on main.
+  it-postgres-opensearch-redis:
     needs: integration-test-build
     permissions:
       contents: read
       checks: write
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
-      profile_label: postgres-opensearch
-      maven_profile: postgres-opensearch
+      profile_label: postgres-opensearch-redis
+      maven_profile: postgres-os-redis
       artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel","global-state","multi-node","retry-queue","rdf"]'
-
-  it-postgres-elasticsearch-redis:
-    needs: integration-test-build
-    permissions:
-      contents: read
-      checks: write
-    uses: ./.github/workflows/reusable-java-integration-lanes.yml
-    with:
-      profile_label: postgres-elasticsearch-redis
-      maven_profile: cache-tests
-      artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel","global-state","multi-node","retry-queue"]'
+      lanes_json: '["parallel-1","parallel-2","parallel-3","parallel-4","parallel-5","parallel-6","isolated-1","isolated-2","isolated-3","isolated-4","rdf-1","rdf-2","multi-node"]'
 
   nightly-status:
     name: Nightly status
@@ -299,11 +292,13 @@ jobs:
       - sonar-cloud-coverage-upload
       - integration-test-build
       - it-mysql-elasticsearch
-      - it-postgres-opensearch
-      - it-postgres-elasticsearch-redis
+      - it-postgres-opensearch-redis
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      # Scheduled runs have no inputs, so they take `auto`: alert only for main, never for branch test runs.
+      SLACK_NOTIFY: ${{ inputs.slack_notify == 'always' || (inputs.slack_notify != 'never' && github.ref == 'refs/heads/main') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -318,7 +313,7 @@ jobs:
         run: python3 .github/scripts/nightly_summary.py
       # nightly_summary.py routes each failure to the team that owns the failed job.
       - name: Notify ingestion on-duty of nightly failures
-        if: ${{ steps.summary.outputs.slack_ingestion != '' }}
+        if: ${{ steps.summary.outputs.slack_ingestion != '' && env.SLACK_NOTIFY == 'true' }}
         continue-on-error: true
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa
         with:
@@ -327,7 +322,7 @@ jobs:
           errors: true
           payload-file-path: ${{ steps.summary.outputs.slack_ingestion }}
       - name: Notify Platform on-duty of nightly failures
-        if: ${{ steps.summary.outputs.slack_platform != '' }}
+        if: ${{ steps.summary.outputs.slack_platform != '' && env.SLACK_NOTIFY == 'true' }}
         continue-on-error: true
         uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa
         with:

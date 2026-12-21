@@ -438,8 +438,8 @@ export const testTableSpecificOperations = async (
     effect,
     "You don't have necessary permissions. Please check with the admin to get the View Data Observability permission."
   );
-
-  await checkHeaderUsage(testUserPage, effect);
+  // A table's usage strip is gated in DataAssetsHeader.test.tsx: these test
+  // tables record no usage, so the strip is absent here for every viewer.
 };
 
 export const testTopicSpecificOperations = async (

@@ -19,8 +19,11 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import jakarta.ws.rs.BadRequestException;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.data.OntologyConcept;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.ontology.OntologyCheckReconciler.Found;
 import org.openmetadata.service.ontology.OntologyCheckReconciliation.Checks;
 import org.openmetadata.service.ontology.OntologyCheckReconciliation.Compiled;
@@ -36,6 +39,17 @@ class OntologyCheckReconcilerTest {
   private static final UUID CLASS = UUID.fromString("00000000-0000-0000-0000-0000000000c1");
   private static final UUID TEST = UUID.fromString("00000000-0000-0000-0000-000000000001");
   private static final UUID TASK = UUID.fromString("00000000-0000-0000-0000-000000000002");
+  private static final UUID THIS_ONTOLOGY = UUID.fromString("00000000-0000-0000-0000-0000000000a1");
+  private static final UUID OTHER_ONTOLOGY =
+      UUID.fromString("00000000-0000-0000-0000-0000000000b1");
+  private static final UUID LIVE_MINE = UUID.fromString("00000000-0000-0000-0000-000000000101");
+  private static final UUID LIVE_OTHER = UUID.fromString("00000000-0000-0000-0000-000000000102");
+  private static final UUID HARD_DELETED_MINE =
+      UUID.fromString("00000000-0000-0000-0000-000000000103");
+  private static final UUID HARD_DELETED_OTHER =
+      UUID.fromString("00000000-0000-0000-0000-000000000104");
+  private static final UUID HARD_DELETED_UNKNOWN =
+      UUID.fromString("00000000-0000-0000-0000-000000000105");
 
   @Test
   void aCompileThatTheServerRefusesIsReadAsRefusedAndNotAsNoChecks() {
@@ -90,5 +104,55 @@ class OntologyCheckReconcilerTest {
         List.<Write>of(new DeleteTest(TEST)),
         OntologyCheckReconciliation.decide(
             Map.of(CLASS, new Checks(List.of())), List.of(test), List.of()));
+  }
+
+  @Test
+  void persistedClassesMatchByOntologyIdRegardlessOfRecordedFqn() {
+    final List<OntologyConcept> persisted =
+        List.of(concept(LIVE_MINE, THIS_ONTOLOGY), concept(LIVE_OTHER, OTHER_ONTOLOGY));
+    final Map<UUID, String> classFqns =
+        Map.of(LIVE_MINE, "renamed_old.Account", LIVE_OTHER, "\"my.ontology\".Other");
+
+    final Set<UUID> kept =
+        OntologyCheckReconciler.filterClassesInOntology(
+            THIS_ONTOLOGY, "\"my.ontology\"", Set.of(LIVE_MINE, LIVE_OTHER), persisted, classFqns);
+
+    assertEquals(Set.of(LIVE_MINE), kept);
+  }
+
+  @Test
+  void hardDeletedClassMatchingQuotedOntologyFqnStaysInScope() {
+    final Set<UUID> kept =
+        OntologyCheckReconciler.filterClassesInOntology(
+            THIS_ONTOLOGY,
+            "\"my.ontology\"",
+            Set.of(HARD_DELETED_MINE, HARD_DELETED_OTHER, HARD_DELETED_UNKNOWN),
+            List.of(),
+            Map.of(
+                HARD_DELETED_MINE, "\"my.ontology\".GoneAccount",
+                HARD_DELETED_OTHER, "other_ontology.GoneAccount"));
+
+    assertEquals(Set.of(HARD_DELETED_MINE), kept);
+  }
+
+  @Test
+  void hardDeletedClassMatchingPlainOntologyFqnStaysInScope() {
+    final Set<UUID> kept =
+        OntologyCheckReconciler.filterClassesInOntology(
+            THIS_ONTOLOGY,
+            "plain_ontology",
+            Set.of(HARD_DELETED_MINE, HARD_DELETED_OTHER),
+            List.of(),
+            Map.of(
+                HARD_DELETED_MINE, "plain_ontology.GoneAccount",
+                HARD_DELETED_OTHER, "other_ontology.GoneAccount"));
+
+    assertEquals(Set.of(HARD_DELETED_MINE), kept);
+  }
+
+  private static OntologyConcept concept(final UUID id, final UUID ontologyId) {
+    return new OntologyConcept()
+        .withId(id)
+        .withOntology(new EntityReference().withId(ontologyId).withType("ontology"));
   }
 }

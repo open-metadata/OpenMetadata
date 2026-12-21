@@ -50,6 +50,7 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SearchDocs;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.ai.CreateAIGovernancePolicy;
@@ -67,6 +68,7 @@ import org.openmetadata.schema.api.teams.CreatePersona;
 import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
+import org.openmetadata.schema.auth.ChangePasswordRequest;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
 import org.openmetadata.schema.auth.LoginRequest;
@@ -150,6 +152,7 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
   private static final Profile PROFILE =
       new Profile().withImages(new ImageList().withImage(URI.create("https://image.com")));
   private static final String AUDIT_LOGS_PATH = "/v1/audit/logs";
+  private static final String INCORRECT_OLD_PASSWORD = "Old Password is not correct";
   private static final String AUTH_MECHANISM_FIELD = "authenticationMechanism";
   private static final String BCRYPT_HASH_PREFIX = "$2a$";
 
@@ -569,6 +572,32 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     assertTrue(
         fetched.getTeams().stream().anyMatch(team -> department.getId().equals(team.getId())),
         "The existing legacy department membership must be retained");
+  }
+
+  /** SCIM links a user to the identity provider through externalId and scimUserName. */
+  @Test
+  void test_scimIdentityIsStoredAndKeptByPut(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    User user = createEntity(createRequest(ns.prefix("scimIdentityUser"), ns));
+    String userPath = "/v1/users/" + user.getId();
+
+    ArrayNode link = PATCH_MAPPER.createArrayNode();
+    link.addObject().put("op", "add").put("path", "/externalId").put("value", "idp-user-1");
+    link.addObject().put("op", "add").put("path", "/scimUserName").put("value", "idp@example.com");
+    client.getHttpClient().executeForString(HttpMethod.PATCH, userPath, link);
+    User linked = client.users().get(user.getId().toString());
+    assertEquals("idp-user-1", linked.getExternalId());
+    assertEquals("idp@example.com", linked.getScimUserName());
+
+    CreateUser put =
+        createRequest(user.getName(), ns)
+            .withEmail(user.getEmail())
+            .withDescription("edited by PUT");
+    client.getHttpClient().execute(HttpMethod.PUT, "/v1/users", put, User.class);
+    User afterPut = client.users().get(user.getId().toString());
+    assertEquals("edited by PUT", afterPut.getDescription());
+    assertEquals("idp-user-1", afterPut.getExternalId());
+    assertEquals("idp@example.com", afterPut.getScimUserName());
   }
 
   private static void seedLegacyTeamMembership(Team team, User user) {
@@ -3404,10 +3433,49 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     assertFalse(JsonUtils.readTree(response.body()).path("accessToken").asText().isEmpty());
   }
 
+  /**
+   * A person changing their own password must prove the current one: a wrong old password is
+   * refused and the stored password still signs them in.
+   */
+  @Test
+  void test_changePassword_wrongOldPassword_rejected(final TestNamespace ns) throws Exception {
+    final String password = "Keep!Passw0rd" + ns.uniqueShortId();
+    final String newPassword = "NewUser@OMD456";
+    final User user = createPasswordUser(ns, "wrongold", password);
+
+    final OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> changeOwnPassword(user, "Wrong@OMD123", newPassword));
+
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    assertTrue(refused.getMessage().contains(INCORRECT_OLD_PASSWORD), refused.getMessage());
+    assertEquals(200, basicLogin(user.getEmail(), password).statusCode());
+    assertEquals(401, basicLogin(user.getEmail(), newPassword).statusCode());
+  }
+
+  private void changeOwnPassword(
+      final User user, final String oldPassword, final String newPassword) {
+    final ChangePasswordRequest request =
+        new ChangePasswordRequest()
+            .withUsername(user.getName())
+            .withRequestType(ChangePasswordRequest.RequestType.SELF)
+            .withOldPassword(oldPassword)
+            .withNewPassword(newPassword)
+            .withConfirmPassword(newPassword);
+    clientFor(user)
+        .getHttpClient()
+        .executeForString(HttpMethod.PUT, "/v1/users/changePassword", request);
+  }
+
   /** A user created by an admin with a password, so its stored record carries the hash. */
   private User createPasswordUser(TestNamespace ns, String base) {
-    String userName = ns.shortPrefix(base);
-    String password = "Keep!Passw0rd" + ns.uniqueShortId();
+    return createPasswordUser(ns, base, "Keep!Passw0rd" + ns.uniqueShortId());
+  }
+
+  private User createPasswordUser(
+      final TestNamespace ns, final String base, final String password) {
+    final String userName = ns.shortPrefix(base);
     return createEntity(
         new CreateUser()
             .withName(userName)
@@ -3881,6 +3949,15 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
           Set.of(persona.getId()), referenceIds(imported.getPersonas()), importer.getKey());
       assertEquals(persona.getId(), imported.getDefaultPersona().getId(), importer.getKey());
       assertEquals(Set.of(domain.getId()), referenceIds(imported.getDomains()), importer.getKey());
+      SearchDocs.awaitDocAsserted(
+          "user_search_index",
+          user.getId(),
+          doc -> {
+            assertEquals("imported", doc.path("description").asText());
+            assertEquals(1, doc.path("personas").size(), importer.getKey());
+            assertEquals(
+                persona.getId().toString(), doc.path("defaultPersona").path("id").asText());
+          });
     }
   }
 

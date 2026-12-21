@@ -15,15 +15,22 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.UnaryOperator;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
 import org.openmetadata.schema.configuration.LLMConfiguration;
 import org.openmetadata.schema.configuration.LLMEmbeddingsConfig;
 import org.openmetadata.schema.configuration.LLMGoogleConfig;
 import org.openmetadata.schema.configuration.LLMGoogleEmbeddingConfig;
+import org.openmetadata.schema.entity.context.MemoryShareConfig;
+import org.openmetadata.schema.entity.context.MemorySharedPrincipal;
+import org.openmetadata.schema.entity.context.MemoryVisibility;
+import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
@@ -763,6 +770,192 @@ class VectorDocBuilderTest {
     String body = VectorDocBuilder.buildBodyText(table, null);
 
     assertTrue(body.contains("some desc"));
+  }
+
+  @Test
+  void accessFieldsAreTheAccessFieldsEveryChunkCarries() {
+    Table table =
+        createTestTable("orders", "Orders", "Orders placed online.")
+            .withOwners(
+                List.of(
+                    new EntityReference()
+                        .withId(UUID.randomUUID())
+                        .withType("user")
+                        .withName("alice")))
+            .withDomains(
+                List.of(
+                    new EntityReference()
+                        .withId(UUID.randomUUID())
+                        .withType("domain")
+                        .withName("Sales")
+                        .withFullyQualifiedName("Sales")))
+            .withTags(
+                List.of(
+                    new TagLabel()
+                        .withTagFQN("PII.Sensitive")
+                        .withSource(TagLabel.TagSource.CLASSIFICATION)));
+
+    Map<String, Object> access = VectorDocBuilder.accessFields(table);
+
+    for (Map<String, Object> chunk : VectorDocBuilder.fromEntity(table, MOCK_CLIENT)) {
+      access.forEach(
+          (field, value) ->
+              assertEquals(
+                  JsonUtils.valueToTree(value), JsonUtils.valueToTree(chunk.get(field)), field));
+    }
+  }
+
+  @Test
+  void accessFieldsClearWhatTheEntityHasNoValueFor() {
+    Table table = createTestTable("orders", "Orders", "Orders placed online.");
+
+    Map<String, Object> access = VectorDocBuilder.accessFields(table);
+
+    access.forEach(
+        (field, value) -> {
+          if (!List.of("deleted", VectorDocBuilder.ACCESS_FINGERPRINT_FIELD).contains(field)) {
+            assertNull(value, field);
+          }
+        });
+    assertEquals(false, access.get("deleted"));
+    assertEquals(
+        VectorDocBuilder.computeAccessFingerprint(table),
+        access.get(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD));
+    assertEquals(
+        List.of(
+            "deleted",
+            "serviceType",
+            "service",
+            "tags",
+            "domains",
+            "tier",
+            "certification",
+            "owners",
+            "reviewers",
+            "policyTags",
+            VectorDocBuilder.ACCESS_FINGERPRINT_FIELD),
+        List.copyOf(access.keySet()));
+  }
+
+  /**
+   * The rewrite stamps the access fingerprint on chunks, which tells every later update they are
+   * current. So each value the fingerprint covers must be among the fields the rewrite writes, or a
+   * change of it would be marked current while the chunks keep the old value.
+   */
+  @Test
+  void everyChangeTheAccessFingerprintSeesChangesAFieldTheRewriteWrites() {
+    Map<String, UnaryOperator<Table>> changes = new LinkedHashMap<>();
+    changes.put("deleted", table -> table.withDeleted(true));
+    changes.put(
+        "service",
+        table ->
+            table.withService(
+                new EntityReference()
+                    .withId(UUID.randomUUID())
+                    .withType("databaseService")
+                    .withName("warehouse")));
+    changes.put("serviceType", table -> table.withServiceType(DatabaseServiceType.Snowflake));
+    changes.put("tier", table -> table.withTags(List.of(tagLabel("Tier.Tier1"))));
+    changes.put(
+        "certification",
+        table ->
+            table.withCertification(
+                new AssetCertification().withTagLabel(tagLabel("Certification.Gold"))));
+    changes.put("owners", table -> table.withOwners(List.of(reference("user", "alice"))));
+    changes.put("domains", table -> table.withDomains(List.of(reference("domain", "Sales"))));
+    changes.put(
+        "column tags",
+        table ->
+            table.withColumns(
+                List.of(
+                    new Column()
+                        .withName("email")
+                        .withDataType(ColumnDataType.STRING)
+                        .withTags(List.of(tagLabel("PII.Sensitive"))))));
+
+    changes.forEach(
+        (change, apply) -> {
+          Table changed = apply.apply(accessBaseTable());
+          assertNotEquals(
+              VectorDocBuilder.computeAccessFingerprint(accessBaseTable()),
+              VectorDocBuilder.computeAccessFingerprint(changed),
+              change + " is in the access fingerprint");
+          assertNotEquals(
+              writtenAccessValues(accessBaseTable()),
+              writtenAccessValues(changed),
+              change + " is written by the rewrite");
+        });
+  }
+
+  @Test
+  void aContextFilesSharingIsWrittenByTheRewrite() {
+    UUID reader = UUID.randomUUID();
+    UUID id = UUID.randomUUID();
+    ContextFile wide = contextFile(id, sharedWith(reader, UUID.randomUUID()));
+    ContextFile narrow = contextFile(id, sharedWith(reader));
+
+    Map<String, Object> access = VectorDocBuilder.accessFields(narrow);
+
+    assertNotEquals(
+        VectorDocBuilder.computeAccessFingerprint(wide),
+        VectorDocBuilder.computeAccessFingerprint(narrow));
+    assertEquals(List.of(reader.toString()), access.get("sharedWithIds"));
+    assertEquals(MemoryVisibility.SHARED.value(), access.get("visibility"));
+  }
+
+  private static final UUID ACCESS_BASE_ID = UUID.randomUUID();
+  private static final UUID ACCESS_BASE_SERVICE_ID = UUID.randomUUID();
+
+  private static Table accessBaseTable() {
+    return new Table()
+        .withId(ACCESS_BASE_ID)
+        .withName("orders")
+        .withFullyQualifiedName("mysql.shop.public.orders")
+        .withDeleted(false)
+        .withServiceType(DatabaseServiceType.Mysql)
+        .withService(
+            new EntityReference()
+                .withId(ACCESS_BASE_SERVICE_ID)
+                .withType("databaseService")
+                .withName("mysql"));
+  }
+
+  private static Object writtenAccessValues(EntityInterface<?> entity) {
+    Map<String, Object> written = new LinkedHashMap<>(VectorDocBuilder.accessFields(entity));
+    written.remove(VectorDocBuilder.ACCESS_FINGERPRINT_FIELD);
+    return JsonUtils.valueToTree(written);
+  }
+
+  private static TagLabel tagLabel(String fqn) {
+    return new TagLabel().withTagFQN(fqn).withSource(TagLabel.TagSource.CLASSIFICATION);
+  }
+
+  private static EntityReference reference(String type, String name) {
+    return new EntityReference()
+        .withId(UUID.randomUUID())
+        .withType(type)
+        .withName(name)
+        .withFullyQualifiedName(name);
+  }
+
+  private static ContextFile contextFile(UUID id, MemoryShareConfig shareConfig) {
+    return new ContextFile()
+        .withId(id)
+        .withName("recovery-plan")
+        .withFullyQualifiedName("recovery-plan")
+        .withShareConfig(shareConfig);
+  }
+
+  private static MemoryShareConfig sharedWith(UUID... readers) {
+    return new MemoryShareConfig()
+        .withVisibility(MemoryVisibility.SHARED)
+        .withSharedWith(
+            List.of(readers).stream()
+                .map(
+                    reader ->
+                        new MemorySharedPrincipal()
+                            .withPrincipal(new EntityReference().withId(reader).withType("user")))
+                .toList());
   }
 
   private static List<Column> describedBlankNullAndLiteralNullColumns() {

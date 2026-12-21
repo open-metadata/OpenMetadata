@@ -96,6 +96,8 @@ export interface ColumnLike {
 /** The columns of one entity as the server holds them, and each column write. */
 export interface ColumnServer<C extends ColumnLike = Column> {
   current: () => C[];
+  /** Each `GET /{parent}/name/{fqn}/columns` list read's query, in order. */
+  lists: URLSearchParams[];
   /** Each `GET /columns/name/{fqn}` the page sent (the column detail panel's read). */
   reads: string[];
   /** Each column search's query (`q`, `tags`, `glossaryTerms`, paging). */
@@ -114,10 +116,15 @@ const carries = (column: ColumnLike, fqns: string[]): boolean =>
     (c.tags ?? []).some((tag) => fqns.includes(tag.tagFQN))
   );
 
+/** A column or one of its descendants has (or lacks) a non-blank description. */
+const carriesDescription = (column: ColumnLike, described: boolean): boolean =>
+  flatten([column]).some((c) => Boolean(c.description?.trim()) === described);
+
 /**
  * TableRepository's column search: top-level columns whose name contains `q`
  * and which (or whose descendants) carry one of `tags` and one of
- * `glossaryTerms`; the total counts every match, not a page.
+ * `glossaryTerms`, and have (`hasDescription=true`) or lack (`false`) a description;
+ * the total counts every match, not a page.
  */
 const searchColumns = <C extends ColumnLike>(
   columns: C[],
@@ -127,11 +134,14 @@ const searchColumns = <C extends ColumnLike>(
   const filters = ['tags', 'glossaryTerms']
     .map((key) => params.get(key)?.split(',').filter(Boolean) ?? [])
     .filter((fqns) => fqns.length > 0);
+  const hasDescription = params.get('hasDescription');
 
   return columns.filter(
     (column) =>
       column.name.toLowerCase().includes(q) &&
-      filters.every((fqns) => carries(column, fqns))
+      filters.every((fqns) => carries(column, fqns)) &&
+      (hasDescription === null ||
+        carriesDescription(column, hasDescription === 'true'))
   );
 };
 
@@ -162,6 +172,7 @@ export const serveColumns = <C extends ColumnLike = Column>(
 ): ColumnServer<C> => {
   const server: ColumnServer<C> = {
     current: store.read,
+    lists: [],
     reads: [],
     searches: [],
     updates: [],
@@ -172,6 +183,7 @@ export const serveColumns = <C extends ColumnLike = Column>(
   worker.use(
     http.get(`/api/v1/${parent}/name/:fqn/columns`, ({ request }) => {
       const params = new URL(request.url).searchParams;
+      server.lists.push(params);
 
       return HttpResponse.json(
         pageOf(store.read(), {
