@@ -52,7 +52,6 @@ src/generated/
 # parseSchemas.js. Reformatting them here would drift the tree from what
 # `yarn parse-schema` regenerates.
 src/jsons/
-public/jsons/
 
 # Assets
 *.gif
