@@ -94,7 +94,7 @@ const KnowledgeCardFooter: FC<KnowledgeCardFooterProps> = ({
       {owners?.[0] ? (
         <UserPopOverCard
           showUserName
-          className="tw:relative tw:z-10 tw:text-xs tw:font-medium tw:text-secondary tw:gap-2 tw:max-w-40"
+          className="tw:relative tw:text-xs tw:font-medium tw:text-secondary tw:gap-2 tw:max-w-40"
           displayName={owners[0].displayName}
           profileWidth={20}
           type={owners?.[0]?.type === 'team' ? OwnerType.TEAM : OwnerType.USER}
@@ -127,7 +127,7 @@ const KnowledgeCardFooter: FC<KnowledgeCardFooterProps> = ({
       </div>
 
       <span className="tw:flex-1" />
-      <Box align="center" className="tw:relative tw:z-10 tw:gap-1.5">
+      <Box align="center" className="tw:relative tw:gap-1.5">
         {tagList.slice(0, 2).map((tag) => {
           const isGlossaryTerm = tag.source === TagSource.Glossary;
           const TagComponent = isGlossaryTerm ? GlossaryTag : ClassificationTag;
@@ -275,7 +275,7 @@ const KnowledgeCard: FC<KnowledgeCardProps> = ({
       canEditAll || canEditDisplayName || canEditDescription || canEditTags;
 
     return (
-      <Box align="center" className="tw:relative tw:z-10" gap={1}>
+      <Box align="center" className="tw:relative" gap={1}>
         {editPermission && (
           <ButtonUtility
             data-testid="edit-quick-link-btn"
