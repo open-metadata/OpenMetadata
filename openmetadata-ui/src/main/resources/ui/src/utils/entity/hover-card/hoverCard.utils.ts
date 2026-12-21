@@ -393,5 +393,15 @@ export const applyHoverCardFacts = (
       pills = fact.pills(t).map((pill) => ({ ...pill, isLoading: true }));
     }
 
-    return { ...current, status, strip, pills: [...current.pills, ...pills] };
+    // A pill the card already shows (an app's schedule type when it has no
+    // cron) wins over the fact's pill of the same id.
+    const shownIds = new Set(current.pills.map((pill) => pill.id));
+    const newPills = pills.filter((pill) => !shownIds.has(pill.id));
+
+    return {
+      ...current,
+      status,
+      strip,
+      pills: [...current.pills, ...newPills],
+    };
   }, view);

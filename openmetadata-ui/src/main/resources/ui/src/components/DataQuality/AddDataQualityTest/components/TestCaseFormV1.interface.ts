@@ -98,10 +98,10 @@ export interface TestCaseSchedulerSectionProps {
 // =============================================
 export interface FormValues {
   testLevel: TestLevel;
-  selectedTable?: string;
-  selectedColumn?: string;
   // Select-backed fields hold a FormSelectItem while the react-aria control is
   // active and a plain string once resolved; the transform helpers unwrap both.
+  selectedTable?: string | FormSelectItem;
+  selectedColumn?: string;
   testTypeId?: string | FormSelectItem;
   testName?: string;
   displayName?: string;
