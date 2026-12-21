@@ -93,6 +93,7 @@ DATABRICKS_DDL = "SHOW CREATE TABLE {table_name}"
 # leave it. One event can span several rows (one per source of a write), hence DISTINCT.
 # Statements of the principal running the ingestion are left out, as its own metadata,
 # profiler and sample reads would otherwise make every table look used.
+# ADR:2026-12-21-databricks-usage-is-counted-from-table-lineage-without-query-text
 DATABRICKS_TABLE_USAGE = textwrap.dedent(
     """
     SELECT table_full_name, usage_date, COUNT(DISTINCT event_id) AS usage_count
