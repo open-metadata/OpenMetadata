@@ -182,15 +182,14 @@ export const resolveAlertAiArgumentLabels = async (
     return [];
   }
 
+  const lookupField =
+    config.valueField === 'id' ? 'id.keyword' : 'fullyQualifiedName';
+
   try {
     return await searchIndexedOptions(
       {
         ...config,
-        queryFilter: getTermQuery(
-          { [config.valueField ?? 'fullyQualifiedName']: values },
-          'should',
-          1
-        ),
+        queryFilter: getTermQuery({ [lookupField]: values }, 'should', 1),
       },
       ''
     );

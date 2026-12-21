@@ -216,13 +216,15 @@ describe('resolveAlertAiArgumentLabels', () => {
     });
   });
 
-  it('resolves saved product IDs even after the product is renamed', async () => {
+  it('looks up a renamed product by its exact saved UUID', async () => {
+    const productId = 'c59f4f25-8255-4ba1-a43c-e89e8cc51797';
+
     (searchQuery as jest.Mock).mockResolvedValue({
       hits: {
         hits: [
           {
             _source: {
-              id: 'product-id',
+              id: productId,
               fullyQualifiedName: 'new-name',
               displayName: 'Renamed Product',
             },
@@ -232,15 +234,15 @@ describe('resolveAlertAiArgumentLabels', () => {
     });
 
     await expect(
-      resolveAlertAiArgumentLabels('dataProductIdList', ['product-id'])
-    ).resolves.toEqual([{ id: 'product-id', label: 'Renamed Product' }]);
+      resolveAlertAiArgumentLabels('dataProductIdList', [productId])
+    ).resolves.toEqual([{ id: productId, label: 'Renamed Product' }]);
     expect(searchQuery).toHaveBeenCalledWith(
       expect.objectContaining({
         searchIndex: SearchIndex.DATA_PRODUCT,
         queryFilter: {
           query: {
             bool: {
-              should: [{ term: { id: 'product-id' } }],
+              should: [{ term: { 'id.keyword': productId } }],
               minimum_should_match: 1,
             },
           },

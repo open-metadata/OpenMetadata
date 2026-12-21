@@ -4842,7 +4842,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       updated.setId(original.getId());
       carryCreationAudit(original, updated);
       updated.setVersion(nextVersion(original.getVersion()));
-      updated.setChangeDescription(importChangeDescription(original, updated));
+      updated.setChangeDescription(importChangeDescription(original));
       updated.setIncrementalChangeDescription(null);
       updated.setUpdatedBy(updatedBy);
       updated.setUpdatedAt(System.currentTimeMillis());
@@ -4888,6 +4888,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         });
 
     refreshCountingParentsMovedInBatch(previousParents, updatedEntities);
+    // Approval reconstructs the full CSV edit from the version stored without field changes.
+    recordImportedDataProductChangesForEvents(changedOriginals, updatedEntities);
     return updatedEntities;
   }
 
@@ -4932,23 +4934,26 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * The change description of an imported entity. It follows the stored version, so an edit in the
    * same session consolidates against that version, and it keeps the per-field change summary.
    */
-  private ChangeDescription importChangeDescription(T original, T updated) {
+  private ChangeDescription importChangeDescription(T original) {
     ChangeSummaryMap changeSummary =
         Optional.ofNullable(original.getChangeDescription())
             .map(ChangeDescription::getChangeSummary)
             .orElse(null);
-    ChangeDescription change =
-        new ChangeDescription()
-            .withPreviousVersion(original.getVersion())
-            .withChangeSummary(changeSummary);
+    return new ChangeDescription()
+        .withPreviousVersion(original.getVersion())
+        .withChangeSummary(changeSummary);
+  }
+
+  private void recordImportedDataProductChangesForEvents(List<T> originals, List<T> updates) {
     if (supportsDataProducts) {
-      // The import replaces relationship rows without running the field updater.
-      recordImportedDataProductChanges(
-          change,
-          EntityUpdater.getEntityReferences(original.getDataProducts()),
-          EntityUpdater.getEntityReferences(updated.getDataProducts()));
+      for (int i = 0; i < updates.size(); i++) {
+        T updated = updates.get(i);
+        recordImportedDataProductChanges(
+            updated.getChangeDescription(),
+            EntityUpdater.getEntityReferences(originals.get(i).getDataProducts()),
+            EntityUpdater.getEntityReferences(updated.getDataProducts()));
+      }
     }
-    return change;
   }
 
   private static void recordImportedDataProductChanges(
