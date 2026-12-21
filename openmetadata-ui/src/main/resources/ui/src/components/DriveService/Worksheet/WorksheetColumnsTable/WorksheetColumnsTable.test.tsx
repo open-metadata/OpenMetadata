@@ -10,15 +10,16 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
+import { TABLE_COLUMNS_KEYS } from '../../../../constants/TableKeys.constants';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import {
-  Column,
-  Constraint,
-  DataType,
-  TagSource,
-  Worksheet,
+    Column,
+    Constraint,
+    DataType,
+    TagSource,
+    Worksheet
 } from '../../../../generated/entity/data/worksheet';
 import { LabelType, State } from '../../../../generated/type/tagLabel';
 import { ENTITY_PERMISSIONS } from '../../../../mocks/Permissions.mock';
@@ -674,4 +675,55 @@ describe('WorksheetColumnsTable column search', () => {
 
     expect(screen.getByTestId('search-error-placeholder')).toBeInTheDocument();
   });
+});
+
+describe('WorksheetColumnsTable name column', () => {
+  beforeEach(() => {
+    mockUseGenericContextResult.data = mockWorksheetDetails;
+    mockUseGenericContextResult.permissions = ENTITY_PERMISSIONS;
+  });
+
+  const renderNameCell = (column: Column) => {
+    renderWorksheetColumnsTable();
+    const { columns } = (Table as jest.Mock).mock.calls.at(-1)[0];
+    const nameColumn = columns.find(
+      (c: { key: string }) => c.key === TABLE_COLUMNS_KEYS.NAME
+    );
+
+    const { container } = render(
+      <MemoryRouter>{nameColumn.render(column.name, column, 0)}</MemoryRouter>
+    );
+
+    return within(container);
+  };
+
+  it('shows the column name under a display name that differs from it', () => {
+    const cell = renderNameCell({
+      name: 'order_id',
+      displayName: 'Order ID',
+      dataType: DataType.Int,
+    });
+
+    expect(cell.getByTestId('column-display-name')).toHaveTextContent(
+      'Order ID'
+    );
+    expect(cell.getByTestId('column-name')).toHaveTextContent('order_id');
+  });
+
+  it.each([
+    ['equal to the name', 'order_id'],
+    ['blank', '   '],
+  ])(
+    'shows the column name once when the display name is %s',
+    (_, displayName) => {
+      const cell = renderNameCell({
+        name: 'order_id',
+        displayName,
+        dataType: DataType.Int,
+      });
+
+      expect(cell.getByTestId('column-name')).toHaveTextContent('order_id');
+      expect(cell.queryByTestId('column-display-name')).not.toBeInTheDocument();
+    }
+  );
 });
