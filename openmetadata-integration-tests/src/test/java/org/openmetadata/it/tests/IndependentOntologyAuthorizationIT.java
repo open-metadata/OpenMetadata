@@ -80,7 +80,7 @@ class IndependentOntologyAuthorizationIT extends BaseOntologyApprovalIT {
     "NONE,Approved",
     "NONE,Rejected"
   })
-  void listedReviewerVotesButCannotCaptureOrActivate(
+  void listedReviewerVotesCannotCaptureAndPublishesOnlyWhatTheyApproved(
       final String role, final TaskResolutionType vote, final TestNamespace ns) {
     final User reviewer = createUser(ns, "voter", role);
     final Ontology ontology =
@@ -105,8 +105,10 @@ class IndependentOntologyAuthorizationIT extends BaseOntologyApprovalIT {
             "POST",
             "/v1/ontologies/" + ontology.getId() + "/releases",
             json(new CaptureOntologyRelease().withExpectedWorkingRevision(1L))));
+    // An approving vote makes the voter the deciding reviewer, who may publish without edit rights.
+    final boolean approved = vote == TaskResolutionType.Approved;
     assertEquals(
-        403,
+        approved ? 200 : 403,
         status(
             reviewer,
             "PUT",
@@ -116,7 +118,8 @@ class IndependentOntologyAuthorizationIT extends BaseOntologyApprovalIT {
                     .withReleaseId(release.getId())
                     .withExpectedActivationRevision(0L))));
     assertEquals(
-        0L, SdkClients.adminClient().ontologies().state(ontology.getId()).getActivationRevision());
+        approved ? 1L : 0L,
+        SdkClients.adminClient().ontologies().state(ontology.getId()).getActivationRevision());
   }
 
   @ParameterizedTest
@@ -588,7 +591,8 @@ class IndependentOntologyAuthorizationIT extends BaseOntologyApprovalIT {
                 new CaptureOntologyRelease()
                     .withExpectedWorkingRevision(
                         ownerClient.ontologies().state(ontology.getId()).getWorkingRevision()));
-    final Task task = submit(ns, Entity.ONTOLOGY_RELEASE, release.getFullyQualifiedName());
+    final Task task =
+        submitAs(ownerClient, ns, Entity.ONTOLOGY_RELEASE, release.getFullyQualifiedName());
     clientFor(reviewer)
         .tasks()
         .resolve(task.getId().toString(), decision(TaskResolutionType.Approved));
