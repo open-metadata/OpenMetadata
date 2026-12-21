@@ -2012,6 +2012,12 @@ testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
     await afterAction();
   });
 
+  test.afterAll('Cleanup persona admin user', async ({ browser }) => {
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+    await personaAdminUser.delete(apiContext);
+    await afterAction();
+  });
+
   testPersona(
     'Contract Status badge should be visible on condition if Contract Tab is present/hidden by Persona',
     async ({ page }) => {
@@ -2122,50 +2128,6 @@ testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
             await expect(
               page.getByTestId('data-contract-latest-result-btn')
             ).toContainText('Contract Failed');
-          }
-        );
-
-        await testPersona.step(
-          'Create Persona and assign user to it',
-          async () => {
-            await redirectToHomePage(page);
-
-            const personaGetResponse =
-              page.waitForResponse('/api/v1/personas**');
-            await settingClick(page, GlobalSettingOptions.PERSONA);
-            await personaGetResponse;
-
-            await waitForAllLoadersToDisappear(page, 'skeleton-card-loader');
-
-            await navigateToPersonaWithPagination(
-              page,
-              persona.data.name,
-              true
-            );
-            await page.getByRole('tab', { name: 'Users' }).click();
-
-            await page.getByTestId('add-persona-button').click();
-            await waitForAllLoadersToDisappear(page);
-
-            const searchUser = page.waitForResponse(
-              `/api/v1/search/query?q=*${encodeURIComponent(
-                personaAdminUser.getUserDisplayName()
-              )}*`
-            );
-            await page
-              .getByTestId('searchbar')
-              .fill(personaAdminUser.getUserDisplayName());
-            await searchUser;
-
-            await page
-              .locator('[data-testid="owner-option"]')
-              .filter({ hasText: personaAdminUser.getUserDisplayName() })
-              .click();
-
-            const personaResponse = page.waitForResponse('/api/v1/personas/*');
-
-            await page.getByTestId('selectable-list-update-btn').click();
-            await personaResponse;
           }
         );
 

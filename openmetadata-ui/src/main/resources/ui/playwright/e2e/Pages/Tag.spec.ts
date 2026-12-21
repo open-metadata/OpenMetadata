@@ -120,6 +120,15 @@ test.describe('Tag Page with Admin Roles', () => {
     await afterAction();
   });
 
+  test.afterAll('Cleanup', async ({ browser }) => {
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+    await classification.delete(apiContext);
+    await classification1.delete(apiContext);
+    await user1.delete(apiContext);
+    await domain.delete(apiContext);
+    await afterAction();
+  });
+
   test('Rename Tag name', async ({ adminPage }) => {
     await redirectToHomePage(adminPage);
     await tag.visitPage(adminPage);
