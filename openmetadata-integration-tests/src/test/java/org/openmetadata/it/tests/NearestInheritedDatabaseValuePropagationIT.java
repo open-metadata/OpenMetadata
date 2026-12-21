@@ -20,6 +20,7 @@ import static org.openmetadata.it.tests.NearestInheritedFixtures.apiTestCaseOwne
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createDataProduct;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createDatabase;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createDomain;
+import static org.openmetadata.it.tests.NearestInheritedFixtures.createOwner;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createSchema;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createTable;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createTableInDataProduct;
@@ -42,7 +43,6 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -83,8 +83,8 @@ public class NearestInheritedDatabaseValuePropagationIT {
   void aTableOwnerSetRightAfterADatabaseOwnerIsTheOneItsTestCasesKeepInSearch(
       final TestNamespace ns) throws Exception {
     final OpenMetadataClient client = SdkClients.adminClient();
-    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
-    final EntityReference tableOwner = SharedEntities.get().USER3_REF;
+    final EntityReference databaseOwner = createOwner(ns, "ownera");
+    final EntityReference tableOwner = createOwner(ns, "ownerc");
     final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
     final Database database = createDatabase(client, ns, service, "race_db", List.of());
@@ -117,8 +117,8 @@ public class NearestInheritedDatabaseValuePropagationIT {
   @Test
   void databaseOwnerChangesAcrossManyOwnedTables(final TestNamespace ns) throws Exception {
     final OpenMetadataClient client = SdkClients.adminClient();
-    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
-    final EntityReference tableOwner = SharedEntities.get().USER2_REF;
+    final EntityReference databaseOwner = createOwner(ns, "ownera");
+    final EntityReference tableOwner = createOwner(ns, "ownerb");
     final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
     final Database database = createDatabase(client, ns, service, "db", List.of());
@@ -172,7 +172,7 @@ public class NearestInheritedDatabaseValuePropagationIT {
   void aDatabaseOwnerReachesStoredProceduresTestSuitesAndDeletedTables(final TestNamespace ns)
       throws Exception {
     final OpenMetadataClient client = SdkClients.adminClient();
-    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
+    final EntityReference databaseOwner = createOwner(ns, "ownera");
     final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
     final Database database = createDatabase(client, ns, service, "sp_db", List.of());
@@ -218,8 +218,8 @@ public class NearestInheritedDatabaseValuePropagationIT {
   void aDatabaseOwnerReachesOnlyTheEntriesThatInheritItThroughTheDatabase(final TestNamespace ns)
       throws Exception {
     final OpenMetadataClient client = SdkClients.adminClient();
-    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
-    final EntityReference schemaOwner = SharedEntities.get().USER2_REF;
+    final EntityReference databaseOwner = createOwner(ns, "ownera");
+    final EntityReference schemaOwner = createOwner(ns, "ownerb");
     final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
     final Database database = createDatabase(client, ns, service, "db", List.of());
@@ -247,8 +247,8 @@ public class NearestInheritedDatabaseValuePropagationIT {
   void removingTheDatabaseOwnerPreservesTheNearerSchemaOwner(final TestNamespace ns)
       throws Exception {
     final OpenMetadataClient client = SdkClients.adminClient();
-    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
-    final EntityReference schemaOwner = SharedEntities.get().USER2_REF;
+    final EntityReference databaseOwner = createOwner(ns, "ownera");
+    final EntityReference schemaOwner = createOwner(ns, "ownerb");
     final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
     final Database database =
@@ -303,7 +303,7 @@ public class NearestInheritedDatabaseValuePropagationIT {
     client.users().delete(schemaOwner.getId());
     assertEquals(List.of(), apiTableOwners(client, table));
 
-    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
+    final EntityReference databaseOwner = createOwner(ns, "ownera");
     final Database current = client.databases().get(database.getId().toString(), OWNERS);
     client
         .databases()
@@ -317,8 +317,8 @@ public class NearestInheritedDatabaseValuePropagationIT {
   void aDatabaseOwnerLeavesTestCasesWithTheOwnerOfTheirTable(final TestNamespace ns)
       throws Exception {
     final OpenMetadataClient client = SdkClients.adminClient();
-    final EntityReference databaseOwner = SharedEntities.get().USER1_REF;
-    final EntityReference tableOwner = SharedEntities.get().USER3_REF;
+    final EntityReference databaseOwner = createOwner(ns, "ownera");
+    final EntityReference tableOwner = createOwner(ns, "ownerc");
     final DatabaseService service =
         DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("service"), ns);
     final Database database = createDatabase(client, ns, service, "tc_db", List.of());
@@ -438,7 +438,7 @@ public class NearestInheritedDatabaseValuePropagationIT {
   void aServiceChangeReachesOnlyTheEntriesThatInheritItThroughTheService(final TestNamespace ns)
       throws Exception {
     final OpenMetadataClient client = SdkClients.adminClient();
-    final EntityReference serviceOwner = SharedEntities.get().USER1_REF;
+    final EntityReference serviceOwner = createOwner(ns, "ownera");
     final Domain serviceDomain = createDomain(client, ns, "svc_domain");
     final Domain databaseDomain = createDomain(client, ns, "svc_db_domain");
     final Domain schemaDomain = createDomain(client, ns, "svc_schema_domain");

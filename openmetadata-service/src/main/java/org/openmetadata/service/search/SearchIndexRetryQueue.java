@@ -1,5 +1,6 @@
 package org.openmetadata.service.search;
 
+import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Metrics;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -96,34 +97,60 @@ public final class SearchIndexRetryQueue {
 
   public static void enqueue(
       String entityId, String entityFqn, String entityType, String failureReason) {
-    String normalizedEntityId = normalize(entityId);
-    String normalizedEntityFqn = normalize(entityFqn);
-    String normalizedEntityType = normalize(entityType);
+    enqueue(
+        Entity.getCollectionDAO(),
+        Metrics.globalRegistry,
+        entityId,
+        entityFqn,
+        entityType,
+        failureReason);
+  }
 
-    if (normalizedEntityId.isEmpty() && normalizedEntityFqn.isEmpty()) {
-      return;
+  static void enqueue(
+      final CollectionDAO collectionDAO,
+      final MeterRegistry registry,
+      final String entityId,
+      final String entityFqn,
+      final String entityType,
+      final String failureReason) {
+    final String normalizedEntityId = normalize(entityId);
+    final String normalizedEntityFqn = normalize(entityFqn);
+    final String normalizedEntityType = normalize(entityType);
+
+    if (!normalizedEntityId.isEmpty() || !normalizedEntityFqn.isEmpty()) {
+      if (collectionDAO == null) {
+        LOG.debug(
+            "Skipping search retry queue insert because CollectionDAO is not initialized yet.");
+      } else {
+        insertRow(
+            collectionDAO,
+            registry,
+            normalizedEntityId,
+            normalizedEntityFqn,
+            normalizedEntityType,
+            failureReason);
+      }
     }
+  }
 
-    CollectionDAO collectionDAO = Entity.getCollectionDAO();
-    if (collectionDAO == null) {
-      LOG.debug("Skipping search retry queue insert because CollectionDAO is not initialized yet.");
-      return;
-    }
-
+  private static void insertRow(
+      final CollectionDAO collectionDAO,
+      final MeterRegistry registry,
+      final String entityId,
+      final String entityFqn,
+      final String entityType,
+      final String failureReason) {
     try {
-      String reason = truncate(failureReason);
+      final String reason = truncate(failureReason);
       DeadlockRetry.run(
           () ->
               collectionDAO
                   .searchIndexRetryQueueDAO()
                   .enqueue(
-                      normalizedEntityId,
-                      normalizedEntityFqn,
-                      normalizedEntityType,
-                      current -> reasonForRow(current, reason)));
-      Metrics.counter("search.retry.enqueued").increment();
+                      entityId, entityFqn, entityType, current -> reasonForRow(current, reason)));
+      registry.counter("search.retry.enqueued").increment();
     } catch (RuntimeException e) {
-      reportEnqueueFailure(normalizedEntityId, normalizedEntityFqn, e);
+      reportEnqueueFailure(registry, entityId, entityFqn, e);
     }
   }
 
@@ -148,7 +175,7 @@ public final class SearchIndexRetryQueue {
       Metrics.counter("search.retry.enqueued").increment();
       exhausted = STATUS_FAILED.equals(savedStatus);
     } catch (RuntimeException e) {
-      reportEnqueueFailure(record.getEntityId(), record.getEntityFqn(), e);
+      reportEnqueueFailure(Metrics.globalRegistry, record.getEntityId(), record.getEntityFqn(), e);
     }
     return exhausted;
   }
@@ -163,7 +190,7 @@ public final class SearchIndexRetryQueue {
                   .enqueueDeferred(record, status, current -> deferredReason(record, current)));
       Metrics.counter("search.retry.enqueued").increment();
     } catch (RuntimeException e) {
-      reportEnqueueFailure(record.getEntityId(), record.getEntityFqn(), e);
+      reportEnqueueFailure(Metrics.globalRegistry, record.getEntityId(), record.getEntityFqn(), e);
     }
   }
 
@@ -176,8 +203,9 @@ public final class SearchIndexRetryQueue {
         : mergePropagationContext(stored, reason);
   }
 
-  private static void reportEnqueueFailure(String entityId, String entityFqn, RuntimeException e) {
-    Metrics.counter("search.retry.enqueue_failed").increment();
+  private static void reportEnqueueFailure(
+      MeterRegistry registry, String entityId, String entityFqn, RuntimeException e) {
+    registry.counter("search.retry.enqueue_failed").increment();
     LOG.warn(
         "Failed to record search retry queue row for entityId={} entityFqn={}: {}",
         entityId,

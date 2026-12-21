@@ -8,12 +8,10 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
-import io.micrometer.core.instrument.Metrics;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.sql.SQLException;
 import java.util.List;
@@ -226,21 +224,15 @@ class SearchIndexRetryQueueTest {
     final RuntimeException deadlock = new RuntimeException(new SQLException("deadlock", "40001"));
     doThrow(deadlock).doNothing().when(queue).enqueue(eq("id"), eq("fqn"), eq("table"), any());
     final SimpleMeterRegistry registry = new SimpleMeterRegistry();
-    Metrics.addRegistry(registry);
     final double drops = registry.counter("search.retry.enqueue_failed").count();
-    try (var entities = mockStatic(Entity.class)) {
-      entities.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
-      SearchIndexRetryQueue.enqueue("id", "fqn", "table", "reason");
-      verify(queue, times(2)).enqueue(eq("id"), eq("fqn"), eq("table"), any());
-      assertEquals(drops, registry.counter("search.retry.enqueue_failed").count());
-      doThrow(deadlock).when(queue).enqueue(eq("id"), eq("fqn"), eq("table"), any());
-      SearchIndexRetryQueue.enqueue("id", "fqn", "table", "reason");
-      verify(queue, times(6)).enqueue(eq("id"), eq("fqn"), eq("table"), any());
-      assertEquals(drops + 1, registry.counter("search.retry.enqueue_failed").count());
-    } finally {
-      Metrics.removeRegistry(registry);
-      registry.close();
-    }
+    SearchIndexRetryQueue.enqueue(collectionDAO, registry, "id", "fqn", "table", "reason");
+    verify(queue, times(2)).enqueue(eq("id"), eq("fqn"), eq("table"), any());
+    assertEquals(drops, registry.counter("search.retry.enqueue_failed").count());
+    doThrow(deadlock).when(queue).enqueue(eq("id"), eq("fqn"), eq("table"), any());
+    SearchIndexRetryQueue.enqueue(collectionDAO, registry, "id", "fqn", "table", "reason");
+    verify(queue, times(6)).enqueue(eq("id"), eq("fqn"), eq("table"), any());
+    assertEquals(drops + 1, registry.counter("search.retry.enqueue_failed").count());
+    registry.close();
   }
 
   private static ChangeDescription change(

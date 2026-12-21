@@ -17,6 +17,7 @@ import static org.openmetadata.it.tests.NearestInheritedSearchAssertions.DOMAINS
 import static org.openmetadata.it.tests.NearestInheritedSearchAssertions.OWNERS;
 
 import java.util.List;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
@@ -44,6 +45,10 @@ import org.openmetadata.service.Entity;
 final class NearestInheritedFixtures {
 
   private NearestInheritedFixtures() {}
+
+  static EntityReference createOwner(final TestNamespace ns, final String name) {
+    return UserTestFactory.createUser(ns, name).getEntityReference();
+  }
 
   static Database createDatabase(
       final OpenMetadataClient client,

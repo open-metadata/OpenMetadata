@@ -32,12 +32,12 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.factories.TeamHierarchyTestFactory;
+import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.search.SearchClient;
 import org.openmetadata.it.util.OssTestServer;
 import org.openmetadata.it.util.SdkClients;
@@ -1257,8 +1257,10 @@ class SearchIndexRetryQueueIT {
   void aReplayedTableOwnerChangeHasItsColumnsFollowTheTable(final TestNamespace ns)
       throws Exception {
     assumeTrue(searchRepository.isColumnIndexingEnabled(), "column indexing is off");
-    final EntityReference previous = SharedEntities.get().USER1_REF;
-    final EntityReference current = SharedEntities.get().USER2_REF;
+    final EntityReference previous =
+        UserTestFactory.createUser(ns, "previousOwner").getEntityReference();
+    final EntityReference current =
+        UserTestFactory.createUser(ns, "currentOwner").getEntityReference();
     final Table created = createTestTable(ns);
     final Table table =
         SdkClients.adminClient()

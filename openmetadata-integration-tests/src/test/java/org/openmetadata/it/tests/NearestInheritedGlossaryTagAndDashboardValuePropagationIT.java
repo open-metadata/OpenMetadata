@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createDomain;
+import static org.openmetadata.it.tests.NearestInheritedFixtures.createOwner;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.ids;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.refIds;
 import static org.openmetadata.it.tests.NearestInheritedSearchAssertions.DOMAINS;
@@ -25,7 +26,6 @@ import static org.openmetadata.it.tests.NearestInheritedSearchAssertions.awaitEn
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DashboardServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -77,7 +77,7 @@ public class NearestInheritedGlossaryTagAndDashboardValuePropagationIT {
         .update(
             serviceId,
             current
-                .withOwners(List.of(SharedEntities.get().USER1_REF))
+                .withOwners(List.of(createOwner(ns, "ownera")))
                 .withDomains(List.of(domain.getEntityReference())));
 
     final Dashboard response =
@@ -100,8 +100,8 @@ public class NearestInheritedGlossaryTagAndDashboardValuePropagationIT {
                     new CreateGlossary()
                         .withName(ns.shortPrefix("glossary"))
                         .withDescription("Terms")));
-    final EntityReference glossaryOwner = SharedEntities.get().USER1_REF;
-    final EntityReference termOwner = SharedEntities.get().USER2_REF;
+    final EntityReference glossaryOwner = createOwner(ns, "ownera");
+    final EntityReference termOwner = createOwner(ns, "ownerb");
     final GlossaryTerm assigned =
         createTerm(client, glossary, "assigned", null, List.of(termOwner));
     final GlossaryTerm open = createTerm(client, glossary, "open", null, List.of());
@@ -131,8 +131,8 @@ public class NearestInheritedGlossaryTagAndDashboardValuePropagationIT {
   @Test
   void nestedTagsInheritOwnersFromTheirClassification(final TestNamespace ns) throws Exception {
     final OpenMetadataClient client = SdkClients.adminClient();
-    final EntityReference tagOwner = SharedEntities.get().USER2_REF;
-    final EntityReference classificationOwner = SharedEntities.get().USER1_REF;
+    final EntityReference tagOwner = createOwner(ns, "ownerb");
+    final EntityReference classificationOwner = createOwner(ns, "ownera");
     final Classification classification =
         ns.trackRoot(
             Entity.CLASSIFICATION,
@@ -180,7 +180,7 @@ public class NearestInheritedGlossaryTagAndDashboardValuePropagationIT {
   @Test
   void aDashboardOwnerAndDomainStayOffItsCharts(final TestNamespace ns) throws Exception {
     final OpenMetadataClient client = SdkClients.adminClient();
-    final EntityReference dashboardOwner = SharedEntities.get().USER1_REF;
+    final EntityReference dashboardOwner = createOwner(ns, "ownera");
     final DashboardService service = DashboardServiceTestFactory.createMetabase(ns);
     final Chart chart =
         client

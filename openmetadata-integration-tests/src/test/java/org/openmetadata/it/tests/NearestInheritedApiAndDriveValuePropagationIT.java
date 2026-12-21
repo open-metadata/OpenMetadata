@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.createDomain;
+import static org.openmetadata.it.tests.NearestInheritedFixtures.createOwner;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.ids;
 import static org.openmetadata.it.tests.NearestInheritedFixtures.refIds;
 import static org.openmetadata.it.tests.NearestInheritedSearchAssertions.DOMAINS;
@@ -27,7 +28,6 @@ import java.util.List;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.APIServiceTestFactory;
 import org.openmetadata.it.factories.DriveServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
@@ -81,7 +81,7 @@ public class NearestInheritedApiAndDriveValuePropagationIT {
         .update(
             serviceId,
             current
-                .withOwners(List.of(SharedEntities.get().USER1_REF))
+                .withOwners(List.of(createOwner(ns, "ownera")))
                 .withDomains(List.of(serviceDomain.getEntityReference())));
 
     final APIEndpoint openResponse =
@@ -274,7 +274,7 @@ public class NearestInheritedApiAndDriveValuePropagationIT {
             client
                 .driveServices()
                 .get(serviceId, "owners,domains")
-                .withOwners(List.of(SharedEntities.get().USER1_REF))
+                .withOwners(List.of(createOwner(ns, "ownera")))
                 .withDomains(List.of(serviceDomain.getEntityReference())));
 
     assertEquals(ids(directoryDomain), apiWorksheetDomains(client, protectedSheet));
