@@ -1163,7 +1163,7 @@ class CreateTaskTest {
   }
 
   @Test
-  void aTaskCanReplaceOnlyARevisionOfTheSameChangeRequest() {
+  void aTaskCanReplaceTheSameChangeRequestOrAnUnscopedEvent() {
     final UUID workflowDefinitionId = UUID.randomUUID();
     final UUID requestId = UUID.randomUUID();
     final UUID replacementRunId = UUID.randomUUID();
@@ -1180,9 +1180,23 @@ class CreateTaskTest {
     assertFalse(
         CreateTask.isSupersedablePriorApprovalTask(
             prior, workflowDefinitionId, replacementRunId, UUID.randomUUID()));
-    assertFalse(
+    assertTrue(
         CreateTask.isSupersedablePriorApprovalTask(
             prior, workflowDefinitionId, replacementRunId, null));
+  }
+
+  @Test
+  void aChangeRequestCanReplaceALegacyApprovalTaskWithoutARequestId() {
+    final UUID workflowDefinitionId = UUID.randomUUID();
+    final Task prior =
+        new Task()
+            .withId(UUID.randomUUID())
+            .withWorkflowDefinitionId(workflowDefinitionId)
+            .withWorkflowInstanceId(UUID.randomUUID());
+
+    assertTrue(
+        CreateTask.isSupersedablePriorApprovalTask(
+            prior, workflowDefinitionId, UUID.randomUUID(), UUID.randomUUID()));
   }
 
   // ---- reviewsStaleRevision ----

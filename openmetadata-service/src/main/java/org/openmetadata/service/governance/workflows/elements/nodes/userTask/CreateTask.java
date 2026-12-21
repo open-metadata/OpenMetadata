@@ -1089,9 +1089,14 @@ public class CreateTask implements TaskListener {
         && prior.getResolution() == null
         && !prior.getWorkflowInstanceId().equals(currentWorkflowInstanceId)
         && currentWorkflowDefinitionId.equals(resolvePriorWorkflowDefinitionId(prior))
-        && Objects.equals(
-            requestToMatch == null ? null : requestToMatch.toString(),
-            ChangeRequestTasks.changeRequestId(prior));
+        && matchesChangeRequest(prior, requestToMatch);
+  }
+
+  private static boolean matchesChangeRequest(Task prior, UUID requestToMatch) {
+    final String priorRequestId = ChangeRequestTasks.changeRequestId(prior);
+    return requestToMatch == null
+        || priorRequestId == null
+        || requestToMatch.toString().equals(priorRequestId);
   }
 
   /**
