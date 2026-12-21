@@ -12,6 +12,7 @@
 
 import pytest
 from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.types import TypeEngine
 from testcontainers.postgres import PostgresContainer
 
 import metadata.ingestion.source.database.postgres.metadata  # noqa: F401  # pylint: disable=unused-import
@@ -28,6 +29,17 @@ def postgis_engine():
             connection.execute(text("CREATE TABLE public.plain_table (id INTEGER)"))
             connection.execute(text("CREATE TABLE public.typed_geometry (id INTEGER, location geometry(Point,4326))"))
             connection.execute(text("CREATE TABLE public.bare_geometry (id INTEGER, shape geometry)"))
+            connection.execute(text("CREATE SCHEMA other"))
+            connection.execute(text("CREATE TABLE other.referenced (id INTEGER PRIMARY KEY)"))
+            connection.execute(text("CREATE SCHEMA fallback"))
+            connection.execute(text("CREATE TABLE fallback.unreflectable (id INTEGER PRIMARY KEY, price money)"))
+            connection.execute(
+                text(
+                    "CREATE TABLE fallback.referencing ("
+                    " other_id INTEGER REFERENCES other.referenced (id),"
+                    " unreflectable_id INTEGER REFERENCES fallback.unreflectable (id))"
+                )
+            )
         yield engine
         engine.dispose()
 
@@ -43,3 +55,23 @@ def test_every_table_in_a_schema_with_typed_geometry_gets_ddl(postgis_engine):
     # Any library that registers its own geometry type renders the modifiers in its own case.
     assert "location geometry(point,4326)" in ddls["typed_geometry"].lower()
     assert "shape geometry" in ddls["bare_geometry"].lower()
+
+
+class UnbuildableType(TypeEngine):
+    """A column type whose construction fails during reflection."""
+
+    def __init__(self, *args, **kwargs):
+        raise ValueError("cannot build this type")
+
+
+def test_the_per_table_fallback_keeps_foreign_keys_to_other_schemas(postgis_engine, monkeypatch):
+    with postgis_engine.connect() as connection:
+        monkeypatch.setattr(
+            connection.dialect, "ischema_names", {**connection.dialect.ischema_names, "money": UnbuildableType}
+        )
+        inspector = inspect(connection)
+        ddl = inspector.get_table_ddl(connection, "referencing", "fallback")
+
+    assert "REFERENCES other.referenced (id)" in ddl
+    assert "REFERENCES fallback.unreflectable" not in ddl
+    assert "unreflectable_id INTEGER" in ddl

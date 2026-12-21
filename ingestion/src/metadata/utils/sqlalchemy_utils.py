@@ -173,25 +173,57 @@ def _reflect_schema(inspector, connection, schema_name: str, reflection_options:
             logger.debug(traceback.format_exc())
             logger.warning("Failed to get table ddl for %s.%s: %s", schema_name, table_name, exc)
             _rollback(connection)
-    _drop_foreign_keys_to_missing_tables(meta)
+    _resolve_foreign_keys(meta, connection, reflection_options)
     return meta
 
 
-def _drop_foreign_keys_to_missing_tables(meta: MetaData) -> None:
-    """Drop foreign keys to tables that failed to reflect.
+def _resolve_foreign_keys(meta: MetaData, connection, reflection_options: dict) -> None:
+    """Load the tables foreign keys point at, and drop the keys whose table can't be loaded.
 
-    SQLAlchemy can neither sort nor render a table whose foreign key points at a
-    table missing from the metadata, so such a key would cost the table its DDL.
+    The per-table pass doesn't follow foreign keys, so a referenced table outside
+    the schema is missing from the metadata. SQLAlchemy can neither sort nor
+    render a table whose foreign key points at a missing table, so each missing
+    one is reflected here, and only a key whose table still fails is dropped.
     """
-    for table in meta.tables.values():
+    unreflectable: set[tuple[str | None, str]] = set()
+    for table in list(meta.tables.values()):
         for constraint in list(table.foreign_key_constraints):
-            try:
-                constraint.referred_table  # noqa: B018
-            except NoReferencedTableError:
-                table.constraints.discard(constraint)
-                for element in constraint.elements:
-                    element.parent.foreign_keys.discard(element)
-                    table.foreign_keys.discard(element)
+            if _is_resolved(constraint):
+                continue
+            schema, table_name, _ = constraint.elements[0]._column_tokens  # pylint: disable=protected-access
+            if (schema, table_name) not in unreflectable and not _reflect_referred_table(
+                meta, connection, schema, table_name, reflection_options
+            ):
+                unreflectable.add((schema, table_name))
+            if not _is_resolved(constraint):
+                _drop_foreign_key(table, constraint)
+
+
+def _is_resolved(constraint) -> bool:
+    try:
+        constraint.referred_table  # noqa: B018
+    except NoReferencedTableError:
+        return False
+    return True
+
+
+def _reflect_referred_table(meta: MetaData, connection, schema, table_name: str, reflection_options: dict) -> bool:
+    """Make sure a referenced table is in the metadata, reflecting it if needed."""
+    try:
+        meta.reflect(bind=connection, schema=schema, only=[table_name], **reflection_options)
+    except Exception as exc:
+        logger.debug(traceback.format_exc())
+        logger.warning("Dropping foreign keys to %s.%s, which can't be reflected: %s", schema, table_name, exc)
+        _rollback(connection)
+        return False
+    return True
+
+
+def _drop_foreign_key(table, constraint) -> None:
+    table.constraints.discard(constraint)
+    for element in constraint.elements:
+        element.parent.foreign_keys.discard(element)
+        table.foreign_keys.discard(element)
 
 
 @reflection.cache
@@ -209,7 +241,8 @@ def get_all_table_ddls(self, connection, query, schema_name, **kw):  # pylint: d
         logger.warning("Failed to get table ddls for %s: %s", schema_name, exc)
         _rollback(connection)
         return
-    for table in meta.sorted_tables or []:
+    # Not sorted_tables: sorting raises on any foreign key it can't resolve.
+    for table in list(meta.tables.values()):
         try:
             self.all_table_ddls[(table.schema, table.name)] = str(CreateTable(table))
         except Exception as exc:
