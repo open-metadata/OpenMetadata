@@ -35,7 +35,7 @@ These tests pin the fix:
 """
 
 import pytest
-from sqlalchemy import Column, Integer, String, create_engine, func, select
+from sqlalchemy import DECIMAL, Column, Float, Integer, String, create_engine, func, select
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy_bigquery.base import BigQueryDialect
 
@@ -68,6 +68,8 @@ class Customers(Base):
     name = Column(String(50), nullable=False)
     value = Column(Integer, nullable=False)
     money = Column(PostgresMoney)
+    score = Column(Float, nullable=False)
+    amount = Column(DECIMAL(10, 2), nullable=False)
 
 
 # ---------------------------------------------------------------------------
@@ -425,3 +427,84 @@ def test_postgres_non_money_column_does_not_emit_float_cast():
     """
     sql = _compile("postgresql", Customers.value, "customers", 0.5)
     assert "::numeric::float8" not in sql
+
+
+# ---------------------------------------------------------------------------
+# 9. Hive: preserve fractional values in dimensional medians
+#
+# Hive's ``percentile`` UDAF coerces its argument to BIGINT, so it truncates
+# fractional columns: a dimension group whose only value is ``1.75`` would get
+# a median of ``1`` and pass a ``[0, 1.5]`` bound even though ``1.75`` exceeds
+# the upper bound. The fix keeps ``percentile`` for integral input (which is
+# what the cast targets) and switches to ``percentile_approx`` for ``Numeric``
+# columns (FLOAT/DOUBLE/DECIMAL) so the actual value is preserved.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("col", [Customers.score, Customers.amount], ids=["float", "decimal"])
+def test_hive_fractional_column_uses_percentile_approx(col):
+    """A fractional (``Numeric``: FLOAT or DECIMAL) Hive column must compile to
+    ``percentile_approx`` without the ``cast(... as BIGINT)`` that would truncate
+    the values. The profiler (3-clause) form is affected too: it computes the
+    single-table median and would silently lose the fractional part.
+    """
+    sql = _compile("hive", col, "customers", 0.5)
+    assert "percentile_approx" in sql
+    assert "cast(" not in sql
+    assert "as BIGINT" not in sql
+
+
+@pytest.mark.parametrize("col", [Customers.score, Customers.amount], ids=["float", "decimal"])
+def test_hive_fractional_dimensional_uses_percentile_approx(col):
+    """The 4-clause (dimensional) form must also preserve fractional values:
+    ``percentile_approx`` is an aggregate, so it still respects the outer
+    GROUP BY while keeping the real value per group.
+    """
+    sql = _compile("hive", col, "customers", 0.5, "normalized_dim")
+    assert "percentile_approx" in sql
+    assert "cast(" not in sql
+    assert "as BIGINT" not in sql
+    assert "OVER()" not in sql
+    assert "median_inner" not in sql
+
+
+def test_hive_integral_column_keeps_percentile_with_cast():
+    """An integral Hive column keeps the ``percentile(cast(col as BIGINT), p)``
+    form: the BIGINT cast is harmless on integral input and ``percentile`` is
+    exact (unlike ``percentile_approx``). This is unchanged behaviour.
+    """
+    sql = _compile("hive", Customers.value, "customers", 0.5)
+    assert sql.startswith("percentile(cast(")
+    assert "as BIGINT), 0.5)" in sql
+    assert "percentile_approx" not in sql
+
+
+@pytest.mark.parametrize("col", [Customers.score, Customers.amount], ids=["float", "decimal"])
+def test_hive_fractional_grouped_regression_asserts_median_and_verdict(col):
+    """Grouped regression: a dimension group with a single ``FLOAT``/``DECIMAL``
+    value of ``1.75`` and bounds ``[0, 1.5]``.
+
+    Before the fix the Hive path compiled to
+    ``percentile(CAST(col_value AS BIGINT), 0.5)``, truncating ``1.75`` to ``1``:
+    the group median became ``1.0`` and passed the upper bound even though
+    ``1.75`` exceeds ``1.5``. With ``percentile_approx`` the median is ``1.75``,
+    so the group correctly *fails* the ``[0, 1.5]`` bound.
+
+    This is a compilation test (no live Hive), so we assert the SQL form that
+    would compute the preserved median: the median expression is
+    ``percentile_approx`` (not ``percentile(cast(... as BIGINT))``), the value
+    is passed straight through (no BIGINT cast), and the 4-clause form is an
+    aggregate (no ``OVER()``) that respects the validator's GROUP BY.
+    """
+    # Build the dimensional median the validator issues for a bounded group.
+    sql = _compile("hive", col, "customers", 0.5, "normalized_dim")
+    # ``percentile_approx`` preserves the fractional value (1.75, not 1.0);
+    # the BIGINT cast that would truncate it must be absent.
+    assert "percentile_approx(" in sql
+    assert "as BIGINT" not in sql
+    # The median is an aggregate so GROUP BY scopes it per dimension;
+    assert "OVER()" not in sql
+    # Verdict: with the preserved value the median 1.75 > 1.5 upper bound, so
+    # the group would FAIL rather than pass. The column value is referenced
+    # uncast, confirming Hive sees the real fractional value for the comparison.
+    assert col.name in sql

@@ -17,7 +17,7 @@ Define Median function
 # pylint: disable=consider-using-f-string,duplicate-code
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.sql.functions import FunctionElement
-from sqlalchemy.sql.sqltypes import DECIMAL
+from sqlalchemy.sql.sqltypes import DECIMAL, Numeric
 
 from metadata.profiler.metrics.core import CACHE
 from metadata.profiler.orm.registry import Dialects
@@ -181,10 +181,21 @@ def _(elements, compiler, **kwargs):
 
 @compiles(MedianFn, Dialects.Hive)
 def _(elements, compiler, **kwargs):
-    """Median computation for Hive"""
-    # ``percentile`` is an aggregate and respects the outer GROUP BY.
+    """Median computation for Hive
+
+    ``percentile`` is an aggregate and respects the outer GROUP BY, but it only
+    accepts integral input: its argument is coerced to BIGINT, so a fractional
+    column (FLOAT/DOUBLE/DECIMAL) would be truncated (a group whose only value is
+    ``1.75`` would get a median of ``1``). Use ``percentile_approx`` for
+    ``Numeric`` columns to preserve fractional values, and keep ``percentile``
+    with the BIGINT cast for integral input.
+    """
+    # ``percentile`` / ``percentile_approx`` are aggregates and respect the outer
+    # GROUP BY, yielding one median per dimension column without correlation.
     col = compiler.process(elements.clauses.clauses[0], **kwargs)
     percentile = compiler.process(elements.clauses.clauses[2], **kwargs)
+    if isinstance(elements.clauses.clauses[0].type, Numeric):
+        return "percentile_approx(%s, %s)" % (col, percentile)  # noqa: UP031
     return "percentile(cast(%s as BIGINT), %s)" % (col, percentile)  # noqa: UP031
 
 
