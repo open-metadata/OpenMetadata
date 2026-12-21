@@ -248,15 +248,12 @@ public class OntologyPropertyRepository extends OntologyEntityRepository<Ontolog
             ontologyId,
             iris.stream().map(DigestUtils::md5Hex).toList(),
             limit,
-            "FOR UPDATE");
+            "");
     final List<String> pointing =
         daoCollection
             .ontologyReferenceDAO()
             .incomingInverses(
-                ontologyId,
-                iris.stream().map(DigestUtils::sha256Hex).toList(),
-                limit,
-                "FOR UPDATE");
+                ontologyId, iris.stream().map(DigestUtils::sha256Hex).toList(), limit, "");
     if (declared.size() >= limit || pointing.size() >= limit) {
       throw new BadRequestException(
           "Ontology validation exceeds the "
