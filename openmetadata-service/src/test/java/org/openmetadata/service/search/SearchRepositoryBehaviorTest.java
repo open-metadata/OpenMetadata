@@ -151,6 +151,7 @@ import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexRetryQueueDAO.SearchIndexRetryRecord;
+import org.openmetadata.service.jobs.JobDAO;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.elasticsearch.ElasticSearchClient;
 import org.openmetadata.service.search.elasticsearch.EsUtils;
@@ -374,6 +375,7 @@ class SearchRepositoryBehaviorTest {
                 Map.entry(Entity.QUERY, TABLE_MAPPING)),
             "cluster");
     Entity.setSearchRepository(repository);
+    Entity.setJobDAO(mock(JobDAO.class));
     registerMockEntityRepositories();
     registerMockTimeSeriesRepositories();
   }
@@ -381,6 +383,7 @@ class SearchRepositoryBehaviorTest {
   @AfterEach
   void tearDown() {
     Entity.setSearchRepository(null);
+    Entity.setJobDAO(null);
     clearMockEntityRepositories();
     clearMockTimeSeriesRepositories();
   }
