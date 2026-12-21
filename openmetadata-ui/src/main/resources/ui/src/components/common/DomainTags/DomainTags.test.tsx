@@ -27,8 +27,10 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     onDelete,
     ['data-testid']: dataTestId,
     closeButtonTestId,
+    tooltip,
   }: {
     label: string;
+    tooltip?: string;
     color?: string;
     icon?: string;
     href?: string;
@@ -44,7 +46,8 @@ jest.mock('@openmetadata/ui-core-components', () => ({
       data-icon={icon ?? ''}
       data-inherited={String(Boolean(inherited))}
       data-inherited-label={inheritedLabel ?? ''}
-      data-testid={dataTestId}>
+      data-testid={dataTestId}
+      data-tooltip={tooltip ?? ''}>
       {label}
       {onDelete && (
         <button
@@ -117,6 +120,21 @@ describe('DomainTags', () => {
 
     expect(chip).toHaveTextContent('Finance');
     expect(chip).toHaveAttribute('data-href', '/domain/Finance');
+  });
+
+  it('should give each chip its domain name as a tooltip, so a truncated name can be read', () => {
+    renderWithQueryClient(
+      <DomainTags
+        domains={[
+          makeDomain('Finance', { displayName: 'Finance & Accounting' }),
+        ]}
+      />
+    );
+
+    expect(screen.getByTestId('domain-tag-Finance')).toHaveAttribute(
+      'data-tooltip',
+      'Finance & Accounting'
+    );
   });
 
   // Domain references carry no style, so a chip looks its domain's colour and

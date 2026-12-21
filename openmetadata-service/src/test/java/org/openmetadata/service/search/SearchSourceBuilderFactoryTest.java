@@ -29,6 +29,8 @@ import java.util.Set;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.api.search.Aggregation;
 import org.openmetadata.schema.api.search.AssetTypeConfiguration;
@@ -184,6 +186,42 @@ public class SearchSourceBuilderFactoryTest {
     assertSame(
         defaultConfig,
         SearchSourceBuilderFactory.assetTypeConfiguration("dataAsset", searchSettings));
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void registryRequestsScopeEachRankedClauseAndHonorRequestOptions(boolean explain) {
+    final List<String> types = List.of(Entity.AI_SKILL, Entity.PROMPT_TEMPLATE);
+    searchSettings
+        .getGlobalSettings()
+        .setAggregations(List.of(createAggregation("entityType", "entityType")));
+    final var request =
+        new SearchSourceBuilderFactory.RegistrySearchRequest(
+            types, "catalog", new SearchSourceBuilderFactory.SearchPage(4, 2), explain, !explain);
+    final var elastic =
+        new ElasticSearchSourceBuilderFactory(searchSettings).buildRegistrySearchBuilder(request);
+    final var open =
+        new OpenSearchSourceBuilderFactory(searchSettings).buildRegistrySearchBuilder(request);
+
+    assertEquals(
+        types,
+        elastic.query().bool().should().stream()
+            .map(q -> q.bool().filter().getFirst().term().value().stringValue())
+            .toList());
+    assertEquals(
+        types,
+        open.query().bool().should().stream()
+            .map(q -> q.bool().filter().getFirst().term().value().stringValue())
+            .toList());
+    assertEquals("1", elastic.query().bool().minimumShouldMatch());
+    assertEquals("1", open.query().bool().minimumShouldMatch());
+    assertEquals(List.of(4, 2), List.of(elastic.from(), elastic.size()));
+    assertEquals(List.of(4, 2), List.of(open.from(), open.size()));
+    assertEquals(explain, elastic.explain());
+    assertEquals(explain, open.explain());
+    final Set<String> expectedAggregations = explain ? Set.of() : Set.of("entityType");
+    assertEquals(expectedAggregations, elastic.aggregations().keySet());
+    assertEquals(expectedAggregations, open.aggregations().keySet());
   }
 
   @Test
@@ -491,6 +529,47 @@ public class SearchSourceBuilderFactoryTest {
     assertTrue(osQuery.contains("\"operator\":\"and\""), osQuery);
     assertTrue(esQuery.contains("fqnParts"), esQuery);
     assertTrue(esQuery.contains("\"operator\":\"and\""), esQuery);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.PAGE, "knowledge_page_search_index"})
+  void testPageSearchUsesPageConfiguration(String index) {
+    OpenSearchSourceBuilderFactory osFactory =
+        new OpenSearchSourceBuilderFactory(shippedSearchSettings);
+    ElasticSearchSourceBuilderFactory esFactory =
+        new ElasticSearchSourceBuilderFactory(shippedSearchSettings);
+
+    assertEquals(
+        Entity.PAGE, osFactory.findAssetTypeConfig(index, shippedSearchSettings).getAssetType());
+    assertEquals(
+        Entity.PAGE, esFactory.findAssetTypeConfig(index, shippedSearchSettings).getAssetType());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.PAGE, "knowledge_page_search_index"})
+  void testPageSearchUsesDataAssetQuery(String index) {
+    OpenSearchSourceBuilderFactory osFactory =
+        new OpenSearchSourceBuilderFactory(shippedSearchSettings);
+    ElasticSearchSourceBuilderFactory esFactory =
+        new ElasticSearchSourceBuilderFactory(shippedSearchSettings);
+    for (String query :
+        List.of(
+            "What are the vacation options?",
+            "What is onboarding about?",
+            "displayName:vacation*")) {
+      String osQuery =
+          serializeOpenSearchRequest(osFactory.getSearchSourceBuilderV2(index, query, 0, 10));
+      String esQuery = esFactory.getSearchSourceBuilderV2(index, query, 0, 10).query().toString();
+      assertEquals(
+          serializeOpenSearchRequest(osFactory.buildDataAssetSearchBuilderV2(index, query, 0, 10)),
+          osQuery);
+      assertEquals(
+          esFactory.buildDataAssetSearchBuilderV2(index, query, 0, 10).query().toString(), esQuery);
+      assertTrue(osQuery.contains("\"multi_match\""), osQuery);
+      assertTrue(esQuery.contains("\"multi_match\""), esQuery);
+      assertTrue(osQuery.contains(query), osQuery);
+      assertTrue(esQuery.contains(query), esQuery);
+    }
   }
 
   @Test

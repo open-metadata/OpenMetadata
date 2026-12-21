@@ -33,7 +33,8 @@ public final class OntologyUnpublishedChanges {
           new Source(MemberKind.ONTOLOGY, "ontology_entity", "id"),
           new Source(MemberKind.CONCEPT, "ontology_concept_entity", "ontologyId"),
           new Source(MemberKind.PROPERTY, "ontology_property_entity", "ontologyId"),
-          new Source(MemberKind.AXIOM, "ontology_axiom_entity", "ontologyId"));
+          new Source(MemberKind.AXIOM, "ontology_axiom_entity", "ontologyId"),
+          new Source(MemberKind.SHAPE, "ontology_shape_entity", "ontologyId"));
 
   private final CollectionDAO dao;
 
@@ -163,6 +164,7 @@ public final class OntologyUnpublishedChanges {
       case CONCEPT -> dao.ontologyConceptDAO().findEntitiesByIds(ids, Include.NON_DELETED);
       case PROPERTY -> dao.ontologyPropertyDAO().findEntitiesByIds(ids, Include.NON_DELETED);
       case AXIOM -> dao.ontologyAxiomDAO().findEntitiesByIds(ids, Include.NON_DELETED);
+      case SHAPE -> dao.ontologyShapeDAO().findEntitiesByIds(ids, Include.NON_DELETED);
       default -> throw new IllegalArgumentException("Unsupported working member kind " + kind);
     };
   }

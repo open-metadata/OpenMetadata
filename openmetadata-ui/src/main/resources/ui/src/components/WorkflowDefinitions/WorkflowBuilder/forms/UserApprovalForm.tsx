@@ -15,17 +15,20 @@ import {
   Button,
   Checkbox,
   Input,
+  Select,
   Toggle,
   Tooltip,
   TooltipTrigger,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { InfoCircle } from '@openmetadata/ui-core-components/icons';
-import React, { useEffect, useState } from 'react';
+import { omit } from 'lodash';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Node } from 'reactflow';
 import { useWorkflowModeContext } from '../../../../contexts/WorkflowModeContext';
 import { EntityReference } from '../../../../generated/entity/teams/user';
+import { EmptyAssigneeStrategy } from '../../../../generated/governance/workflows/elements/nodes/userTask/userApprovalTask';
 import { NodeSubType } from '../../../../generated/governance/workflows/elements/nodeSubType';
 import { NodeType } from '../../../../generated/governance/workflows/elements/nodeType';
 import { AssigneeCandidate } from '../../../../interface/WorkflowTypes.interface';
@@ -38,6 +41,11 @@ import { FormField } from '../common/FormField';
 import { ModeAwareFormField } from '../ModeAwareFormField';
 import { FormActionButtons } from './FormActionButtons';
 import { MetadataFormSection } from './MetadataFormSection';
+import {
+  EMPTY_ASSIGNEE_STRATEGY_OPTIONS,
+  NONE_IN_TASK_WORKFLOW_OPTION,
+  SELECTABLE_EMPTY_ASSIGNEE_STRATEGIES,
+} from './UserApprovalForm.constants';
 
 interface UserApprovalFormProps {
   node: Node;
@@ -69,7 +77,7 @@ const DEFAULT_USER_APPROVAL_TRANSITIONS = [
 interface AssigneesConfigSlice {
   addReviewers?: boolean;
   addOwners?: boolean;
-  emptyAssigneeStrategy?: 'none' | 'assignAdmins';
+  emptyAssigneeStrategy?: EmptyAssigneeStrategy;
   candidates?: AssigneeCandidate[];
 }
 
@@ -80,7 +88,7 @@ interface UserApprovalInitialState {
   rejectionThreshold: number;
   addReviewers: boolean;
   addOwners: boolean;
-  emptyAssigneeStrategy: 'none' | 'assignAdmins';
+  emptyAssigneeStrategy: EmptyAssigneeStrategy;
   candidates: EntityReference[];
   allowPartialDecisions: boolean;
 }
@@ -88,7 +96,8 @@ interface UserApprovalInitialState {
 const buildAssigneesState = (assignees: AssigneesConfigSlice) => ({
   addReviewers: assignees.addReviewers ?? true,
   addOwners: assignees.addOwners ?? false,
-  emptyAssigneeStrategy: assignees.emptyAssigneeStrategy ?? 'none',
+  emptyAssigneeStrategy:
+    assignees.emptyAssigneeStrategy ?? EmptyAssigneeStrategy.None,
   candidates: Array.isArray(assignees.candidates) ? assignees.candidates : [],
 });
 
@@ -126,29 +135,37 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
   const [rejectionThreshold, setRejectionThreshold] = useState(1);
   const [addReviewers, setAddReviewers] = useState(true);
   const [addOwners, setAddOwners] = useState(false);
-  const [emptyAssigneeStrategy, setEmptyAssigneeStrategy] = useState<
-    'none' | 'assignAdmins'
-  >('none');
+  const [emptyAssigneeStrategy, setEmptyAssigneeStrategy] = useState(
+    EmptyAssigneeStrategy.None
+  );
   const [candidates, setCandidates] = useState<EntityReference[]>([]);
   const [allowPartialDecisions, setAllowPartialDecisions] = useState(false);
   const { t } = useTranslation();
-  const { isFormDisabled } = useWorkflowModeContext();
+  const { isFormDisabled, isNoOp } = useWorkflowModeContext();
+  const initialState = useMemo(() => buildInitialState(node), [node]);
+  const strategyChoices =
+    initialState.emptyAssigneeStrategy === EmptyAssigneeStrategy.Wait
+      ? [...SELECTABLE_EMPTY_ASSIGNEE_STRATEGIES, EmptyAssigneeStrategy.Wait]
+      : SELECTABLE_EMPTY_ASSIGNEE_STRATEGIES;
+  const strategyOption = (strategy: EmptyAssigneeStrategy) =>
+    isNoOp && strategy === EmptyAssigneeStrategy.None
+      ? NONE_IN_TASK_WORKFLOW_OPTION
+      : EMPTY_ASSIGNEE_STRATEGY_OPTIONS[strategy];
 
   useEffect(() => {
     if (!node?.data) {
       return;
     }
-    const initial = buildInitialState(node);
-    setDisplayName(initial.displayName);
-    setDescription(initial.description);
-    setApprovalThreshold(initial.approvalThreshold);
-    setRejectionThreshold(initial.rejectionThreshold);
-    setAddReviewers(initial.addReviewers);
-    setAddOwners(initial.addOwners);
-    setEmptyAssigneeStrategy(initial.emptyAssigneeStrategy);
-    setCandidates(initial.candidates);
-    setAllowPartialDecisions(initial.allowPartialDecisions);
-  }, [node]);
+    setDisplayName(initialState.displayName);
+    setDescription(initialState.description);
+    setApprovalThreshold(initialState.approvalThreshold);
+    setRejectionThreshold(initialState.rejectionThreshold);
+    setAddReviewers(initialState.addReviewers);
+    setAddOwners(initialState.addOwners);
+    setEmptyAssigneeStrategy(initialState.emptyAssigneeStrategy);
+    setCandidates(initialState.candidates);
+    setAllowPartialDecisions(initialState.allowPartialDecisions);
+  }, [node, initialState]);
 
   const handleSave = () => {
     const candidatesPayload: AssigneeCandidate[] = candidates.map((c) => ({
@@ -186,7 +203,12 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
         approvalThreshold,
         rejectionThreshold,
         assignees: {
-          ...(savedConfig.assignees as AssigneesConfigSlice | undefined),
+          // A definition stored or opened before 2.1.2 may still carry cascadeOwners, which the
+          // schema no longer accepts.
+          ...omit(
+            savedConfig.assignees as AssigneesConfigSlice,
+            'cascadeOwners'
+          ),
           addReviewers,
           addOwners,
           emptyAssigneeStrategy,
@@ -251,7 +273,7 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
               if (value === '') {
                 setApprovalThreshold(0);
               } else {
-                const numValue = parseInt(value);
+                const numValue = Number.parseInt(value);
                 setApprovalThreshold(isNaN(numValue) ? 0 : numValue);
               }
             }}
@@ -270,7 +292,7 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
               if (value === '') {
                 setRejectionThreshold(0);
               } else {
-                const numValue = parseInt(value);
+                const numValue = Number.parseInt(value);
                 setRejectionThreshold(isNaN(numValue) ? 0 : numValue);
               }
             }}
@@ -291,7 +313,8 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
           </div>
         )}
 
-        <div className="tw:mb-6">
+        {/* No bottom margin: the Additional approvers FormField below already ends with one. */}
+        <div>
           <div className="tw:flex tw:flex-col tw:gap-4">
             <div className="tw:flex tw:items-center tw:gap-2">
               <Typography
@@ -356,6 +379,34 @@ export const UserApprovalForm: React.FC<UserApprovalFormProps> = ({
               </ModeAwareFormField>
             </FormField>
           </div>
+        </div>
+
+        <div className="tw:mb-6">
+          <Select
+            data-testid="user-approval-empty-assignee-strategy-select"
+            hint={t(strategyOption(emptyAssigneeStrategy).hintKey)}
+            isDisabled={isFormDisabled}
+            label={t('label.if-no-one-else-can-approve')}
+            value={emptyAssigneeStrategy}
+            onChange={(key) =>
+              key && setEmptyAssigneeStrategy(key as EmptyAssigneeStrategy)
+            }>
+            {strategyChoices.map((strategy) => (
+              <Select.Item
+                data-testid={`user-approval-empty-assignee-strategy-${strategy}`}
+                id={strategy}
+                key={strategy}
+                label={t(strategyOption(strategy).labelKey)}
+              />
+            ))}
+          </Select>
+          <Typography
+            as="p"
+            className="tw:mt-2"
+            color="secondary"
+            size="text-sm">
+            {t('message.empty-assignee-strategy-description')}
+          </Typography>
         </div>
       </div>
 

@@ -147,9 +147,7 @@ export const generateEntityLink = (fqn: string, includeColumn = false) => {
   return EntityLink.getTableEntityLink(fqn);
 };
 
-export const getAllRowKeysByKeyName = <
-  T extends Column | Field | SearchIndexField
->(
+export const getAllRowKeysByKeyName = <T extends { children?: unknown[] }>(
   data: T[],
   keyName: keyof T
 ) => {
@@ -623,7 +621,7 @@ const compareCaseInsensitive = (x: string, y: string): number => {
 /**
  * Page (1-based) of the server-paginated column list that holds `targetFqn`, or of its
  * top-level ancestor when the target is nested. The ordering must stay in lockstep with the
- * backend's TableRepository.columnComparator so the computed page matches what the API returns.
+ * backend's ColumnSortOrder.comparator so the computed page matches what the API returns.
  * ADR:2026-11-24-column-deep-link-page-mirrors-server-column-sort
  */
 export const getColumnPageForFqn = <

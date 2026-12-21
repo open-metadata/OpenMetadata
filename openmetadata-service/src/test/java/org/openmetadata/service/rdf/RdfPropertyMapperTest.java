@@ -3,6 +3,7 @@ package org.openmetadata.service.rdf;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -17,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.jena.datatypes.xsd.XSDDatatype;
+import org.apache.jena.rdf.model.Literal;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.ModelFactory;
 import org.apache.jena.rdf.model.Property;
@@ -34,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.Query;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityStatus;
@@ -187,7 +190,7 @@ class RdfPropertyMapperTest {
       ObjectNode lifeCycle = objectMapper.createObjectNode();
 
       ObjectNode created = objectMapper.createObjectNode();
-      created.put("timestamp", "2024-01-15T10:30:00Z");
+      created.put("timestamp", 1705314600000L);
       ObjectNode createdBy = objectMapper.createObjectNode();
       createdBy.put("id", UUID.randomUUID().toString());
       createdBy.put("type", "user");
@@ -196,7 +199,7 @@ class RdfPropertyMapperTest {
       lifeCycle.set("created", created);
 
       ObjectNode updated = objectMapper.createObjectNode();
-      updated.put("timestamp", "2024-01-20T14:00:00Z");
+      updated.put("timestamp", 1705759200000L);
       lifeCycle.set("updated", updated);
 
       java.lang.reflect.Method method =
@@ -230,6 +233,44 @@ class RdfPropertyMapperTest {
       Property timestampProp = model.createProperty(OM_NS, "accessTimestamp");
       assertTrue(
           model.contains(createdDetails, timestampProp), "AccessDetails should have timestamp");
+
+      // The source sends epoch millis; the graph must hold a dateTime SPARQL can compare.
+      Resource updatedDetails =
+          model
+              .listObjectsOfProperty(
+                  lifeCycleResource, model.createProperty(OM_NS, "lifecycleUpdated"))
+              .next()
+              .asResource();
+      Literal updatedAt = updatedDetails.getRequiredProperty(timestampProp).getLiteral();
+      assertEquals(XSDDatatype.XSDdateTime, updatedAt.getDatatype());
+      assertTrue(XSDDatatype.XSDdateTime.isValid(updatedAt.getLexicalForm()));
+      assertEquals("2024-01-20T14:00:00Z", updatedAt.getLexicalForm());
+    }
+
+    @Test
+    @DisplayName(
+        "Each entity gets its own lifecycle node, even when ids differ only in leading digits")
+    void testLifeCycleNodeIsPerEntity() throws Exception {
+      Resource first =
+          model.createResource(BASE_URI + "entity/table/0b0b0b0b-0000-4000-8000-000000000001");
+      Resource second =
+          model.createResource(BASE_URI + "entity/table/1b0b0b0b-0000-4000-8000-000000000001");
+      ObjectNode lifeCycle = objectMapper.createObjectNode();
+      lifeCycle.set("updated", objectMapper.createObjectNode().put("timestamp", 1705759200000L));
+
+      for (Resource entity : List.of(first, second)) {
+        invokePrivate(
+            "addLifeCycle",
+            new Class[] {JsonNode.class, Resource.class, Model.class},
+            lifeCycle,
+            entity,
+            model);
+      }
+
+      Property hasLifeCycle = model.createProperty(OM_NS, "hasLifeCycle");
+      assertNotEquals(
+          first.getRequiredProperty(hasLifeCycle).getObject(),
+          second.getRequiredProperty(hasLifeCycle).getObject());
     }
   }
 
@@ -490,6 +531,32 @@ class RdfPropertyMapperTest {
           "Primary key implies om:isNullable false");
       assertTrue(
           model.contains(amountResource, model.createProperty(OM_NS, "columnDataType"), "DECIMAL"));
+    }
+
+    @Test
+    @DisplayName("NOT_NULL_UNIQUE column should retain RDF uniqueness and non-nullability")
+    void testNotNullUniqueColumnExportsBothRdfFacts() throws Exception {
+      ObjectNode column = objectMapper.createObjectNode();
+      column.put("name", "code");
+      column.put("dataType", "VARCHAR");
+      column.put("fullyQualifiedName", "service.db.schema.items.code");
+      column.put("constraint", "NOT_NULL_UNIQUE");
+      ArrayNode columns = objectMapper.createArrayNode().add(column);
+
+      invokePrivate(
+          "emitColumns",
+          new Class[] {JsonNode.class, Resource.class, Model.class},
+          columns,
+          entityResource,
+          model);
+
+      Resource columnResource =
+          model.createResource(RdfUtils.columnUri(BASE_URI, "service.db.schema.items.code"));
+      Property isUnique = model.createProperty(OM_NS, "isUnique");
+      Property isNullable = model.createProperty(OM_NS, "isNullable");
+      assertTrue(model.getRequiredProperty(columnResource, isUnique).getBoolean());
+      assertFalse(model.getRequiredProperty(columnResource, isNullable).getBoolean());
+      assertFalse(model.contains(columnResource, model.createProperty(OM_NS, "isPrimaryKey")));
     }
 
     @Test
@@ -1392,8 +1459,7 @@ class RdfPropertyMapperTest {
           "votes is ignored by the structured-property dispatch");
 
       ObjectNode lifeCycle = objectMapper.createObjectNode();
-      lifeCycle.set(
-          "created", objectMapper.createObjectNode().put("timestamp", "2024-01-15T10:30:00Z"));
+      lifeCycle.set("created", objectMapper.createObjectNode().put("timestamp", 1705314600000L));
       invokePrivate(
           "addStructuredProperty",
           new Class[] {String.class, JsonNode.class, Resource.class, Model.class},
@@ -1445,8 +1511,8 @@ class RdfPropertyMapperTest {
       upstreamEdge.put("fromEntity", upstreamId.toString());
       ObjectNode details = objectMapper.createObjectNode();
       details.put("description", "Nightly ETL");
-      details.put("createdAt", "2024-01-10T10:00:00Z");
-      details.put("updatedAt", "2024-01-11T10:00:00Z");
+      details.put("createdAt", 1704880800000L);
+      details.put("updatedAt", 1704967200000L);
       details.put("createdBy", "etl-user");
       details.put("updatedBy", "data-eng");
       details.set("pipeline", entityReferenceNode("pipeline", pipelineId.toString(), "etl", null));
@@ -1499,8 +1565,15 @@ class RdfPropertyMapperTest {
       assertTrue(
           model.contains(
               detailsResource, model.createProperty(PROV_NS, "wasGeneratedBy"), pipelineResource));
-      assertTrue(model.contains(detailsResource, model.createProperty(DCT_NS, "created")));
-      assertTrue(model.contains(detailsResource, model.createProperty(DCT_NS, "modified")));
+      Literal created =
+          detailsResource.getRequiredProperty(model.createProperty(DCT_NS, "created")).getLiteral();
+      Literal modified =
+          detailsResource
+              .getRequiredProperty(model.createProperty(DCT_NS, "modified"))
+              .getLiteral();
+      assertEquals(XSDDatatype.XSDdateTime, created.getDatatype());
+      assertEquals("2024-01-10T10:00:00Z", created.getLexicalForm());
+      assertEquals("2024-01-11T10:00:00Z", modified.getLexicalForm());
       assertTrue(
           model.contains(
               detailsResource, model.createProperty(OM_NS, "lineageCreatedBy"), "etl-user"));
@@ -1516,7 +1589,7 @@ class RdfPropertyMapperTest {
       UUID userId = UUID.randomUUID();
       UUID processId = UUID.randomUUID();
       ObjectNode accessDetails = objectMapper.createObjectNode();
-      accessDetails.put("timestamp", "2024-01-15T10:30:00Z");
+      accessDetails.put("timestamp", 1705314600000L);
       accessDetails.set("accessedBy", objectMapper.createObjectNode().put("id", userId.toString()));
       accessDetails.set(
           "accessedByAProcess", objectMapper.createObjectNode().put("id", processId.toString()));
@@ -1958,6 +2031,63 @@ class RdfPropertyMapperTest {
 
     public void setConnection(Map<String, Object> connection) {
       this.connection = connection;
+    }
+  }
+
+  @Nested
+  @DisplayName("Epoch-millis entity times are projected as valid dates")
+  class EntityTimeTests {
+    private Model project(EntityInterface<?> entity) {
+      return new JsonLdTranslator(
+              objectMapper, BASE_URI, (type, fqns) -> Map.of(), ReferenceScope.ALL)
+          .toRdf(entity);
+    }
+
+    @Test
+    @DisplayName("updatedAt is one valid dct:modified date")
+    void updatedAtIsOneValidModifiedDate() {
+      EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("table", "table");
+      Table table =
+          new Table()
+              .withId(UUID.randomUUID())
+              .withName("orders")
+              .withFullyQualifiedName("service.db.schema.orders")
+              .withUpdatedAt(1705759200000L);
+
+      Model projection = project(table);
+
+      assertEquals(
+          List.of("2024-01-20T14:00:00Z"),
+          projection
+              .listObjectsOfProperty(
+                  projection.createResource(BASE_URI + "entity/table/" + table.getId()),
+                  projection.createProperty(DCT_NS, "modified"))
+              .mapWith(time -> time.asLiteral().getLexicalForm())
+              .toList());
+    }
+
+    @Test
+    @DisplayName("queryDate is a valid om:queryExecutedAt date")
+    void queryDateIsAValidExecutionDate() {
+      EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("query", "query");
+      Query query =
+          new Query()
+              .withId(UUID.randomUUID())
+              .withName("daily_orders")
+              .withFullyQualifiedName("service.daily_orders")
+              .withQuery("SELECT 1")
+              .withQueryDate(1705759200000L);
+
+      Model projection = project(query);
+      Literal executedAt =
+          projection
+              .getRequiredProperty(
+                  projection.createResource(BASE_URI + "entity/query/" + query.getId()),
+                  projection.createProperty(OM_NS, "queryExecutedAt"))
+              .getLiteral();
+
+      assertEquals(XSDDatatype.XSDdateTime, executedAt.getDatatype());
+      assertEquals("2024-01-20T14:00:00Z", executedAt.getLexicalForm());
     }
   }
 

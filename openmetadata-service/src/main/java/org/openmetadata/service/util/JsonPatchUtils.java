@@ -16,18 +16,24 @@ package org.openmetadata.service.util;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.introspect.BeanPropertyDefinition;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
+import jakarta.json.Json;
+import jakarta.json.JsonArrayBuilder;
+import jakarta.json.JsonException;
 import jakarta.json.JsonObject;
 import jakarta.json.JsonPatch;
 import jakarta.json.JsonString;
 import jakarta.json.JsonValue;
+import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
@@ -36,13 +42,18 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.ResourceRegistry;
+import org.openmetadata.service.resources.ai.AISkillVisibility;
+import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 
 /**
  * Decides which operations a JSON Patch needs. Every location an operation touches counts: its
  * {@code path} and, for {@code copy} and {@code move}, its {@code from}. A field name selects a
  * narrower operation than EditAll only where it is a declared field of the entity's type, not a key
- * of a map or of an untyped object. ADR:2026-11-03-a-patch-is-authorized-at-every-location-it-touches
+ * of a map or of an untyped object. A field registered with {@link
+ * ResourceRegistry#authorizeFieldByChange} has no operation here: its repository authorizes what the
+ * patch changes in it. ADR:2026-11-03-a-patch-is-authorized-at-every-location-it-touches
  */
 @Slf4j
 public class JsonPatchUtils {
@@ -50,9 +61,30 @@ public class JsonPatchUtils {
   private static final String PATH_MEMBER = "path";
   private static final String OP_MEMBER = "op";
   private static final String TEST_OPERATION = "test";
+  private static final String MOVE_OPERATION = "move";
+  private static final String REMOVE_OPERATION = "remove";
   private static final String ROOT_POINTER = "/";
   private static final String TAGS_FIELD = "tags";
+  private static final String EXTENSION_POINTER = ROOT_POINTER + Entity.FIELD_EXTENSION;
+  private static final Set<String> CHANGE_DESCRIPTIONS =
+      Set.of("changeDescription", "incrementalChangeDescription");
   private static final int MAX_INTROSPECTED_TYPES = 1000;
+  private static final Set<MetadataOperation> LABEL_OPERATIONS =
+      Set.of(
+          MetadataOperation.EDIT_ALL,
+          MetadataOperation.EDIT_TAGS,
+          MetadataOperation.EDIT_TIER,
+          MetadataOperation.EDIT_CERTIFICATION,
+          MetadataOperation.EDIT_GLOSSARY_TERMS);
+
+  // Every operation a label of a known source maps to. EditAll stays out: the roles that edit
+  // labels without it (Data Consumer, Data Steward) must still reach the error of a stale patch.
+  private static final Set<MetadataOperation> EVERY_LABEL_EDIT =
+      Set.of(
+          MetadataOperation.EDIT_TAGS,
+          MetadataOperation.EDIT_TIER,
+          MetadataOperation.EDIT_CERTIFICATION,
+          MetadataOperation.EDIT_GLOSSARY_TERMS);
 
   // JSON field name -> declared type, per bean class; entity types and their nested types only.
   private static final Cache<Class<?>, Map<String, JavaType>> BEAN_FIELDS =
@@ -60,24 +92,42 @@ public class JsonPatchUtils {
 
   private JsonPatchUtils() {}
 
+  /** Check source visibility before resolving edit operations, which may apply the patch to compare tags. */
+  public static void authorize(
+      final Authorizer authorizer,
+      final SecurityContext caller,
+      final ResourceContextInterface resource,
+      final JsonPatch patch) {
+    final String type = resource.getResource();
+    if (Entity.AI_SKILL.equals(type) && AISkillVisibility.requiresPackageRead(patch)) {
+      authorizer.authorize(
+          caller, new OperationContext(type, MetadataOperation.VIEW_ALL), resource);
+    }
+    authorizer.authorize(caller, new OperationContext(type, patch), resource);
+  }
+
   public static Set<MetadataOperation> getMetadataOperations(
       ResourceContextInterface resourceContextInterface, JsonPatch jsonPatch) {
+    return getMetadataOperations(
+        resourceContextInterface.getResource(), resourceContextInterface.getEntity(), jsonPatch);
+  }
+
+  /** The operations needed to apply {@code jsonPatch} to {@code originalEntity}, if known. */
+  public static Set<MetadataOperation> getMetadataOperations(
+      String resourceType, EntityInterface<?> originalEntity, JsonPatch jsonPatch) {
     Set<MetadataOperation> uniqueOperations = new HashSet<>();
-    EntityInterface<?> originalEntity = resourceContextInterface.getEntity();
-    String resourceType = resourceContextInterface.getResource();
     Class<?> entityClass =
         originalEntity != null ? originalEntity.getClass() : entityClass(resourceType);
+    Set<String> authorizedByChange = ResourceRegistry.fieldsAuthorizedByChange(resourceType);
     boolean tagsAffected = false;
 
-    for (JsonValue jsonValue : jsonPatch.toJsonArray()) {
-      for (String location : touchedLocations(jsonValue)) {
-        MetadataOperation metadataOperation =
-            getMetadataOperation(location, resourceType, entityClass);
-        if (metadataOperation.equals(MetadataOperation.EDIT_TAGS)) {
-          tagsAffected = true;
-        } else {
-          uniqueOperations.add(metadataOperation);
-        }
+    for (String location : locationsWithAnOperation(jsonPatch, authorizedByChange)) {
+      MetadataOperation metadataOperation =
+          getMetadataOperation(location, resourceType, entityClass);
+      if (metadataOperation.equals(MetadataOperation.EDIT_TAGS)) {
+        tagsAffected = true;
+      } else {
+        uniqueOperations.add(metadataOperation);
       }
     }
     if (uniqueOperations.contains(MetadataOperation.EDIT_ALL)) {
@@ -87,11 +137,18 @@ public class JsonPatchUtils {
       // tags applies whatever else the patch touches.
       uniqueOperations.retainAll(Set.of(MetadataOperation.EDIT_ALL));
     }
+    if (isCustomPropertyPatch(jsonPatch, entityClass)) {
+      // Added after the collapse above: a value the caller may not view is not theirs to write or
+      // read back through a copy, move or test
+      // (ADR:2026-12-03-custom-property-values-need-view-custom-fields).
+      uniqueOperations.add(MetadataOperation.VIEW_CUSTOM_FIELDS);
+    }
     if (tagsAffected && originalEntity == null) {
       // Without the entity there is no way to tell which labels change.
       uniqueOperations.addAll(Set.of(MetadataOperation.EDIT_ALL, MetadataOperation.EDIT_TAGS));
     } else if (tagsAffected) {
-      Set<MetadataOperation> tagOperations = tagOperations(originalEntity, jsonPatch);
+      Set<MetadataOperation> tagOperations =
+          tagOperations(originalEntity, jsonPatch, authorizedByChange);
       // A patch that touches tags without changing a label still writes the entity.
       uniqueOperations.addAll(
           tagOperations.isEmpty() ? Set.of(MetadataOperation.EDIT_TAGS) : tagOperations);
@@ -127,6 +184,14 @@ public class JsonPatchUtils {
       locations.addAll(touchedLocations(operation));
     }
     return locations;
+  }
+
+  private static boolean isCustomPropertyPatch(JsonPatch jsonPatch, Class<?> entityClass) {
+    return entityClass != null
+        && declaredFields(JsonUtils.getObjectMapper().constructType(entityClass))
+            .containsKey(Entity.FIELD_EXTENSION)
+        && touchedLocations(jsonPatch).stream()
+            .anyMatch(location -> isAtOrUnder(location, EXTENSION_POINTER));
   }
 
   private static String location(JsonObject operation, String member) {
@@ -186,17 +251,149 @@ public class JsonPatchUtils {
   }
 
   /**
+   * The tag operations of a patch of an entity that may have fields authorized by change. The
+   * patch is applied here before any permission is decided, so those fields stay out of it: an edit
+   * of one is left to its repository and the entity is compared without them, so that neither a
+   * failed {@code test} nor an error message answers with what they hold. A value read out of one
+   * into another location could become any label, so it needs every label operation.
+   */
+  private static Set<MetadataOperation> tagOperations(
+      EntityInterface<?> originalEntity, JsonPatch jsonPatch, Set<String> authorizedByChange) {
+    Set<MetadataOperation> operations;
+    if (authorizedByChange.isEmpty()) {
+      operations = tagOperations(originalEntity, jsonPatch);
+    } else if (readsOutOf(jsonPatch, authorizedByChange)) {
+      operations = LABEL_OPERATIONS;
+    } else {
+      operations =
+          tagOperations(
+              without(originalEntity, authorizedByChange),
+              effectOutside(jsonPatch, authorizedByChange));
+    }
+    return operations;
+  }
+
+  private static List<String> locationsWithAnOperation(
+      JsonPatch jsonPatch, Set<String> authorizedByChange) {
+    return touchedLocations(jsonPatch).stream()
+        .filter(location -> !isIn(location, authorizedByChange))
+        .toList();
+  }
+
+  private static boolean isIn(String location, Set<String> fields) {
+    return !fields.isEmpty()
+        && location.startsWith(ROOT_POINTER)
+        && fields.contains(pointerSegments(location).getFirst());
+  }
+
+  private static boolean readsOutOf(JsonPatch jsonPatch, Set<String> fields) {
+    return jsonPatch.toJsonArray().stream()
+        .anyMatch(
+            operation ->
+                operation instanceof JsonObject object
+                    && object.containsKey(FROM_MEMBER)
+                    && isIn(location(object, FROM_MEMBER), fields)
+                    && !isIn(location(object, PATH_MEMBER), fields));
+  }
+
+  /** The operations of {@code jsonPatch} as they change the entity outside {@code fields}. */
+  private static JsonPatch effectOutside(JsonPatch jsonPatch, Set<String> fields) {
+    JsonArrayBuilder kept = Json.createArrayBuilder();
+    jsonPatch.toJsonArray().stream()
+        .map(operation -> effectOutside(operation, fields))
+        .flatMap(Optional::stream)
+        .forEach(kept::add);
+    return Json.createPatch(kept.build());
+  }
+
+  // A move into one of the fields still takes its value away from where it was.
+  private static Optional<JsonValue> effectOutside(JsonValue operation, Set<String> fields) {
+    Optional<JsonValue> effect = Optional.of(operation);
+    if (operation instanceof JsonObject object && isIn(location(object, PATH_MEMBER), fields)) {
+      effect =
+          movesFromOutside(object, fields)
+              ? Optional.of(removalOf(location(object, FROM_MEMBER)))
+              : Optional.empty();
+    }
+    return effect;
+  }
+
+  private static boolean movesFromOutside(JsonObject operation, Set<String> fields) {
+    return MOVE_OPERATION.equals(operation.getString(OP_MEMBER, null))
+        && operation.get(FROM_MEMBER) instanceof JsonString from
+        && !isIn(from.getString(), fields);
+  }
+
+  private static JsonValue removalOf(String location) {
+    return Json.createObjectBuilder()
+        .add(OP_MEMBER, REMOVE_OPERATION)
+        .add(PATH_MEMBER, location)
+        .build();
+  }
+
+  // The change descriptions go too: they record the values of those fields.
+  @SuppressWarnings("unchecked")
+  private static EntityInterface<?> without(EntityInterface<?> entity, Set<String> fields) {
+    ObjectNode json = (ObjectNode) JsonUtils.valueToTree(entity);
+    json.remove(fields);
+    json.remove(CHANGE_DESCRIPTIONS);
+    return JsonUtils.treeToValue(json, (Class<EntityInterface<?>>) entity.getClass());
+  }
+
+  /**
    * The tag operations a patch needs: one per label that it adds or removes, where a label is
    * compared together with the object that carries it, so moving a label counts as removing it
    * from one place and adding it to another. The patched entity is built with the call {@code
    * EntityRepository} stores through, so the labels compared are the labels written.
    */
-  @SuppressWarnings("unchecked")
   private static Set<MetadataOperation> tagOperations(
       EntityInterface<?> originalEntity, JsonPatch jsonPatch) {
-    EntityInterface<?> patchedEntity =
-        JsonUtils.applyPatch(
-            originalEntity, jsonPatch, (Class<EntityInterface<?>>) originalEntity.getClass());
+    EntityInterface<?> patchedEntity = patchedOrNull(originalEntity, jsonPatch);
+    return patchedEntity == null
+        ? EVERY_LABEL_EDIT
+        : changedLabelOperations(originalEntity, patchedEntity);
+  }
+
+  /**
+   * The patch applied before any permission is decided, without its {@code test} operations: they
+   * change no label, and whether a guessed value matched must not decide what a caller is asked
+   * for. A patch that does not apply gets null, so that it needs the edit of every label and the
+   * apply after authorization reports the failure. Whether a path exists can still show, through
+   * the operations a refusal lists. ADR:2026-12-15-a-failed-patch-does-not-answer-with-the-entity
+   */
+  @SuppressWarnings("unchecked")
+  private static EntityInterface<?> patchedOrNull(
+      EntityInterface<?> originalEntity, JsonPatch jsonPatch) {
+    EntityInterface<?> patchedEntity;
+    try {
+      patchedEntity =
+          JsonUtils.applyPatch(
+              originalEntity,
+              withoutTests(jsonPatch),
+              (Class<EntityInterface<?>>) originalEntity.getClass());
+    } catch (JsonException | IllegalArgumentException e) {
+      LOG.debug("Patch does not apply before authorization: {}", e.getMessage());
+      patchedEntity = null;
+    }
+    return patchedEntity;
+  }
+
+  private static JsonPatch withoutTests(JsonPatch jsonPatch) {
+    JsonArrayBuilder kept = Json.createArrayBuilder();
+    jsonPatch.toJsonArray().stream()
+        .filter(operation -> !isTestOperation(operation))
+        .forEach(kept::add);
+    return Json.createPatch(kept.build());
+  }
+
+  private static boolean isTestOperation(JsonValue operation) {
+    // JSON-P reads op names in any case, so "TEST" is a test too.
+    return operation instanceof JsonObject object
+        && TEST_OPERATION.equalsIgnoreCase(object.getString(OP_MEMBER, null));
+  }
+
+  private static Set<MetadataOperation> changedLabelOperations(
+      EntityInterface<?> originalEntity, EntityInterface<?> patchedEntity) {
     Set<LocatedTag> originalTags = locatedTags(JsonUtils.pojoToJsonNode(originalEntity));
     Set<LocatedTag> patchedTags = locatedTags(JsonUtils.pojoToJsonNode(patchedEntity));
     Set<MetadataOperation> operations = new HashSet<>();

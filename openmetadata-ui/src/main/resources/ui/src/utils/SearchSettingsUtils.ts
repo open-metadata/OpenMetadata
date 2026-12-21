@@ -72,7 +72,11 @@ export const getEntitySearchConfig = (
   );
 };
 
-const PRIMARY_NAME_FIELDS = ['name', 'displayName', 'fullyQualifiedName'];
+const PRIMARY_NAME_FIELDS = new Set([
+  'name',
+  'displayName',
+  'fullyQualifiedName',
+]);
 const RANKING_FIELD_SUFFIXES = ['.keyword', '.ngram', '.compound'];
 
 const normalizeRankingField = (field: string) => {
@@ -86,7 +90,7 @@ const normalizeRankingField = (field: string) => {
 };
 
 const isPrimaryNameField = (field: string) =>
-  PRIMARY_NAME_FIELDS.includes(normalizeRankingField(field));
+  PRIMARY_NAME_FIELDS.has(normalizeRankingField(field));
 
 const isDescriptionContextField = (field: string) => {
   const lowerField = field.toLowerCase();
@@ -150,6 +154,19 @@ const deriveCloseNameFields = (
   return withFallbackFields(fields, fallbackFields);
 };
 
+const derivePrefixNameFields = (
+  configuredFields: string[],
+  fallbackFields: string[]
+) => {
+  const fields = new Set(
+    configuredFields.filter(
+      (field) => field === 'name' || field === 'displayName'
+    )
+  );
+
+  return withFallbackFields(fields, fallbackFields);
+};
+
 const deriveNgramNameFields = (
   configuredFields: string[],
   fallbackFields: string[]
@@ -188,6 +205,16 @@ const deriveStructuralFields = (
   return withFallbackFields(fields, fallbackFields);
 };
 
+// Order matters and mirrors SearchRankingHelper.deriveFieldsForStage: "prefixName" must hit
+// the prefix deriver before the generic "name" match.
+const STAGE_FIELD_DERIVERS: [string[], typeof deriveStructuralFields][] = [
+  [['exact'], deriveExactNameFields],
+  [['partial', 'ngram'], deriveNgramNameFields],
+  [['prefix'], derivePrefixNameFields],
+  [['close', 'name'], deriveCloseNameFields],
+  [['description'], deriveDescriptionFields],
+];
+
 const deriveRankingStageFields = (
   stage: RankingStage,
   configuredFields: string[]
@@ -199,21 +226,12 @@ const deriveRankingStageFields = (
   }
 
   const stageName = (stage.name ?? '').toLowerCase();
+  const derive =
+    STAGE_FIELD_DERIVERS.find(([keywords]) =>
+      keywords.some((keyword) => stageName.includes(keyword))
+    )?.[1] ?? deriveStructuralFields;
 
-  if (stageName.includes('exact')) {
-    return deriveExactNameFields(configuredFields, fallbackFields);
-  }
-  if (stageName.includes('partial') || stageName.includes('ngram')) {
-    return deriveNgramNameFields(configuredFields, fallbackFields);
-  }
-  if (stageName.includes('close') || stageName.includes('name')) {
-    return deriveCloseNameFields(configuredFields, fallbackFields);
-  }
-  if (stageName.includes('description')) {
-    return deriveDescriptionFields(configuredFields, fallbackFields);
-  }
-
-  return deriveStructuralFields(configuredFields, fallbackFields);
+  return derive(configuredFields, fallbackFields);
 };
 
 export const getEffectiveRankingConfiguration = (

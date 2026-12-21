@@ -133,6 +133,16 @@ const MobilePagination = ({
   );
 };
 
+/**
+ * **What it is:** page navigation. `PaginationCardWithControls` adds page size and goes in the
+ * footer of a `TableCard`.
+ *
+ * **Use for** lists and tables longer than one page. **Don't** hand-roll "prev · n / m · next"
+ * buttons.
+ *
+ * **In AI mode:** `PaginationCardWithControls` with `page`, `pageSize`,
+ * `pageSizeOptions`, `total`.
+ */
 export const PaginationPageDefault = ({
   rounded,
   page = 1,
@@ -575,8 +585,8 @@ export const PaginationCardWithControls = ({
         </div>
 
         {onPageSizeChange && (
-          // A size picker with nothing wired to it is dead UI, and AntD
-          // hides its own unless the caller asks for it.
+          // A size picker with nothing wired to it is dead UI, so it
+          // stays hidden unless the caller asks for it.
           <div className="tw:flex tw:shrink-0 tw:items-center tw:gap-[5px]">
             <span className={compactTextClassName}>
               {t('label.records', 'Records')}

@@ -10,19 +10,25 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Typography } from '@openmetadata/ui-core-components';
+import { Badge, Typography } from '@openmetadata/ui-core-components';
 import { Search } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { Button as AriaButton } from 'react-aria-components';
 import { useTranslation } from 'react-i18next';
-import { OPEN_SEARCH_SHORTCUT } from '../GlobalSearch/GlobalSearch.constants';
+import {
+  OPEN_SEARCH_KEYS,
+  OPEN_SEARCH_SHORTCUT,
+} from '../GlobalSearch/GlobalSearch.constants';
 import { useGlobalSearchStore } from '../GlobalSearch/useGlobalSearchStore';
 
 // The prototype's search field: a button that only opens the global search.
 // Core Input is a text field (its border, radius and shortcut key differ), and
 // core Button has no field shape, so the trigger is a react-aria button.
+// The margins assume Collate's 10px sidebar gap (openmetadata-collate#9247):
+// -mt-1.5 leaves the redline's 4px above the box and mb-0.5 makes 12px below.
+// Change them together with that gap.
 const TRIGGER_CLASS = classNames(
-  'tw:flex tw:h-9.5 tw:w-full tw:flex-none tw:cursor-pointer tw:items-center tw:gap-2 tw:rounded-lg tw:pr-1.5 tw:pl-3',
+  'tw:-mt-1.5 tw:mb-0.5 tw:flex tw:h-8 tw:w-full tw:flex-none tw:cursor-pointer tw:items-center tw:gap-2 tw:rounded-lg tw:py-1.5 tw:pr-1.5 tw:pl-3 tw:text-xs tw:leading-5',
   'tw:bg-primary tw:shadow-xs tw:outline-1 tw:-outline-offset-1 tw:outline-secondary',
   'tw:transition-[outline-color,box-shadow] tw:duration-150',
   'tw:hover:shadow-sm tw:hover:outline-primary',
@@ -45,20 +51,26 @@ const SidebarSearchButton = () => {
       <Search aria-hidden className="tw:size-4 tw:text-fg-quaternary" />
       <Typography
         className="tw:min-w-0 tw:flex-1 tw:text-left"
-        color="quaternary"
-        size="text-sm">
+        color="quaternary">
         {t('label.search')}
       </Typography>
-      {/* Browsers render <kbd> in a monospace font, where ⌘ is a tiny glyph;
-          the app font draws it at the same size as the tooltip's. */}
-      <Typography
-        as="kbd"
-        className="tw:rounded-md tw:bg-tertiary tw:px-1.5 tw:py-0.5 tw:font-body"
-        color="quaternary"
-        size="text-xs"
-        weight="medium">
-        {OPEN_SEARCH_SHORTCUT}
-      </Typography>
+      <kbd aria-hidden className="tw:flex tw:items-center tw:gap-1">
+        {OPEN_SEARCH_KEYS.map((Key) => (
+          <Badge
+            bordered={false}
+            className="tw:bg-tertiary"
+            color="gray"
+            key={Key.displayName}
+            size="xs"
+            type="color">
+            <Key
+              className="tw:text-fg-quaternary"
+              height={16}
+              width={undefined}
+            />
+          </Badge>
+        ))}
+      </kbd>
     </AriaButton>
   );
 };

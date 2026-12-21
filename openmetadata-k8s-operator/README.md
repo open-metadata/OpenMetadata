@@ -66,11 +66,8 @@ mvn package -Pdocker
 ### Local Development
 
 ```bash
-# Run operator locally (requires kubeconfig)
-mvn spring-boot:run
-
-# Or run the built JAR
-java -jar target/openmetadata-k8s-operator-1.12.0-SNAPSHOT-boot.jar
+# Run the built JAR locally (requires kubeconfig)
+java -jar target/openmetadata-k8s-operator-<version>-boot.jar
 ```
 
 ### Configuration
@@ -80,6 +77,7 @@ The operator is configured via environment variables:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `OPERATOR_NAMESPACE` | `default` | Namespace where operator runs |
+| `WATCH_NAMESPACES` | all namespaces | Comma-separated namespaces to watch for OMJobs/CronOMJobs; unset, empty or `ALL` (uppercase, as the Helm chart expects) watches every namespace. The operator needs OMJob/CronOMJob and pod RBAC in each listed namespace. |
 | `LOG_LEVEL` | `INFO` | Logging level (DEBUG, INFO, WARN, ERROR) |
 | `RECONCILIATION_THREADS` | `5` | Number of concurrent reconciliation threads |
 | `HEALTH_CHECK_PORT` | `8080` | Health check endpoint port |
@@ -117,7 +115,8 @@ openmetadata:
 
 1. **Deploy CRD**:
 ```bash
-kubectl apply -f charts/openmetadata/templates/omjob-crd.yaml
+kubectl apply -f openmetadata-k8s-operator/src/main/resources/crds/omjob-crd.yaml
+kubectl apply -f openmetadata-k8s-operator/src/main/resources/crds/cronomjob-crd.yaml
 ```
 
 2. **Deploy RBAC**:
@@ -193,8 +192,6 @@ status:
   completionTime: "2025-01-09T15:45:00Z"
   message: "Exit handler running"
   mainPodExitCode: 0
-  lastTransitionTime: "2025-01-09T15:32:00Z"
-  observedGeneration: 1
 ```
 
 ## Monitoring and Observability

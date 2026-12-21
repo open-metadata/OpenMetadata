@@ -45,6 +45,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.EntityTimeSeriesInterface;
@@ -190,6 +191,7 @@ public class ElasticSearchBulkSink implements BulkSink {
 
   // Failure callback
   private volatile FailureCallback failureCallback;
+  private final ClusterWriteBlockLatch writeBlock = new ClusterWriteBlockLatch();
 
   // Column indexing: separate bulk processor with its own lifecycle
   private final CustomBulkProcessor columnBulkProcessor;
@@ -291,7 +293,8 @@ public class ElasticSearchBulkSink implements BulkSink {
             bulkActions, maxPayloadSizeBytes, concurrentRequests, 1000, retryPolicy),
         new BulkProcessorCounters(
             totalSubmitted, totalSuccess, totalFailed, totalWarnings, this::updateStats),
-        new BulkCircuitBreaker(5, 30_000, 10_000));
+        new BulkCircuitBreaker(5, 30_000, 10_000),
+        writeBlock);
   }
 
   private CustomBulkProcessor createColumnBulkProcessor(long maxPayloadSizeBytes) {
@@ -301,7 +304,8 @@ public class ElasticSearchBulkSink implements BulkSink {
         new BulkProcessorSettings(500, maxPayloadSizeBytes, 2, 1000, retryPolicy),
         new BulkProcessorCounters(
             columnSinkSubmitted, columnSinkSuccess, columnSinkFailed, columnSinkWarnings, () -> {}),
-        new BulkCircuitBreaker(5, 30_000, 10_000));
+        new BulkCircuitBreaker(5, 30_000, 10_000),
+        writeBlock);
   }
 
   @Override
@@ -1028,7 +1032,6 @@ public class ElasticSearchBulkSink implements BulkSink {
 
   @Override
   public void close() {
-    embeddingEnricher.logMissedChunksSummary();
     try {
       bulkProcessor.flush();
 
@@ -1045,6 +1048,9 @@ public class ElasticSearchBulkSink implements BulkSink {
       if (!columnTerminated) {
         LOG.warn("Column bulk processor did not terminate within timeout");
       }
+      // The documents are written now, so the misses of writes that ran without a partition can
+      // be retried. No partition end retries them.
+      embeddingEnricher.retryMissesWithoutAPartitionAndLogTheSummary();
 
       updateStats();
 
@@ -1058,6 +1064,7 @@ public class ElasticSearchBulkSink implements BulkSink {
 
     } catch (InterruptedException e) {
       LOG.warn("Interrupted while closing bulk processor", e);
+      embeddingEnricher.logMissedChunksSummary();
       Thread.currentThread().interrupt();
     }
   }
@@ -1121,6 +1128,16 @@ public class ElasticSearchBulkSink implements BulkSink {
     }
   }
 
+  @Override
+  public void setWriteBlockListener(Consumer<String> listener) {
+    writeBlock.arm(listener);
+  }
+
+  @Override
+  public String writeBlockReason() {
+    return writeBlock.blockedReason();
+  }
+
   /**
    * Update batch size - Note: This only updates the value for future processor creation
    */
@@ -1181,12 +1198,22 @@ public class ElasticSearchBulkSink implements BulkSink {
     private volatile boolean closed = false;
     private volatile FailureCallback failureCallback;
     private final BulkCircuitBreaker circuitBreaker;
+    private final ClusterWriteBlockLatch writeBlock;
 
     CustomBulkProcessor(
         ElasticSearchClient client,
         BulkProcessorSettings settings,
         BulkProcessorCounters counters,
         BulkCircuitBreaker circuitBreaker) {
+      this(client, settings, counters, circuitBreaker, new ClusterWriteBlockLatch());
+    }
+
+    CustomBulkProcessor(
+        ElasticSearchClient client,
+        BulkProcessorSettings settings,
+        BulkProcessorCounters counters,
+        BulkCircuitBreaker circuitBreaker,
+        ClusterWriteBlockLatch writeBlock) {
       this.asyncClient = new ElasticsearchAsyncClient(client.getNewClient()._transport());
       this.bulkActions = settings.bulkActions();
       this.maxPayloadSizeBytes = settings.maxPayloadSizeBytes();
@@ -1199,6 +1226,7 @@ public class ElasticSearchBulkSink implements BulkSink {
       this.totalWarnings = counters.warnings();
       this.statsUpdater = counters.onUpdate();
       this.circuitBreaker = circuitBreaker;
+      this.writeBlock = writeBlock;
       this.scheduler =
           Executors.newScheduledThreadPool(
               BulkSendPermits.PROCESSOR_SCHEDULER_THREADS,
@@ -1367,7 +1395,17 @@ public class ElasticSearchBulkSink implements BulkSink {
       executeBulkWithRetry(attempt);
     }
 
+    /** Sends the bulk, unless the cluster has refused this sink's writes: then it fails unsent. */
     private void executeBulkWithRetry(BulkAttempt<BulkOperation> attempt) {
+      final String blocked = writeBlock.blockedReason();
+      if (blocked == null) {
+        sendBulk(attempt);
+      } else {
+        failBulk(attempt, blocked);
+      }
+    }
+
+    private void sendBulk(BulkAttempt<BulkOperation> attempt) {
       // Connection before circuit: a half-open circuit admits a single probe, and a probe that then
       // waited for a connection would keep every other bulk paused behind it.
       if (!acquireConnection(attempt)) {
@@ -1386,7 +1424,6 @@ public class ElasticSearchBulkSink implements BulkSink {
       List<BulkOperation> operations = attempt.operations();
       long executionId = attempt.executionId();
       int numberOfActions = attempt.size();
-      int attemptNumber = attempt.attemptNumber();
 
       // Sink timing wraps the bulk HTTP round-trip — pure Elasticsearch latency.
       long bulkStartNanos = System.nanoTime();
@@ -1401,7 +1438,7 @@ public class ElasticSearchBulkSink implements BulkSink {
         // activeBulkRequests count leak, eventually starving the pipeline and hanging close().
         // Mirror OpenSearchBulkSink so both backends clean up identically.
         sendPermits.releaseConnection();
-        circuitBreaker.recordBulkFailure(e, attemptNumber);
+        circuitBreaker.recordBulkFailure(e, attempt.bulkAlreadyCounted());
         boolean retryScheduled = handleBulkFailure(attempt, e);
         if (!retryScheduled) {
           finishBulk();
@@ -1419,7 +1456,7 @@ public class ElasticSearchBulkSink implements BulkSink {
             boolean retryScheduled = false;
             try {
               if (error != null) {
-                circuitBreaker.recordBulkFailure(error, attemptNumber);
+                circuitBreaker.recordBulkFailure(error, attempt.bulkAlreadyCounted());
                 retryScheduled = handleBulkFailure(attempt, error);
               } else if (response.errors()) {
                 circuitBreaker.recordSuccess();
@@ -1543,7 +1580,8 @@ public class ElasticSearchBulkSink implements BulkSink {
             attempt.attemptNumber() + 1,
             backoffTime,
             error.getMessage());
-        scheduleAttempt(() -> executeBulkWithRetry(attempt.next()), backoffTime, attempt);
+        scheduleAttempt(
+            () -> executeBulkWithRetry(attempt.nextAfterFailure(error)), backoffTime, attempt);
       } else {
         LOG.error(
             "Bulk request {} failed completely after {} attempts with {} actions",
@@ -1551,6 +1589,7 @@ public class ElasticSearchBulkSink implements BulkSink {
             attempt.attemptNumber() + 1,
             attempt.size(),
             error);
+        BulkRetryPolicy.clusterWriteBlock(error).ifPresent(writeBlock::trip);
         recordPermanentFailure(attempt.operations(), attempt.size(), error.getMessage());
       }
       return retrying;
@@ -1603,6 +1642,8 @@ public class ElasticSearchBulkSink implements BulkSink {
       boolean retrying = canRetryCapacityRejections(attempt, rejected);
       // Record what the cluster did settle before scheduling, so each item is counted once even
       // when the re-send is refused and only the deferred items are then recorded as failed.
+      // Trip before counting the items: a worker waiting for them must see the block first.
+      tripOnWriteBlock(items);
       recordItemOutcomes(attempt, items, retrying);
       if (retrying) {
         scheduleCapacityRetry(attempt, rejected);
@@ -1657,7 +1698,21 @@ public class ElasticSearchBulkSink implements BulkSink {
 
     private boolean isCapacityRejection(BulkResponseItem item) {
       return item.error() != null
+          && !isWriteBlock(item)
           && BulkRetryPolicy.isCapacityRejection(item.status(), item.error().reason());
+    }
+
+    private static boolean isWriteBlock(BulkResponseItem item) {
+      return item.error() != null
+          && BulkRetryPolicy.isClusterWriteBlock(
+              item.error().type() + ": " + item.error().reason());
+    }
+
+    private void tripOnWriteBlock(List<BulkResponseItem> items) {
+      items.stream()
+          .filter(CustomBulkProcessor::isWriteBlock)
+          .findFirst()
+          .ifPresent(item -> writeBlock.trip(item.error().reason()));
     }
 
     private void recordItemOutcomes(

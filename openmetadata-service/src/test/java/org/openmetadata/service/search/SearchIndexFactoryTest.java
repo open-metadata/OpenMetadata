@@ -6,9 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.AfterAll;
@@ -22,6 +25,8 @@ import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.AIFrameworkControl;
 import org.openmetadata.schema.entity.ai.AIGovernanceFramework;
 import org.openmetadata.schema.entity.ai.AIGovernancePolicy;
+import org.openmetadata.schema.entity.ai.AISkill;
+import org.openmetadata.schema.entity.ai.AISkillFile;
 import org.openmetadata.schema.entity.ai.AuditReport;
 import org.openmetadata.schema.entity.ai.LLMModel;
 import org.openmetadata.schema.entity.ai.McpExecution;
@@ -89,6 +94,7 @@ import org.openmetadata.service.search.indexes.AiApplicationIndex;
 import org.openmetadata.service.search.indexes.AiFrameworkControlIndex;
 import org.openmetadata.service.search.indexes.AiGovernanceFrameworkIndex;
 import org.openmetadata.service.search.indexes.AiGovernancePolicyIndex;
+import org.openmetadata.service.search.indexes.AiSkillIndex;
 import org.openmetadata.service.search.indexes.AuditReportIndex;
 import org.openmetadata.service.search.indexes.ChartIndex;
 import org.openmetadata.service.search.indexes.ClassificationIndex;
@@ -102,6 +108,7 @@ import org.openmetadata.service.search.indexes.DatabaseIndex;
 import org.openmetadata.service.search.indexes.DatabaseSchemaIndex;
 import org.openmetadata.service.search.indexes.DatabaseServiceIndex;
 import org.openmetadata.service.search.indexes.DirectoryIndex;
+import org.openmetadata.service.search.indexes.DocBuildContext;
 import org.openmetadata.service.search.indexes.DomainIndex;
 import org.openmetadata.service.search.indexes.DriveServiceIndex;
 import org.openmetadata.service.search.indexes.EntityReportDataIndex;
@@ -170,6 +177,33 @@ class SearchIndexFactoryTest {
   void buildIndexReturnsExpectedSearchIndex(
       String entityType, Supplier<Object> entitySupplier, Class<? extends SearchIndex> indexClass) {
     assertInstanceOf(indexClass, factory.buildIndex(entityType, entitySupplier.get()));
+  }
+
+  @Test
+  void indexesSkillMetadataWithoutPublishingInstructionsOrFiles() {
+    final AISkill skill =
+        new AISkill()
+            .withId(UUID.randomUUID())
+            .withName("summarize")
+            .withFullyQualifiedName("summarize")
+            .withDescription("Summarizes a dataset")
+            .withRuntime("Agent")
+            .withInstructions("Private instructions")
+            .withFiles(
+                List.of(new AISkillFile().withPath("script.py").withContent("private file")));
+    try (final var catalog = mockStatic(Entity.class)) {
+      catalog.when(() -> Entity.getEntityTags(Entity.AI_SKILL, skill)).thenReturn(List.of());
+      final var doc =
+          factory
+              .buildIndex(Entity.AI_SKILL, skill)
+              .buildSearchIndexDoc(DocBuildContext.withUpstreamLineage(List.of()));
+
+      assertEquals(Entity.AI_SKILL, doc.get("entityType"));
+      assertEquals(skill.getDescription(), doc.get("description"));
+      assertEquals(skill.getRuntime(), doc.get("runtime"));
+      assertFalse(doc.containsKey("instructions"));
+      assertFalse(doc.containsKey("files"));
+    }
   }
 
   @Test
@@ -266,8 +300,17 @@ class SearchIndexFactoryTest {
   }
 
   @Test
-  void dashboardReindexFieldsIncludeCharts() {
-    assertReindexFields(Entity.DASHBOARD, "charts");
+  void dashboardReindexFieldsIncludeChartsAndUsageSummary() {
+    assertReindexFields(Entity.DASHBOARD, "charts", "usageSummary");
+  }
+
+  @Test
+  void usageRankedAssetReindexFieldsIncludeUsageSummary() {
+    // usageSummary is fields-gated in these repositories. A live usage report patches it into the
+    // doc directly, but a full reindex or a rebuild by reference loads only these fields, so
+    // without it the doc lost its usage and the usage-based ranking boosts had nothing.
+    assertReindexFields(Entity.MLMODEL, "usageSummary");
+    assertReindexFields(Entity.DATABASE_SCHEMA, "usageSummary");
   }
 
   @Test
@@ -301,8 +344,8 @@ class SearchIndexFactoryTest {
   }
 
   @Test
-  void pipelineReindexFieldsIncludeTasks() {
-    assertReindexFields(Entity.PIPELINE, "tasks");
+  void pipelineReindexFieldsIncludeTasksAndUsageSummary() {
+    assertReindexFields(Entity.PIPELINE, "tasks", "usageSummary");
   }
 
   @Test
@@ -323,6 +366,26 @@ class SearchIndexFactoryTest {
   @Test
   void userReindexFieldsIncludeTeamsAndRoles() {
     assertReindexFields(Entity.USER, "teams", "roles", "inheritedRoles");
+  }
+
+  @Test
+  void userReindexFieldsIncludeActivityTimes() {
+    // UserRepository.clearFields nulls both unless requested; the Online Users search filters on
+    // them, so after a reindex it listed nobody.
+    assertReindexFields(Entity.USER, "lastLoginTime", "lastActivityTime");
+  }
+
+  @Test
+  void contextFileReindexFieldsIncludeFolder() {
+    // The Context Center Documents page filters search on folder.id.
+    assertReindexFields(Entity.CONTEXT_FILE, "folder");
+  }
+
+  @Test
+  void contextMemoryReindexFieldsIncludeLinkedEntities() {
+    // The asset → memories listing filters search on primaryEntity.id and relatedEntities.id.
+    assertReindexFields(
+        Entity.CONTEXT_MEMORY, "primaryEntity", "relatedEntities", "sourceEntity", "sourceFile");
   }
 
   @Test
@@ -392,11 +455,24 @@ class SearchIndexFactoryTest {
   }
 
   @Test
+  void dashboardDataModelReindexFieldsIncludeColumns() {
+    // The column reference custom property merge needs both fields.
+    assertReindexFields(Entity.DASHBOARD_DATA_MODEL, "columns", "extension");
+  }
+
+  @Test
   void domainReindexFieldsIncludeParent() {
     Set<String> domainFields = factory.getReindexFieldsFor(Entity.DOMAIN);
     assertTrue(
         domainFields.contains(Entity.FIELD_PARENT),
         () -> "Domain reindex fields must include 'parent'; got " + domainFields);
+  }
+
+  @Test
+  void queryReindexFieldsIncludeUsers() {
+    // users is stripped from storage JSON like queryUsedIn, and the Table → Queries panel renders
+    // a query's users from its search hit.
+    assertReindexFields(Entity.QUERY, "users");
   }
 
   @Test
@@ -449,6 +525,7 @@ class SearchIndexFactoryTest {
         Arguments.of(Entity.LLM_MODEL, (Supplier<Object>) LLMModel::new, LlmModelIndex.class),
         Arguments.of(
             Entity.AI_APPLICATION, (Supplier<Object>) AIApplication::new, AiApplicationIndex.class),
+        Arguments.of(Entity.AI_SKILL, (Supplier<Object>) AISkill::new, AiSkillIndex.class),
         Arguments.of(
             Entity.PROMPT_TEMPLATE,
             (Supplier<Object>) PromptTemplate::new,

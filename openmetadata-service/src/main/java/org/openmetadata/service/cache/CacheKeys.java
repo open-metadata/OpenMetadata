@@ -45,9 +45,22 @@ public final class CacheKeys {
     return ns + ":ctags:" + type + ":" + id.toString() + ":" + colFqnHash;
   }
 
+  /**
+   * Legacy full-JSON by-name key kept for invalidation during rolling upgrades from pods that
+   * stored entity JSON directly under {@code :en:}. New writes use {@link #entityIdByName}.
+   */
   public String entityByName(String type, String fqn) {
     String fqnHash = FullyQualifiedName.buildHash(fqn);
     return ns + ":en:" + type + ":" + fqnHash;
+  }
+
+  /**
+   * FQN-to-UUID pointer key for name-based entity lookups. Stores only the 36-char entity UUID
+   * instead of duplicating the full entity JSON stored under {@link #entity(String, UUID)}.
+   */
+  public String entityIdByName(String type, String fqn) {
+    String fqnHash = FullyQualifiedName.buildHash(fqn);
+    return ns + ":enid:" + type + ":" + fqnHash;
   }
 
   public String refByName(String type, String fqn) {
@@ -68,9 +81,8 @@ public final class CacheKeys {
   }
 
   /**
-   * Redis hash key holding cached listing totals for an entity type. Each ListFilter variant
-   * lives as a field (hash of its WHERE clause + bound params) under this single key, so a
-   * single DEL atomically clears every filter variant on create/delete/restore.
+   * Redis hash holding the current listing-count generation. Its deletion invalidates all
+   * filter counts for this entity type, including fills still in flight.
    */
   public String listCount(String entityType) {
     return ns + ":lc:" + entityType;
@@ -141,6 +153,21 @@ public final class CacheKeys {
   }
 
   /**
+   * Hash key holding cached search-lineage graph variants rooted at {@code fqn}. Uses a Redis
+   * hash tag around the FQN hash so all operations on one root stay on a single Redis Cluster
+   * slot (ADR:2026-10-15-redis-commands-keep-their-keys-in-one-hash-slot). Distinct from
+   * {@link #lineageGraphHash(UUID)} (used by {@link CachedLineage} for DB lineage responses).
+   */
+  public String searchLineageGraphHash(String fqn) {
+    return ns + ":lineage:sgraph:{" + FullyQualifiedName.buildHash(fqn) + "}";
+  }
+
+  /** Glob pattern matching all search-lineage graph hash keys in this keyspace. */
+  public String searchLineageGraphPattern() {
+    return ns + ":lineage:sgraph:*";
+  }
+
+  /**
    * Negative cache marker — present means "we looked, this entity doesn't exist." Short TTL so
    * a freshly-created entity isn't shadowed for long. Invalidated on entity create via the
    * {@link Invalidatable} registry.
@@ -157,6 +184,8 @@ public final class CacheKeys {
    * Cached page of {@code /v1/&lt;entityType&gt;/name/{parentFqn}/children}. Keyed by the
    * parent's FQN hash + the per-parent version + page coordinates so a single version bump
    * orphans every cached page in one shot.
+   * The payload namespace separates reads from older servers that stamp pages after their query.
+   * Both server versions invalidate the same parent version key.
    *
    * <p>{@code includeTag} (a 1-2 char tag — "nd" / "a" / "d", derived from the
    * {@link org.openmetadata.schema.type.Include} enum value) is part of the key because the
@@ -168,7 +197,7 @@ public final class CacheKeys {
       String type, String parentFqn, String version, int limit, int offset, String includeTag) {
     String fqnHash = FullyQualifiedName.buildHash(parentFqn);
     return ns
-        + ":kids:"
+        + ":kids2:"
         + type
         + ":"
         + fqnHash

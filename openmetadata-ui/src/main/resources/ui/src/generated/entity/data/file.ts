@@ -656,6 +656,7 @@ export enum DataType {
  */
 export enum Constraint {
     NotNull = "NOT_NULL",
+    NotNullUnique = "NOT_NULL_UNIQUE",
     Null = "NULL",
     PrimaryKey = "PRIMARY_KEY",
     Unique = "UNIQUE",
@@ -846,6 +847,10 @@ export interface ColumnProfile {
      * No.of null values in a column.
      */
     nullCount?: number;
+    /**
+     * No. of null and empty string values in a column.
+     */
+    nullMissingCount?: number;
     /**
      * No.of null value proportion in columns.
      */

@@ -18,7 +18,16 @@ import static org.openmetadata.service.migration.utils.DataMigrationStep.runOnce
 
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.utils.MigrationFile;
+import org.openmetadata.service.migration.utils.v212.DashboardChartLineageBackfill;
+import org.openmetadata.service.migration.utils.v212.DataContractEntityIdIndex;
+import org.openmetadata.service.migration.utils.v212.DataProductLineageRebuild;
+import org.openmetadata.service.migration.utils.v212.DataProductLineageSelfLoopRepair;
+import org.openmetadata.service.migration.utils.v212.DomainLineageDiscoveryIndexes;
+import org.openmetadata.service.migration.utils.v212.DomainLineageRebuild;
 import org.openmetadata.service.migration.utils.v212.LogicalTestSuitePipelineMigration;
+import org.openmetadata.service.migration.utils.v212.PipelineStatusTableMigration;
+import org.openmetadata.service.migration.utils.v212.RelationshipTypeRepair;
+import org.openmetadata.service.migration.utils.v212.ServiceAndDomainOwnersStrategyMigration;
 
 public class Migration extends MigrationProcessImpl {
 
@@ -28,10 +37,68 @@ public class Migration extends MigrationProcessImpl {
 
   @Override
   public void runDataMigration() {
+    // First: the schema no longer has cascadeOwners, so a stored workflow that still carries it
+    // cannot be read; no later step may read one before it is gone.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        ServiceAndDomainOwnersStrategyMigration.STEP_NAME,
+        () -> ServiceAndDomainOwnersStrategyMigration.migrate(handle, POSTGRES));
+    // 2.1.0 stored relationship types without the checks a 2.1 write runs, so some could not be
+    // saved, blocked a seed type, or were named by term links with no type behind them.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        RelationshipTypeRepair.STEP_NAME,
+        () -> RelationshipTypeRepair.repair(handle, POSTGRES));
     runOnce(
         migrationDAO,
         getVersion(),
         LogicalTestSuitePipelineMigration.STEP_NAME,
         () -> LogicalTestSuitePipelineMigration.migrate(handle, POSTGRES));
+    // Contract lookups by entity id scanned every stored contract; validating a schema contract's
+    // tables stores one per table.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DataContractEntityIdIndex.STEP_NAME,
+        () -> DataContractEntityIdIndex.addOnPostgres(handle));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DomainLineageDiscoveryIndexes.STEP_NAME,
+        () -> DomainLineageDiscoveryIndexes.addOnPostgres(handle));
+    // The server now keeps the Dashboard to Chart lineage edges. Released versions drew them from
+    // ingestion with a source an override run deletes. This runs before the lineage rebuilds below
+    // so their counts include the edges it adds.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DashboardChartLineageBackfill.STEP_NAME,
+        () -> DashboardChartLineageBackfill.backfillAll(handle, POSTGRES));
+    // Domain lineage was never moved when an asset's domains changed after its lineage existed, so
+    // it is recounted from the edges before the live delta runs over it. The step logs the reindex
+    // the lineage views need.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DomainLineageRebuild.STEP_NAME,
+        () -> DomainLineageRebuild.rebuild(collectionDAO));
+    // Released versions wrote data product lineage edges from a product to itself.
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DataProductLineageSelfLoopRepair.STEP_NAME,
+        () -> DataProductLineageSelfLoopRepair.deleteAll(handle));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        DataProductLineageRebuild.STEP_NAME,
+        () -> DataProductLineageRebuild.rebuildAll(handle, POSTGRES));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        PipelineStatusTableMigration.STEP_NAME,
+        () -> PipelineStatusTableMigration.moveRuns(handle, POSTGRES));
   }
 }

@@ -52,7 +52,6 @@ import TeamTypeSelect from '../../../../common/TeamTypeSelect/TeamTypeSelect.com
 import { UserTeamSelectableList } from '../../../../common/UserTeamSelectableList/UserTeamSelectableList.component';
 import { PersonaSelectableList } from '../../../../MyData/Persona/PersonaSelectableList/PersonaSelectableList.component';
 import { SubscriptionWebhook, TeamsInfoProps } from '../team.interface';
-import './teams-info.less';
 import TeamsSubscription from './TeamsSubscription.component';
 
 const TeamsInfo = ({
@@ -307,7 +306,10 @@ const TeamsInfo = ({
 
     return (
       <>
-        <Divider className="vertical-divider tw:mx-2" orientation="vertical" />
+        <Divider
+          className="vertical-divider tw:mx-2 tw:h-12.5"
+          orientation="vertical"
+        />
         <Box
           align="start"
           className="layout-space layout-space-horizontal d-flex flex-col"
@@ -372,7 +374,10 @@ const TeamsInfo = ({
 
     return (
       <>
-        <Divider className="vertical-divider tw:mx-2" orientation="vertical" />
+        <Divider
+          className="vertical-divider tw:mx-2 tw:h-12.5"
+          orientation="vertical"
+        />
         <Box
           align="start"
           className="layout-space layout-space-horizontal d-flex flex-col"
@@ -422,7 +427,7 @@ const TeamsInfo = ({
   return (
     <Box
       align="center"
-      className="layout-space layout-space-horizontal teams-info-header-container"
+      className="layout-space layout-space-horizontal teams-info-header-container tw:flex tw:justify-around tw:rounded-xl tw:border-[0.5px] tw:border-primary tw:bg-surface tw:p-5"
       data-testid="teams-info-header"
       gap={0}
       itemClassName="layout-space-item">
@@ -436,7 +441,10 @@ const TeamsInfo = ({
         hasPermission={hasEditDomainPermission}
         labelClassName="text-primary"
       />
-      <Divider className="vertical-divider tw:mx-2" orientation="vertical" />
+      <Divider
+        className="vertical-divider tw:mx-2 tw:h-12.5"
+        orientation="vertical"
+      />
       {/* The label is drawn here, not by Owner, so it takes this header's
           label colour like Email, Type and Persona beside it. */}
       <Box
@@ -465,10 +473,16 @@ const TeamsInfo = ({
           showLabel={false}
         />
       </Box>
-      <Divider className="vertical-divider tw:mx-2" orientation="vertical" />
+      <Divider
+        className="vertical-divider tw:mx-2 tw:h-12.5"
+        orientation="vertical"
+      />
       {emailRender}
 
-      <Divider className="vertical-divider tw:mx-2" orientation="vertical" />
+      <Divider
+        className="vertical-divider tw:mx-2 tw:h-12.5"
+        orientation="vertical"
+      />
       <TeamsSubscription
         hasEditPermission={hasEditSubscriptionPermission}
         subscription={currentTeam.profile?.subscription}
@@ -478,7 +492,10 @@ const TeamsInfo = ({
 
       {personaRender}
 
-      <Divider className="vertical-divider tw:mx-2" orientation="vertical" />
+      <Divider
+        className="vertical-divider tw:mx-2 tw:h-12.5"
+        orientation="vertical"
+      />
 
       <Box
         align="start"

@@ -39,6 +39,7 @@ const RichTextEditorPreviewerV1: FC<PreviewerProp> = ({
   isDescriptionExpanded = false,
   reducePreviewLineClass,
   extensionOptions,
+  readMoreSize = 'sm',
 }) => {
   const { t, i18n } = useTranslation();
   const content = useMemo(() => formatClientContent(markdown), [markdown]);
@@ -59,9 +60,12 @@ const RichTextEditorPreviewerV1: FC<PreviewerProp> = ({
 
   const viewerValue = readMore ? content : trimmedContent;
 
+  const showToggle = hasReadMore && showReadMoreBtn;
+
+  // A reused previewer (drawer prev/next) must not carry the expanded state to new text.
   useEffect(() => {
     setReadMore(Boolean(isDescriptionExpanded));
-  }, [isDescriptionExpanded]);
+  }, [isDescriptionExpanded, markdown]);
 
   // if markdown is empty then show no description placeholder
   if (isDescriptionContentEmpty(markdown)) {
@@ -72,6 +76,7 @@ const RichTextEditorPreviewerV1: FC<PreviewerProp> = ({
     <div
       className={classNames('rich-text-editor-container', className, {
         'text-right': getLanguageDirection(i18n) === 'rtl',
+        'has-inline-toggle': showToggle,
       })}
       data-testid="viewer-container"
       dir={getLanguageDirection(i18n)}>
@@ -90,15 +95,18 @@ const RichTextEditorPreviewerV1: FC<PreviewerProp> = ({
           extensionOptions={extensionOptions}
         />
       </div>
-      {hasReadMore && showReadMoreBtn && (
-        <Button
-          className="tw:text-xs tw:font-normal"
-          color="link-color"
-          data-testid={`read-${readMore ? 'less' : 'more'}-button`}
-          size="sm"
-          onPress={handleReadMoreToggle}>
-          {readMore ? t('label.less-lowercase') : t('label.more-lowercase')}
-        </Button>
+      {showToggle && (
+        <span className="description-toggle">
+          <Button
+            color="link-color"
+            data-testid={`read-${readMore ? 'less' : 'more'}-button`}
+            size={readMoreSize}
+            onPress={handleReadMoreToggle}>
+            {readMore
+              ? t('label.show-less-lowercase')
+              : t('label.show-more-lowercase')}
+          </Button>
+        </span>
       )}
     </div>
   );

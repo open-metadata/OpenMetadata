@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { Button, Typography } from '@openmetadata/ui-core-components';
+import { Box, Button, Typography } from '@openmetadata/ui-core-components';
 import { LinkExternal01 } from '@openmetadata/ui-core-components/icons';
 import { isNil } from 'lodash';
 import { useMemo } from 'react';
@@ -22,7 +22,8 @@ import {
   CommonEntitySummaryInfoV1Props,
   EntityInfoItemV1,
 } from './CommonEntitySummaryInfoV1.interface';
-import './OverviewSection.less';
+
+const OVERVIEW_ROW_CLASS = 'overview-row tw:min-h-5 tw:[word-break:break-word]';
 
 const CommonEntitySummaryInfoV1: React.FC<CommonEntitySummaryInfoV1Props> = ({
   entityInfo,
@@ -104,18 +105,22 @@ const CommonEntitySummaryInfoV1: React.FC<CommonEntitySummaryInfoV1Props> = ({
   };
 
   return (
-    <div className="overview-section">
+    <Box className="overview-section" direction="col" gap={3}>
       {visibleEntityInfo.length === 0 ? (
-        <div className="overview-row">
+        <Box align="start" className={OVERVIEW_ROW_CLASS} gap={4}>
           <Typography
             className={NO_DATA_PLACEHOLDER_CLASS_NAME}
             data-testid="no-data-placeholder">
             {t('label.no-overview-available')}
           </Typography>
-        </div>
+        </Box>
       ) : (
         visibleEntityInfo.map((info) => (
-          <div className="overview-row" key={info.name}>
+          <Box
+            align="start"
+            className={OVERVIEW_ROW_CLASS}
+            gap={4}
+            key={info.name}>
             <Typography
               className="tw:w-30 tw:shrink-0 tw:text-secondary"
               data-testid={`${info.name}-label`}
@@ -124,10 +129,10 @@ const CommonEntitySummaryInfoV1: React.FC<CommonEntitySummaryInfoV1Props> = ({
               {info.name}
             </Typography>
             {renderInfoValue(info)}
-          </div>
+          </Box>
         ))
       )}
-    </div>
+    </Box>
   );
 };
 

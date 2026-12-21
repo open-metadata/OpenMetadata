@@ -125,8 +125,6 @@ export const getApiCollectionDetailsPageTabs = ({
       key: EntityTabs.ACTIVITY_FEED,
       children: (
         <ActivityFeedTab
-          refetchFeed
-          entityFeedTotalCount={feedCount.totalCount}
           entityType={EntityType.API_COLLECTION}
           feedCount={feedCount}
           layoutType={ActivityFeedLayoutType.THREE_PANEL}

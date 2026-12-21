@@ -895,6 +895,7 @@ class OpenlineageSource(PipelineServiceSource):
 
     @staticmethod
     def _column_function(input_field: dict, field_spec: dict) -> str | None:
+        # The lineage UI parses this format back (columnTransformation.utils.ts); keep them in step.
         def text(value: object) -> str:
             return value.strip() if isinstance(value, str) else ""
 
@@ -1692,7 +1693,7 @@ class OpenlineageSource(PipelineServiceSource):
             if not pipeline_fqn:
                 logger.warning("Could not build the FQN of pipeline '%s', skipping its run status.", pipeline_name)
                 return
-            rows = self.metadata.list_pipeline_statuses(
+            rows = self.metadata.list_pipeline_statuses_by_key(
                 pipeline_fqn, update.run_key, update.run_key + RUN_KEY_WINDOW_MS - 1
             )
             placed = place_run(rows, update)

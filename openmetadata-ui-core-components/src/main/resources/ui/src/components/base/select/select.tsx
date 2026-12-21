@@ -5,7 +5,7 @@ import { useCoreTranslation } from '@/i18n/useCoreTranslation';
 import { cx } from '@/utils/cx';
 import { isReactComponent } from '@/utils/is-react-component';
 import { fontSizeClass } from '@/utils/tailwindClasses';
-import { ChevronDown } from '../../../icons';
+import { ChevronDown, RefreshCw01 } from '../../../icons';
 import type { FC, ReactNode, RefAttributes } from 'react';
 import { createContext, forwardRef, isValidElement } from 'react';
 import type { SelectProps as AriaSelectProps } from 'react-aria-components';
@@ -39,6 +39,8 @@ export interface SelectCommonProps {
   fontSize?: 'xs' | 'sm' | 'md' | 'lg' | 'xl';
   placeholder?: string;
   emptyState?: ReactNode;
+  /** Plural noun for what the list holds (e.g. "owners"); the default empty state reads "No {entityLabel} found". */
+  entityLabel?: string;
 }
 
 /**
@@ -47,16 +49,34 @@ export interface SelectCommonProps {
  */
 export type SelectSize = 'xs' | 'sm' | 'md';
 
-export const SelectEmptyState = ({
-  emptyState,
-}: {
-  emptyState?: ReactNode;
-}) => {
+export const SelectLoadingState = () => {
   const { t } = useCoreTranslation();
 
   return (
+    <div
+      className="tw:flex tw:items-center tw:justify-center tw:gap-2 tw:px-3 tw:py-4 tw:text-sm tw:text-tertiary"
+      role="status">
+      <RefreshCw01 aria-hidden="true" className="tw:size-4 tw:animate-spin" />
+      {t('label.loading')}
+    </div>
+  );
+};
+
+export const SelectEmptyState = ({
+  emptyState,
+  entityLabel,
+}: {
+  emptyState?: ReactNode;
+  entityLabel?: string;
+}) => {
+  const { t } = useCoreTranslation();
+  const fallback = entityLabel
+    ? t('label.no-entity-found', { entity: entityLabel })
+    : t('label.no-data-found');
+
+  return (
     <div className="tw:px-3 tw:py-4 tw:text-center tw:text-sm tw:text-tertiary">
-      {emptyState ?? t('label.no-data-found')}
+      {emptyState ?? fallback}
     </div>
   );
 };
@@ -216,6 +236,7 @@ const Select = forwardRef<HTMLDivElement, Omit<SelectProps, 'ref'>>(
       hint,
       tooltip,
       emptyState,
+      entityLabel,
       className,
       borderless,
       // Without this react-aria keeps an empty list closed, so `emptyState`
@@ -265,7 +286,10 @@ const Select = forwardRef<HTMLDivElement, Omit<SelectProps, 'ref'>>(
                 <SelectListBox
                   items={items}
                   renderEmptyState={() => (
-                    <SelectEmptyState emptyState={emptyState} />
+                    <SelectEmptyState
+                      emptyState={emptyState}
+                      entityLabel={entityLabel}
+                    />
                   )}
                   size={menuSize}
                   virtualize={isVirtualized}>
@@ -284,6 +308,16 @@ const Select = forwardRef<HTMLDivElement, Omit<SelectProps, 'ref'>>(
 
 Select.displayName = 'Select';
 
+/**
+ * **What it is:** a single choice from a list (`Select.ComboBox` when the list needs search).
+ * `MultiSelect` picks several.
+ *
+ * **Use for** choosing one known value in a form or setting. **Don't use** for 2–4 options that should
+ * all be visible (`RadioGroup`, `ButtonGroup`), or for filtering a list (`FilterSelect`).
+ *
+ * **In AI mode:** `items` + `selectedKey` + `onSelectionChange`, default or
+ * `size="sm"`.
+ */
 const _Select = Select as typeof Select & {
   ComboBox: typeof ComboBox;
   Item: typeof SelectItem;

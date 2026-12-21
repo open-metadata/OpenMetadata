@@ -174,9 +174,7 @@ public class RecreateWithEmbeddings extends DefaultRecreateHandler {
    */
   private void markChunkTypeOutcomeAndRethrow(
       EntityReindexContext context, RuntimeException superFailure) {
-    boolean entityIndexPromoted =
-        promotedEntityTypes.remove(context.getEntityType())
-            && !context.isStagedChunkDeleteUnrecorded();
+    boolean entityIndexPromoted = promotedEntityTypes.remove(context.getEntityType());
     try {
       VectorIndexService vectorService = vectorService();
       if (vectorService != null) {

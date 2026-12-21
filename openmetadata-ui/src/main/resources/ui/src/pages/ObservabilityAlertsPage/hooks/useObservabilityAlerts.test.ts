@@ -22,6 +22,7 @@ import { useObservabilityAlerts } from './useObservabilityAlerts';
 
 const mockGetAllAlerts = jest.fn();
 const mockGetAlertsFromName = jest.fn();
+const mockGetEntityPermissionByFqn = jest.fn();
 
 jest.mock('../../../rest/alertsAPI', () => ({
   getAllAlerts: (params: unknown) => mockGetAllAlerts(params),
@@ -60,7 +61,7 @@ jest.mock('../../../context/LimitsProvider/useLimitsStore', () => ({
 
 jest.mock('../../../context/PermissionProvider/PermissionProvider', () => ({
   usePermissionProvider: () => ({
-    getEntityPermissionByFqn: jest.fn().mockResolvedValue({ Delete: true }),
+    getEntityPermissionByFqn: mockGetEntityPermissionByFqn,
     getResourcePermission: jest.fn().mockResolvedValue({ Create: true }),
   }),
 }));
@@ -83,6 +84,13 @@ const systemAlert = {
   provider: ProviderType.System,
 } as EventSubscription;
 
+const otherAlert = {
+  id: 'other-alert',
+  name: 'other_alert',
+  fullyQualifiedName: 'other_alert',
+  provider: ProviderType.User,
+} as EventSubscription;
+
 const activityFeedAlert = {
   id: 'activity-feed',
   name: 'ActivityFeedAlert',
@@ -99,6 +107,7 @@ describe('useObservabilityAlerts', () => {
       paging: { total: 2 },
     });
     mockGetAlertsFromName.mockResolvedValue(activityFeedAlert);
+    mockGetEntityPermissionByFqn.mockResolvedValue({ Delete: true });
   });
 
   it('lists observability alerts without system alerts by default', async () => {
@@ -240,5 +249,68 @@ describe('useObservabilityAlerts', () => {
 
     expect(result.current.alertsError).toBe(serverError);
     expect(result.current.alerts).toEqual([]);
+  });
+
+  it('ignores a superseded list response that resolves after the newer one', async () => {
+    const { result } = renderHook(() => useObservabilityAlerts());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    let resolveStaleList: (value: unknown) => void = jest.fn();
+    mockGetAllAlerts
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveStaleList = resolve;
+          })
+      )
+      .mockResolvedValueOnce({ data: [otherAlert], paging: { total: 1 } });
+
+    await act(async () => {
+      result.current.fetchAlerts({ after: 'stale' });
+      await result.current.fetchAlerts({ after: 'current' });
+    });
+
+    await act(async () => {
+      resolveStaleList({ data: [userAlert], paging: { total: 1 } });
+    });
+
+    expect(result.current.alerts).toEqual([otherAlert]);
+    expect(result.current.alertPermissions).toEqual([
+      { id: otherAlert.id, edit: false, delete: true },
+    ]);
+  });
+
+  it('keeps the current permissions when a superseded permission fetch resolves late', async () => {
+    const { result } = renderHook(() => useObservabilityAlerts());
+
+    await waitFor(() => expect(result.current.loading).toBe(false));
+
+    let resolveStalePermission: (value: unknown) => void = jest.fn();
+    mockGetAllAlerts
+      .mockResolvedValueOnce({ data: [userAlert], paging: { total: 1 } })
+      .mockResolvedValueOnce({ data: [otherAlert], paging: { total: 1 } });
+    mockGetEntityPermissionByFqn.mockImplementation(
+      (_resource: string, fqn: string) =>
+        fqn === userAlert.fullyQualifiedName
+          ? new Promise((resolve) => {
+              resolveStalePermission = resolve;
+            })
+          : Promise.resolve({ Delete: true })
+    );
+
+    await act(async () => {
+      await result.current.fetchAlerts({ after: 'stale' });
+      await result.current.fetchAlerts({ after: 'current' });
+    });
+
+    await act(async () => {
+      resolveStalePermission({ Delete: true });
+    });
+
+    expect(result.current.alerts).toEqual([otherAlert]);
+    expect(result.current.alertPermissions).toEqual([
+      { id: otherAlert.id, edit: false, delete: true },
+    ]);
   });
 });

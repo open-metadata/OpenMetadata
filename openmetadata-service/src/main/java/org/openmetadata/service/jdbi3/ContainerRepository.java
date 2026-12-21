@@ -11,7 +11,6 @@ import static org.openmetadata.service.Entity.getEntityReferenceById;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsGracefully;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.addDerivedTagsWithPreFetched;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.batchFetchDerivedTags;
-import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.util.EntityUtil.compareTagLabel;
 import static org.openmetadata.service.util.EntityUtil.entityReferenceMatch;
 import static org.openmetadata.service.util.EntityUtil.getFlattenedEntityField;
@@ -31,6 +30,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.EntityInterface;
@@ -60,6 +60,7 @@ import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 import org.openmetadata.service.util.FullyQualifiedName;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -496,9 +497,12 @@ public class ContainerRepository extends EntityRepository<Container> {
   }
 
   private static void invalidateContainerDerivedCaches(String fqn) {
-    if (fqn == null) {
-      return;
+    if (fqn != null) {
+      PostCommitActionQueue.runOrDefer(() -> invalidateCommittedContainerPages(fqn));
     }
+  }
+
+  private static void invalidateCommittedContainerPages(String fqn) {
     AncestorsCache ancestorsCache = CacheBundle.getAncestorsCache();
     if (ancestorsCache != null) {
       ancestorsCache.invalidate(CONTAINER, fqn);
@@ -670,31 +674,37 @@ public class ContainerRepository extends EntityRepository<Container> {
     String nameLike = buildNameLikeBind(search);
     boolean hasSearch = !"%".equals(nameLike);
 
-    ChildrenPageCache pageCache = hasSearch ? null : CacheBundle.getChildrenPageCache();
-    if (pageCache != null) {
-      ResultList<Container> cached;
-      try (var ignored = RequestLatencyContext.phase("listChildrenCacheGet")) {
-        cached = pageCache.get(CONTAINER, parentFQN, safeLimit, safeOffset, safeInclude);
-      }
-      if (cached != null) {
-        return cached;
-      }
-    }
+    ChildrenPageCache pageCache =
+        (!hasSearch && isCacheableEntityType(CONTAINER))
+            ? CacheBundle.getChildrenPageCache()
+            : null;
+    final Supplier<ResultList<Container>> load =
+        () -> loadChildren(parentFQN, safeLimit, safeOffset, safeInclude, nameLike);
+    return pageCache == null
+        ? load.get()
+        : pageCache.getOrCompute(
+            new ChildrenPageCache.PageRequest(
+                CONTAINER, parentFQN, safeLimit, safeOffset, safeInclude),
+            load);
+  }
 
+  private ResultList<Container> loadChildren(
+      String parentFQN, int limit, int offset, Include include, String nameLike) {
     // Phase markers feed the slow-request log so when a /children call exceeds the
     // latency budget in prod we can tell which step (depth query / count / service
     // restore) was responsible. The parent-lookup phase from the previous
     // entity_relationship-based implementation is gone — the FQN is enough.
     String parentHash = FullyQualifiedName.buildHash(parentFQN);
-    String includeBind = includeToBindString(safeInclude);
+    String includeBind = includeToBindString(include);
     CollectionDAO.ContainerDAO containerDAO = (CollectionDAO.ContainerDAO) dao;
 
+    final ResultList<Container> page;
     try {
       List<Container> children;
       try (var ignored = RequestLatencyContext.phase("listChildrenPage")) {
         children =
             containerDAO.listDirectChildSummariesByParentHash(
-                parentHash, nameLike, includeBind, safeLimit, safeOffset);
+                parentHash, nameLike, includeBind, limit, offset);
       }
 
       int total;
@@ -702,30 +712,20 @@ public class ContainerRepository extends EntityRepository<Container> {
         total = containerDAO.countDirectChildrenByParentHash(parentHash, nameLike, includeBind);
       }
 
-      if (children.isEmpty()) {
-        ResultList<Container> empty = new ResultList<>(new ArrayList<>(), null, null, total);
-        if (pageCache != null) {
-          pageCache.put(CONTAINER, parentFQN, safeLimit, safeOffset, safeInclude, empty);
+      if (!children.isEmpty()) {
+        // Service is stripped from stored JSON. Restore it via a batched relationship lookup.
+        try (var ignored = RequestLatencyContext.phase("listChildrenService")) {
+          fetchAndSetDefaultService(children);
         }
-        return empty;
       }
-
-      // service is stripped from stored JSON; restore via batched relationship lookup.
-      try (var ignored = RequestLatencyContext.phase("listChildrenService")) {
-        fetchAndSetDefaultService(children);
-      }
-
-      ResultList<Container> page = new ResultList<>(children, null, null, total);
-      if (pageCache != null) {
-        pageCache.put(CONTAINER, parentFQN, safeLimit, safeOffset, safeInclude, page);
-      }
-      return page;
+      page = new ResultList<>(children, null, null, total);
     } catch (Exception e) {
       throw new RuntimeException(
           String.format(
               "Failed to fetch children for container [%s]: %s", parentFQN, e.getMessage()),
           e);
     }
+    return page;
   }
 
   /**
@@ -780,7 +780,8 @@ public class ContainerRepository extends EntityRepository<Container> {
    * need to issue one parent fetch per breadcrumb level.
    */
   public List<EntityReference> getAncestors(String fqn) {
-    AncestorsCache ancestorsCache = CacheBundle.getAncestorsCache();
+    AncestorsCache ancestorsCache =
+        isCacheableEntityType(CONTAINER) ? CacheBundle.getAncestorsCache() : null;
     if (ancestorsCache != null) {
       List<String> cachedFqns = ancestorsCache.getFqns(CONTAINER, fqn);
       if (cachedFqns != null) {
@@ -841,7 +842,7 @@ public class ContainerRepository extends EntityRepository<Container> {
       return Collections.emptyList();
     }
 
-    var entityCache = CacheBundle.getCachedEntityDao();
+    var entityCache = isCacheableEntityType(CONTAINER) ? CacheBundle.getCachedEntityDao() : null;
     Map<String, EntityReference> byFqn = new HashMap<>();
     List<String> misses = new ArrayList<>();
 
@@ -1009,16 +1010,21 @@ public class ContainerRepository extends EntityRepository<Container> {
   }
 
   /**
-   * Rewrite the search-index documents whose {@code fullyQualifiedName} starts with {@code
-   * oldFqn} so they reflect {@code newFqn}. Covers the moved container and every descendant in
-   * one indexed update-by-query.
+   * Rewrite the container documents whose {@code fullyQualifiedName} is {@code oldFqn} or under it
+   * so they reflect {@code newFqn}: the moved container and every descendant, in one indexed
+   * update-by-query. Only the container index is touched, because services of different types may
+   * share a name, so another entity type can hold the very same FQN.
    */
   private void updateAssetIndexes(String oldFqn, String newFqn) {
     searchRepository.deferIfFlushScopeActive(
-        () ->
+        () -> {
+          for (String indexName :
+              searchRepository.getWriteIndexNames(searchRepository.getIndexMapping(CONTAINER))) {
             searchRepository
                 .getSearchClient()
-                .updateByFqnPrefix(GLOBAL_SEARCH_ALIAS, oldFqn, newFqn, "fullyQualifiedName"),
+                .updateByFqnPrefix(indexName, oldFqn, newFqn, "fullyQualifiedName");
+          }
+        },
         "containerUpdateAssetIndexes",
         null,
         newFqn,

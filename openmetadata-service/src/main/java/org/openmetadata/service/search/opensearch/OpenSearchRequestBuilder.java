@@ -2,6 +2,7 @@ package org.openmetadata.service.search.opensearch;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -9,6 +10,7 @@ import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilder
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
 import org.openmetadata.service.search.security.AuditReportSearchVisibility;
 import org.openmetadata.service.search.security.ContextMemorySearchVisibility;
+import org.openmetadata.service.search.security.FieldVisibility;
 import os.org.opensearch.client.opensearch._types.FieldSort;
 import os.org.opensearch.client.opensearch._types.FieldValue;
 import os.org.opensearch.client.opensearch._types.NestedSortValue;
@@ -198,11 +200,55 @@ public class OpenSearchRequestBuilder {
   }
 
   public OpenSearchRequestBuilder fetchSource(String[] includes, String[] excludes) {
-    List<String> includeList = includes != null ? Arrays.asList(includes) : new ArrayList<>();
-    List<String> excludeList = excludes != null ? Arrays.asList(excludes) : new ArrayList<>();
-    this.sourceConfig =
-        SourceConfig.of(s -> s.filter(f -> f.includes(includeList).excludes(excludeList)));
+    List<String> includeList = includes != null ? Arrays.asList(includes) : List.of();
+    List<String> excludeList = excludes != null ? Arrays.asList(excludes) : List.of();
+    this.sourceConfig = sourceFilter(includeList, excludeList);
     return this;
+  }
+
+  public OpenSearchRequestBuilder mergeSourceExcludes(Collection<String> requiredExcludes) {
+    if (requiredExcludes != null && !requiredExcludes.isEmpty() && !isFetchDisabled()) {
+      List<String> includes = currentSourceIncludes();
+      List<String> excludes =
+          FieldVisibility.mergeExcludes(currentSourceExcludes(), requiredExcludes);
+      this.sourceConfig = sourceFilter(includes, excludes);
+    }
+    return this;
+  }
+
+  /** OpenSearch rejects identical include and exclude expressions, even in top hits. */
+  public static SourceConfig sourceFilter(
+      final List<String> includes, final List<String> excludes) {
+    final List<String> visibleIncludes =
+        includes.stream().filter(field -> !excludes.contains(field)).toList();
+    // An empty include list means all fields. Preserve an empty source object for each matching
+    // hit.
+    final List<String> effectiveExcludes =
+        !includes.isEmpty() && visibleIncludes.isEmpty() ? List.of("*") : excludes;
+    return SourceConfig.of(
+        s -> s.filter(f -> f.includes(visibleIncludes).excludes(effectiveExcludes)));
+  }
+
+  private boolean isFetchDisabled() {
+    return sourceConfig != null
+        && sourceConfig.isFetch()
+        && Boolean.FALSE.equals(sourceConfig.fetch());
+  }
+
+  private List<String> currentSourceIncludes() {
+    return hasSourceFilter() && sourceConfig.filter().includes() != null
+        ? new ArrayList<>(sourceConfig.filter().includes())
+        : List.of();
+  }
+
+  private List<String> currentSourceExcludes() {
+    return hasSourceFilter() && sourceConfig.filter().excludes() != null
+        ? sourceConfig.filter().excludes()
+        : List.of();
+  }
+
+  private boolean hasSourceFilter() {
+    return sourceConfig != null && sourceConfig.isFilter() && sourceConfig.filter() != null;
   }
 
   public SourceConfig fetchSource() {

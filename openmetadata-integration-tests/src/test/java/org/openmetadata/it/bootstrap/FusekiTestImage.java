@@ -31,11 +31,11 @@ import org.testcontainers.utility.DockerImageName;
  */
 public final class FusekiTestImage {
   /**
-   * Built from open-metadata/jena release/6.2.0 at 91a23ac4. The tag is the workflow's immutable
+   * Built from open-metadata/jena release/6.3.0 at 6177fc40. The tag is the workflow's immutable
    * {@code <version>-<commit>} tag; its index digest is
-   * sha256:f1ea04940de6665b111c10a673d5aec0543034b7d65216391bab38a96b666aa2.
+   * sha256:5c75b71ee15ea2e38bb396cac77e45ce8e6300d578ac14b2e2a71430281d7049.
    */
-  public static final String DEFAULT_IMAGE = "openmetadata/fuseki:6.2.0-91a23ac";
+  public static final String DEFAULT_IMAGE = "openmetadata/fuseki:6.3.0-6177fc4";
 
   public static final String IMAGE_PROPERTY = "rdfContainerImage";
   public static final int PORT = 3030;
@@ -58,6 +58,8 @@ public final class FusekiTestImage {
 
   public static final String FUSEKI_BASE = "/fuseki";
   public static final String FUSEKI_SERVER_JAR = "/jena-fuseki/fuseki-server.jar";
+  public static final String EXTENSION_JAR =
+      "/jena-fuseki/extensions/openmetadata-fuseki-extensions.jar";
 
   // Below OpenMetadata's 60-second client deadline: releasing an OpenMetadata thread does not
   // cancel server work holding TDB2's writer, so Fuseki must stop it first.

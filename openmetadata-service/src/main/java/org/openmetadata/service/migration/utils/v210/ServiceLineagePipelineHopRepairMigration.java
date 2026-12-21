@@ -168,7 +168,17 @@ public class ServiceLineagePipelineHopRepairMigration {
         break;
       }
       for (CollectionDAO.EntityRelationshipObject record : batch) {
-        tally(record, serviceCache, hopCounts, plainDirectCounts);
+        try {
+          tally(record, serviceCache, hopCounts, plainDirectCounts);
+        } catch (EntityNotFoundException e) {
+          // Skip only orphaned edges (e.g. a hard-deleted endpoint or an unknown entity type);
+          // any other error propagates so the step aborts and is retried on the next run.
+          LOG.warn(
+              "Cannot classify lineage edge {} -> {}, skipping its hop contribution: {}",
+              record.getFromId(),
+              record.getToId(),
+              e.getMessage());
+        }
       }
       CollectionDAO.EntityRelationshipObject last = batch.getLast();
       fromId = last.getFromId();
@@ -211,6 +221,12 @@ public class ServiceLineagePipelineHopRepairMigration {
           record.getFromId(),
           record.getToId(),
           e.getMessage());
+      return;
+    }
+    if (details == null) {
+      // json column is null: readValue returns null rather than throwing, so guard the dereference
+      // below rather than NPE. Such rows are normalized by the v170 null-column migration and the
+      // write path always serializes details, so this is defensive only.
       return;
     }
     EntityReference fromService =

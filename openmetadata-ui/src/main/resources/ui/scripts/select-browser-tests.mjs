@@ -37,6 +37,7 @@ const LOCALE = 'src/locale/languages/en-us.json';
 const RUN_ALL_PREFIXES = [
   '.github/workflows/ui-browser-tests.yml',
   '.github/actions/ui-browser-setup/',
+  '.github/actions/setup-ui/',
   `${UI}package.json`,
   `${UI}yarn.lock`,
   `${UI}.nvmrc`,
@@ -229,7 +230,7 @@ export const selectTests = ({
 };
 
 /** UI-relative import graph of everything the browser tests reach. */
-const buildGraph = async (tests) => {
+export const buildGraph = async (tests) => {
   // CI's select job installs only esbuild and points here; locally it
   // resolves from node_modules.
   const { build } = await import(process.env.ESBUILD_PATH ?? 'esbuild');
@@ -273,6 +274,17 @@ const buildGraph = async (tests) => {
               external: true,
             })),
         },
+        {
+          // Vite's `?raw` / `?url` imports load a file as data (a SAML XML
+          // fixture), not code, whatever its extension; esbuild has no loader
+          // for most of them.
+          name: 'vite-asset-query',
+          setup: (b) =>
+            b.onResolve({ filter: /\?(raw|url|inline)$/ }, (args) => ({
+              path: args.path,
+              external: true,
+            })),
+        },
       ],
     });
 
@@ -287,7 +299,10 @@ const buildGraph = async (tests) => {
           })),
       ])
     );
-  } catch {
+  } catch (error) {
+    // Every browser test then runs; say why in the job log.
+    process.stderr.write(`Import graph failed: ${error.message}\n`);
+
     return undefined;
   } finally {
     rmSync(outdir, { recursive: true, force: true });

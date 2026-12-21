@@ -11,8 +11,13 @@
  *  limitations under the License.
  */
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { it } from 'node:test';
-import { changedKeys, selectTests } from './select-browser-tests.mjs';
+import {
+  buildGraph,
+  changedKeys,
+  selectTests,
+} from './select-browser-tests.mjs';
 
 const UI = 'openmetadata-ui/src/main/resources/ui/';
 const ROLES = 'src/pages/Roles/Roles.browser.test.tsx';
@@ -91,6 +96,17 @@ it('runs everything when it cannot reason about the change', () => {
     [sidebar.mode, sidebar.uncovered],
     ['none', ['src/Sidebar/sidebar.less']]
   );
+  // The CI that sets up and runs the browser tests.
+  for (const file of [
+    '.github/actions/ui-browser-setup/action.yml',
+    '.github/actions/setup-ui/action.yml',
+  ]) {
+    assert.equal(
+      selectTests({ changed: [file], tests, map, graph }).mode,
+      'all',
+      file
+    );
+  }
   assert.equal(select([], { map: undefined }).mode, 'all');
   assert.equal(select([], { graph: undefined }).mode, 'all');
 });
@@ -149,4 +165,21 @@ it('runs everything for a global style', () => {
     select(['src/styles/tokens.css'], { inCode: () => true }).mode,
     'all'
   );
+});
+
+// When the graph fails to build, every pull request runs every browser test.
+it('builds the import graph of every browser test file', async () => {
+  const all = execFileSync(
+    'git',
+    ['ls-files', 'src/*.browser.test.ts', 'src/*.browser.test.tsx'],
+    { encoding: 'utf8' }
+  )
+    .trim()
+    .split('\n');
+  const built = await buildGraph(all);
+
+  assert.ok(built, 'the import graph could not be built');
+  for (const file of all) {
+    assert.ok(built[file], `${file} is missing from the import graph`);
+  }
 });

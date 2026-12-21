@@ -59,8 +59,10 @@ const storedConfig = {
   baseUrl: 'https://om.example.com',
   allowedOrigins: ['http://localhost:3000'],
   maxResponseChars: 100000,
+  toolCallsPerMinute: 60,
   readOnly: true,
   connectionTimeoutSecs: 30,
+  extensions: { distribution: { enabled: true } },
 };
 
 const mcpSource = (managedPaths: string[]): SettingSource => ({
@@ -103,6 +105,7 @@ describe('useMcpConfiguration', () => {
       baseUrl: 'https://om.example.com',
       allowedOrigins: ['http://localhost:3000'],
       maxResponseChars: 100000,
+      toolCallsPerMinute: 60,
       readOnly: true,
     });
     expect(result.current.isEveryFieldManaged).toBe(false);
@@ -204,7 +207,7 @@ describe('useMcpConfiguration', () => {
 
   it('disables fields the deployment manages', async () => {
     mockGetSettingsSource.mockResolvedValue({
-      settings: [mcpSource(['/allowedOrigins'])],
+      settings: [mcpSource(['/allowedOrigins', '/offeredTools'])],
     });
 
     const { result } = renderUseMcpConfiguration();
@@ -216,6 +219,9 @@ describe('useMcpConfiguration', () => {
     );
 
     expect(result.current.formUiSchema.baseUrl?.['ui:disabled']).toBeFalsy();
+    expect(result.current.formUiSchema.offeredTools?.['ui:disabled']).toBe(
+      true
+    );
     expect(result.current.isEveryFieldManaged).toBe(false);
   });
 
@@ -231,8 +237,10 @@ describe('useMcpConfiguration', () => {
           '/baseUrl',
           '/allowedOrigins',
           '/maxResponseChars',
+          '/toolCallsPerMinute',
           '/readOnly',
           '/disabledTools',
+          '/offeredTools',
         ]),
       ],
     });
@@ -242,24 +250,28 @@ describe('useMcpConfiguration', () => {
     await waitFor(() => expect(result.current.isEveryFieldManaged).toBe(true));
   });
 
-  it("offers the server's tools, plus saved names it no longer has, as the tools to disable", async () => {
-    mockGetMcpConfig.mockResolvedValue({
-      ...storedConfig,
-      disabledTools: ['sparql_query'],
-    });
+  it.each(['disabledTools', 'offeredTools'])(
+    'includes registered and saved names as options for %s',
+    async (field) => {
+      mockGetMcpConfig.mockResolvedValue({
+        ...storedConfig,
+        [field]: ['sparql_query'],
+      });
 
-    const { result } = renderUseMcpConfiguration();
+      const { result } = renderUseMcpConfiguration();
 
-    await waitFor(() =>
-      expect(
-        (result.current.formSchema.properties?.disabledTools as RJSFSchema)
-          .items
-      ).toEqual({
-        type: 'string',
-        enum: ['search_metadata', 'nlq_search', 'sparql_query'],
-      })
-    );
-  });
+      await waitFor(() =>
+        expect(
+          (result.current.formSchema.properties?.[field] as RJSFSchema).items
+        ).toEqual({
+          type: 'string',
+          enum: ['search_metadata', 'nlq_search', 'sparql_query'],
+        })
+      );
+
+      expect(result.current.formConfig).toHaveProperty(field, ['sparql_query']);
+    }
+  );
 
   it('falls back to typing tool names when the tool list fails to load', async () => {
     const error = { response: { status: 500 } } as AxiosError;
@@ -271,6 +283,12 @@ describe('useMcpConfiguration', () => {
 
     expect(
       result.current.formSchema.properties?.disabledTools
+    ).not.toHaveProperty('uiFieldType');
+    expect(result.current.formSchema.properties?.offeredTools).toEqual(
+      expect.objectContaining({ items: { type: 'string' } })
+    );
+    expect(
+      result.current.formSchema.properties?.offeredTools
     ).not.toHaveProperty('uiFieldType');
   });
 });

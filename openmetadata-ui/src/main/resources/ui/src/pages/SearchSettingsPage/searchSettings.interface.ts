@@ -55,7 +55,6 @@ export interface UpdateConfigParams {
     | 'maxAnalyzedOffset'
     | 'keywordWeight'
     | 'semanticWeight'
-    | 'enableAccessControl'
     | 'enableColumnIndexing'
     | 'termBoosts'
     | 'fieldValueBoosts';

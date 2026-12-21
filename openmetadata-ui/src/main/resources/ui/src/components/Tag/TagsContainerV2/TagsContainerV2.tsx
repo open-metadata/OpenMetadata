@@ -19,7 +19,7 @@ import {
   Plus,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { isEmpty, isEqual } from 'lodash';
+import { difference, isEmpty, isEqual } from 'lodash';
 import { ReactNode, useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
@@ -47,9 +47,18 @@ import { LayoutType } from '../TagsViewer/TagsViewer.interface';
 import './tags-container.style.less';
 import { TagsContainerV2Props } from './TagsContainerV2.interface';
 
+// A caller that sets showTaskHandler decides on the task buttons by itself, so a
+// user who can create tasks but not edit tags can still request tags, as on the
+// Description section. Without it, the task buttons follow the edit permission,
+// which keeps read-only views (version pages) unchanged.
+const shouldShowTaskButtons = (
+  showTaskHandler: boolean | undefined,
+  permission: boolean
+) => showTaskHandler ?? permission;
+
 const TagsContainerV2 = ({
   permission,
-  showTaskHandler = true,
+  showTaskHandler,
   selectedTags,
   entityType,
   entityFqn,
@@ -133,6 +142,14 @@ const TagsContainerV2 = ({
     [tagType, permission, tags?.[tagType], tags, layoutType]
   );
 
+  // Callers replace the whole tag list with what we emit, so every tag this picker does not edit
+  // must go back out: the other source's tags and the Tier/Certification tags getFilterTags hides.
+  // Removed by reference, not FQN: a classification tag and a glossary term may share an FQN.
+  const untouchedTags = useMemo(
+    () => difference(selectedTags, tags[tagType] ?? []),
+    [selectedTags, tags, tagType]
+  );
+
   const showNoDataPlaceholder = useMemo(
     () => !showAddTagButton && isEmpty(tags?.[tagType]),
     [showAddTagButton, tags?.[tagType]]
@@ -158,10 +175,7 @@ const TagsContainerV2 = ({
           updatedTags.map(({ tagFQN }) => tagFQN)
         )
       ) {
-        await onSelectionChange([
-          ...updatedTags,
-          ...(tags?.[TagSource.Classification] ?? []),
-        ]);
+        await onSelectionChange([...updatedTags, ...untouchedTags]);
       }
 
       handleExternalControl(false);
@@ -169,7 +183,7 @@ const TagsContainerV2 = ({
     [
       onSelectionChange,
       selectedTagsInternal,
-      tags,
+      untouchedTags,
       defaultLabelType,
       defaultState,
       handleExternalControl,
@@ -192,10 +206,7 @@ const TagsContainerV2 = ({
           updatedTags.map(({ tagFQN }) => tagFQN)
         )
       ) {
-        await onSelectionChange([
-          ...updatedTags,
-          ...(tags?.[TagSource.Glossary] ?? []),
-        ]);
+        await onSelectionChange([...updatedTags, ...untouchedTags]);
       }
 
       handleExternalControl(false);
@@ -203,7 +214,7 @@ const TagsContainerV2 = ({
     [
       onSelectionChange,
       selectedTagsInternal,
-      tags,
+      untouchedTags,
       defaultLabelType,
       defaultState,
       handleExternalControl,
@@ -342,30 +353,33 @@ const TagsContainerV2 = ({
     [entityType, entityFqn, onThreadLinkSelect]
   );
 
+  const showTaskButtons = shouldShowTaskButtons(showTaskHandler, permission);
+
   const headerExtra = useMemo(() => {
-    if (!permission) {
+    if (!permission && !showTaskButtons) {
       return null;
     }
 
     return (
       <Box align="center" gap={2}>
-        {withSelectorPopover(
-          addTagButton ?? (
-            <ButtonUtility
-              data-testid="edit-button"
-              icon={Edit01}
-              tooltip={t('label.edit-entity', {
-                entity:
-                  tagType === TagSource.Classification
-                    ? t('label.tag-plural')
-                    : t('label.glossary-term'),
-              })}
-              onClick={handleAddClick}
-            />
-          ),
-          'header'
-        )}
-        {showTaskHandler && (
+        {permission &&
+          withSelectorPopover(
+            addTagButton ?? (
+              <ButtonUtility
+                data-testid="edit-button"
+                icon={Edit01}
+                tooltip={t('label.edit-entity', {
+                  entity:
+                    tagType === TagSource.Classification
+                      ? t('label.tag-plural')
+                      : t('label.glossary-term'),
+                })}
+                onClick={handleAddClick}
+              />
+            ),
+            'header'
+          )}
+        {showTaskButtons && (
           <>
             {tagType === TagSource.Classification && requestTagElement}
             {conversationThreadElement}
@@ -378,7 +392,7 @@ const TagsContainerV2 = ({
     tagType,
     isEditTags,
     permission,
-    showTaskHandler,
+    showTaskButtons,
     requestTagElement,
     conversationThreadElement,
     withSelectorPopover,

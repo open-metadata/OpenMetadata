@@ -10,19 +10,12 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  Box,
-  ButtonGroup,
-  ButtonGroupItem,
-  Typography,
-} from '@openmetadata/ui-core-components';
-import { useMemo, useState } from 'react';
+import { Box, Typography } from '@openmetadata/ui-core-components';
+import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
-import { GridSizes } from '../../../../constants/CustomizeWidgets.constants';
-import { WidgetWidths } from '../../../../enums/CustomizablePage.enum';
+import { GRID_SIZE_COLUMNS } from '../../../../constants/CustomizeWidgets.constants';
 import { PageType } from '../../../../generated/system/ui/page';
 import { useCustomizeStore } from '../../../../pages/CustomizablePage/CustomizeStore';
-import { getWidgetWidthLabelFromKey } from '../../../../utils/CustomizableLandingPagePureUtils';
 import customizeDetailPageClassBase from '../../../../utils/CustomizeDetailPage/CustomizeDetailPageClassBase';
 import { AddDetailsPageWidgetTabContentProps } from './AddDetailsPageWidgetTabContent.interface';
 import { AddWidgetPanel } from './AddWidgetPanel';
@@ -36,8 +29,8 @@ export const AddDetailsPageWidgetTabContent = ({
 }: AddDetailsPageWidgetTabContentProps) => {
   const { t } = useTranslation();
   const { currentPageType } = useCustomizeStore();
-  const [gridSize, setGridSize] = useState<GridSizes>(widget.data.gridSizes[0]);
-  const widgetSize = WidgetWidths[gridSize];
+  // Widgets with a style choice (Description, Custom properties) have their own panel.
+  const widgetSize = GRID_SIZE_COLUMNS[widget.data.gridSizes[0]];
   const canAdd = widgetSize <= maxGridSizeSupport;
 
   const widgetImage = useMemo(
@@ -61,53 +54,23 @@ export const AddDetailsPageWidgetTabContent = ({
       summary={canAdd ? undefined : t('message.can-not-add-widget')}
       onAdd={() => onAdd(widget, widgetSize)}
       onCancel={onCancel}>
-      <Box direction="col" gap={5}>
-        <Box direction="col" gap={2}>
+      <Box align="center" direction="col" gap={4}>
+        {widgetImage && (
+          <img
+            alt={widget.name}
+            className="tw:max-w-full tw:filter-(--widget-preview-filter)"
+            data-testid="widget-image"
+            src={widgetImage}
+          />
+        )}
+        {widget.description && (
           <Typography
-            className="tw:font-medium tw:text-secondary"
+            className="tw:text-center tw:text-tertiary"
+            data-testid="widget-description"
             size="text-sm">
-            {t('label.size')}
+            {widget.description}
           </Typography>
-          <ButtonGroup
-            disallowEmptySelection
-            aria-label={t('label.size')}
-            data-testid="size-selector-button"
-            selectedKeys={new Set([gridSize])}
-            size="sm"
-            onSelectionChange={(keys) => {
-              const [key] = [...keys];
-              if (key) {
-                setGridSize(key as GridSizes);
-              }
-            }}>
-            {widget.data.gridSizes.map((size) => (
-              <ButtonGroupItem
-                data-testid={`${size}-size-selector`}
-                id={size}
-                key={size}>
-                {getWidgetWidthLabelFromKey(size)}
-              </ButtonGroupItem>
-            ))}
-          </ButtonGroup>
-        </Box>
-        <Box align="center" direction="col" gap={4}>
-          {widgetImage && (
-            <img
-              alt={widget.name}
-              className="tw:max-w-full tw:filter-(--widget-preview-filter)"
-              data-testid="widget-image"
-              src={widgetImage}
-            />
-          )}
-          {widget.description && (
-            <Typography
-              className="tw:text-center tw:text-tertiary"
-              data-testid="widget-description"
-              size="text-sm">
-              {widget.description}
-            </Typography>
-          )}
-        </Box>
+        )}
       </Box>
     </AddWidgetPanel>
   );

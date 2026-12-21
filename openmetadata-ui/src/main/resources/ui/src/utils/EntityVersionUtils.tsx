@@ -174,11 +174,17 @@ export const getSummary = ({
   );
 };
 
+type RenderVersionButtonOptions = {
+  hasNext?: boolean;
+  versionLabels?: ReadonlyMap<number, string>;
+};
+
 export const renderVersionButton = (
   version: string,
   current: string,
   versionHandler: (version: string) => void,
-  className?: string
+  className?: string,
+  { hasNext, versionLabels }: RenderVersionButtonOptions = {}
 ) => {
   const currV =
     parseVersionDiffObject<EntityVersionButtonProps['version']>(version);
@@ -204,7 +210,9 @@ export const renderVersionButton = (
     <Fragment key={currV.version}>
       <VersionButton
         className={className}
+        hasNext={hasNext}
         isMajorVersion={majorVersionChecks()}
+        label={versionLabels?.get(Number(currV.version))}
         selected={toString(currV.version) === current}
         summary={getSummary({
           changeDescription: currV.changeDescription,
@@ -290,7 +298,7 @@ export const getParameterValueDiffRows = (
         <Typography className="right-panel-label">
           {startCase(sqlParamDiff.name)}
         </Typography>
-        <div className="m-t-sm version-sql-expression-container">
+        <div className="tw:mt-3 tw:whitespace-pre-wrap tw:rounded-sm tw:bg-utility-gray-100 tw:p-3 tw:font-mono">
           {getDiffDisplayValue(sqlParamDiff)}
         </div>
       </>

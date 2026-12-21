@@ -14,6 +14,7 @@ import { expect } from '@playwright/test';
 import { LONG_ACTION_TIMEOUT } from '../../constant/common';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../constant/config';
 import { BIG_ENTITY_DELETE_TIMEOUT } from '../../constant/delete';
+import { migratedTo } from '../../constant/migration';
 import { DashboardClass } from '../../support/entity/DashboardClass';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
 import { DashboardServiceClass } from '../../support/entity/service/DashboardServiceClass';
@@ -31,6 +32,9 @@ import {
   waitForAllLoadersToDisappear,
 } from '../../utils/entity';
 import { test } from '../fixtures/pages';
+
+const BROWSER_TEST =
+  'src/test/browser/entity-features/Dashboards.browser.test.tsx';
 
 const dashboardEntity = new DashboardServiceClass();
 const dashboard = new DashboardClass();
@@ -57,6 +61,10 @@ test.describe('Dashboards', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
     await redirectToHomePage(page);
   });
 
+  // Kept: ServiceDashboards.browser.test.tsx covers the page's paging against
+  // a mocked list, but no Java IT checks the paging.total /dashboards reports
+  // for a service (DashboardResourceIT#test_paginatedDashboardList asserts
+  // only the page size).
   test(`should change the page size`, async ({ dataConsumerPage: page }) => {
     await dashboardEntity.visitEntityPage(page);
 
@@ -109,125 +117,132 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test('should be able to toggle between deleted and non-deleted charts', async ({
-      page,
-    }) => {
-      await dashboard.visitEntityPage(page);
+    test(
+      'should be able to toggle between deleted and non-deleted charts',
+      migratedTo.split(
+        BROWSER_TEST,
+        'DashboardResourceIT#test_deleteDashboard_chartBelongsToSingleDashboard_chartIsDeletedThenRestored'
+      ),
+      async ({ page }) => {
+        await dashboard.visitEntityPage(page);
 
-      await waitForAllLoadersToDisappear(page);
+        await waitForAllLoadersToDisappear(page);
 
-      await page.click('[data-testid="manage-button"]');
-      await page.click('[data-testid="delete-button"]');
+        await page.click('[data-testid="manage-button"]');
+        await page.click('[data-testid="delete-button"]');
 
-      await page.getByTestId('delete-modal').waitFor();
+        await page.getByTestId('delete-modal').waitFor();
 
-      await expect(page.getByTestId('delete-modal')).toBeVisible();
+        await expect(page.getByTestId('delete-modal')).toBeVisible();
 
-      const deleteResponse = page.waitForResponse(
-        `/api/v1/${EntityTypeEndpoint.Dashboard}/async/*?hardDelete=false&recursive=true`
-      );
-      await page.click('[data-testid="confirm-button"]');
+        const deleteResponse = page.waitForResponse(
+          `/api/v1/${EntityTypeEndpoint.Dashboard}/async/*?hardDelete=false&recursive=true`
+        );
+        await page.click('[data-testid="confirm-button"]');
 
-      await deleteResponse;
+        await deleteResponse;
 
-      await toastNotification(
-        page,
-        /(deleted successfully!|Delete operation initiated)/,
-        BIG_ENTITY_DELETE_TIMEOUT
-      );
+        await toastNotification(
+          page,
+          /(deleted successfully!|Delete operation initiated)/,
+          BIG_ENTITY_DELETE_TIMEOUT
+        );
 
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
-      // Retry mechanism for checking deleted badge
-      let deletedBadge = page.locator('[data-testid="deleted-badge"]');
-      let attempts = 0;
-      const maxAttempts = 5;
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+        // Retry mechanism for checking deleted badge
+        let deletedBadge = page.locator('[data-testid="deleted-badge"]');
+        let attempts = 0;
+        const maxAttempts = 5;
 
-      while (attempts < maxAttempts) {
-        const isVisible = await deletedBadge.isVisible();
-        if (isVisible) {
-          break;
+        while (attempts < maxAttempts) {
+          const isVisible = await deletedBadge.isVisible();
+          if (isVisible) {
+            break;
+          }
+
+          attempts++;
+          if (attempts < maxAttempts) {
+            await page.reload({ waitUntil: 'domcontentloaded' });
+            await waitForAllLoadersToDisappear(page);
+            deletedBadge = page.locator('[data-testid="deleted-badge"]');
+          }
         }
 
-        attempts++;
-        if (attempts < maxAttempts) {
-          await page.reload({ waitUntil: 'domcontentloaded' });
-          await waitForAllLoadersToDisappear(page);
-          deletedBadge = page.locator('[data-testid="deleted-badge"]');
-        }
+        await expect(deletedBadge).toHaveText('Deleted');
+        await expect(
+          page.getByTestId('charts-table').getByTestId('no-data-placeholder')
+        ).toBeVisible();
+
+        await page.getByTestId('show-deleted').click();
+
+        await expect(
+          page.getByTestId('charts-table').getByTestId('no-data-placeholder')
+        ).not.toBeVisible();
+
+        await restoreEntity(page);
+        await page.reload({ waitUntil: 'domcontentloaded' });
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(
+          page.getByTestId('charts-table').getByTestId('no-data-placeholder')
+        ).toBeVisible();
+
+        await page.getByTestId('show-deleted').click();
+
+        await expect(
+          page.getByTestId('charts-table').getByTestId('no-data-placeholder')
+        ).not.toBeVisible();
       }
-
-      await expect(deletedBadge).toHaveText('Deleted');
-      await expect(
-        page.getByTestId('charts-table').getByTestId('no-data-placeholder')
-      ).toBeVisible();
-
-      await page.getByTestId('show-deleted').click();
-
-      await expect(
-        page.getByTestId('charts-table').getByTestId('no-data-placeholder')
-      ).not.toBeVisible();
-
-      await restoreEntity(page);
-      await page.reload({ waitUntil: 'domcontentloaded' });
-      await waitForAllLoadersToDisappear(page);
-
-      await expect(
-        page.getByTestId('charts-table').getByTestId('no-data-placeholder')
-      ).toBeVisible();
-
-      await page.getByTestId('show-deleted').click();
-
-      await expect(
-        page.getByTestId('charts-table').getByTestId('no-data-placeholder')
-      ).not.toBeVisible();
-    });
+    );
   }
 );
 
 test.describe('Data Model', () => {
-  test('expand / collapse should not appear after updating nested fields for dashboardDataModels', async ({
-    page,
-  }) => {
-    // A page of rich-text column descriptions mounts at once on this page; on a
-    // busy CI runner that stalls the browser long enough to outlast the default
-    // tag-picker open retry and the 60s budget for two tag round-trips.
-    test.slow();
+  test(
+    'expand / collapse should not appear after updating nested fields for dashboardDataModels',
+    migratedTo.browser(BROWSER_TEST),
+    async ({ page }) => {
+      // A page of rich-text column descriptions mounts at once on this page; on a
+      // busy CI runner that stalls the browser long enough to outlast the default
+      // tag-picker open retry and the 60s budget for two tag round-trips.
+      test.slow();
 
-    await page.goto(
-      '/dashboardDataModel/sample_superset.model.big_analytics_data_model_with_nested_columns',
-      { waitUntil: 'domcontentloaded' }
-    );
+      await page.goto(
+        '/dashboardDataModel/sample_superset.model.big_analytics_data_model_with_nested_columns',
+        { waitUntil: 'domcontentloaded' }
+      );
 
-    await waitForAllLoadersToDisappear(page);
+      await waitForAllLoadersToDisappear(page);
 
-    await assignTagToChildren({
-      page,
-      tag: 'PersonalData.Personal',
-      rowId:
-        'sample_superset.model.big_analytics_data_model_with_nested_columns.revenue_metrics_0001',
-      entityEndpoint: 'dashboard/datamodels',
-      pickerTimeout: LONG_ACTION_TIMEOUT,
-    });
+      await assignTagToChildren({
+        page,
+        tag: 'PersonalData.Personal',
+        rowId:
+          'sample_superset.model.big_analytics_data_model_with_nested_columns.revenue_metrics_0001',
+        entityEndpoint: 'dashboard/datamodels',
+        pickerTimeout: LONG_ACTION_TIMEOUT,
+      });
 
-    // Should not show expand icon for non-nested columns
-    await expect(
-      page
-        .locator(
-          '[data-row-key="sample_superset.model.big_analytics_data_model_with_nested_columns.revenue_metrics_0001"]'
-        )
-        .getByTestId('expand-icon')
-    ).not.toBeVisible();
+      // Should not show expand icon for non-nested columns
+      await expect(
+        page
+          .locator(
+            '[data-row-key="sample_superset.model.big_analytics_data_model_with_nested_columns.revenue_metrics_0001"]'
+          )
+          .getByTestId('expand-icon')
+      ).not.toBeVisible();
 
-    await removeTagsFromChildren({
-      page,
-      tags: ['PersonalData.Personal'],
-      rowId:
-        'sample_superset.model.big_analytics_data_model_with_nested_columns.revenue_metrics_0001',
-      entityEndpoint: 'dashboard/datamodels',
-      pickerTimeout: LONG_ACTION_TIMEOUT,
-    });
-  });
+      await removeTagsFromChildren({
+        page,
+        tags: ['PersonalData.Personal'],
+        rowId:
+          'sample_superset.model.big_analytics_data_model_with_nested_columns.revenue_metrics_0001',
+        entityEndpoint: 'dashboard/datamodels',
+        pickerTimeout: LONG_ACTION_TIMEOUT,
+      });
+    }
+  );
 });
 
 test.describe(
@@ -306,6 +321,9 @@ test.describe(
       await afterAction();
     });
 
+    // Kept: the page lists data models by the dotted service name unquoted
+    // (service=pw.dashboard.service), and no Java IT checks the server finds
+    // them by it. The page's half is in Dashboards.browser.test.tsx.
     test('should display data model when service name contains dots', async ({
       page,
     }) => {

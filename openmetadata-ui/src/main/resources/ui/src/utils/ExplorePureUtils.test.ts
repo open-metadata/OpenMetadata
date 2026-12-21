@@ -15,21 +15,30 @@ import {
   SearchHitCounts,
 } from '../components/Explore/ExplorePage.interface';
 import { ExploreTreeNode } from '../components/Explore/ExploreTree/ExploreTree.interface';
+import { DATA_ASSET_DROPDOWN_ITEMS } from '../constants/AdvancedSearch.constants';
 import { EntityType } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
 import { ExploreSearchIndex } from '../interface/discovery/explore.interface';
-import { TabsInfoData } from '../pages/ExplorePage/ExplorePage.interface';
 import {
+  QueryFieldInterface,
+  TabsInfoData,
+} from '../pages/ExplorePage/ExplorePage.interface';
+import { buildCuratedQueryFilter, DEFAULT_CURATED_RULE } from './curatedRule';
+import {
+  buildQuickFilterWithChips,
   buildTreeCountQueryFilter,
   findActiveSearchIndex,
   findTreeNodeKeyByBrowsePath,
   getBrowsePathAncestorKeys,
   getBrowsePathQueryFilter,
   getCanonicalEntityType,
+  getCustomPropertyQueryFilter,
   getDisabledExploreTreeKeys,
   getExploreClearQueryFilterSearchParams,
   getExploreResetFiltersSearchParams,
+  getNonChipQuickFilter,
   getQuickFilterMust,
+  getSelectedValuesFromQuickFilter,
   hasServiceDrillDownFilter,
   isEntityTypeBucketSelected,
   isSelectionWithinBrowsePath,
@@ -112,11 +121,183 @@ describe('getQuickFilterMust', () => {
   });
 });
 
+const CHIP_DROPDOWN_ITEMS = [
+  { key: 'entityType.keyword', label: 'label.data-asset-plural' },
+  { key: 'tier.tagFQN', label: 'label.tier' },
+];
+const TYPE_CLAUSE: QueryFieldInterface = {
+  bool: { should: [{ term: { 'entityType.keyword': 'table' } }] },
+};
+const TIER_CLAUSE: QueryFieldInterface = {
+  bool: {
+    should: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }],
+    minimum_should_match: 1,
+  },
+};
+const DOMAIN_CLAUSE: QueryFieldInterface = {
+  bool: {
+    should: [
+      { term: { 'domains.fullyQualifiedName': 'Sales' } },
+      { prefix: { 'domains.fullyQualifiedName': 'Sales.' } },
+    ],
+  },
+};
+const NO_TEST_SUITE: QueryFieldInterface = {
+  exists: { field: 'testSuite.id' },
+};
+
+describe('getNonChipQuickFilter', () => {
+  it('returns undefined when every clause is shown as a chip', () => {
+    expect(getNonChipQuickFilter(CHIP_DROPDOWN_ITEMS)).toBeUndefined();
+    expect(
+      getNonChipQuickFilter(CHIP_DROPDOWN_ITEMS, { query: { bool: {} } })
+    ).toBeUndefined();
+    expect(
+      getNonChipQuickFilter(CHIP_DROPDOWN_ITEMS, {
+        query: { bool: { must: [TYPE_CLAUSE, TIER_CLAUSE] } },
+      })
+    ).toBeUndefined();
+  });
+
+  it('keeps must clauses that yield no chip and every other bool key', () => {
+    expect(
+      getNonChipQuickFilter(CHIP_DROPDOWN_ITEMS, {
+        query: {
+          bool: {
+            must: [TYPE_CLAUSE, TIER_CLAUSE, DOMAIN_CLAUSE],
+            must_not: [NO_TEST_SUITE],
+          },
+        },
+      })
+    ).toEqual({
+      query: { bool: { must: [DOMAIN_CLAUSE], must_not: [NO_TEST_SUITE] } },
+    });
+  });
+
+  it('leaves a clause to the chips once it yields one chip value', () => {
+    const noTierClause: QueryFieldInterface = {
+      bool: {
+        should: [{ bool: { must_not: { exists: { field: 'tier.tagFQN' } } } }],
+      },
+    };
+    const partlyChipClause: QueryFieldInterface = {
+      bool: {
+        should: [
+          { term: { 'tier.tagFQN': 'Tier.Tier2' } },
+          { prefix: { 'tier.tagFQN': 'Tier.Tier3' } },
+        ],
+      },
+    };
+
+    expect(
+      getNonChipQuickFilter(CHIP_DROPDOWN_ITEMS, {
+        query: { bool: { must: [noTierClause, partlyChipClause] } },
+      })
+    ).toBeUndefined();
+  });
+
+  it('reads a plain term on a dropdown field as a chip, as the curated-assets link sends it', () => {
+    const curatedFilter = buildCuratedQueryFilter(DEFAULT_CURATED_RULE);
+
+    expect(
+      getSelectedValuesFromQuickFilter(DATA_ASSET_DROPDOWN_ITEMS, curatedFilter)
+    ).toEqual(
+      expect.objectContaining({
+        'label.tier': [{ key: 'Tier.Tier1', label: 'Tier.Tier1' }],
+        'label.certification': [
+          { key: 'Certification.Gold', label: 'Certification.Gold' },
+        ],
+      })
+    );
+    expect(
+      getNonChipQuickFilter(DATA_ASSET_DROPDOWN_ITEMS, curatedFilter)
+    ).toBeUndefined();
+  });
+
+  it('keeps whole a should clause whose bool carries more than a chip rebuilds', () => {
+    const withMustNot: QueryFieldInterface = {
+      bool: {
+        should: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }],
+        must_not: [NO_TEST_SUITE],
+      },
+    };
+    const optionalShould: QueryFieldInterface = {
+      bool: {
+        should: [{ term: { 'tier.tagFQN': 'Tier.Tier2' } }],
+        minimum_should_match: 0,
+      },
+    };
+    const quickFilter = {
+      query: { bool: { must: [TYPE_CLAUSE, withMustNot, optionalShould] } },
+    };
+
+    expect(
+      getSelectedValuesFromQuickFilter(CHIP_DROPDOWN_ITEMS, quickFilter)
+    ).toEqual({
+      'label.data-asset-plural': [{ key: 'table', label: 'table' }],
+      'label.tier': [],
+    });
+    expect(getNonChipQuickFilter(CHIP_DROPDOWN_ITEMS, quickFilter)).toEqual({
+      query: { bool: { must: [withMustNot, optionalShould] } },
+    });
+  });
+
+  it('keeps a plain term on a field with no dropdown', () => {
+    const notDeleted: QueryFieldInterface = { term: { deleted: false } };
+
+    expect(
+      getNonChipQuickFilter(DATA_ASSET_DROPDOWN_ITEMS, {
+        query: {
+          bool: {
+            must: [{ term: { 'tier.tagFQN': 'Tier.Tier1' } }, notDeleted],
+          },
+        },
+      })
+    ).toEqual({ query: { bool: { must: [notDeleted] } } });
+  });
+});
+
+describe('buildQuickFilterWithChips', () => {
+  it('returns undefined when there is nothing to filter on', () => {
+    expect(buildQuickFilterWithChips([])).toBeUndefined();
+  });
+
+  it('builds a must-only filter from the chips when nothing else is kept', () => {
+    expect(buildQuickFilterWithChips([TYPE_CLAUSE])).toEqual({
+      query: { bool: { must: [TYPE_CLAUSE] } },
+    });
+  });
+
+  it('ANDs the chips onto the kept clauses', () => {
+    expect(
+      buildQuickFilterWithChips([TYPE_CLAUSE], {
+        query: { bool: { must: [DOMAIN_CLAUSE], must_not: [NO_TEST_SUITE] } },
+      })
+    ).toEqual({
+      query: {
+        bool: {
+          must: [TYPE_CLAUSE, DOMAIN_CLAUSE],
+          must_not: [NO_TEST_SUITE],
+        },
+      },
+    });
+  });
+
+  it('keeps the non-chip clauses when every chip is removed', () => {
+    expect(
+      buildQuickFilterWithChips([], {
+        query: { bool: { must_not: [NO_TEST_SUITE] } },
+      })
+    ).toEqual({ query: { bool: { must_not: [NO_TEST_SUITE] } } });
+  });
+});
+
 describe('getExploreResetFiltersSearchParams', () => {
   it('clears filter params while resetting currentPage and preserving pageSize', () => {
     const search = getExploreResetFiltersSearchParams({
       browsePath: '[{"key":"serviceType"}]',
       currentPage: '3',
+      customPropertyFilter: '{"query":{"match_all":{}}}',
       pageSize: '25',
       queryFilter: '{"some":"value"}',
       quickFilter: '{"some":"value"}',
@@ -129,10 +310,35 @@ describe('getExploreResetFiltersSearchParams', () => {
     expect(searchParams.get('pageSize')).toBe('25');
     expect(searchParams.get('search')).toBe('orders');
     expect(searchParams.has('browsePath')).toBe(false);
+    expect(searchParams.has('customPropertyFilter')).toBe(false);
     expect(searchParams.has('queryFilter')).toBe(false);
     expect(searchParams.has('quickFilter')).toBe(false);
     expect(searchParams.has('showDeleted')).toBe(false);
   });
+});
+
+describe('getCustomPropertyQueryFilter', () => {
+  it('wraps the filter as one required clause, so an "any" filter stays required beside other filters', () => {
+    const anyOf = {
+      bool: {
+        should: [
+          { term: { 'customPropertiesTyped.name': 'a' } },
+          { term: { 'customPropertiesTyped.name': 'b' } },
+        ],
+      },
+    };
+
+    expect(
+      getCustomPropertyQueryFilter(JSON.stringify({ query: anyOf }))
+    ).toEqual({ query: { bool: { must: [anyOf] } } });
+  });
+
+  it.each([undefined, '', 'not json', '{"type":"group"}'])(
+    'returns undefined for %p',
+    (value) => {
+      expect(getCustomPropertyQueryFilter(value)).toBeUndefined();
+    }
+  );
 });
 
 describe('getExploreClearQueryFilterSearchParams', () => {

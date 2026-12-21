@@ -12,6 +12,7 @@
  */
 import test, { expect } from '@playwright/test';
 import { SearchIndex } from '../../../src/enums/search.enum';
+import { migratedTo } from '../../constant/migration';
 import {
   addKeyColumns,
   clickOnDistKeySelector,
@@ -25,6 +26,7 @@ import {
   createNewPage,
   pickSelectOption,
   redirectToHomePage,
+  scrollIntoViewAndSettle,
   uuid,
 } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
@@ -59,238 +61,256 @@ test.describe('Table Constraints', {}, () => {
     await afterAction();
   });
 
-  test('Table Constraint', async ({ page }) => {
-    await redirectToHomePage(page);
+  test(
+    'Table Constraint',
+    migratedTo.browser(
+      'src/test/browser/entity-features/TableConstraint.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await redirectToHomePage(page);
 
-    await test.step('Add Constraints', async () => {
-      await table.visitEntityPage(page);
-      await waitForAllLoadersToDisappear(page);
+      await test.step('Add Constraints', async () => {
+        await table.visitEntityPage(page);
+        await waitForAllLoadersToDisappear(page);
 
-      await page.click('[data-testid="table-constraints-add-button"]');
-      await page.getByTestId('table-constraint-modal').waitFor();
+        await page.click('[data-testid="table-constraints-add-button"]');
+        await page.getByTestId('table-constraint-modal').waitFor();
 
-      // Add for Primary Key
+        // Add for Primary Key
 
-      await expect(page.getByTestId('constraint-type-select')).toContainText(
-        'Primary key'
-      );
-      await addKeyColumns(page, 'primary-constraint-type-select', [
-        columnName1,
-        columnName2,
-      ]);
-
-      // Foreign Key Constraint Section
-
-      const columnName = table.entityResponseData?.['columns'][0].name;
-      const relatedColumnFQN =
-        table.additionalEntityTableResponseData[0]?.['columns'][1]
-          .fullyQualifiedName;
-
-      if (!relatedColumnFQN) {
-        throw new Error(
-          'The related table column is missing its fully qualified name'
+        await expect(page.getByTestId('constraint-type-select')).toContainText(
+          'Primary key'
         );
-      }
+        await addKeyColumns(page, 'primary-constraint-type-select', [
+          columnName1,
+          columnName2,
+        ]);
 
-      await clickOnForeignKeySelector(page);
+        // Foreign Key Constraint Section
 
-      const columnTrigger = page
-        .getByTestId('0-column-type-select')
-        .getByRole('button');
-      await pickSelectOption(
-        columnTrigger,
-        page.getByRole('option', { name: columnName, exact: true }),
-        columnTrigger.filter({ hasText: columnName })
-      );
+        const columnName = table.entityResponseData?.['columns'][0].name;
+        const relatedColumnFQN =
+          table.additionalEntityTableResponseData[0]?.['columns'][1]
+            .fullyQualifiedName;
 
-      const relationshipTrigger = page
-        .getByTestId('0-relationship-type-select')
-        .getByRole('button');
-      await pickSelectOption(
-        relationshipTrigger,
-        page.getByRole('option', { name: 'One to One', exact: true }),
-        relationshipTrigger.filter({ hasText: 'One to One' })
-      );
+        if (!relatedColumnFQN) {
+          throw new Error(
+            'The related table column is missing its fully qualified name'
+          );
+        }
 
-      // select 2nd Table column as related column
-      const querySearchResponse = page.waitForResponse((response) => {
-        const url = new URL(response.url());
-        const query = (url.searchParams.get('q') ?? '').replace(/\\(.)/g, '$1');
+        await clickOnForeignKeySelector(page);
 
-        return (
-          response.request().method() === 'GET' &&
-          url.pathname === '/api/v1/search/query' &&
-          url.searchParams.get('index') === SearchIndex.TABLE &&
-          query.includes(relatedColumnFQN)
+        const columnTrigger = page
+          .getByTestId('0-column-type-select')
+          .getByRole('button');
+        await pickSelectOption(
+          columnTrigger,
+          page.getByRole('option', { name: columnName, exact: true }),
+          columnTrigger.filter({ hasText: columnName })
         );
-      });
-      await page
-        .getByTestId('0-related-column-select')
-        .getByRole('combobox')
-        .fill(relatedColumnFQN);
 
-      expect((await querySearchResponse).status()).toBe(200);
+        const relationshipTrigger = page
+          .getByTestId('0-relationship-type-select')
+          .getByRole('button');
+        await pickSelectOption(
+          relationshipTrigger,
+          page.getByRole('option', { name: 'One to One', exact: true }),
+          relationshipTrigger.filter({ hasText: 'One to One' })
+        );
 
-      await page.getByTestId(`option-label-${relatedColumnFQN}`).click();
+        // select 2nd Table column as related column
+        const querySearchResponse = page.waitForResponse((response) => {
+          const url = new URL(response.url());
+          const query = (url.searchParams.get('q') ?? '').replace(
+            /\\(.)/g,
+            '$1'
+          );
 
-      // Unique Constraint Section
-      await clickOnUniqueKeySelector(page);
-      await addKeyColumns(page, 'unique-constraint-type-select', [
-        columnName3,
-        columnName4,
-      ]);
+          return (
+            response.request().method() === 'GET' &&
+            url.pathname === '/api/v1/search/query' &&
+            url.searchParams.get('index') === SearchIndex.TABLE &&
+            query.includes(relatedColumnFQN)
+          );
+        });
+        await page
+          .getByTestId('0-related-column-select')
+          .getByRole('combobox')
+          .fill(relatedColumnFQN);
 
-      // Dist Constraint Section
-      await clickOnDistKeySelector(page);
-      await addKeyColumns(page, 'dist-constraint-type-select', [
-        columnName1,
-        columnName2,
-      ]);
+        expect((await querySearchResponse).status()).toBe(200);
 
-      // Sort Constraint Section
-      await clickOnSortKeySelector(page);
-      await addKeyColumns(page, 'sort-constraint-type-select', [
-        columnName3,
-        columnName4,
-      ]);
+        await page.getByTestId(`option-label-${relatedColumnFQN}`).click();
 
-      const saveResponse = page.waitForResponse('/api/v1/tables/*');
-      await page.click('[data-testid="save-btn"]');
-      await saveResponse;
+        // Unique Constraint Section
+        await clickOnUniqueKeySelector(page);
+        await addKeyColumns(page, 'unique-constraint-type-select', [
+          columnName3,
+          columnName4,
+        ]);
 
-      await page.getByTestId('table-constraint-modal').waitFor({
-        state: 'detached',
-      });
-    });
+        // Dist Constraint Section
+        await clickOnDistKeySelector(page);
+        await addKeyColumns(page, 'dist-constraint-type-select', [
+          columnName1,
+          columnName2,
+        ]);
 
-    await test.step('Verify Constraints Data', async () => {
-      await expect(
-        page.getByTestId('table-constraints-add-button')
-      ).not.toBeVisible();
-      await expect(
-        page.getByTestId('edit-table-constraint-button')
-      ).toBeVisible();
+        // Sort Constraint Section
+        await clickOnSortKeySelector(page);
+        await addKeyColumns(page, 'sort-constraint-type-select', [
+          columnName3,
+          columnName4,
+        ]);
 
-      // Verify Primary Key
-      await expect(page.getByTestId('PRIMARY_KEY-container')).toContainText(
-        `${columnName2}${columnName1}`
-      );
-      await expect(page.getByTestId('PRIMARY_KEY-icon')).toBeVisible();
+        const saveResponse = page.waitForResponse('/api/v1/tables/*');
+        await page.click('[data-testid="save-btn"]');
+        await saveResponse;
 
-      // Verify Foreign Key
-      await expect(page.getByTestId('FOREIGN_KEY-container')).toContainText(
-        `${columnName1}${table.additionalEntityTableResponseData[0]?.['columns'][1].fullyQualifiedName}`
-      );
-      await expect(page.getByTestId('FOREIGN_KEY-icon')).toBeVisible();
-
-      // Verify Unique Key
-      await expect(page.getByTestId('UNIQUE-container')).toContainText(
-        `${columnName4}${columnName3}`
-      );
-      await expect(page.getByTestId('UNIQUE-icon')).toBeVisible();
-
-      const compositeTrigger = page
-        .getByTestId('column-name-cell')
-        .filter({ hasText: columnName3 })
-        .getByRole('button', { name: /Composite unique constraint A:/ });
-
-      await expect(compositeTrigger).toHaveText('A');
-
-      await compositeTrigger.focus();
-
-      const compositeTooltip = page.getByRole('tooltip');
-
-      await expect(compositeTooltip).toContainText(columnName3);
-      await expect(compositeTooltip).toContainText(columnName4);
-      await expect(compositeTooltip).toContainText(
-        'individual column values may repeat'
-      );
-      await page.keyboard.press('Escape');
-      await expect(compositeTooltip).not.toBeVisible();
-
-      // Verify Sort Key
-      await expect(page.getByTestId('SORT_KEY-container')).toContainText(
-        `${columnName4}${columnName3}`
-      );
-      await expect(page.getByTestId('SORT_KEY-icon')).toBeVisible();
-
-      // Verify Dist Key
-      await expect(page.getByTestId('DIST_KEY-container')).toContainText(
-        `${columnName2}${columnName1}`
-      );
-      await expect(page.getByTestId('DIST_KEY-icon')).toBeVisible();
-    });
-
-    await test.step('Remove Constraints', async () => {
-      await page.getByTestId('edit-table-constraint-button').click();
-
-      // Clear Primary Key
-      await removeKeyColumns(page, 'primary-constraint-type-select', [
-        columnName1,
-        columnName2,
-      ]);
-
-      // Clear Foreign Key
-      await clickOnForeignKeySelector(page);
-      await page.click('[data-testid="0-delete-constraint-button"]');
-
-      // Clear Unique Key
-      await clickOnUniqueKeySelector(page);
-      await removeKeyColumns(page, 'unique-constraint-type-select', [
-        columnName3,
-        columnName4,
-      ]);
-
-      const saveResponseOne = page.waitForResponse('/api/v1/tables/*');
-      await page.click('[data-testid="save-btn"]');
-      await saveResponseOne;
-
-      await page.getByTestId('table-constraint-modal').waitFor({
-        state: 'detached',
+        await page.getByTestId('table-constraint-modal').waitFor({
+          state: 'detached',
+        });
       });
 
-      // Verify Sort and Dist Key to be available
-      await expect(page.getByTestId('SORT_KEY-container')).toContainText(
-        `${columnName4}${columnName3}`
-      );
-      await expect(page.getByTestId('SORT_KEY-icon')).toBeVisible();
-      await expect(page.getByTestId('DIST_KEY-container')).toContainText(
-        `${columnName2}${columnName1}`
-      );
+      await test.step('Verify Constraints Data', async () => {
+        await expect(
+          page.getByTestId('table-constraints-add-button')
+        ).not.toBeVisible();
+        await expect(
+          page.getByTestId('edit-table-constraint-button')
+        ).toBeVisible();
 
-      // Remove the pending constraints
+        // Verify Primary Key
+        await expect(page.getByTestId('PRIMARY_KEY-container')).toContainText(
+          `${columnName2}${columnName1}`
+        );
+        await expect(page.getByTestId('PRIMARY_KEY-icon')).toBeVisible();
 
-      await page.getByTestId('edit-table-constraint-button').click();
-      await page.getByTestId('table-constraint-modal').waitFor();
+        // Verify Foreign Key
+        await expect(page.getByTestId('FOREIGN_KEY-container')).toContainText(
+          `${columnName1}${table.additionalEntityTableResponseData[0]?.['columns'][1].fullyQualifiedName}`
+        );
+        await expect(page.getByTestId('FOREIGN_KEY-icon')).toBeVisible();
 
-      // Clear Dist Key
-      await clickOnDistKeySelector(page);
-      await removeKeyColumns(page, 'dist-constraint-type-select', [
-        columnName1,
-        columnName2,
-      ]);
+        // Verify Unique Key
+        await expect(page.getByTestId('UNIQUE-container')).toContainText(
+          `${columnName4}${columnName3}`
+        );
+        await expect(page.getByTestId('UNIQUE-icon')).toBeVisible();
 
-      // Clear Sort Key
-      await clickOnSortKeySelector(page);
-      await removeKeyColumns(page, 'sort-constraint-type-select', [
-        columnName3,
-        columnName4,
-      ]);
+        const compositeTrigger = page
+          .getByTestId('column-name-cell')
+          .filter({ hasText: columnName3 })
+          .getByRole('button', { name: /Composite unique constraint A:/ });
 
-      const saveResponse = page.waitForResponse('/api/v1/tables/*');
-      await page.click('[data-testid="save-btn"]');
-      await saveResponse;
+        await expect(compositeTrigger).toHaveText('A');
 
-      await page.getByTestId('table-constraint-modal').waitFor({
-        state: 'detached',
+        const compositeTooltip = page.getByRole('tooltip');
+
+        await scrollIntoViewAndSettle(compositeTrigger);
+        await expect(async () => {
+          await compositeTrigger.blur({ timeout: 2000 });
+          await compositeTrigger.focus({ timeout: 2000 });
+
+          await expect(compositeTooltip).toContainText(columnName3, {
+            timeout: 2000,
+          });
+          await expect(compositeTooltip).toContainText(columnName4, {
+            timeout: 2000,
+          });
+          await expect(compositeTooltip).toContainText(
+            'individual column values may repeat',
+            { timeout: 2000 }
+          );
+        }).toPass({ timeout: 15000 });
+        await page.keyboard.press('Escape');
+        await expect(compositeTooltip).not.toBeVisible();
+
+        // Verify Sort Key
+        await expect(page.getByTestId('SORT_KEY-container')).toContainText(
+          `${columnName4}${columnName3}`
+        );
+        await expect(page.getByTestId('SORT_KEY-icon')).toBeVisible();
+
+        // Verify Dist Key
+        await expect(page.getByTestId('DIST_KEY-container')).toContainText(
+          `${columnName2}${columnName1}`
+        );
+        await expect(page.getByTestId('DIST_KEY-icon')).toBeVisible();
       });
 
-      await expect(
-        page.getByTestId('table-constraints-add-button')
-      ).toBeVisible();
-      await expect(
-        page.getByTestId('edit-table-constraint-button')
-      ).not.toBeVisible();
-    });
-  });
+      await test.step('Remove Constraints', async () => {
+        await page.getByTestId('edit-table-constraint-button').click();
+
+        // Clear Primary Key
+        await removeKeyColumns(page, 'primary-constraint-type-select', [
+          columnName1,
+          columnName2,
+        ]);
+
+        // Clear Foreign Key
+        await clickOnForeignKeySelector(page);
+        await page.click('[data-testid="0-delete-constraint-button"]');
+
+        // Clear Unique Key
+        await clickOnUniqueKeySelector(page);
+        await removeKeyColumns(page, 'unique-constraint-type-select', [
+          columnName3,
+          columnName4,
+        ]);
+
+        const saveResponseOne = page.waitForResponse('/api/v1/tables/*');
+        await page.click('[data-testid="save-btn"]');
+        await saveResponseOne;
+
+        await page.getByTestId('table-constraint-modal').waitFor({
+          state: 'detached',
+        });
+
+        // Verify Sort and Dist Key to be available
+        await expect(page.getByTestId('SORT_KEY-container')).toContainText(
+          `${columnName4}${columnName3}`
+        );
+        await expect(page.getByTestId('SORT_KEY-icon')).toBeVisible();
+        await expect(page.getByTestId('DIST_KEY-container')).toContainText(
+          `${columnName2}${columnName1}`
+        );
+
+        // Remove the pending constraints
+
+        await page.getByTestId('edit-table-constraint-button').click();
+        await page.getByTestId('table-constraint-modal').waitFor();
+
+        // Clear Dist Key
+        await clickOnDistKeySelector(page);
+        await removeKeyColumns(page, 'dist-constraint-type-select', [
+          columnName1,
+          columnName2,
+        ]);
+
+        // Clear Sort Key
+        await clickOnSortKeySelector(page);
+        await removeKeyColumns(page, 'sort-constraint-type-select', [
+          columnName3,
+          columnName4,
+        ]);
+
+        const saveResponse = page.waitForResponse('/api/v1/tables/*');
+        await page.click('[data-testid="save-btn"]');
+        await saveResponse;
+
+        await page.getByTestId('table-constraint-modal').waitFor({
+          state: 'detached',
+        });
+
+        await expect(
+          page.getByTestId('table-constraints-add-button')
+        ).toBeVisible();
+        await expect(
+          page.getByTestId('edit-table-constraint-button')
+        ).not.toBeVisible();
+      });
+    }
+  );
 });

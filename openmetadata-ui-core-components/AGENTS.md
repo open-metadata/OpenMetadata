@@ -217,4 +217,8 @@ These are externalized in the build and must be provided by the consuming app:
 5. Export from `src/components/index.ts`
 6. Add a one-line entry to "Components by job" in `skills/ui-core-components/SKILL.md`, so
    feature work finds it instead of building a local copy
-7. Run `yarn build` to verify compilation
+7. Give the component a JSDoc that says what it is, when to use it and when not, and its
+   typography. Storybook 11 puts it in the components manifest that agents read through the
+   `component-docs` skill; check it with `npx --no-install storybook tools docs show --id <id>`, taking the id from
+   `npx --no-install storybook tools docs list` (e.g. `components-card`)
+8. Run `yarn build` to verify compilation

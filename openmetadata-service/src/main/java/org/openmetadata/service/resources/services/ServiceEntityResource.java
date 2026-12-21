@@ -13,7 +13,6 @@
 
 package org.openmetadata.service.resources.services;
 
-import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import jakarta.json.JsonPatch;
@@ -28,13 +27,13 @@ import java.util.UUID;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.Getter;
+import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.ServiceConnectionEntityInterface;
 import org.openmetadata.schema.ServiceEntityInterface;
 import org.openmetadata.schema.entity.services.ServiceType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
-import org.openmetadata.schema.type.Permission.Access;
 import org.openmetadata.schema.type.change.ChangeSource;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
@@ -50,11 +49,13 @@ import org.openmetadata.service.secrets.SecretsUtil;
 import org.openmetadata.service.secrets.masker.ConnectionSecretsGuard;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.security.Authorizer;
+import org.openmetadata.service.security.ServiceConnectionAccess;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 import org.openmetadata.service.util.JsonPatchUtils;
 
+@Slf4j
 public abstract class ServiceEntityResource<
         T extends ServiceEntityInterface,
         R extends ServiceEntityRepository<T, S>,
@@ -93,7 +94,8 @@ public abstract class ServiceEntityResource<
       // Everyone else receives no connection at all.
       if (!authorizer.shouldMaskPasswords(securityContext)) {
         service.getConnection().setConfig(retrieveServiceConnectionConfig(service, false));
-      } else if (canEditConnection(securityContext, service)) {
+      } else if (ServiceConnectionAccess.canEditConnection(
+          authorizer, securityContext, getResourceContextById(service.getId()))) {
         service.getConnection().setConfig(retrieveServiceConnectionConfig(service, true));
       } else {
         return nullifyConnection(service);
@@ -116,17 +118,6 @@ public abstract class ServiceEntityResource<
         pipelines.stream().filter(p -> viewable.contains(p.getId())).collect(Collectors.toList()));
   }
 
-  private boolean canEditConnection(SecurityContext securityContext, T service) {
-    // getPermission does not throw and resolves admins without loading the entity, so this avoids
-    // using exceptions for the common view-only path and stays cheap on list pages.
-    return authorizer
-        .getPermission(securityContext, null, getResourceContextById(service.getId()))
-        .getPermissions()
-        .stream()
-        .anyMatch(
-            p -> p.getOperation() == MetadataOperation.EDIT_ALL && p.getAccess() == Access.ALLOW);
-  }
-
   private Object retrieveServiceConnectionConfig(T service, boolean maskPassword) {
     SecretsManager secretsManager = SecretsManagerFactory.getSecretsManager();
     Object config =
@@ -142,13 +133,37 @@ public abstract class ServiceEntityResource<
 
   protected ResultList<T> decryptOrNullify(
       SecurityContext securityContext, ResultList<T> services) {
-    listOrEmpty(services.getData()).forEach(service -> decryptOrNullify(securityContext, service));
+    if (!nullOrEmpty(services.getData())) {
+      services.setData(
+          services.getData().stream()
+              .map(service -> decryptServiceForList(securityContext, service))
+              .toList());
+    }
     return services;
+  }
+
+  // Keep broken services discoverable: ADR:2026-10-17-service-list-connection-fallback.
+  private T decryptServiceForList(SecurityContext securityContext, T service) {
+    try {
+      return decryptOrNullify(securityContext, service);
+    } catch (InvalidServiceConnectionException failure) {
+      LOG.warn(
+          "Failed to decrypt connection for {} service {}; returning it without a connection",
+          serviceType,
+          service.getId());
+      return nullifyConnection(service);
+    }
   }
 
   @Override
   protected Optional<UnaryOperator<T>> snapshotRedaction(SecurityContext securityContext) {
     return Optional.of(service -> decryptOrNullify(securityContext, service));
+  }
+
+  @Override
+  public Response create(UriInfo uriInfo, SecurityContext securityContext, T service) {
+    requireNoEncryptedSecrets(service);
+    return super.create(uriInfo, securityContext, service);
   }
 
   // Every write that answers with the service shows its connection the way a read does.
@@ -300,14 +315,12 @@ public abstract class ServiceEntityResource<
         repository.findByNameOrNull(service.getFullyQualifiedName(), Include.NON_DELETED);
     String connectionType = extractServiceType(service);
     try {
-      if (originalService != null
-          && originalService.getConnection() != null
-          && service.getConnection() != null) {
+      if (service.getConnection() != null) {
         Object serviceConnectionConfig =
             EntityMaskerFactory.getEntityMasker()
                 .unmaskServiceConnectionConfig(
                     service.getConnection().getConfig(),
-                    originalService.getConnection().getConfig(),
+                    storedConfig(originalService),
                     connectionType,
                     serviceType);
         service.getConnection().setConfig(serviceConnectionConfig);
@@ -322,6 +335,20 @@ public abstract class ServiceEntityResource<
       throw InvalidServiceConnectionException.byMessage(
           connectionType,
           String.format("Failed to unmask connection instance of %s", connectionType));
+    }
+  }
+
+  private static Object storedConfig(ServiceEntityInterface service) {
+    return service == null || service.getConnection() == null
+        ? null
+        : service.getConnection().getConfig();
+  }
+
+  private void requireNoEncryptedSecrets(T service) {
+    if (service.getConnection() != null) {
+      EntityMaskerFactory.getEntityMasker()
+          .requireNoEncryptedSecrets(
+              service.getConnection().getConfig(), extractServiceType(service), serviceType);
     }
   }
 

@@ -40,6 +40,11 @@ export interface LogViewerModalBaseProps {
   onLoadMore?: () => void;
   hasMore?: boolean;
   loadingMore?: boolean;
+  // Reverse infinite scroll for logs opened at their newest lines: the caller
+  // prepends history to `logs` and the modal invokes `onLoadOlder` near the top.
+  onLoadOlder?: () => void;
+  hasOlder?: boolean;
+  loadingOlder?: boolean;
   // Shows a loader in place of the download button while a download is running.
   downloading?: boolean;
   // The full log text. The caller grows this as the run produces output.

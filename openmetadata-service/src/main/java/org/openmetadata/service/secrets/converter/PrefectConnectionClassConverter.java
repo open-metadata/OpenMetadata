@@ -26,7 +26,7 @@ public class PrefectConnectionClassConverter extends ClassConverter {
     PrefectConnection prefectConnection =
         (PrefectConnection) JsonUtils.convertValue(object, this.clazz);
 
-    tryToConvert(prefectConnection.getAuthType(), AUTH_TYPE_CLASSES)
+    tryToConvert("authType", prefectConnection.getAuthType(), AUTH_TYPE_CLASSES)
         .ifPresent(prefectConnection::setAuthType);
 
     convertProperty(prefectConnection, "sslConfig", SSL_SOURCE_CLASSES);

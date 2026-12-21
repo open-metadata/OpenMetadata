@@ -28,21 +28,30 @@ import java.util.UUID;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.entity.data.OntologyChangeSet;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.audit.AuditLogEntry;
 import org.openmetadata.service.audit.AuditLogRepository;
+import org.openmetadata.service.audit.AuditLogRepository.AuditLogFilter;
+import org.openmetadata.service.audit.AuditLogRepository.PageRequest;
 import org.openmetadata.service.csv.CsvAsyncJob;
 import org.openmetadata.service.csv.CsvAsyncJobArgs;
 import org.openmetadata.service.csv.CsvAsyncJobManager;
 import org.openmetadata.service.csv.CsvExportPayload;
 import org.openmetadata.service.csv.CsvExportSpool;
+import org.openmetadata.service.exception.EntityNotFoundException;
+import org.openmetadata.service.glossary.GlossaryTermPropertyVisibility;
+import org.openmetadata.service.ontology.OntologyChangeSetReadAccess;
 import org.openmetadata.service.resources.Collection;
+import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
@@ -66,6 +75,10 @@ public class AuditLogResource {
   @Operation(
       operationId = "listAuditLogs",
       summary = "List audit log events",
+      description =
+          "Entity and service filters allow access through ViewBasic on that entity or service. "
+              + "Skill packages require ViewAll on the recorded skill and references follow target view permissions. "
+              + "Callers with the global AuditLogs permission can read recorded skill evidence.",
       responses = {
         @ApiResponse(
             responseCode = "200",
@@ -129,29 +142,40 @@ public class AuditLogResource {
           Long endTs,
       @Parameter(
               description =
-                  "Search term to filter audit logs (searches across user_name, entity_fqn, "
-                      + "service_name, entity_type)",
+                  "Search the actor, entity, service, event type and changed fields. When access is "
+                      + "granted by skill permissions, every query word must occur in visible audit evidence.",
               schema = @Schema(type = "string"))
           @QueryParam("q")
           String searchTerm) {
 
     // Authorization: service-level, entity-level, or global based on filters provided
-    authorizeAuditLogAccess(securityContext, serviceName, entityType, entityFqn);
+    UUID changeSetId = authorizeAuditLogAccess(securityContext, serviceName, entityType, entityFqn);
 
-    return repository.list(
-        userName,
-        actorType,
-        serviceName,
-        entityType,
-        entityFqn,
-        eventType,
-        startTs,
-        endTs,
-        searchTerm,
-        limit,
-        before,
-        after,
-        readsUserEmails(securityContext));
+    final boolean globalAudit = holdsAuditLogPermission(securityContext);
+    final AuditLogFilter filters =
+        new AuditLogFilter(
+            userName,
+            actorType,
+            serviceName,
+            entityType,
+            entityFqn,
+            eventType,
+            startTs,
+            endTs,
+            changeSetId);
+    final PageRequest page = new PageRequest(limit, before, after);
+    final ResultList<AuditLogEntry> entries =
+        !globalAudit && Entity.AI_SKILL.equalsIgnoreCase(entityType)
+            ? repository.listSkillEvents(
+                filters, page, searchTerm, new ViewPermissionFilter(authorizer), securityContext)
+            : repository.list(filters, page, searchTerm, readsUserEmails(securityContext));
+    if (!globalAudit) {
+      GlossaryTermPropertyVisibility.eventRedaction(authorizer, securityContext)
+          .ifPresent(
+              redaction ->
+                  entries.getData().forEach(entry -> repository.showThrough(entry, redaction)));
+    }
+    return entries;
   }
 
   private static boolean readsUserEmails(SecurityContext securityContext) {
@@ -168,7 +192,8 @@ public class AuditLogResource {
       operationId = "exportAuditLogs",
       summary = "Export audit log events as JSON (async)",
       description =
-          "Initiates an asynchronous export of audit log events. "
+          "Requires the global AuditLogs permission, including when filters select a single entity type or service. "
+              + "Initiates an asynchronous export of audit log events. "
               + "Returns a job ID immediately. When the export is complete, "
               + "the data will be sent via WebSocket on the csvExportChannel.",
       responses = {
@@ -229,7 +254,6 @@ public class AuditLogResource {
           @QueryParam("q")
           String searchTerm) {
 
-    // Require global audit log permission for export (admin-only)
     OperationContext operationContext =
         new OperationContext(Entity.AUDIT_LOG, MetadataOperation.AUDIT_LOGS);
     authorizer.authorize(securityContext, operationContext, AuditLogResourceContext.INSTANCE);
@@ -409,27 +433,89 @@ public class AuditLogResource {
    * <ul>
    *   <li>If entityFQN AND entityType are provided: Check VIEW_BASIC on the specific entity
    *   <li>If serviceName AND entityType are provided: Check VIEW_BASIC on the service
-   *   <li>Otherwise: Require global AUDIT_LOGS permission (admin-only)
+   *   <li>Otherwise: Require the global AUDIT_LOGS permission
    * </ul>
+   *
+   * @return the id of the change set whose rows the caller may read through the draft read right,
+   *     or null when the audit-log permission or another entity's right decided the request. Only
+   *     the rows of that change set may be returned, because the name can have been used by a
+   *     change set that no longer exists.
    */
-  private void authorizeAuditLogAccess(
+  private UUID authorizeAuditLogAccess(
       SecurityContext securityContext, String serviceName, String entityType, String entityFqn) {
+    UUID changeSetId = null;
     if (!nullOrEmpty(entityFqn) && !nullOrEmpty(entityType)) {
       // Entity-level authorization: user needs VIEW_BASIC on the specific entity
       ResourceContext<?> entityContext = new ResourceContext<>(entityType, null, entityFqn);
       OperationContext viewOp = new OperationContext(entityType, MetadataOperation.VIEW_BASIC);
       authorizer.authorize(securityContext, viewOp, entityContext);
+      if (Entity.ONTOLOGY_CHANGE_SET.equals(entityType)) {
+        changeSetId = authorizeChangeSetOperations(securityContext, entityFqn);
+      }
     } else if (!nullOrEmpty(serviceName) && !nullOrEmpty(entityType)) {
       // Service-level authorization: user needs VIEW_BASIC on the service
       String serviceType = Entity.getServiceType(entityType);
       ResourceContext<?> serviceContext = new ResourceContext<>(serviceType, null, serviceName);
       OperationContext viewOp = new OperationContext(serviceType, MetadataOperation.VIEW_BASIC);
       authorizer.authorize(securityContext, viewOp, serviceContext);
+      if (Entity.ONTOLOGY_CHANGE_SET.equals(entityType)) {
+        // A change set has no service, so its events carry its own name as the service name.
+        changeSetId = authorizeChangeSetOperations(securityContext, serviceName);
+      }
     } else {
-      // Global audit log access: requires AUDIT_LOGS permission (admin-only)
       OperationContext operationContext =
           new OperationContext(Entity.AUDIT_LOG, MetadataOperation.AUDIT_LOGS);
       authorizer.authorize(securityContext, operationContext, AuditLogResourceContext.INSTANCE);
+    }
+    return changeSetId;
+  }
+
+  /**
+   * The events of a change set hold its operations, which a draft read returns only to the right
+   * that edits its scope. Whoever holds the audit-log permission reads every event, so that
+   * permission decides first and the request is not narrowed. Otherwise the draft read right of
+   * the change set that holds the name now decides, and the audit-log permission alone decides when
+   * no change set can be loaded, such as a deleted one.
+   *
+   * @return the id of the change set the rows are limited to, which is set only when the draft
+   *     read right decided. A name can have been held by a change set that no longer exists, and
+   *     its rows are not the reader's to see.
+   */
+  private UUID authorizeChangeSetOperations(SecurityContext securityContext, String entityFqn) {
+    if (holdsAuditLogPermission(securityContext)) {
+      return null;
+    }
+    OntologyChangeSet changeSet = null;
+    try {
+      changeSet =
+          Entity.getEntityByName(
+              Entity.ONTOLOGY_CHANGE_SET,
+              entityFqn,
+              OntologyChangeSetReadAccess.SCOPE_FIELDS,
+              Include.ALL);
+    } catch (EntityNotFoundException e) {
+      LOG.debug("Change set {} cannot be loaded; the audit-log permission applies", entityFqn);
+    }
+    if (changeSet == null) {
+      authorizer.authorize(
+          securityContext,
+          new OperationContext(Entity.AUDIT_LOG, MetadataOperation.AUDIT_LOGS),
+          AuditLogResourceContext.INSTANCE);
+      return null;
+    }
+    OntologyChangeSetReadAccess.requireRead(authorizer, securityContext, changeSet);
+    return changeSet.getId();
+  }
+
+  private boolean holdsAuditLogPermission(SecurityContext securityContext) {
+    try {
+      authorizer.authorize(
+          securityContext,
+          new OperationContext(Entity.AUDIT_LOG, MetadataOperation.AUDIT_LOGS),
+          AuditLogResourceContext.INSTANCE);
+      return true;
+    } catch (AuthorizationException e) {
+      return false;
     }
   }
 

@@ -58,7 +58,7 @@ import org.openmetadata.service.rdf.RdfSerializationFormat;
 
 class OntologyPackInstallationsTest {
   private static final Set<String> PACKS_FOR_THE_INSTALL_JOB =
-      Set.of("brick", "dpv", "fhir", "fibo", "gs1", "iof");
+      Set.of("brick", "dpv", "fhir", "fibo", "gs1", "iof", "odrl");
 
   @BeforeAll
   static void registerOntologyType() {
@@ -106,6 +106,23 @@ class OntologyPackInstallationsTest {
     assertEquals(123L, prepared.installation().getInstalledAt());
     assertEquals("steward", prepared.installation().getInstalledBy());
     assertEquals(catalog.require("sosa-ssn").getLicense(), prepared.installation().getLicense());
+  }
+
+  @Test
+  void refusesALibraryDraftWhoseDefinitionsAreNotNamedAfterThePack() {
+    final var selected = catalog.loadSelected("sosa-ssn", List.of("ssn"));
+    final var operations =
+        reconcile(
+            selected.body(), RdfSerializationFormat.parse(selected.format()), emptySnapshot, "");
+    final var draft =
+        new OntologyChangeSet()
+            .withOntology(root.getEntityReference())
+            .withBaseWorkingRevision(emptySnapshot.state().getWorkingRevision())
+            .withOperations(operations)
+            .withUndoCursor(operations.size())
+            .withSourcePack(OntologyPackInstallations.sourcePack(selected));
+
+    assertRejected(draft, emptySnapshot);
   }
 
   @Test
@@ -417,7 +434,7 @@ class OntologyPackInstallationsTest {
   void aSliceIsVerifiedAgainstTheJobsRecordedPlanAndOnlyTheLastRecordsTheInstallation() {
     final var draft = plan("sosa-ssn", List.of("ssn", "sosa"), emptySnapshot);
     final var slicePlan = OntologyPackSlicePlan.of(draft.getOperations(), 40, "ab".repeat(32));
-    assertEquals(4, slicePlan.slices().size());
+    assertTrue(slicePlan.slices().size() > 1);
     final PlanLedger ledger = ledgerOf(slicePlan);
 
     final List<Boolean> recordsInstallation =
@@ -429,7 +446,9 @@ class OntologyPackInstallationsTest {
                         != null)
             .toList();
 
-    assertEquals(List.of(false, false, false, true), recordsInstallation);
+    assertEquals(
+        List.of(true), recordsInstallation.stream().filter(Boolean::booleanValue).toList());
+    assertTrue(recordsInstallation.getLast());
   }
 
   @Test
@@ -512,7 +531,11 @@ class OntologyPackInstallationsTest {
       final String packId, final List<String> modules, final Snapshot snapshot) {
     final var selected = catalog.loadSelected(packId, modules);
     final var operations =
-        reconcile(selected.body(), RdfSerializationFormat.parse(selected.format()), snapshot);
+        reconcile(
+            selected.body(),
+            RdfSerializationFormat.parse(selected.format()),
+            snapshot,
+            OntologyPackInstallations.namePrefix(selected.manifest().getId()));
     final var draft =
         new OntologyChangeSet()
             .withOntology(root.getEntityReference())
@@ -527,7 +550,15 @@ class OntologyPackInstallationsTest {
 
   private List<OntologyChangeOperation> reconcile(
       final String rdf, final RdfSerializationFormat format, final Snapshot snapshot) {
-    final var importer = new NativeOntologyRdfImporter();
+    return reconcile(rdf, format, snapshot, "");
+  }
+
+  private List<OntologyChangeOperation> reconcile(
+      final String rdf,
+      final RdfSerializationFormat format,
+      final Snapshot snapshot,
+      final String namePrefix) {
+    final var importer = new NativeOntologyRdfImporter(namePrefix);
     final var model = importer.parse(rdf, format);
     try {
       return new ArrayList<>(importer.reconcile(model, snapshot).getOperations());

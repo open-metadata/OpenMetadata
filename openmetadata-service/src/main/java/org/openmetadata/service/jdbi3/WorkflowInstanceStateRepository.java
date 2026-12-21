@@ -173,11 +173,11 @@ public class WorkflowInstanceStateRepository
             timeSeriesDao.getById(workflowInstanceStateId), WorkflowInstanceState.class);
 
     Stage stage = workflowInstanceState.getStage();
-    stage.getTasks().add(taskId);
-
-    workflowInstanceState.setStage(stage);
-
-    getTimeSeriesDao().update(JsonUtils.pojoToJson(workflowInstanceState), workflowInstanceStateId);
+    if (!stage.getTasks().contains(taskId)) {
+      stage.getTasks().add(taskId);
+      getTimeSeriesDao()
+          .update(JsonUtils.pojoToJson(workflowInstanceState), workflowInstanceStateId);
+    }
   }
 
   /**
@@ -219,15 +219,6 @@ public class WorkflowInstanceStateRepository
                                 .withStatus(WorkflowInstance.WorkflowStatus.FAILURE)
                                 .withException(reason)),
                         state.getId()));
-  }
-
-  /**
-   * Marks all states of a workflow instance as SUPERSEDED when a newer run replaces it. The
-   * exception field is left untouched — supersede is not a failure, so the reason lives on the
-   * WorkflowInstance's variables map, not in an exception field.
-   */
-  public void markInstanceStatesAsSuperseded(UUID workflowInstanceId, String reason) {
-    markInstanceStatesAs(workflowInstanceId, WorkflowInstance.WorkflowStatus.SUPERSEDED, reason);
   }
 
   /** Marks all states of a workflow instance with the status its run was ended with. */

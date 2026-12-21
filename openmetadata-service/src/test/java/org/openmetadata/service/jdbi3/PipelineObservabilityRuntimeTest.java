@@ -82,16 +82,16 @@ class PipelineObservabilityRuntimeTest {
     RuntimeFixture(Double... averages) {
       CollectionDAO collectionDAO = mock(CollectionDAO.class);
       CollectionDAO.EntityExtensionDAO extensionDAO = mock(CollectionDAO.EntityExtensionDAO.class);
-      CollectionDAO.EntityExtensionTimeSeriesDAO timeSeriesDAO =
-          mock(CollectionDAO.EntityExtensionTimeSeriesDAO.class);
+      PipelineStatusTimeSeriesDAO timeSeriesDAO = mock(PipelineStatusTimeSeriesDAO.class);
       when(collectionDAO.entityExtensionDAO()).thenReturn(extensionDAO);
-      when(collectionDAO.entityExtensionTimeSeriesDao()).thenReturn(timeSeriesDAO);
+      when(collectionDAO.pipelineStatusTimeSeriesDao()).thenReturn(timeSeriesDAO);
       entities.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
       entities
           .when(() -> Entity.registerEntity(any(), any(), any(PipelineRepository.class)))
           .thenAnswer(call -> null);
       repository = spy(new PipelineRepository());
-      doReturn(new Pipeline().withId(UUID.randomUUID()).withFullyQualifiedName(FQN))
+      UUID pipelineId = UUID.randomUUID();
+      doReturn(new Pipeline().withId(pipelineId).withFullyQualifiedName(FQN))
           .when(repository)
           .findByName(FQN, Include.NON_DELETED);
 
@@ -113,7 +113,7 @@ class PipelineObservabilityRuntimeTest {
       }
       when(extensionDAO.getExtensionsByPrefixBatch(EXTENSION)).thenReturn(records);
       Iterator<Double> results = Arrays.asList(averages).iterator();
-      when(timeSeriesDAO.averagePipelineRuntime(eq(FQN), anyLong(), anyLong()))
+      when(timeSeriesDAO.averagePipelineRuntime(eq(pipelineId.toString()), anyLong(), anyLong()))
           .thenAnswer(
               call -> {
                 windows.add(call.<Long>getArgument(2) - call.<Long>getArgument(1));

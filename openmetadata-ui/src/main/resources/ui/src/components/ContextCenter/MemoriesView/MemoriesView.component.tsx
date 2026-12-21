@@ -58,7 +58,6 @@ import {
   MemoriesViewProps,
   MemoryActionsProps,
 } from './MemoriesView.interface';
-import './MemoriesView.less';
 
 const MemoryActions: FC<MemoryActionsProps> = ({ memory, onDeleteMemory }) => {
   const { t } = useTranslation();

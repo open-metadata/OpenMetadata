@@ -62,6 +62,7 @@ import org.openmetadata.service.jdbi3.GlossaryTermRepository;
 import org.openmetadata.service.rdf.RdfLiveWrite;
 import org.openmetadata.service.rdf.RdfLiveWriteStore;
 import org.openmetadata.service.rdf.RdfProjectionHealth;
+import org.openmetadata.service.rdf.RdfProjectionStateResolver;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.RdfUpdater;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
@@ -99,6 +100,7 @@ public class RdfLiveProjectionIT {
             .withAppId(APP_ID)
             .withAppName("RdfIndexApp")
             .withStatus(AppRunRecord.Status.SUCCESS)
+            .withSuccessContext(RdfProjectionStateResolver.successContextForProjection(null, true))
             .withTimestamp(System.currentTimeMillis())
             .withStartTime(System.currentTimeMillis())
             .withExtension(STATUS);
@@ -142,8 +144,9 @@ public class RdfLiveProjectionIT {
     RdfUpdater.initialize(servingConfig);
     Awaitility.await().atMost(Duration.ofSeconds(60)).until(() -> otherServer.pendingWrites() == 0);
 
-    try (JenaFusekiStorage storage = new JenaFusekiStorage(servingConfig)) {
+    try (JenaFusekiStorage storage = servingStorage()) {
       final Model model = storage.getEntity(Entity.GLOSSARY_TERM, term.getId());
+      assertNotNull(model, "no readable RDF graph for glossary term %s".formatted(term.getId()));
       try {
         assertTrue(model.contains(null, null, term.getName()));
       } finally {
@@ -195,7 +198,7 @@ public class RdfLiveProjectionIT {
     // One storage handle serves both polls. Building a JenaFusekiStorage per retry would open HTTP
     // clients and re-read the ontology on every attempt across two 60s windows, trading this flake
     // for load of its own.
-    try (var storage = new JenaFusekiStorage(servingConfig)) {
+    try (var storage = servingStorage()) {
       Awaitility.await()
           .atMost(Duration.ofSeconds(60))
           .untilAsserted(() -> assertHasGlossaryTerm(storage, table.getId(), term.getId(), true));
@@ -226,7 +229,7 @@ public class RdfLiveProjectionIT {
     final var table =
         TableTestFactory.createWithDescription(
             namespace, schema.getFullyQualifiedName(), description);
-    try (var storage = new JenaFusekiStorage(servingConfig)) {
+    try (var storage = servingStorage()) {
       Awaitility.await()
           .atMost(Duration.ofSeconds(60))
           .untilAsserted(() -> assertHasLiteral(storage, table.getId(), description));
@@ -280,7 +283,7 @@ public class RdfLiveProjectionIT {
             sourceTerm.getId(), targetTerm.getId(), "broader", false);
 
     boolean containsDeleted = false;
-    try (var storage = new JenaFusekiStorage(servingConfig)) {
+    try (var storage = servingStorage()) {
       Awaitility.await()
           .atMost(Duration.ofSeconds(60))
           .untilAsserted(
@@ -391,7 +394,7 @@ public class RdfLiveProjectionIT {
     final RdfLiveWrite canonicalAdd = RdfLiveWrite.RelationshipChange.capture(canonical, false);
     final RdfLiveWrite reversedAdd = RdfLiveWrite.RelationshipChange.capture(reversed, false);
 
-    try (var storage = new JenaFusekiStorage(servingConfig)) {
+    try (var storage = servingStorage()) {
       // Both directions must project even though SQL holds only the canonical (smaller -> larger)
       // row.
       Awaitility.await()
@@ -447,6 +450,13 @@ public class RdfLiveProjectionIT {
             HttpResponse.BodyHandlers.ofString());
     assertEquals(200, response.statusCode(), response.body());
     return JsonUtils.readValue(response.body(), RdfStatus.class).getProjectionState();
+  }
+
+  // The writer follows the durable serving pointer (rdf_active_dataset), which a blue/green
+  // promotion earlier in the lane (RdfOntologyActivationIT) leaves at openmetadata_a. Read the
+  // dataset it writes to, not the configured base one.
+  private static JenaFusekiStorage servingStorage() {
+    return new JenaFusekiStorage(servingConfig, RdfRepository.getInstance().activeDatasetName());
   }
 
   private static RdfConfiguration configuration(final String endpoint) {

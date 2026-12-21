@@ -68,6 +68,7 @@ import org.openmetadata.schema.type.SemanticsRule;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.datacontract.odcs.ODCSImportIssues;
+import org.openmetadata.service.exception.EntityNotFoundException;
 
 class ODCSConverterTest {
 
@@ -528,15 +529,20 @@ class ODCSConverterTest {
     entityRef.setId(UUID.randomUUID());
     entityRef.setType("table");
 
-    DataContract contract = ODCSConverter.fromODCS(odcs, entityRef);
+    try (MockedStatic<Entity> mockedEntity = Mockito.mockStatic(Entity.class)) {
+      for (ODCSTeamMember owner : List.of(owner1, owner2)) {
+        stubMissingEntity(mockedEntity, Entity.USER, owner.getUsername());
+        stubMissingEntity(mockedEntity, Entity.USER, owner.getName());
+        stubMissingEntity(mockedEntity, Entity.TEAM, owner.getName());
+      }
 
-    assertNotNull(contract);
-    // Note: In unit tests without database context, team member resolution won't find users/teams
-    // The converter gracefully handles this by returning empty owners list
-    // In integration tests with database, this would return actual owner references
-    assertNotNull(contract.getOwners());
-    // Database lookups won't work in unit tests, so we expect empty list
-    assertTrue(contract.getOwners().isEmpty());
+      DataContract contract = ODCSConverter.fromODCS(odcs, entityRef);
+
+      assertNotNull(contract);
+      assertNotNull(contract.getOwners());
+      // Stub missing owners so the result is independent of the shared repository registry.
+      assertTrue(contract.getOwners().isEmpty());
+    }
   }
 
   @Test
@@ -1025,8 +1031,8 @@ class ODCSConverterTest {
 
     assertNotNull(odcs.getId());
     assertEquals("1.0.0", odcs.getVersion());
-    assertEquals("service.database", odcs.getDomain());
-    assertEquals("service.database.schema.table", odcs.getDataProduct());
+    assertNull(odcs.getDomain());
+    assertNull(odcs.getDataProduct());
     assertEquals("2023-11-14T22:13:20Z", odcs.getContractCreatedTs());
     assertEquals(List.of("terms-of-use"), odcs.getTags());
     assertEquals("fallback_contract", odcs.getSchema().get(0).getName());
@@ -1118,6 +1124,34 @@ class ODCSConverterTest {
     assertNotNull(odcs.getDescription());
     assertEquals(
         "This is a detailed description of the contract.", odcs.getDescription().getPurpose());
+  }
+
+  @Test
+  void testNotNullUniqueConstraint_ODCSRoundTrip() {
+    DataContract contract = new DataContract();
+    contract.setId(UUID.randomUUID());
+    contract.setName("not_null_unique_roundtrip");
+    contract.setEntityStatus(EntityStatus.APPROVED);
+
+    EntityReference entity =
+        new EntityReference().withId(UUID.randomUUID()).withType("table").withName("orders");
+    contract.setEntity(entity);
+    contract.setSchema(
+        List.of(
+            new Column()
+                .withName("order_number")
+                .withDataType(ColumnDataType.STRING)
+                .withConstraint(ColumnConstraint.NOT_NULL_UNIQUE)));
+
+    ODCSDataContract exported = ODCSConverter.toODCS(contract);
+    ODCSSchemaElement exportedColumn = exported.getSchema().get(0).getProperties().get(0);
+
+    assertTrue(exportedColumn.getUnique(), "ODCS export retains UNIQUE");
+    assertTrue(exportedColumn.getRequired(), "ODCS export retains NOT NULL");
+
+    DataContract reimported = ODCSConverter.fromODCS(exported, entity);
+    assertEquals(1, reimported.getSchema().size());
+    assertEquals(ColumnConstraint.NOT_NULL_UNIQUE, reimported.getSchema().get(0).getConstraint());
   }
 
   @Test
@@ -3032,6 +3066,12 @@ class ODCSConverterTest {
     DataContract mergedWithNewReviewers =
         ODCSConverter.smartMerge(existing, new DataContract().withReviewers(List.of(newReviewer)));
     assertEquals(List.of(newReviewer), mergedWithNewReviewers.getReviewers());
+  }
+
+  private static void stubMissingEntity(MockedStatic<Entity> entity, String type, String name) {
+    entity
+        .when(() -> Entity.getEntityByName(type, name, "", Include.NON_DELETED))
+        .thenThrow(EntityNotFoundException.byName(name));
   }
 
   private static EntityReference testCaseRef(String name) {

@@ -1,10 +1,17 @@
-import type { ReactNode, RefObject, RefAttributes } from 'react';
-import { isValidElement, useContext, useMemo, useRef } from 'react';
+import type { ReactNode, RefObject, RefAttributes, UIEvent } from 'react';
+import {
+  isValidElement,
+  useContext,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+} from 'react';
 import { ChevronDown, Search as SearchIcon, XClose } from '../../../icons';
 import type {
   ComboBoxProps as AriaComboBoxProps,
   GroupProps as AriaGroupProps,
   ListBoxProps as AriaListBoxProps,
+  PopoverProps as AriaPopoverProps,
 } from 'react-aria-components';
 import {
   Button as AriaButton,
@@ -26,6 +33,7 @@ import {
   SelectContext,
   SelectEmptyState,
   type SelectItemType,
+  SelectLoadingState,
   sizes,
 } from '@/components/base/select/select';
 import { useCoreTranslation } from '@/i18n/useCoreTranslation';
@@ -40,10 +48,22 @@ interface ComboBoxProps
   shortcut?: boolean;
   items?: SelectItemType[];
   popoverClassName?: string;
+  /**
+   * Where the options open relative to the input. Defaults to `bottom`, which
+   * centres them: right while they are as wide as the input. A caller that
+   * widens them with `popoverClassName` passes `bottom start` so they keep the
+   * input's leading edge instead of overhanging it on both sides.
+   */
+  popoverPlacement?: AriaPopoverProps['placement'];
   shortcutClassName?: string;
   showSearchIcon?: boolean;
   /** Shows a button that clears the typed text and the selection. */
   allowClear?: boolean;
+  /**
+   * A new remote search is pending: the list shows only a loading row, hiding earlier results so
+   * none can be picked. Not for paging in more results.
+   */
+  isLoading?: boolean;
   children: AriaListBoxProps<SelectItemType>['children'];
 }
 
@@ -257,6 +277,9 @@ export const ComboBox = ({
   items,
   shortcutClassName,
   emptyState,
+  entityLabel,
+  isLoading,
+  popoverPlacement,
   ...otherProps
 }: ComboBoxProps) => {
   const triggerRef = useRef<HTMLDivElement>(null);
@@ -269,6 +292,36 @@ export const ComboBox = ({
 
   const isVirtualized = (items?.length ?? 0) > SELECT_VIRTUALIZATION_THRESHOLD;
 
+  // Crossing the threshold moves scrolling from the popover to a newly mounted listbox. The offset is carried over so
+  // a caller that loads the next page at the end of the list keeps the user there instead of jumping back to the top.
+  // Typing or reopening starts a different list, which opens at the top: a client-filtered caller crosses the
+  // threshold when its search is cleared.
+  const listBoxRef = useRef<HTMLDivElement>(null);
+  const scrollTopRef = useRef(0);
+  const { onInputChange, onOpenChange } = otherProps;
+
+  const handleScroll = (event: UIEvent<HTMLElement>) => {
+    scrollTopRef.current = event.currentTarget.scrollTop;
+  };
+
+  const handleInputChange = (value: string) => {
+    scrollTopRef.current = 0;
+    onInputChange?.(value);
+  };
+
+  const handleOpenChange: typeof onOpenChange = (isOpen, menuTrigger) => {
+    if (isOpen) {
+      scrollTopRef.current = 0;
+    }
+    onOpenChange?.(isOpen, menuTrigger);
+  };
+
+  useLayoutEffect(() => {
+    if (isVirtualized && listBoxRef.current) {
+      listBoxRef.current.scrollTop = scrollTopRef.current;
+    }
+  }, [isVirtualized]);
+
   return (
     <SelectContext.Provider value={selectContextValue}>
       {/* items must live on the ComboBox (not the inner ListBox) so React
@@ -280,7 +333,20 @@ export const ComboBox = ({
           (standard uncontrolled-state behaviour). With `items` being
           controlled, callers that want client-side filtering must do it
           themselves before passing items in. */}
-      <AriaComboBox items={items} menuTrigger="focus" {...otherProps}>
+      <AriaComboBox
+        // A pending search hides the previous results, so none can be picked.
+        items={isLoading ? [] : items}
+        menuTrigger="focus"
+        {...otherProps}
+        // Without this react-aria keeps an empty list closed, so neither loading nor
+        // the empty state would show. Passing isLoading at all marks an async caller,
+        // whose list must stay open once a search comes back empty.
+        allowsEmptyCollection={
+          otherProps.allowsEmptyCollection ??
+          (isLoading !== undefined || entityLabel !== undefined)
+        }
+        onInputChange={handleInputChange}
+        onOpenChange={handleOpenChange}>
         {(state) => (
           <div className="tw:flex tw:flex-col tw:gap-1.5">
             {otherProps.label && (
@@ -303,19 +369,30 @@ export const ComboBox = ({
             />
 
             <Popover
+              {...(popoverPlacement && { placement: popoverPlacement })}
               className={cx(
                 isVirtualized && 'tw:overflow-hidden tw:py-0',
                 otherProps.popoverClassName
               )}
               size={size}
-              triggerRef={triggerRef}>
+              triggerRef={triggerRef}
+              onScroll={isVirtualized ? undefined : handleScroll}>
               <SelectListBox
-                renderEmptyState={() => (
-                  <SelectEmptyState emptyState={emptyState} />
-                )}
+                ref={listBoxRef}
+                renderEmptyState={() =>
+                  isLoading ? (
+                    <SelectLoadingState />
+                  ) : (
+                    <SelectEmptyState
+                      emptyState={emptyState}
+                      entityLabel={entityLabel}
+                    />
+                  )
+                }
                 size={size}
-                virtualize={isVirtualized}>
-                {children}
+                virtualize={isVirtualized}
+                onScroll={isVirtualized ? handleScroll : undefined}>
+                {isLoading ? [] : children}
               </SelectListBox>
             </Popover>
 

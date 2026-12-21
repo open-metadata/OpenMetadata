@@ -52,6 +52,15 @@ jest.mock(
       <span>{markdown}</span>
 );
 
+jest.mock(
+  '../../../components/common/Form/JSONSchema/JsonSchemaWidgets/QueryBuilderWidget/QueryBuilderWidget',
+  () => jest.fn(() => <div data-testid="query-builder" />)
+);
+
+jest.mock('../../../utils/JSONLogicSearchClassBase', () => ({
+  getMapFields: jest.fn(() => ({})),
+}));
+
 describe('DataAssetRulesPage', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -84,5 +93,26 @@ describe('DataAssetRulesPage', () => {
       { op: 'replace', path: '/enabled', value: false },
     ]);
     expect(updateSettingsConfig).not.toHaveBeenCalled();
+  });
+
+  it('with no rules, the empty state opens the add-rule modal', async () => {
+    (getSettingsConfigFromConfigType as jest.Mock).mockResolvedValue({
+      data: { config_value: { entitySemantics: [] } },
+    });
+    render(<DataAssetRulesPage />);
+
+    expect(
+      await screen.findByText(
+        'message.adding-new-entity-is-easy-just-give-it-a-spin'
+      )
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      fireEvent.click(screen.getByTestId('add-widget-button'));
+    });
+
+    expect(
+      await screen.findByText('label.add-data-asset-rule')
+    ).toBeInTheDocument();
   });
 });

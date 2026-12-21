@@ -57,12 +57,13 @@ public class SearchListFilter extends Filter<SearchListFilter> {
   private static final String FIELD_SERVICE_NAME = "service.name";
   private static final String FIELD_TEST_CASE_STATUS = "testCaseResult.testCaseStatus";
   private static final String FIELD_TEST_PLATFORMS = "testPlatforms";
-  private static final String FIELD_FOLLOWERS_KEYWORD = "followers.keyword";
+  private static final String FIELD_TABLE_ID = "table.id";
   private static final String FIELD_TEST_STATUS = "testCaseStatus";
   private static final String FIELD_BASIC = "basic";
   private static final String FIELD_PINNED = "pinned";
   private static final String FIELD_PRIMARY_ENTITY_ID =
       ContextMemoryAnchorPins.FIELD_PRIMARY_ENTITY_ID;
+  private static final String FIELD_PRIMARY_ENTITY_DELETED = "primaryEntity.deleted";
   private static final String FIELD_RELATED_ENTITIES_ID = "relatedEntities.id";
 
   @Override
@@ -249,8 +250,14 @@ public class SearchListFilter extends Filter<SearchListFilter> {
       if (!assetIds.isEmpty()) {
         conditions.add(
             String.format(
-                "{\"bool\":{\"should\":[{\"terms\":{\"%s\":[%s]}},{\"nested\":{\"path\":\"relatedEntities\",\"query\":{\"terms\":{\"%s\":[%s]}},\"ignore_unmapped\":true}}]}}",
-                FIELD_PRIMARY_ENTITY_ID, assetIds, FIELD_RELATED_ENTITIES_ID, assetIds));
+                "{\"bool\":{\"should\":["
+                    + "{\"bool\":{\"filter\":{\"terms\":{\"%s\":[%s]}},\"must_not\":{\"term\":{\"%s\":true}}}},"
+                    + "{\"nested\":{\"path\":\"relatedEntities\",\"query\":{\"terms\":{\"%s\":[%s]}},\"ignore_unmapped\":true}}]}}",
+                FIELD_PRIMARY_ENTITY_ID,
+                assetIds,
+                FIELD_PRIMARY_ENTITY_DELETED,
+                FIELD_RELATED_ENTITIES_ID,
+                assetIds));
       }
     }
 
@@ -306,7 +313,7 @@ public class SearchListFilter extends Filter<SearchListFilter> {
     String serviceName = getQueryParam("serviceName");
     String dataQualityDimension = getQueryParam("dataQualityDimension");
     String dataProductFqn = getQueryParam("dataProductFqn");
-    String followedBy = getQueryParam("followedBy");
+    String followedTableIds = getQueryParam("followedTableIds");
     String columnName = getQueryParam("columnName");
     String testDefinition = getQueryParam("testDefinition");
 
@@ -382,9 +389,14 @@ public class SearchListFilter extends Filter<SearchListFilter> {
               escapeJsonString(testDefinition.toLowerCase(Locale.ROOT))));
     }
 
-    if (followedBy != null) {
-      conditions.add(
-          String.format("{\"term\": {\"%s\": \"%s\"}}", FIELD_FOLLOWERS_KEYWORD, followedBy));
+    // An empty list is kept, not dropped: it matches no test, where no condition would match all.
+    if (followedTableIds != null) {
+      String tableIds =
+          Arrays.stream(followedTableIds.split(","))
+              .filter(tableId -> !tableId.isEmpty())
+              .map(tableId -> "\"" + tableId + "\"")
+              .collect(Collectors.joining(","));
+      conditions.add(String.format("{\"terms\": {\"%s\": [%s]}}", FIELD_TABLE_ID, tableIds));
     }
 
     if (columnName != null) {

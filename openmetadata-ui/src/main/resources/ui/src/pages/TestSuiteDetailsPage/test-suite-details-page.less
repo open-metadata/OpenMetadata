@@ -12,39 +12,7 @@
  */
 @import (reference) '../../styles/variables.less';
 
-.test-suite-details-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 18px;
-  justify-content: flex-start;
-  flex-wrap: wrap;
-
-  .owner-label-container,
-  .domain-label-container {
-    max-width: 220px;
-  }
-
-  .domain-link-container {
-    max-width: 148px;
-
-    .domain-link-text.render-domain-lebel-style {
-      display: inline-block;
-      overflow: hidden;
-      text-overflow: ellipsis;
-      white-space: nowrap;
-      max-width: 148px;
-    }
-  }
-}
-
 .test-suite-details-tabs {
-  // The pipeline tab's Row brings vertical margins needed in the table
-  // profiler QualityTab; the panel wrapper's padding already covers it here.
-  .test-suite-pipeline-tab {
-    margin-top: 0;
-    margin-bottom: 0;
-  }
-
   // AI-side renderer (TestSuiteDetailAi) keeps this wrapper.
   .test-suite-details-tab-panel {
     // 1px horizontal inset so the table card's ring (a box-shadow drawn

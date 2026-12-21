@@ -218,7 +218,7 @@ public class GlossaryCsvRelationTypesIT {
 
     assertNotNull(result);
     assertTrue(
-        result.contains("Invalid relation type") || result.contains("failure"),
+        result.contains("Invalid relation type"),
         "Import should report invalid relation type. Result: " + result);
 
     LOG.debug("Invalid relation type handling verified for glossary: {}", glossary.getName());

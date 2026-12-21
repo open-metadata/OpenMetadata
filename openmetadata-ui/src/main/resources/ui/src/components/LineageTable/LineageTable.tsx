@@ -107,6 +107,17 @@ const LINEAGE_IMPACT_OPTION_ICONS: Record<
   ])
 ) as Record<EImpactLevel, FC<{ className?: string }>>;
 
+// Holds the time window (startTime-endTime key) last applied by the
+// impact-analysis table. Lives at module scope rather than in a useRef
+// because the table unmounts when the user switches to the lineage graph
+// tab (EntityLineageTab renders it as `null`), while the shared
+// useLineageStore time filter can be narrowed from the graph's header
+// (CustomControls rendered without onPageReset) meanwhile. A ref is
+// recreated on every mount and could not detect that cross-unmount change
+// on remount; this variable survives the unmount so the remounted table can
+// reset to page 1 instead of fetching past the narrowed result set.
+let appliedImpactTimeWindow: string | null = null;
+
 const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   const { updateEntityData } = useLineageHandlers();
   const { selectedQuickFilters, setSelectedQuickFilters } = useLineageStore(
@@ -237,6 +248,30 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     previousNodeDepthRef.current = nodeDepth;
     handlePageChange(1);
   }, [nodeDepth, handlePageChange]);
+
+  // A time-window change narrows/widens the result set just like a
+  // node-depth change, so it must likewise reset to page 1 to avoid a stale
+  // `currentPage` requesting a `from` offset past the narrowed count. The
+  // time filter lives in the shared useLineageStore and is editable from the
+  // lineage graph's header (CustomControls without onPageReset) while this
+  // table is unmounted, so the previously-applied window is read from the
+  // module-scope `appliedImpactTimeWindow` (which survives the unmount)
+  // rather than a plain null ref: a ref recreated on remount could not see
+  // the change. The genuine first mount (no window applied yet) keeps a URL
+  // deep-link on its page — mirroring the node-depth reset above.
+  const previousTimeWindowRef = useRef<string | null>(appliedImpactTimeWindow);
+  useEffect(() => {
+    const key = `${startTime ?? ''}-${endTime ?? ''}`;
+    if (previousTimeWindowRef.current === key) {
+      return;
+    }
+    const isFirstMount = previousTimeWindowRef.current === null;
+    previousTimeWindowRef.current = key;
+    appliedImpactTimeWindow = key;
+    if (!isFirstMount) {
+      handlePageChange(1);
+    }
+  }, [startTime, endTime, handlePageChange]);
 
   const handlePageReset = useCallback(() => {
     handlePageChange(1);
@@ -376,21 +411,15 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     updateURLParams,
   ]);
 
-  // Column-level filter keys used for column_filter post-processing
-  // On Table-level: only COLUMN goes to column_filter (for Column dropdown in post-processing)
-  // On Column-level: COLUMN, TAG, GLOSSARY_TERMS all go to column_filter (filter columns)
-  const columnLevelFilterKeys = useMemo(() => {
-    if (impactLevel === EImpactLevel.ColumnLevel) {
-      return [
-        EntityFields.COLUMN,
-        EntityFields.TAG,
-        EntityFields.GLOSSARY_TERMS,
-      ];
-    }
-
-    // Table-level: only Column dropdown is a column filter
-    return [EntityFields.COLUMN];
-  }, [impactLevel]);
+  // Column selections belong only to column view. Exclude a lingering selection
+  // from the table query even before the controls reset on a mode switch.
+  const columnLevelFilterKeys = useMemo(
+    () =>
+      impactLevel === EImpactLevel.ColumnLevel
+        ? [EntityFields.COLUMN, EntityFields.TAG, EntityFields.GLOSSARY_TERMS]
+        : [EntityFields.COLUMN],
+    [impactLevel]
+  );
 
   // Query filter for table-level filtering (filters tables/nodes)
   // For Table-level: includes search value + table-level filters
@@ -516,17 +545,20 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     t,
   ]);
 
+  const columnLevelConfig = useMemo(
+    () => ({
+      ...lineageConfig,
+      upstreamDepth:
+        lineageDirection === LineageDirection.Upstream ? nodeDepth : 0,
+      downstreamDepth:
+        lineageDirection === LineageDirection.Downstream ? nodeDepth : 0,
+    }),
+    [lineageConfig, lineageDirection, nodeDepth]
+  );
+
   // Function to fetch nodes based on current filters and pagination
   const fetchNodes = useCallback(async () => {
     const fetchColumnLevelNodes = async () => {
-      const columnLevelConfig = {
-        ...lineageConfig,
-        upstreamDepth:
-          lineageDirection === LineageDirection.Upstream ? nodeDepth : 0,
-        downstreamDepth:
-          lineageDirection === LineageDirection.Downstream ? nodeDepth : 0,
-      };
-
       const res = await getLineageDataByFQN({
         fqn,
         entityType,
@@ -570,7 +602,6 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         downstreamDepth: lineageConfig.downstreamDepth,
         queryFilter,
         lineageDirection,
-        columnFilterValue,
         startTime,
         endTime,
       });
@@ -588,7 +619,6 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
         from: (currentPage - 1) * pageSize,
         size: pageSize,
         query_filter: queryFilter,
-        column_filter: columnFilterValue,
         include_pagination_info: shouldIncludePaginationInfo,
         startTime,
         endTime,
@@ -645,6 +675,7 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
     entityType,
     queryFilter,
     columnFilterValue,
+    columnLevelConfig,
     setColumnLineageNodes,
     handlePagingChange,
     currentPage,
@@ -715,7 +746,10 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   const cardHeader = useMemo(() => {
     return (
       <CustomControlsComponent
+        columnDepth={nodeDepth}
+        columnFilterValue={columnFilterValue}
         impactLevel={impactLevel}
+        impactQueryFilter={queryFilter}
         nodeDepthOptions={nodeDepthOptions}
         queryFilterNodeIds={filterNodeIds}
         searchValue={searchValue}
@@ -726,6 +760,9 @@ const LineageTable: FC<{ entity: SourceType }> = ({ entity }) => {
   }, [
     searchValue,
     nodeDepthOptions,
+    columnFilterValue,
+    nodeDepth,
+    queryFilter,
     filterNodeIds,
     impactLevel,
     handleSearchValueChange,

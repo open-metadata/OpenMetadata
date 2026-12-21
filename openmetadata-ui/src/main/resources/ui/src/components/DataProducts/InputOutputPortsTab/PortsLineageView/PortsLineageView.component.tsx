@@ -21,6 +21,7 @@ import ReactFlow, {
   Edge,
   MarkerType,
   Node,
+  NodeMouseHandler,
   useEdgesState,
   useNodesState,
   useReactFlow,
@@ -60,6 +61,7 @@ const PortsLineageView = ({
   isFullScreen = false,
   height = 350,
   onToggleFullScreen,
+  onPortClick,
 }: PortsLineageViewProps) => {
   const { t } = useTranslation();
   const [nodes, setNodes, onNodesChange] = useNodesState([]);
@@ -112,6 +114,7 @@ const PortsLineageView = ({
           port,
           isInputPort: true,
           handleId,
+          onPortClick,
         },
         draggable: false,
       });
@@ -151,6 +154,7 @@ const PortsLineageView = ({
           port,
           isInputPort: false,
           handleId,
+          onPortClick,
         },
         draggable: false,
       });
@@ -173,13 +177,29 @@ const PortsLineageView = ({
 
     setNodes(newNodes);
     setEdges(newEdges);
-  }, [dataProduct, inputPortsData, outputPortsData, setNodes, setEdges]);
+  }, [
+    dataProduct,
+    inputPortsData,
+    outputPortsData,
+    onPortClick,
+    setNodes,
+    setEdges,
+  ]);
 
   useEffect(() => {
     if (hasAnyPorts) {
       buildNodesAndEdges();
     }
   }, [buildNodesAndEdges, hasAnyPorts]);
+
+  const handleNodeClick: NodeMouseHandler = useCallback(
+    (_event, node) => {
+      if (node.type === 'portNode') {
+        onPortClick?.(node.data.port);
+      }
+    },
+    [onPortClick]
+  );
 
   const hasNodes = nodes.length > 0;
 
@@ -255,6 +275,7 @@ const PortsLineageView = ({
         nodesConnectable={false}
         nodesDraggable={false}
         onEdgesChange={onEdgesChange}
+        onNodeClick={handleNodeClick}
         onNodesChange={onNodesChange}>
         <Background color="var(--tw-border-color-subtle)" gap={16} size={1} />
         <Controls

@@ -205,6 +205,8 @@ You don't need to check out the branch — reason about whether each assertion w
 - Python integration test → lives in `ingestion/tests/integration/`, uses `testcontainers` (a real DB/engine spun up), real `OpenMetadata` client calls. A test in `ingestion/tests/unit/` built from `MagicMock`/`patch` with the source object faked is a unit test — fine for pure parsing logic, insufficient for topology/lineage/connection behavior.
 - UI → a Jest test that mocks the component's whole data layer proves rendering, not behavior. A page or feature with its real children wants a Vitest browser test (`*.browser.test.tsx`) — even RAQB (fully mocked in Jest) renders there; journeys across features against a real server want a Playwright spec under `openmetadata-ui/src/main/resources/ui/playwright/` — see `.claude/rules/frontend-browser-tests.md` for the split.
 
+**Impacted Playwright specs:** the merge queue runs only the planned specs, so compare the `playwright-plan` check's job summary with the local results block in the PR body (`make playwright_affected_run ARGS="--update-pr"`). Report a missing block, a planned spec with no result (on a `full` plan the command runs only the targeted specs plus canaries, so do not ask for the rest of the suite), or a changed flow whose spec is not in the plan (a gap in `.github/playwright/impact-map.json`).
+
 Common failing patterns seen in the wild: `unittest.TestCase` + `MagicMock` source object with the real method rebound onto it; a `test_x` that builds hand-crafted mock rows and asserts the parser's own branching rather than feeding real SQL through `LineageParser`; a connector test asserting the connector's own (wrong) return types so it stays green while the real topology path is broken; `assertEqual(null, ...)` instead of `assertNull`.
 
 Report the test explicitly per PR: **present + meaningful**, **present but mock-wiring only**, or **missing**.
@@ -233,9 +235,9 @@ Repo-specific gates worth knowing:
 | Check | What it actually gates |
 |---|---|
 | `Validate PR Metadata` | a linked issue (`Fixes #NNNN`) **and** its Shipping-project fields. Does not re-run on issue edits — needs a push or manual re-run. Skipped entirely when the PR has the `skip-pr-checks` label (test fixes, which need no issue) |
-| `python / Unit Tests & Static Checks (<ver>)` | ruff **and** basedpyright. Existing violations are grandfathered in `ingestion/.basedpyright/baseline.json`; **any new violation in any file fails**, so a new connector must land type-clean, not baseline-clean |
-| `py-checkstyle` | ruff format only — passes even when static-checks is red |
-| `ui-checkstyle` | ESLint + Prettier + the Apache-2.0 UI header |
+| `py-tests-status` | Required aggregate check for the selected Python workloads, including on fork PRs. Open the `python` job in `ci-pr` to identify the failing step. |
+| `py-checkstyle` | Separate static-check report for same-repository PRs. Covers Ruff lint and formatting, plus basedpyright when the `python` path filter matches. `ingestion/.basedpyright/baseline.json` grandfathers existing type errors. New type errors in checked files fail the run. |
+| `ui-tests-status` | Required aggregate check for the selected UI workloads (lint, Jest, browser). Open the `ui` job in `ci-pr` to identify the failing step. (`ui-checkstyle` and `ui-coverage` are temporary aliases for this check.) |
 | `Java checkstyle` | spotless |
 | `generate-types` | schema ↔ generated model drift |
 | `Collate CI` | the private Collate build against this OSS commit. A `cannot find symbol` on an `org.openmetadata.*` class means the branch is behind main, not that the PR broke Collate |

@@ -52,8 +52,11 @@ import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
+import org.openmetadata.schema.governance.workflows.elements.triggers.EventBasedEntityTriggerDefinition;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Paging;
@@ -61,6 +64,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 
@@ -171,7 +175,7 @@ class SetApprovalAssigneesImplTest {
   }
 
   @Test
-  void withoutCascadeOwnersTheServiceAndDomainAreNeverAsked() {
+  void withTheAdminStrategyTheServiceAndDomainAreNeverAsked() {
     givenUnownedTable(List.of(user("svc_owner")), List.of(user("steward")));
     givenAdmins("root");
     when(assigneesExpr.getValue(execution))
@@ -208,8 +212,68 @@ class SetApprovalAssigneesImplTest {
     assertEquals("[\"<#E::user::contract_owner>\"]", capturedVars.get("ApprovalTask_assignees"));
   }
 
+  @Test
+  void serviceAndDomainOwnersStrategyFallsBackToDomainOwners() {
+    givenUnownedTable(List.of(), List.of(user("steward")));
+    givenAdmins("root");
+    when(assigneesExpr.getValue(execution)).thenReturn(CASCADE);
+    delegate.execute(execution);
+    assertEquals("[\"<#E::user::steward>\"]", capturedVars.get("ApprovalTask_assignees"));
+  }
+
+  @Test
+  void serviceAndDomainOwnersStrategyFallsBackToAdminsWhenNoOwnerResolves() {
+    givenUnownedTable(List.of(), List.of());
+    givenAdmins("root");
+    when(assigneesExpr.getValue(execution)).thenReturn(CASCADE);
+    delegate.execute(execution);
+    assertEquals("[\"<#E::user::root>\"]", capturedVars.get("ApprovalTask_assignees"));
+    assertEquals(true, capturedVars.get("hasAssignees"));
+  }
+
+  @Test
+  void domainOwnersStrategySkipsTheServiceOwners() {
+    givenUnownedTable(List.of(user("svc_owner")), List.of(user("steward")));
+    givenAdmins("root");
+    when(assigneesExpr.getValue(execution)).thenReturn(DOMAIN_OWNERS);
+    delegate.execute(execution);
+    assertEquals("[\"<#E::user::steward>\"]", capturedVars.get("ApprovalTask_assignees"));
+  }
+
+  @Test
+  void domainOwnersStrategyFallsBackToAdminsWhenTheDomainHasNoOwner() {
+    givenUnownedTable(List.of(user("svc_owner")), List.of());
+    givenAdmins("root");
+    when(assigneesExpr.getValue(execution)).thenReturn(DOMAIN_OWNERS);
+    delegate.execute(execution);
+    assertEquals("[\"<#E::user::root>\"]", capturedVars.get("ApprovalTask_assignees"));
+    assertEquals(true, capturedVars.get("hasAssignees"));
+  }
+
+  @Test
+  void domainOwnersStrategyLeavesAnOwnedAssetToItsOwners() {
+    givenUnownedTable(List.of(user("svc_owner")), List.of(user("steward")));
+    when(mockEntity.getOwners()).thenReturn(List.of(user("table_owner")));
+    when(assigneesExpr.getValue(execution)).thenReturn(DOMAIN_OWNERS);
+    delegate.execute(execution);
+    assertEquals("[\"<#E::user::table_owner>\"]", capturedVars.get("ApprovalTask_assignees"));
+  }
+
+  @Test
+  void aProcessDeployedWithTheRemovedCascadeFlagStillAsksOwners() {
+    givenUnownedTable(List.of(user("svc_owner")), List.of(user("steward")));
+    when(assigneesExpr.getValue(execution))
+        .thenReturn(
+            "{\"addReviewers\":true,\"cascadeOwners\":true,\"emptyAssigneeStrategy\":\"assignAdmins\"}");
+    delegate.execute(execution);
+    assertEquals("[\"<#E::user::svc_owner>\"]", capturedVars.get("ApprovalTask_assignees"));
+  }
+
   private static final String CASCADE =
-      "{\"addReviewers\":true,\"cascadeOwners\":true,\"emptyAssigneeStrategy\":\"assignAdmins\"}";
+      "{\"addReviewers\":true,\"emptyAssigneeStrategy\":\"serviceAndDomainOwners\"}";
+
+  private static final String DOMAIN_OWNERS =
+      "{\"addReviewers\":true,\"emptyAssigneeStrategy\":\"domainOwners\"}";
 
   @Mock private DelegateExecution execution;
   @Mock private Expression assigneesExpr;
@@ -451,6 +515,33 @@ class SetApprovalAssigneesImplTest {
 
     when(mockEntity.getReviewers()).thenReturn(List.of(creatorRef));
     when(execution.getVariable("global_updatedBy")).thenReturn("alice");
+    when(assigneesExpr.getValue(execution))
+        .thenReturn("{\"addReviewers\":true,\"addOwners\":false,\"users\":[],\"teams\":[]}");
+
+    delegate.execute(execution);
+
+    assertEquals("[]", capturedVars.get("ApprovalTask_assignees"));
+    assertFalse((Boolean) capturedVars.get("hasAssignees"));
+  }
+
+  @Test
+  void testSecondApprovalStepOfEntityWorkflow_withNoApproverStillApproves() {
+    // An earlier step's CreateTask leaves taskEntityId at process scope. That does not make this
+    // entity-workflow step a task workflow's: with nobody to ask under "none", it approves.
+    when(mockEntity.getReviewers()).thenReturn(List.of());
+    UUID firstStepTaskId = UUID.randomUUID();
+    UUID entityWorkflowId = UUID.randomUUID();
+    TaskRepository tasks = mock(TaskRepository.class);
+    when(tasks.get(isNull(), eq(firstStepTaskId), any()))
+        .thenReturn(new Task().withId(firstStepTaskId).withWorkflowDefinitionId(entityWorkflowId));
+    mockedEntity.when(() -> Entity.getEntityRepository(Entity.TASK)).thenReturn(tasks);
+    mockedEntity
+        .when(
+            () ->
+                Entity.getEntity(
+                    Entity.WORKFLOW_DEFINITION, entityWorkflowId, "nodes", Include.ALL))
+        .thenReturn(new WorkflowDefinition().withTrigger(new EventBasedEntityTriggerDefinition()));
+    when(execution.getVariable("taskEntityId")).thenReturn(firstStepTaskId.toString());
     when(assigneesExpr.getValue(execution))
         .thenReturn("{\"addReviewers\":true,\"addOwners\":false,\"users\":[],\"teams\":[]}");
 
