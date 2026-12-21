@@ -86,7 +86,7 @@ export const useAssetHealth = (table?: Table): UseAssetHealthResult => {
       getDataObservabilityHealthRow(
         Boolean(testSuiteId),
         incidentsQuery.data?.data ?? [],
-        incidentsQuery.data?.paging?.total ?? 0
+        incidentsQuery.data?.paging?.total
       ),
       getContractHealthRow(contractQuery.data ?? undefined),
     ],

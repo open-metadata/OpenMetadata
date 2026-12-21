@@ -266,6 +266,23 @@ describe('AssetHealthWidget.utils', () => {
       expect(row.tone).toBe(AssetHealthTone.Warning);
       expect(row.badgeLabel).toBe(t('message.count-anomaly', { count: 50 }));
     });
+
+    it('should count the open records on the page when the server sends no total', () => {
+      const page = [
+        {
+          testCaseResolutionStatusType: TestCaseResolutionStatusTypes.Resolved,
+        },
+        {
+          testCaseResolutionStatusType: TestCaseResolutionStatusTypes.New,
+          severity: Severities.Severity4,
+        } as TestCaseResolutionStatus,
+      ];
+
+      const row = getDataObservabilityHealthRow(true, page, undefined);
+
+      expect(row.tone).toBe(AssetHealthTone.Warning);
+      expect(row.badgeLabel).toBe(t('message.count-anomaly', { count: 1 }));
+    });
   });
 
   describe('getContractHealthRow', () => {
