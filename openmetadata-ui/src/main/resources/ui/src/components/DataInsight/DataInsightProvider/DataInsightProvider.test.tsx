@@ -91,5 +91,8 @@ describe('DataInsightProvider', () => {
     expect(screen.getByTestId('end-ts')).toHaveTextContent(
       String(AFTER_MIDNIGHT)
     );
+    expect(screen.getByTestId('start-ts')).toHaveTextContent(
+      String(AFTER_MIDNIGHT - 7 * DAY_IN_MS)
+    );
   });
 });

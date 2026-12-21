@@ -65,16 +65,13 @@ const DataInsightProvider = ({ children }: DataInsightProviderProps) => {
     Record<SystemChartType, DataInsightCustomChartResult>
   >({} as Record<SystemChartType, DataInsightCustomChartResult>);
 
-  // Computed on mount, not at import, so the default range follows the
-  // current day when the app stays open past midnight.
+  // Recomputed each time Insights is mounted, not once at import, so a
+  // later visit starts from the current day.
   const [initialRange] = useState<DateRangeObject>(() => ({
     startTs: getEpochMillisForPastDays(DEFAULT_SELECTED_RANGE.days),
     endTs: getCurrentMillis(),
   }));
-  const [chartFilter, setChartFilter] = useState<ChartFilter>(() => ({
-    startTs: initialRange.startTs,
-    endTs: initialRange.endTs,
-  }));
+  const [chartFilter, setChartFilter] = useState<ChartFilter>(initialRange);
   const [kpiList, setKpiList] = useState<Array<Kpi>>([]);
   const [isKpiLoading, setIsKpiLoading] = useState(true);
   const [selectedDaysFilter, setSelectedDaysFilter] = useState(
