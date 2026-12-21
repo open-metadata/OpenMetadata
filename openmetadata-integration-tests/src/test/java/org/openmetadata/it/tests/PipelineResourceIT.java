@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static java.util.stream.Collectors.toMap;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -32,6 +33,7 @@ import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
+import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreatePipeline;
@@ -60,6 +62,7 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.PipelineExecutionTrendList;
 import org.openmetadata.schema.type.PipelineMetrics;
+import org.openmetadata.schema.type.PipelineObservability;
 import org.openmetadata.schema.type.PipelineRuntimeTrendList;
 import org.openmetadata.schema.type.PipelineSummary;
 import org.openmetadata.schema.type.Status;
@@ -2279,6 +2282,36 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     assertNotNull(updatedPipeline.getPipelineStatus());
     assertEquals(StatusType.Successful, updatedPipeline.getPipelineStatus().getExecutionStatus());
     assertEquals(pipelineStatus.getTimestamp(), updatedPipeline.getPipelineStatus().getTimestamp());
+  }
+
+  /** A table observed by pipeline {@code x_10} is not an impacted asset of pipeline {@code x_1}. */
+  @Test
+  void get_pipelineSummaries_impactedAssetsMatchTheExactPipeline_200_OK(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final String baseName = ns.prefix("observed");
+    final Pipeline observedPipeline = createPipelineNamed(service, baseName + "_10");
+    final Pipeline namesakePrefix = createPipelineNamed(service, baseName + "_1");
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    final Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    client
+        .tables()
+        .addPipelineObservability(
+            table.getId(),
+            List.of(
+                new PipelineObservability().withPipeline(observedPipeline.getEntityReference())));
+
+    final Map<String, Integer> impactedAssetsByPipeline =
+        listPipelineSummaries(client, service.getName(), baseName + "_1", 10, null)
+            .getData()
+            .stream()
+            .collect(
+                toMap(PipelineSummary::getPipelineName, PipelineSummary::getImpactedAssetsCount));
+
+    assertEquals(
+        Map.of(observedPipeline.getName(), 1, namesakePrefix.getName(), 0),
+        impactedAssetsByPipeline);
   }
 
   // ===================================================================
