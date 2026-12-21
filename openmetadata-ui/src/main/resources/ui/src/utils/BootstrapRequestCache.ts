@@ -194,6 +194,21 @@ const removeStoredEntry = (key: string) => {
 const isPersisted = (options?: BootstrapCacheOptions) =>
   options?.persist !== false;
 
+const evictOverflowEntries = () => {
+  const oldestFirst = Array.from(memoryCache.entries())
+    .sort(
+      ([, first], [, second]) => first.lastAccessedAt - second.lastAccessedAt
+    )
+    .map(([key]) => key);
+
+  for (const key of oldestFirst) {
+    if (memoryCache.size > BOOTSTRAP_CACHE_MAX_ENTRIES) {
+      memoryCache.delete(key);
+      removeStoredEntry(key);
+    }
+  }
+};
+
 /**
  * A memory hit only refreshes lastAccessedAt in memory: rewriting sessionStorage on every hit
  * costs a serialisation per read and could re-add an item that pruning just removed. The stored
@@ -214,24 +229,10 @@ const getCachedEntry = <T>(key: string, options?: BootstrapCacheOptions) => {
     storedEntry.lastAccessedAt = getNow(options);
     memoryCache.set(key, storedEntry);
     writeStoredEntry(key, storedEntry);
+    evictOverflowEntries();
   }
 
   return storedEntry;
-};
-
-const evictOverflowEntries = () => {
-  const oldestFirst = Array.from(memoryCache.entries())
-    .sort(
-      ([, first], [, second]) => first.lastAccessedAt - second.lastAccessedAt
-    )
-    .map(([key]) => key);
-
-  for (const key of oldestFirst) {
-    if (memoryCache.size > BOOTSTRAP_CACHE_MAX_ENTRIES) {
-      memoryCache.delete(key);
-      removeStoredEntry(key);
-    }
-  }
 };
 
 const clearStoredEntries = (keyOrPrefix?: string) => {

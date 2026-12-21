@@ -137,6 +137,43 @@ describe('BootstrapRequestCache', () => {
     expect(refetchNewest).not.toHaveBeenCalled();
   });
 
+  it('evicts beyond BOOTSTRAP_CACHE_MAX_ENTRIES when saved entries are read back into memory', async () => {
+    const clock = { now: 0 };
+    const options: BootstrapCacheOptions = { now: () => clock.now };
+    await fillCache('saved', BOOTSTRAP_CACHE_MAX_ENTRIES, clock);
+    clearBootstrapMemoryCacheForTests();
+
+    const settingsFetcher = jest.fn().mockResolvedValue('lineage');
+    const settingsOptions: BootstrapCacheOptions = {
+      ...options,
+      persist: false,
+    };
+    clock.now += 1;
+    await getCachedBootstrapRequest(
+      'settings:lineage',
+      settingsFetcher,
+      settingsOptions
+    );
+
+    const savedFetcher = jest.fn();
+    for (let index = 0; index < BOOTSTRAP_CACHE_MAX_ENTRIES; index++) {
+      clock.now += 1;
+
+      await expect(
+        getCachedBootstrapRequest(`saved:${index}`, savedFetcher, options)
+      ).resolves.toBe(index);
+    }
+
+    await getCachedBootstrapRequest(
+      'settings:lineage',
+      settingsFetcher,
+      settingsOptions
+    );
+
+    expect(savedFetcher).not.toHaveBeenCalled();
+    expect(settingsFetcher).toHaveBeenCalledTimes(2);
+  });
+
   it('invalidates by prefix', async () => {
     const fetcher = jest.fn().mockResolvedValue('value');
 
