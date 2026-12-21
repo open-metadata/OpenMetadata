@@ -28,6 +28,7 @@ export const getNavigationItems = (
   });
 };
 
+// ADR:2026-12-21-navigation-editors-nest-one-level
 const MAX_NAVIGATION_DEPTH = 2;
 
 const getNavigationDepth = (nodes: NavigationTreeNode[]): number =>
