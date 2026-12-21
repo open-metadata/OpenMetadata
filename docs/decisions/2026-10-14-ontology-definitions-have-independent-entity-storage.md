@@ -145,3 +145,22 @@ reads an earlier folder again, and a statement added to it would run only on a d
 upgrades from before 2.1.0. Ontology tables and indexes added after that date go in the next
 folder that has not shipped, starting with `2.2.0`, and a data change to a seeded row needs its
 own `runOnce` step in that release. The shape table is the first to follow this.
+
+## Amendment: READ COMMITTED replaces FOR UPDATE on working-model reads
+
+The validation-cost amendment above required MySQL `FOR UPDATE` reads on `ontology_reference` and
+definition joins to see recently committed rows under `REPEATABLE READ`. On MySQL 8.4, locking
+reads over `ontology_reference_target_index` take InnoDB secondary-index gap locks across unrelated
+ontologies and deadlock concurrent writes to distinct ontologies.
+
+Instead, every ontology definition write transaction (`OntologyEntityRepository`, except
+`OntologyReleaseRepository`, which does not run working-model validation and participates in
+`TaskRepository` review transactions) opens at `TransactionIsolationLevel.READ_COMMITTED` while
+serializing same-ontology writes on the primary-key row of `ontology_state`. Under `READ
+COMMITTED`, plain `SELECT`s read the latest committed rows of the locked ontology without taking
+secondary-index gap locks, and MySQL joins on `ontology_reference` pin `FORCE INDEX
+(ontology_reference_target_index) STRAIGHT_JOIN` so they scan only the owning ontology's rows.
+Every outer transaction that writes ontology definitions (including native change sets and library
+pack installs via `OntologyChangeApplicationService`) must open at `READ_COMMITTED`;
+`EntityRepository.enterRetryableBoundary` fails fast if a `READ_COMMITTED` repository attempts to
+join an outer transaction opened at a different isolation level.

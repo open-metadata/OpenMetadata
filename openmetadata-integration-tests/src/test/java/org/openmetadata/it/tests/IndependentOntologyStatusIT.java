@@ -24,6 +24,7 @@ import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SqlQueryCounter;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.it.util.TestRequestScope;
 import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyConcept;
@@ -462,9 +463,13 @@ class IndependentOntologyStatusIT extends BaseOntologyApprovalIT {
         .path("publicationStatus");
   }
 
-  private static OpenMetadataClient client(String token) {
+  private static OpenMetadataClient client(final String token) {
     return new OpenMetadataClient(
-        OpenMetadataConfig.builder().serverUrl(SdkClients.baseUrl()).accessToken(token).build());
+        OpenMetadataConfig.builder()
+            .serverUrl(SdkClients.baseUrl())
+            .accessToken(token)
+            .headerProvider(TestRequestScope::currentHeaders)
+            .build());
   }
 
   private static void edit(OntologyConcept concept, String description) {

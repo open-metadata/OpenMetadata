@@ -35,6 +35,7 @@ import {
   FieldBucket,
   isResultsSearch,
   openExplore,
+  openQuickFilter,
   queryFilterOf,
   serveExplore,
 } from '../advanced-search/queryBuilder';
@@ -129,7 +130,8 @@ const serve = () =>
 const menu = () => page.getByTestId('drop-down-menu');
 const card = () => page.getByTestId(`table-data-card_${TABLE_FQN}`);
 const otherCard = () => page.getByTestId(`table-data-card_${OTHER_FQN}`);
-const badge = () => page.getByTestId('filter-count-badge');
+// The bar's filters come before "More filters", whose trigger has its own count.
+const badge = () => page.getByTestId('filter-count-badge').first();
 
 const open = async (options?: RenderAppOptions) => {
   const explore = serve();
@@ -142,7 +144,7 @@ const open = async (options?: RenderAppOptions) => {
 };
 
 const openDropdown = async (label: string) => {
-  await userEvent.click(page.getByTestId(`search-dropdown-${label}`));
+  await openQuickFilter(label);
 
   await expect.element(menu()).toBeVisible();
 };
