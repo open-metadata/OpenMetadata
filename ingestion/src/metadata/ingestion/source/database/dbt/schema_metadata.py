@@ -12,7 +12,7 @@
 """Apply the source declarations in a dbt run to existing database schemas."""
 
 import json
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from dataclasses import dataclass
 from dataclasses import field as dataclass_field
 from types import SimpleNamespace
@@ -28,7 +28,7 @@ from metadata.generated.schema.entity.data.table import Table
 from metadata.generated.schema.entity.services.ingestionPipelines.status import StackTraceError
 from metadata.generated.schema.settings.settings import SettingType
 from metadata.generated.schema.type.entityReference import EntityReference
-from metadata.generated.schema.type.tagLabel import TagLabel, TagSource
+from metadata.generated.schema.type.tagLabel import LabelType, TagLabel, TagSource
 from metadata.ingestion.ometa.client import APIError
 from metadata.ingestion.ometa.mixins.patch_mixin import (
     MAX_OPTIMISTIC_LOCK_RETRIES,
@@ -53,6 +53,7 @@ if TYPE_CHECKING:
 _SCHEMA_FIELDS = ["owners", "domains", "tags", "extension", "certification"]
 _TIER = "Tier"
 _UNREAD = object()
+_MAX_EXACT_SCHEMA_CACHE = 1000
 
 
 def _qualified_label(value: object) -> tuple[str, ...]:
@@ -102,7 +103,7 @@ class DbtSchemaMetadata:
         self.certification_classification: str | object | None = _UNREAD
 
     def collect(self, sources: dict, bindings: dict[str, Table | None]) -> None:
-        exact_schemas: dict[tuple[str, str], DatabaseSchema | None] = {}
+        exact_schemas: OrderedDict[tuple[str, str], DatabaseSchema | None] = OrderedDict()
         for source_id, table in bindings.items():
             node = sources[source_id]
             config = getattr(node, "config", None)
@@ -127,7 +128,7 @@ class DbtSchemaMetadata:
                 self.source.status.warning(source_id, "No existing physical database schema found for source metadata")
 
     def _resolve_schema(
-        self, node: Any, table: Table | None, exact_schemas: dict[tuple[str, str], DatabaseSchema | None]
+        self, node: Any, table: Table | None, exact_schemas: OrderedDict[tuple[str, str], DatabaseSchema | None]
     ) -> tuple[UUID, str] | None:
         database = get_corrected_name(node.database)
         schema = get_corrected_name(node.schema_)
@@ -149,7 +150,10 @@ class DbtSchemaMetadata:
             if catalog is None:
                 continue
             key = (catalog, schema)
-            if key not in exact_schemas:
+            if key in exact_schemas:
+                exact_schemas.move_to_end(key)
+                existing = exact_schemas[key]
+            else:
                 schema_fqn = fqn.build(
                     self.metadata,
                     DatabaseSchema,
@@ -157,10 +161,12 @@ class DbtSchemaMetadata:
                     database_name=catalog,
                     schema_name=schema,
                 )
-                exact_schemas[key] = (
+                existing = (
                     self.metadata.get_by_name(DatabaseSchema, schema_fqn) if isinstance(schema_fqn, str) else None
                 )
-            existing = exact_schemas[key]
+                exact_schemas[key] = existing
+                if len(exact_schemas) > _MAX_EXACT_SCHEMA_CACHE:
+                    exact_schemas.popitem(last=False)
             if existing and not existing.deleted:
                 return existing.id.root, model_str(existing.fullyQualifiedName)
         return None
@@ -452,16 +458,17 @@ class DbtSchemaMetadata:
                 self.source.status.warning(name, f"Preserved directly assigned schema {field}")
 
         current_tags = schema.tags or []
-        labels = {(tag.source, _label_fqn(tag)) for tag in current_tags}
+        direct_tags = [tag for tag in current_tags if tag.labelType != LabelType.Derived]
+        direct_labels = {(tag.source, _label_fqn(tag)) for tag in direct_tags}
         added = {
             (TagSource.Glossary, label): value
             for (field, label), value in values.items()
-            if field == "glossary" and (TagSource.Glossary, label) not in labels
+            if field == "glossary" and (TagSource.Glossary, label) not in direct_labels
         }
         if tier := values.get(("tier", "")):
             existing_tiers = {
                 label
-                for source, label in labels
+                for source, label in direct_labels
                 if source == TagSource.Classification and label.startswith(f"{_TIER}.")
             }
             if not existing_tiers:
@@ -470,7 +477,7 @@ class DbtSchemaMetadata:
                 self.source.status.warning(name, "Preserved existing schema tier")
         if added:
             changes["tags"] = [
-                tag.model_dump(mode="json", exclude_none=True) for tag in [*current_tags, *added.values()]
+                tag.model_dump(mode="json", exclude_none=True) for tag in [*direct_tags, *added.values()]
             ]
 
         if certificate := values.get(("certification", "")):

@@ -106,7 +106,12 @@ class Catalog:
                 "config_type": "assetCertificationSettings",
                 "config_value": {"allowedClassification": "Certification", "validityPeriod": "P30D"},
             }
-        if route in {"/tags/name/Tier.Tier1", "/tags/name/Certification.Gold", "/tags/name/Other.Gold"}:
+        if route in {
+            "/tags/name/Tier.Tier1",
+            "/tags/name/Tier.Tier2",
+            "/tags/name/Certification.Gold",
+            "/tags/name/Other.Gold",
+        }:
             name = route.removeprefix("/tags/name/")
             return {"id": str(uuid4()), "name": name.split(".")[-1], "fullyQualifiedName": name, "description": "Tag"}
         if route in {"/glossaryTerms/name/Business.Customer", "/glossaryTerms/name/Business.Payment"}:
@@ -562,3 +567,67 @@ def test_already_bound_quoted_catalog_keeps_its_schema(manifest, source_factory)
     assert len(catalog.patches) == 1
     assert catalog.schema["extension"] == {"reviewed": False, "quality": 0}
     assert not source.status.failures
+
+
+def test_inherited_tier_does_not_block_dbt_tier_while_direct_tier_is_preserved(manifest, source_factory):
+    manifest["sources"][SOURCE_ID]["source_meta"]["openmetadata"]["tier"] = "Tier.Tier2"
+    source, catalog = source_factory(manifest, enabled=True)
+    catalog.schema["tags"] = [
+        {"tagFQN": "Tier.Tier1", "source": "Classification", "labelType": "Derived", "state": "Confirmed"},
+        {"tagFQN": "Existing.Tag", "source": "Classification", "labelType": "Manual", "state": "Confirmed"},
+    ]
+    _table_links(source)
+
+    assert len(catalog.patches) == 1
+    assert {tag["tagFQN"] for tag in catalog.schema["tags"]} == {"Existing.Tag", "Tier.Tier2"}
+    assert not any("Preserved existing schema tier" in str(item) for item in source.status.warnings)
+
+    _table_links(source)
+    assert len(catalog.patches) == 1
+
+    manifest["sources"][SOURCE_ID]["source_meta"]["openmetadata"]["tier"] = "Tier.Tier1"
+    second_source, second_catalog = source_factory(manifest, enabled=True)
+    second_catalog.schema["tags"] = [
+        {"tagFQN": "Tier.Tier2", "source": "Classification", "labelType": "Manual", "state": "Confirmed"},
+    ]
+    _table_links(second_source)
+
+    assert {tag["tagFQN"] for tag in second_catalog.schema["tags"]} == {"Tier.Tier2"}
+    assert any("Preserved existing schema tier" in str(item) for item in second_source.status.warnings)
+
+
+def test_exact_schema_cache_is_bounded_for_hits_and_misses(manifest, source_factory, monkeypatch):
+    from metadata.ingestion.source.database.dbt import schema_metadata
+
+    monkeypatch.setattr(schema_metadata, "_MAX_EXACT_SCHEMA_CACHE", 2)
+    template = deepcopy(manifest["sources"][SOURCE_ID])
+    manifest["sources"] = {}
+    manifest["nodes"] = {}
+    # Order: S1 (miss), S2 (hit), S2 (cached hit), S3 (miss -> evicts S1), S1 (re-queried miss),
+    # S3 (still cached miss).
+    sequence = [
+        ("src_1", "MISSING_A"),
+        ("src_2", "RAW"),
+        ("src_3", "RAW"),
+        ("src_4", "MISSING_B"),
+        ("src_5", "MISSING_A"),
+        ("src_6", "MISSING_B"),
+    ]
+    for name, schema_name in sequence:
+        node = deepcopy(template)
+        node.update(
+            name=name,
+            identifier=f"tbl_{name}",
+            unique_id=f"source.jaffle_shop.{name}.{name}",
+            schema=schema_name,
+            fqn=["jaffle_shop", name, name],
+        )
+        manifest["sources"][node["unique_id"]] = node
+
+    source, catalog = source_factory(manifest, enabled=True)
+    catalog.tables.clear()
+    _table_links(source)
+
+    assert catalog.reads.count(f"/databaseSchemas/name/{SCHEMA_FQN}") == 1
+    assert catalog.reads.count("/databaseSchemas/name/warehouse.RAW_DB.MISSING_A") == 2
+    assert catalog.reads.count("/databaseSchemas/name/warehouse.RAW_DB.MISSING_B") == 1
