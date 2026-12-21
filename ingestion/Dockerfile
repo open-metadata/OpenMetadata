@@ -104,6 +104,8 @@ RUN --mount=type=bind,source=ingestion/scripts/apt_update_mariadb_fallback.sh,ta
   && apt-get -qq autoremove -y --purge \
   && rm -f /etc/apt/preferences.d/zz-dhi-resync \
   && rm -rf /var/lib/apt/lists/*
+# Refresh the Java truststore after the JRE is present.
+RUN update-ca-certificates --fresh && test -s /etc/ssl/certs/java/cacerts
 COPY --from=mysql /usr/bin/mysqldump /usr/bin/mysqldump
 
 RUN arch="$(uname -m)"; \
