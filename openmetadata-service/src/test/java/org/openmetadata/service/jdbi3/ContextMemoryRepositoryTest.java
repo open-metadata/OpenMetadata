@@ -37,6 +37,7 @@ import static org.mockito.Mockito.when;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 
+import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.Response;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -257,7 +258,8 @@ class ContextMemoryRepositoryTest {
    */
   @Test
   void theSystemWriterCreatesAMemoryWithoutOwnerWhenNoAdminUserExists() {
-    withoutAnAdminUser(
+    withAdminAccount(
+        null,
         entities -> {
           ContextMemory extracted =
               byWriter(Entity.ADMIN_USER_NAME, ContextMemoryStatus.UNPROCESSED);
@@ -271,25 +273,32 @@ class ContextMemoryRepositoryTest {
   /** The same install: an extracted memory that disputes another must still resolve it. */
   @Test
   void theSystemWriterResolvesTheMemoryItDisputesWhenNoAdminUserExists() {
-    ContextMemory alicesPrivateMemory = memory(MemoryVisibility.PRIVATE);
-    MemoryDispute dispute = dispute();
-    dispute.getMemory().setId(alicesPrivateMemory.getId());
-    withoutAnAdminUser(
+    ContextMemory someonesPrivateMemory = memory(MemoryVisibility.PRIVATE);
+    withAdminAccount(
+        null,
         entities -> {
-          entities
-              .when(
-                  () ->
-                      Entity.getEntity(
-                          any(EntityReference.class), anyString(), eq(Include.NON_DELETED)))
-              .thenReturn(alicesPrivateMemory);
-          ContextMemory extracted =
-              byWriter(Entity.ADMIN_USER_NAME, ContextMemoryStatus.DRAFT)
-                  .withDisputes(List.of(dispute));
+          ContextMemory extracted = extractedDisputing(someonesPrivateMemory, entities);
 
           repository.prepare(extracted, false);
 
           assertEquals(
-              alicesPrivateMemory.getId(), extracted.getDisputes().getFirst().getMemory().getId());
+              someonesPrivateMemory.getId(),
+              extracted.getDisputes().getFirst().getMemory().getId());
+        });
+  }
+
+  /** The name is trusted only while nobody holds it: an account named admin has its own rights. */
+  @Test
+  void anAccountNamedAdminWithoutAdminRightsResolvesNoPrivateMemory() {
+    ContextMemory someonesPrivateMemory = memory(MemoryVisibility.PRIVATE);
+    withAdminAccount(
+        new User().withId(UUID.randomUUID()).withName(Entity.ADMIN_USER_NAME).withIsAdmin(false),
+        entities -> {
+          ContextMemory extracted = extractedDisputing(someonesPrivateMemory, entities);
+
+          BadRequestException refused =
+              assertThrows(BadRequestException.class, () -> repository.prepare(extracted, false));
+          assertTrue(refused.getMessage().contains("must reference a readable"));
         });
   }
 
@@ -308,29 +317,67 @@ class ContextMemoryRepositoryTest {
         });
   }
 
-  private static void withoutAnAdminUser(Consumer<MockedStatic<Entity>> assertions) {
-    EntityNotFoundException noAdmin =
-        new EntityNotFoundException(
-            CatalogExceptionMessage.entityNotFound(Entity.USER, Entity.ADMIN_USER_NAME));
+  /** Only the system may write without a user: any other name must belong to one. */
+  @Test
+  void aWriterWhoIsNeitherTheSystemNorAUserCreatesNoMemory() {
+    EntityNotFoundException noSuchUser = userNotFound("ghost");
+    try (MockedStatic<SubjectContext> subjects = mockStatic(SubjectContext.class);
+        MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      subjects.when(() -> SubjectContext.getSubjectContext("ghost")).thenThrow(noSuchUser);
+      entities
+          .when(() -> Entity.getEntityReferenceByName(Entity.USER, "ghost", Include.NON_DELETED))
+          .thenThrow(noSuchUser);
+      ContextMemory memory = byWriter("ghost", ContextMemoryStatus.UNPROCESSED);
+
+      assertThrows(EntityNotFoundException.class, () -> repository.prepare(memory, false));
+    }
+  }
+
+  private static ContextMemory extractedDisputing(
+      ContextMemory disputed, MockedStatic<Entity> entities) {
+    entities
+        .when(
+            () ->
+                Entity.getEntity(any(EntityReference.class), anyString(), eq(Include.NON_DELETED)))
+        .thenReturn(disputed);
+    MemoryDispute dispute = dispute();
+    dispute.getMemory().setId(disputed.getId());
+    return byWriter(Entity.ADMIN_USER_NAME, ContextMemoryStatus.DRAFT)
+        .withDisputes(List.of(dispute));
+  }
+
+  /** Runs with {@code account} stored under the name admin, or with no such user when it is null. */
+  private static void withAdminAccount(User account, Consumer<MockedStatic<Entity>> assertions) {
     try (MockedStatic<SubjectContext> subjects = mockStatic(SubjectContext.class);
         MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
       subjects
           .when(() -> SubjectContext.getSubjectContext(Entity.ADMIN_USER_NAME))
-          .thenThrow(noAdmin);
+          .thenAnswer(call -> new SubjectContext(existing(account), null));
       entities
           .when(
               () ->
                   Entity.getEntityReferenceByName(
                       Entity.USER, Entity.ADMIN_USER_NAME, Include.NON_DELETED))
-          .thenThrow(noAdmin);
+          .thenAnswer(call -> existing(account).getEntityReference());
       entities
           .when(
               () ->
                   Entity.findEntityByNameOrNull(
                       Entity.USER, Entity.ADMIN_USER_NAME, Include.NON_DELETED))
-          .thenReturn(null);
+          .thenReturn(account);
       assertions.accept(entities);
     }
+  }
+
+  private static User existing(User account) {
+    if (account == null) {
+      throw userNotFound(Entity.ADMIN_USER_NAME);
+    }
+    return account;
+  }
+
+  private static EntityNotFoundException userNotFound(String name) {
+    return new EntityNotFoundException(CatalogExceptionMessage.entityNotFound(Entity.USER, name));
   }
 
   /**

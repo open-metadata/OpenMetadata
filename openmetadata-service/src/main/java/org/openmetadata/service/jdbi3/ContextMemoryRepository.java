@@ -757,24 +757,37 @@ public class ContextMemoryRepository extends EntityRepository<ContextMemory> {
   }
 
   /**
-   * Extraction writes as the system writer, which needs no user of that name: an install whose
-   * admin principals are SSO accounts has none, and its extracted memories then start without an
-   * owner. Any other writer must be a user.
+   * The user a new memory belongs to, or null for the system writer when no user has its name:
+   * extraction writes as {@code admin}, and an install whose admin principals are SSO accounts has
+   * no such user. Any other writer must be a user. See
+   * ADR:2026-12-21-the-system-writer-needs-no-user.
    */
   private static EntityReference creatorOf(String writer) {
     EntityReference creator;
     if (isSystemWriter(writer)) {
-      User systemUser = Entity.findEntityByNameOrNull(Entity.USER, writer, Include.NON_DELETED);
-      creator = systemUser == null ? null : systemUser.getEntityReference();
+      User account = systemWriterAccount();
+      creator = account == null ? null : account.getEntityReference();
     } else {
       creator = Entity.getEntityReferenceByName(Entity.USER, writer, Include.NON_DELETED);
     }
     return creator;
   }
 
-  /** Same rule as {@link EntityRepository#authorOf}: {@code admin} is the system. */
+  /**
+   * Whether {@code writer} reads every memory. The system does; once an account holds its name,
+   * that account's own rights decide, so naming a non-admin {@code admin} grants nothing.
+   */
+  private static boolean readsAsAdmin(String writer) {
+    boolean systemWithoutAccount = isSystemWriter(writer) && systemWriterAccount() == null;
+    return systemWithoutAccount || SubjectContext.getSubjectContext(writer).isAdmin();
+  }
+
   private static boolean isSystemWriter(String writer) {
     return SecurityUtil.sameIdentifier(writer, Entity.ADMIN_USER_NAME);
+  }
+
+  private static User systemWriterAccount() {
+    return Entity.findEntityByNameOrNull(Entity.USER, Entity.ADMIN_USER_NAME, Include.NON_DELETED);
   }
 
   private static void prepareLifecycle(ContextMemory memory, boolean update) {
@@ -792,9 +805,7 @@ public class ContextMemoryRepository extends EntityRepository<ContextMemory> {
               reference,
               ContextMemoryVisibility.guardFields(Entity.CONTEXT_MEMORY, ""),
               Include.NON_DELETED);
-      boolean admin =
-          isSystemWriter(userName) || SubjectContext.getSubjectContext(userName).isAdmin();
-      if (ContextMemoryVisibility.isVisibleToUser(target, userName, admin)) {
+      if (ContextMemoryVisibility.isVisibleToUser(target, userName, readsAsAdmin(userName))) {
         return titledReference(target);
       }
     } catch (EntityNotFoundException e) {
