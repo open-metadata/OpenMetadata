@@ -445,6 +445,28 @@ class ColumnTypeParser:
         return ColumnTypeParser._type_display(raw_type)
 
     @staticmethod
+    def _split_name_type(part: str) -> list[str]:
+        """Split a `name TYPE` struct field on the separator whitespace.
+
+        A quoted field name can contain spaces (`zip code` int), so split
+        after its closing quote; a space inside type parameters
+        (decimal(10, 2)) is not the separator either.
+        """
+        stripped = part.strip()
+        if stripped[:1] in ("`", '"') and stripped.find(stripped[0], 1) > 0:
+            close = stripped.find(stripped[0], 1)
+            return [piece for piece in (stripped[: close + 1], stripped[close + 1 :].strip()) if piece]
+        level = 0
+        for index, char in enumerate(stripped):
+            if char in ColumnTypeParser._BRACKETS:
+                level += 1
+            elif char in ColumnTypeParser._BRACKETS.values():
+                level -= 1
+            elif char.isspace() and level == 0:
+                return [stripped[:index], stripped[index:].strip()]
+        return [stripped]
+
+    @staticmethod
     def _type_display(data_type: str) -> str:
         """Display form of a type string: whitespace normalized in type parts only.
 
@@ -463,7 +485,8 @@ class ColumnTypeParser:
             keyword, _, inner = data_type.partition("<")
             parts = ColumnTypeParser._ignore_brackets_split(inner[:-1], ",")
             return f"{keyword}<{','.join(ColumnTypeParser._type_display(part) for part in parts)}>"
-        if data_type.startswith("struct<") and data_type.endswith(">"):
+        is_struct = data_type.startswith("struct<") and data_type.endswith(">")
+        if is_struct:
             data_type = data_type[7:-1]
             if not data_type.strip():
                 return "struct<>"
@@ -473,18 +496,41 @@ class ColumnTypeParser:
             has_top_level_colon = len(ColumnTypeParser._ignore_brackets_split(data_type, ":")) > 1
         except ValueError:
             has_top_level_colon = False
-        if has_top_level_colon:
+        if is_struct or has_top_level_colon:
             fields = []
             parts = ColumnTypeParser._ignore_brackets_split(data_type, ",", skip_no_child_validation=True)
             while parts and not parts[-1].strip():
                 parts.pop()
             for part in parts:
                 name_and_type = ColumnTypeParser._ignore_brackets_split(part, ":")
-                if len(name_and_type) < 2:
-                    fields.append(part.strip())
-                else:
+                stripped = part.strip()
+                space_split = ColumnTypeParser._split_name_type(part)
+                if len(name_and_type) >= 2:
                     field_name = ":".join(name_and_type[:-1]).strip()
                     fields.append(f"{field_name}:{ColumnTypeParser._type_display(name_and_type[-1])}")
+                elif (
+                    is_struct
+                    and len(space_split) == 2
+                    # A spaced complex keyword (struct<array <int>>) is an
+                    # unnamed type, not a field named "array".
+                    and not space_split[1].startswith("<")
+                    # An unnamed multi-word type (struct<double precision>,
+                    # struct<timestamp(6) without time zone>) is a type, not
+                    # a name/type pair; precision can sit mid-type.
+                    and re.sub(r"\s+", " ", re.sub(r"\(\s*\d+\s*(?:,\s*\d+\s*)?\)", "", stripped)).strip().upper()
+                    not in ColumnTypeParser._SOURCE_TYPE_TO_OM_TYPE
+                ):
+                    # StarRocks/Doris print struct fields as `name TYPE`, and
+                    # a struct nested in a map/array value reaches here in
+                    # that form (the colonizing helper only rewrites struct
+                    # and array bodies). Keep the wrapper and recurse into
+                    # the field type instead of dropping struct<> entirely.
+                    field_name, field_type = space_split
+                    fields.append(f"{field_name}:{ColumnTypeParser._type_display(field_type)}")
+                elif is_struct:
+                    fields.append(ColumnTypeParser._type_display(part))
+                else:
+                    fields.append(part.strip())
             return f"struct<{','.join(fields) or 'unknown'}>"
         normalized = re.sub(r"\s+", " ", data_type)
         normalized = re.sub(r"\s+([<,()\[\]{}>])", r"\1", normalized)

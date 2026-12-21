@@ -438,6 +438,37 @@ def test_nested_display_keeps_written_primitive_forms():
     )
 
 
+def test_nested_struct_in_name_type_form_keeps_wrapper():
+    # StarRocks/Doris print struct fields as `name TYPE`; a struct nested in
+    # a map value reaches the display builder in that form, and its
+    # struct<> wrapper must survive (full display string asserted).
+    parsed = ColumnTypeParser._parse_datatype_string("struct<a:map<varchar(10),struct<b int,c int>>>")
+    assert parsed["children"][0]["dataTypeDisplay"] == "map<varchar(10),struct<b:int,c:int>>"
+    assert parsed["dataTypeDisplay"] == "struct<a:map<varchar(10),struct<b:int,c:int>>>"
+
+    # The same wrapper loss applied to array/union elements and to a
+    # top-level name-TYPE struct; a known unnamed multi-word type stays unnamed.
+    assert ColumnTypeParser._type_display("array<struct<b int,c int>>") == "array<struct<b:int,c:int>>"
+    assert ColumnTypeParser._type_display("union<struct<b int>,int>") == "union<struct<b:int>,int>"
+    assert ColumnTypeParser._type_display("struct<b int,c double precision>") == ("struct<b:int,c:double precision>")
+    assert ColumnTypeParser._type_display("struct<int,double precision>") == "struct<int,double precision>"
+    assert ColumnTypeParser._type_display("struct<a map<varchar(10),struct<b int>>,c:int>") == (
+        "struct<a:map<varchar(10),struct<b:int>>,c:int>"
+    )
+    # A quoted field name keeps its spaces; only the name/type split colonizes.
+    assert ColumnTypeParser._type_display("struct<`zip code` int>") == "struct<`zip code`:int>"
+    # Unnamed types with mid-type precision or a spaced complex keyword are
+    # types, not name/type pairs.
+    assert ColumnTypeParser._type_display("struct<timestamp(6) without time zone>") == (
+        "struct<timestamp(6) without time zone>"
+    )
+    assert ColumnTypeParser._type_display("struct<array <int>>") == "struct<array<int>>"
+    assert ColumnTypeParser._type_display("struct<struct <b int>>") == "struct<struct<b:int>>"
+    # A space inside type parameters is not the name/type separator.
+    assert ColumnTypeParser._type_display("struct<decimal(10, 2)>") == "struct<decimal(10,2)>"
+    assert ColumnTypeParser._type_display("struct<enum('a', 'b')>") == "struct<enum('a','b')>"
+
+
 def test_array_of_record_and_row_keep_written_keyword():
     # record<>/row<> elements map to STRUCT, but their display keeps the
     # written keyword instead of being rewritten to struct<>.
