@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mockStatic;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -16,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
@@ -885,6 +887,65 @@ class VectorDocBuilderTest {
               writtenAccessValues(changed),
               change + " is written by the rewrite");
         });
+  }
+
+  /**
+   * A rename or delete lists the chunks by the field paths these constants name, so each path must
+   * reach the value the rewrite writes; a path that drifts from the written shape would match no
+   * chunk and leave the old value in place.
+   */
+  @Test
+  void theNameFieldPathsReachTheValuesTheRewriteWrites() {
+    final Table table =
+        accessBaseTable()
+            .withDomains(List.of(reference("domain", "Sales.Emea")))
+            .withTags(List.of(tagLabel("PII.Sensitive"), tagLabel("Tier.Tier1")))
+            .withCertification(
+                new AssetCertification().withTagLabel(tagLabel("Certification.Gold")));
+    final JsonNode written = JsonUtils.valueToTree(VectorDocBuilder.accessFields(table));
+    final UUID reviewer = UUID.randomUUID();
+    final JsonNode writtenWithReviewer =
+        JsonUtils.valueToTree(
+            VectorDocBuilder.accessFields(
+                new GlossaryTerm()
+                    .withId(UUID.randomUUID())
+                    .withName("term")
+                    .withFullyQualifiedName("Glossary.term")
+                    .withReviewers(List.of(reference("user", "alice").withId(reviewer)))));
+
+    assertEquals(
+        List.of("Sales.Emea"), valuesAt(written, VectorDocBuilder.DOMAIN_NAME_FIELDS.getFirst()));
+    assertEquals(
+        List.of(
+            List.of("PII.Sensitive", "Tier.Tier1"),
+            List.of("PII.Sensitive", "Tier.Tier1"),
+            List.of("Tier.Tier1"),
+            List.of("Certification.Gold")),
+        VectorDocBuilder.LABEL_NAME_FIELDS.stream().map(path -> valuesAt(written, path)).toList());
+    assertEquals(
+        List.of(reviewer.toString()),
+        valuesAt(writtenWithReviewer, VectorDocBuilder.REVIEWER_ID_FIELD));
+  }
+
+  /** The text values at a dotted path, through objects and arrays alike. */
+  private static List<String> valuesAt(JsonNode node, String path) {
+    List<JsonNode> level = List.of(node);
+    for (String segment : path.split("\\.")) {
+      level =
+          level.stream()
+              .flatMap(n -> n.isArray() ? toList(n).stream() : Stream.of(n))
+              .map(n -> n.path(segment))
+              .flatMap(n -> n.isArray() ? toList(n).stream() : Stream.of(n))
+              .filter(n -> !n.isMissingNode() && !n.isNull())
+              .toList();
+    }
+    return level.stream().map(JsonNode::asText).toList();
+  }
+
+  private static List<JsonNode> toList(JsonNode array) {
+    final List<JsonNode> items = new ArrayList<>();
+    array.forEach(items::add);
+    return items;
   }
 
   @Test

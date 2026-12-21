@@ -1404,6 +1404,20 @@ public interface CoreRelationshipDAOs {
         @Bind("toEntity") String toEntity,
         @Bind("limit") int limit);
 
+    /** A page of {@link #findToIdsWithLimit}, the ids after {@code afterId} in id order. */
+    @SqlQuery(
+        "SELECT toId FROM entity_relationship "
+            + "WHERE fromId = :fromId AND fromEntity = :fromEntity AND relation = :relation "
+            + "AND toEntity = :toEntity AND deleted = FALSE AND toId > :afterId "
+            + "ORDER BY toId LIMIT :limit")
+    List<String> findToIdsAfter(
+        @BindUUID("fromId") UUID fromId,
+        @Bind("fromEntity") String fromEntity,
+        @Bind("relation") int relation,
+        @Bind("toEntity") String toEntity,
+        @Bind("afterId") String afterId,
+        @Bind("limit") int limit);
+
     @SqlQuery(
         "SELECT DISTINCT toId FROM entity_relationship "
             + "WHERE fromId = :tableId AND fromEntity = 'table' AND toEntity = 'query' "

@@ -3,13 +3,27 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-14 (initial); v2 2026-12-14 (headers read before entities, a
   conflicted header cleared, the move scheduled after commit, the listing's parent match and
-  shard check, stops and unexpected failures requeued)
+  shard check, stops and unexpected failures requeued); v3 2026-12-16 (renames, a column's
+  test cases, a test suite's test cases, every level of sub-domains); v4 2026-12-18 (deletes of a
+  domain, tag, glossary term or logical test suite; a soft-deleted tag's or glossary term's
+  tagged assets evicted from the cache; sub-domains and a suite's test cases listed
+  from the database a page at a time; a queued rename keyed by the name it left; the own chunks of
+  the domains below a renamed domain; a column-tag change of a table without test cases); v5
+  2026-12-21 (a queued rename or delete refresh kept in a retry row of its own and replayed from
+  its change); v6 2026-12-21 (the holder listing refreshes the chunk index first; a replaced or
+  dropped column counts as a column-tag change; a queued rename or delete row keeps its claim
+  until its refresh ends and renews it meanwhile; the exclusions of reviewers, a re-created name
+  and a sub-domain's rewrite stated)
 - **Deciders:** Search and vector search maintainers
-- **Guard:** `VectorChunkParentChangeIT` (both engine pairs: schema, sub-domain and data product
-  move, multi-chunk children, restricted callers), `ChildChunkAccessRefreshTest`,
+- **Guard:** `VectorChunkParentChangeIT` (both engine pairs: schema, sub-domains at two levels
+  and their data products, data product move, domain / tag / classification / glossary-term
+  rename, domain / nested-domain / tag / soft-deleted tag / glossary-term delete and a name
+  created again, column tags and suite reviewers of test cases, logical suite membership and
+  delete, multi-chunk children, restricted callers), `ChildChunkAccessRefreshTest`,
   `ScrolledChildPagesTest`, `ChunkSetBoundTest` (access refresh cases), `VectorDocBuilderTest`
-  (access fields), `OrderedLaneExecutorTest` (shed batches), `SearchRepositoryBehaviorTest`
-  (data product move after commit)
+  (access fields and the name field paths), `OrderedLaneExecutorTest` (shed batches),
+  `SearchRepositoryBehaviorTest` (data product move, rename and delete after commit, the queue
+  keys), `SearchIndexRetryWorkerTest` (a queued delete of an entity that is gone)
 - **Related:** #40459, #36141, ADR:2026-11-03-a-failed-background-propagation-is-replayed
 
 ## Context
@@ -114,6 +128,76 @@ chunks of a table with an owner of its own.
     it.
   - A failed entity-document propagation that `InheritedFieldPropagationCheck` replays re-runs
     `propagateInheritedFieldsToChildren` too.
+- A domain's change lists its data products from their index, and the domains below it at every
+  level from the database (`domain_entity` by `fqnHash` prefix, in id order, 500 a page, the
+  domain's name read when the listing runs), each page followed by the data products of each
+  domain on it. The refresh holds one page at a time, however wide or deep the tree; no frontier
+  or visited set is kept.
+- Changes that no update-by-query carries are refreshed the same way, from the same queue:
+  - a table change of a column's tags (`columns.<name>.tags`), or a column added or deleted (a
+    column whose type changes is recorded as deleted and added again, without a tags entry of its
+    own; a nested one under `columns.<parent>`), lists the table's test cases
+    (`table.id`), which inherit the tags of the column they test; a table with no test case
+    (no `contains` row to a test suite that contains one) schedules nothing;
+  - a test suite's reviewer change refreshes its test cases, read from the suite's `contains`
+    relationship rows in id order, 500 a page, when the refresh runs, never on the request
+    path: a test case's document does not reliably list its suites (a basic suite's
+    test cases are indexed with an empty `testSuites`), so the index cannot list them. A test case
+    read with `reviewers` now inherits its suites' reviewers whether or not `testSuites` is read
+    too, and the suites a list read loads carry their reviewers: before, an unrequested
+    `testSuites` was an empty list and the bulk read loaded the suites without reviewers, so the
+    authorizer and this refresh both missed the reviewers a test case inherits;
+  - a domain, classification, tag, glossary or glossary-term rename, or a move that changes the
+    name, lists the chunk headers (chunk 0) of the chunk index that still hold the old name or a
+    name below it (`<old>.`): `domains.fullyQualifiedName` for a domain, `tags.tagFQN`,
+    `policyTags`, `tier.tagFQN` and `certification.tagLabel.tagFQN` for a label. Only the chunks
+    still hold the old name, since the database and the entity documents now hold the new one. The
+    refresh is scheduled after the rename commits;
+  - after a domain rename, the domains and data products below it have new names of their own,
+    which their own chunks carry and the filter reads on their documents: they are written again
+    as their own update writes them, on their lanes after the rename commits, 500 a page. Their
+    name is part of the embedded text, so this embeds them again; the renamed domain's own chunks
+    are written by its own update;
+  - a domain, tag or glossary term that is deleted lists the chunk headers that hold its name
+    exactly, in the same fields as a rename, and rewrites them from the database, which no longer
+    gives the name. A name below the deleted one is not matched: a recursive delete deletes each
+    sub-domain, child tag and child term on its own, and each lists its own name. The exact match
+    leaves the names below the deleted one to their own deletes; the holders of a domain or tag
+    created again under the deleted name are matched too, and the database read gives them the
+    value they hold now. A soft-deleted tag or glossary term has its labels
+    removed from the assets in the database as a hard delete does, so it lists its holders the
+    same way, and the tagged assets' cached tags are evicted on a soft delete as on a hard one, so
+    neither a read nor this refresh is served the removed label from the cache; a soft-deleted
+    classification or glossary keeps its labels and lists nothing;
+  - a logical test suite that is hard-deleted lists the test-case chunk headers that hold one of
+    its reviewers (`reviewers.id`, `entityType: testCase`): its relationship rows are gone before
+    the search delete runs, so its test cases cannot be listed from the database. A test case is
+    added to or removed from a logical suite through an update of the test case, whose own chunk
+    write carries the reviewers it gains or loses.
+  A change of these that cannot run is queued with its field changes and the retry worker's replay
+  schedules the same refresh again. A rename is queued as a `fullyQualifiedName` change from the
+  old name to the new; a delete with each value it removed as a deleted field that also names the
+  deleted entity's type. Each is queued in a row of its own: the entity's id, and the name it left
+  or had with the suffix `::chunkAccessRenamed` (a rename) or `::chunkAccessDeleted` (a delete).
+  The deleted values are fields named `chunkAccessValueDeleted`, each holding the value and the
+  entity type. Entity names do not contain `::`, except that a test suite's name has no such
+  rule. No later rename, and no other queued change or write of the entity, replaces that row.
+  The worker takes a row for such a refresh when its name has a suffix and its queued change
+  names a rename or a deleted value, so a row of another kind under a name that happens to end in
+  a suffix is an ordinary retry row. It replays the refresh from that change alone without
+  resolving the row, so the refresh runs the same whether the entity was deleted since or another
+  entity now has its name. The suffix lengthens the stored name by 20 characters. The row keeps
+  its claim until the refresh it handed to the refresh thread ends: the claim is completed when
+  every child was listed (or at once when there is nothing to schedule). A refresh that ran and
+  failed (a failed listing, an unexpected failure) records a failed attempt on the same claim
+  instead of writing the row again, so the row backs off and is dead-lettered after
+  `MAX_PROCESSING_ATTEMPTS`. A refresh that did not run (a full queue) or that a server stop cut
+  short gives the claim back with the longer retry backoff and spends no attempt. While the refresh is queued or
+  running, the worker renews the claim on its 60-second tick, so the stale recovery does not
+  replay a row whose refresh is still working; two hours after the claim was handed to the
+  refresh thread (waiting in its queue included) the claim stops being renewed and fails as one
+  attempt. A crash renews nothing, so the claim
+  goes stale and the stale recovery replays the row after ten minutes.
 - A table's owner, domain or tag change refreshes its test suites and test cases through the same
   queue as a schema's or a service's change. They stay in one queue: a change that does not fit
   goes to the retry queue, so a burst of table edits delays a parent's refresh but does not lose
@@ -138,8 +222,11 @@ chunks of a table with an owner of its own.
   loses them, as it loses anything in memory, and those children's chunks
   keep the old values until their next update or a reindex.
 - Soft-deleted children are not read (`NON_DELETED`), so their chunks keep the old access fields
-  while deleted. `deleted` is part of the access fingerprint, so a restore rewrites them through the
-  ordinary write path.
+  while deleted. `deleted` is part of the access fingerprint, so a restore rewrites them through
+  the ordinary write path.
+- A soft-deleted tag or glossary term is removed from the assets' labels in the database, but the
+  soft-delete search path leaves it on their entity documents: only the chunks are rewritten
+  here.
 - A child update whose request read the parent's old value before the parent's change committed,
   and whose lane task is queued after the refresh, writes the old value back; the entity-document
   propagation has the same window. The rewrite reads headers before entities, so its own older
@@ -148,10 +235,33 @@ chunks of a table with an owner of its own.
   server's lanes or the reindex, keeps that window for its own write, as before this change; with
   several servers or a reindex running, a set can then hold values older than the entity until
   its next write.
-- Out of scope, with the same gap on chunks before this change: a domain rename (only
-  `domains.fullyQualifiedName` on entity documents is rewritten, by prefix); a tag or glossary-term
-  rename; a test case's tags inherited from its column and its reviewers inherited from its test
-  suites (only `owners`, `domains` and `tags` changes of the parent trigger a refresh); a domain's
-  sub-domains below the first level; the children of a container.
+- A container inherits from its storage service, not from a parent container
+  (`ContainerRepository.getParentReference`), so a service change, which lists every container by
+  `service.id`, reaches nested containers; a parent container's change has nothing to carry.
+- A rename refresh reads only the live chunk index: chunks of a staged generation that still hold
+  the old name keep it until the entity's next write or the next recreate.
+- After a domain rename the domains and data products below it are embedded again, one embedding
+  call per chunk, so a rename near the top of a large domain tree costs as many calls as the tree
+  has chunks. The child tags of a renamed classification or tag and the child terms of a renamed
+  glossary or glossary term are not rewritten this way: their own chunks keep their old own name
+  until their next write or a reindex.
+- Chunk writes are not refreshed, so a rename's or a delete's holder listing refreshes the chunk
+  index once before it opens its scroll. A first chunk write of the name that is still in flight
+  when the scroll opens lands after it and carries the old name, so that entity keeps it until its
+  next write or a reindex.
+- A queued rename row lives until the retry runs; two renames in a row leave two rows, each
+  clearing the name it left.
+- A delete's refresh reads the live chunk index only, as a rename's does. A deleted domain or label
+  that is created again before the refresh runs is matched too, and the rewrite gives its holders
+  the values the database holds now.
+- A reviewers-only change on a glossary or a parent term is not refreshed on its child terms'
+  chunks; the reviewers trigger covers a test suite's test cases only. A reviewer who was added
+  stays refused on those chunks until the term's next write or a reindex.
+- A renamed sub-domain's own name on its chunks is rewritten together with its embedding, and a
+  failed embedding is not retried by a row of its own: the chunks keep the old name until the
+  sub-domain's next write or a reindex.
+- The column-tag and reviewer triggers run on the entity update path and after a bulk flush
+  (`propagateEntitiesAfterBulkFlush`); a write that reaches the search index by neither is not
+  covered.
 - Revisit if chunks gain a marker that tells an inherited value from a child's own: an
   update-by-query on the chunk index would then be cheaper than reading each child.
