@@ -46,9 +46,6 @@ public final class SharedResourceLocks {
   /** Whether MCP answers at all: the MCP app and the MCP configuration setting. */
   public static final String MCP_AVAILABILITY = "mcpAvailability";
 
-  /** The policies attached to the seeded DataSteward role. */
-  public static final String DATA_STEWARD_ROLE_POLICIES = "role:DataSteward:policies";
-
   /** The seeded Data Consumer SPARQL grant and the latest RdfIndexApp run that gate agent SPARQL. */
   public static final String RDF_AGENT_SPARQL_ACCESS = "rdfAgentSparqlAccess";
 
