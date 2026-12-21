@@ -12,6 +12,7 @@
 """SUM must not truncate fractional values before adding them."""
 
 from decimal import Decimal
+from unittest.mock import patch
 from uuid import UUID
 
 import pytest
@@ -111,14 +112,18 @@ def test_fractional_sum_executes_without_truncation(table):
     assert float(amount_result) == pytest.approx(3.3)
 
 
+@patch("metadata.profiler.orm.converter.base.get_orm_schema", return_value="schema")
+@patch("metadata.profiler.orm.converter.base.get_orm_database", return_value="database")
 @pytest.mark.parametrize(
     "data_type", [DataType.DOUBLE, DataType.DECIMAL, DataType.FLOAT, DataType.NUMBER, DataType.NUMERIC]
 )
-def test_sum_metric_routes_column_type_through_om_mapping(data_type):
+def test_sum_metric_routes_column_type_through_om_mapping(mock_schema, mock_database, data_type):
     """The production path: OM column -> ORM type -> Sum.fn() must not truncate."""
     om_table = OMTable(
         id=UUID("1f8c1222-09a0-11ed-871b-ca4e864bb16a"),
-        name="sum_metric_table",
+        # Unique per case: ometa_to_sqa_orm names the declarative class after the
+        # table, and a repeated name triggers SQLAlchemy's duplicate-class warning.
+        name=f"sum_metric_table_{data_type.value.lower()}",
         columns=[OMColumn(name="price", dataType=data_type, dataTypeDisplay=data_type.value.lower())],
     )
     orm_table = ometa_to_sqa_orm(om_table, None, sqlalchemy.MetaData())
