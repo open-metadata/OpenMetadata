@@ -25,8 +25,12 @@ VERSIONS = {
     # gadget and CVE-2026-54183 Variables unmasked in the UI (both need 3.3.1);
     # CVE-2026-86473 logout ignores a presented Authorization bearer token, leaving it
     # revocable only by expiry, and CVE-2026-75158 the asset events API returns events for
-    # every Dag with no per-Dag authorization filter (both need 3.3.2)
-    "airflow": "apache-airflow==3.3.2",
+    # every Dag with no per-Dag authorization filter (both need 3.3.2).
+    # CVE-2026-101031 and CVE-2026-68982 need 3.4.0, which requires Python 3.11+.
+    "airflow": 'apache-airflow==3.4.0; python_version >= "3.11"',
+    "airflow-py310": 'apache-airflow==3.3.2; python_version < "3.11"',
+    # FastAPI 0.163.2 fixes GHSA-f56c-v883-vx8r and requires Python 3.11+.
+    "fastapi": 'fastapi>=0.163.2; python_version >= "3.11"',
     "adlfs": "adlfs>=2023.1.0",
     "aiobotocore": "aiobotocore~=2.26.0",
     "avro": "avro>=1.11.4,<1.12",
@@ -241,6 +245,8 @@ plugins: Dict[str, Set[str]] = {  # noqa: UP006
         VERSIONS["opentelemetry-exporter-otlp"],
         "attrs",
         VERSIONS["airflow"],
+        VERSIONS["airflow-py310"],
+        VERSIONS["fastapi"],
         VERSIONS["pygtrie"],
         # Transitive floor pins for Airflow 3.x stack — Dependabot CVEs.
         "apache-airflow-providers-http>=6.0.0",  # CVE-2025-69219 unsafe pickle RCE
@@ -447,8 +453,8 @@ plugins: Dict[str, Set[str]] = {  # noqa: UP006
     "sagemaker": {VERSIONS["boto3"]},
     # authlib >=1.6.9 required for: CVE-2026-27962 (critical, JWS JWK header injection),
     # CVE-2026-28490 (RSA1_5 Bleichenbacher), CVE-2026-28498 (OIDC hash fail-open),
-    # CVE-2026-28802 (alg:none bypass).
-    "salesforce": {"simple_salesforce~=1.11", "authlib>=1.6.9"},
+    # CVE-2026-28802 (alg:none bypass). CVE-2026-114615 and CVE-2026-114616 need 1.9.1.
+    "salesforce": {"simple_salesforce~=1.11", "authlib>=1.9.1"},
     "sample-data": {
         VERSIONS["avro"],
         VERSIONS["grpc-tools"],
@@ -532,6 +538,8 @@ test = {
     # Install Airflow as it's not part of `all` plugin
     VERSIONS["opentelemetry-exporter-otlp"],
     VERSIONS["airflow"],
+    VERSIONS["airflow-py310"],
+    VERSIONS["fastapi"],
     VERSIONS["pygtrie"],
     "boto3-stubs",
     "mypy-boto3-glue",
