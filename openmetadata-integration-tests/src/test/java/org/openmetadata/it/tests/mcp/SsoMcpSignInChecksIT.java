@@ -56,10 +56,11 @@ import org.openmetadata.service.security.jwt.JWTTokenGenerator;
  * shape, the refusals that only exist once a person has signed in, and the client behaviours the
  * server does not support yet, pinned to what it answers today.
  *
- * <p>The world it relies on: the server gives up on the provider's answer after {@code
- * TestSuiteBootstrap.SSO_PROVIDER_READ_TIMEOUT} (5 s), which the bootstrap sets for the whole
- * suite. {@code publicCallbackUsesItsProvidersKeysDuringConfigurationReload} holds the token
- * exchange while the configuration reloads, so the reload must finish sooner.
+ * <p>The world it relies on: the server gives up on the provider's answer after pac4j's {@code
+ * HttpConstants.DEFAULT_READ_TIMEOUT} (5 s)
+ * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). {@code
+ * publicCallbackUsesItsProvidersKeysDuringConfigurationReload} holds the token exchange while the
+ * configuration reloads, so the reload must finish sooner.
  */
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)
@@ -586,7 +587,7 @@ class SsoMcpSignInChecksIT extends McpSignInTestBase {
                 assertThat(exchange.awaitArrival(TIMEOUT))
                     .as("public callback reached its provider")
                     .isTrue();
-                // The held exchange times out after SSO_PROVIDER_READ_TIMEOUT: the reload and the
+                // The held exchange times out after DEFAULT_READ_TIMEOUT: the reload and the
                 // release must both happen sooner.
                 securityConfig.restoreBaseline();
               } finally {

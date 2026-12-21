@@ -51,6 +51,7 @@ export const REVOKE_CONFIRMATION: Record<
 
 export const CONNECTION_KIND_LABEL: Record<ConnectionKind, string> = {
   [ConnectionKind.OAuth]: 'label.oauth',
+  [ConnectionKind.PersonalAccessToken]: 'label.personal-access-token',
   [ConnectionKind.Bot]: 'label.bot',
   [ConnectionKind.Unknown]: 'label.unknown',
 };

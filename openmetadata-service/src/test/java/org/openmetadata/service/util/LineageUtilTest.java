@@ -114,9 +114,10 @@ class LineageUtilTest {
     when(searchRepository.getIndexMapping(Entity.DOMAIN))
         .thenReturn(IndexMapping.builder().indexName("domain_search").build());
     when(searchRepository.getClusterAlias()).thenReturn("cluster");
-    when(searchRepository.getWriteIndexName(any(IndexMapping.class)))
+    when(searchRepository.getWriteIndexNames(any(IndexMapping.class)))
         .thenAnswer(
-            invocation -> invocation.getArgument(0, IndexMapping.class).getIndexName("cluster"));
+            invocation ->
+                List.of(invocation.getArgument(0, IndexMapping.class).getIndexName("cluster")));
 
     try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
       mockedEntity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
@@ -190,9 +191,10 @@ class LineageUtilTest {
     when(searchRepository.getIndexMapping(Entity.DOMAIN))
         .thenReturn(IndexMapping.builder().indexName("domain_search").build());
     when(searchRepository.getClusterAlias()).thenReturn("cluster");
-    when(searchRepository.getWriteIndexName(any(IndexMapping.class)))
+    when(searchRepository.getWriteIndexNames(any(IndexMapping.class)))
         .thenAnswer(
-            invocation -> invocation.getArgument(0, IndexMapping.class).getIndexName("cluster"));
+            invocation ->
+                List.of(invocation.getArgument(0, IndexMapping.class).getIndexName("cluster")));
 
     try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
       mockedEntity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);
@@ -556,9 +558,10 @@ class LineageUtilTest {
       when(searchRepository.getIndexMapping(Entity.DATA_PRODUCT))
           .thenReturn(IndexMapping.builder().indexName("data_product_search").build());
       when(searchRepository.getClusterAlias()).thenReturn("cluster");
-      when(searchRepository.getWriteIndexName(any(IndexMapping.class)))
+      when(searchRepository.getWriteIndexNames(any(IndexMapping.class)))
           .thenAnswer(
-              invocation -> invocation.getArgument(0, IndexMapping.class).getIndexName("cluster"));
+              invocation ->
+                  List.of(invocation.getArgument(0, IndexMapping.class).getIndexName("cluster")));
     }
 
     private void adjust(int delta) {
@@ -719,7 +722,8 @@ class LineageUtilTest {
     when(searchRepository.getSearchClient()).thenReturn(searchClient);
     when(searchRepository.getIndexMapping(Entity.DOMAIN))
         .thenReturn(IndexMapping.builder().indexName("domain_search").build());
-    when(searchRepository.getWriteIndexName(any(IndexMapping.class))).thenReturn("domain_search");
+    when(searchRepository.getWriteIndexNames(any(IndexMapping.class)))
+        .thenReturn(List.of("domain_search"));
 
     try (MockedStatic<Entity> mockedEntity = mockStatic(Entity.class)) {
       mockedEntity.when(Entity::getCollectionDAO).thenReturn(collectionDAO);

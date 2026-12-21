@@ -23,9 +23,11 @@
  * copy button calls (as FieldCopyLink.browser.test.tsx does).
  */
 import { toastQueue } from '@openmetadata/ui-core-components';
+import { http, HttpResponse } from 'msw';
 import { describe, expect, onTestFinished, test, vi } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { ProcessingStatus } from '../../../generated/entity/data/contextFile';
+import { serveShellChrome } from '../../../test/browser/app-mode/appMode';
 import {
   documentRow as row,
   DOCUMENTS_URL,
@@ -34,16 +36,22 @@ import {
   makeFolder,
   openDocuments,
   reopenAt,
+  serveDrive,
   shownRowIds,
 } from '../../../test/browser/fixtures/contextFiles';
 import { many } from '../../../test/browser/fixtures/entities';
+import { servePages } from '../../../test/browser/fixtures/knowledgePages';
 import { encodeCursor } from '../../../test/browser/fixtures/paging';
-import { DATA_CONSUMER } from '../../../test/browser/fixtures/personas';
+import {
+  ADMIN,
+  DATA_CONSUMER,
+  servePersona,
+} from '../../../test/browser/fixtures/personas';
+import { worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
-import { currentUrl } from '../../../test/browser/renderWithApp';
+import { currentUrl, renderAiApp } from '../../../test/browser/renderWithApp';
 import { scaled, suiteTimeout } from '../../../test/browser/timeouts';
 import { formatBytes } from '../../../utils/ContextCenterPureUtils';
-import { getShortRelativeTime } from '../../../utils/date-time/DateTimeUtils';
 
 const EXTRACTION_OFF_MESSAGE =
   'Memory extraction is off — ask an admin to turn it on.';
@@ -237,11 +245,11 @@ describe('Context Center documents', suiteTimeout(90_000), () => {
       .element(row(file).getByTestId('document-updated-by'))
       .toHaveTextContent('admin');
     await expect
-      .element(row(file).getByTestId('document-updated-at'))
-      .toHaveTextContent(getShortRelativeTime(file.updatedAt));
-    await expect
       .element(row(file).getByTestId('document-folder-name'))
       .toHaveTextContent('Card Details Folder');
+    await expect
+      .element(row(file).getByTestId('document-updated-at'))
+      .not.toBeInTheDocument();
   });
 
   test('clicking document row opens preview panel with name, status, size, folder, updatedBy, updatedAt and copy button copies correct link', async () => {
@@ -436,6 +444,49 @@ describe('Context Center documents', suiteTimeout(90_000), () => {
       .toHaveAccessibleDescription(EXTRACTION_OFF_MESSAGE);
 
     await userEvent.keyboard('{Escape}');
+    await networkIdle();
+  });
+});
+
+// AskCollateContextCenter.spec.ts (Collate): the Documents breadcrumb keeps
+// the AI shell on its way back to the dashboard.
+describe('Context Center documents in AI mode', suiteTimeout(90_000), () => {
+  test('the Context Center breadcrumb leads back to the dashboard', async () => {
+    serveShellChrome();
+    servePersona(ADMIN);
+    // The sub-nav's counts and bookmarks, and the dashboard's articles.
+    const pages = servePages([]);
+    worker.use(
+      http.get('/api/v1/users/:id', () => HttpResponse.json(ADMIN.user))
+    );
+    const { sent } = serveDrive({ files: [makeContextFile(1)] });
+
+    await renderAiApp(DOCUMENTS_URL, ADMIN.user);
+
+    await expect
+      .element(page.getByTestId('documents-view-file-count'), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+    await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
+
+    const pageLists = pages.lists.length;
+    const fileLists = sent.fileLists.length;
+    await userEvent.click(
+      page
+        .getByTestId('context-center-header')
+        .getByTestId('breadcrumb')
+        .getByRole('link', { name: 'Context Center' })
+    );
+
+    await expect.poll(currentUrl).toBe('/context-center/overview');
+
+    await expect
+      .element(page.getByTestId('context-center-dashboard-page'))
+      .toBeVisible();
+    await expect.poll(() => sent.fileLists.length).toBeGreaterThan(fileLists);
+    await expect.poll(() => pages.lists.length).toBeGreaterThan(pageLists);
+
     await networkIdle();
   });
 });

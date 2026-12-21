@@ -286,7 +286,7 @@ jobs:
         uses: ./.github/actions/java-integration-build
         with:
           # The maven_profile of each it-* job below; a test keeps the two in step.
-          profiles: '["mysql-elasticsearch", "postgres-opensearch", "cache-tests"]'
+          profiles: '["mysql-elasticsearch", "postgres-os-redis"]'
 
   it-mysql-elasticsearch:
     needs: [plan, backend-checks, integration-test-build]
@@ -304,10 +304,10 @@ jobs:
       profile_label: mysql-elasticsearch
       maven_profile: mysql-elasticsearch
       artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel","global-state","multi-node","retry-queue","rdf"]'
+      lanes_json: '["parallel-1","parallel-2","parallel-3","parallel-4","parallel-5","parallel-6","isolated-1","isolated-2","isolated-3","isolated-4","rdf-1","rdf-2","multi-node"]'
       store_database_version: ${{ inputs.store-database-version || 'shipped' }}
 
-  it-postgres-opensearch:
+  it-postgres-opensearch-redis:
     needs: [plan, backend-checks, integration-test-build]
     if: >-
       !cancelled() &&
@@ -320,28 +320,10 @@ jobs:
       checks: write
     uses: ./.github/workflows/reusable-java-integration-lanes.yml
     with:
-      profile_label: postgres-opensearch
-      maven_profile: postgres-opensearch
+      profile_label: postgres-opensearch-redis
+      maven_profile: postgres-os-redis
       artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel","global-state","multi-node","retry-queue","rdf"]'
-
-  it-postgres-elasticsearch-redis:
-    needs: [plan, backend-checks, integration-test-build]
-    if: >-
-      !cancelled() &&
-      needs.plan.result == 'success' &&
-      needs.plan.outputs.java-it-redis == 'true' &&
-      (needs.backend-checks.result == 'success' || needs.backend-checks.result == 'skipped') &&
-      needs.integration-test-build.result == 'success'
-    permissions:
-      contents: read
-      checks: write
-    uses: ./.github/workflows/reusable-java-integration-lanes.yml
-    with:
-      profile_label: postgres-elasticsearch-redis
-      maven_profile: cache-tests
-      artifact_name: java-it-build-${{ github.run_id }}
-      lanes_json: '["parallel","global-state","multi-node","retry-queue"]'
+      lanes_json: '["parallel-1","parallel-2","parallel-3","parallel-4","parallel-5","parallel-6","isolated-1","isolated-2","isolated-3","isolated-4","rdf-1","rdf-2","multi-node"]'
 
   # JSON/YAML syntax, the CI rules and the quickstart compose file, each a step
   # that runs only when the planner selects it, and each failing on its own. No
@@ -429,8 +411,7 @@ jobs:
       - docker-image-smoke-test
       - integration-test-build
       - it-mysql-elasticsearch
-      - it-postgres-opensearch
-      - it-postgres-elasticsearch-redis
+      - it-postgres-opensearch-redis
     runs-on: ubuntu-slim
     timeout-minutes: 5
     if: ${{ always() && (github.event_name == 'merge_group' || inputs.workload == 'all' || inputs.workload == 'java') }}
@@ -450,6 +431,5 @@ jobs:
               "docker-image-smoke-test": "${{ needs.plan.outputs.docker-smoke == 'true' && 'success' || 'skipped' }}",
               "integration-test-build": "${{ needs.plan.outputs.java-it == 'true' && 'success' || 'skipped' }}",
               "it-mysql-elasticsearch": "${{ needs.plan.outputs.java-it == 'true' && 'success' || 'skipped' }}",
-              "it-postgres-opensearch": "${{ needs.plan.outputs.java-it == 'true' && 'success' || 'skipped' }}",
-              "it-postgres-elasticsearch-redis": "${{ needs.plan.outputs.java-it-redis == 'true' && 'success' || 'skipped' }}"
+              "it-postgres-opensearch-redis": "${{ needs.plan.outputs.java-it == 'true' && 'success' || 'skipped' }}"
             }

@@ -14,8 +14,8 @@
 import { expect, Page } from '@playwright/test';
 import { ALERT_MASKED_SECRET } from '../constant/alert';
 import { AlertDetails } from '../constant/alert.interface';
-import { SidebarItem } from '../constant/sidebar';
 import { TableClass } from '../support/entity/TableClass';
+import { installServerLoadReducers } from '../support/fixtures/serverLoad';
 import { UserClass } from '../support/user/UserClass';
 import {
   addEntityFQNFilter,
@@ -27,30 +27,23 @@ import {
   visitAlertDetailsPage,
   waitForRecentEventsToFinishExecution,
 } from './alert';
-import { clickOutside, redirectToHomePage } from './common';
+import { clickOutside } from './common';
 import { selectComboBoxOption, selectDropdownOption } from './destination';
 import { waitForAllLoadersToDisappear } from './entity';
 import { addExternalDestination } from './observabilityAlert';
-import { sidebarClick } from './sidebar';
 
 export const visitNotificationAlertPage = async (page: Page) => {
-  await redirectToHomePage(page);
-  await sidebarClick(page, SidebarItem.SETTINGS);
+  // By URL: one app boot instead of four means fewer JS chunks that can fail to load under CI load.
+  await installServerLoadReducers(page.context());
+  const alertsResponse = page.waitForResponse('/api/v1/events/subscriptions?*');
+  const activityFeedAlertResponse = page.waitForResponse(
+    '/api/v1/events/subscriptions/name/ActivityFeedAlert?include=all'
+  );
+  await page.goto('/settings/notifications/alerts', {
+    waitUntil: 'domcontentloaded',
+  });
+  await Promise.all([alertsResponse, activityFeedAlertResponse]);
 
-  // Ensure notifications menu item is visible before clicking
-  await expect(page.getByTestId('notifications')).toBeVisible();
-  await page.click('[data-testid="notifications"]');
-
-  // Wait for both API calls and the click to complete
-  await Promise.all([
-    page.waitForResponse('/api/v1/events/subscriptions?*'),
-    page.waitForResponse(
-      '/api/v1/events/subscriptions/name/ActivityFeedAlert?include=all'
-    ),
-    page.click('[data-testid="notifications.alerts"]'),
-  ]);
-
-  // Ensure UI is ready after API responses
   await waitForAllLoadersToDisappear(page);
 };
 

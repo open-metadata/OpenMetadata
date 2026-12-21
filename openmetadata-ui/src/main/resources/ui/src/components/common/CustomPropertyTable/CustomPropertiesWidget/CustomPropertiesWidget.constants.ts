@@ -67,6 +67,6 @@ export const CUSTOM_PROPERTIES_WIDGET_STYLE_LABEL: Record<
   CustomPropertiesWidgetStyle,
   string
 > = {
-  preview: 'label.preview',
-  fullWidth: 'label.full-width',
+  preview: 'label.summary',
+  fullWidth: 'label.full-property',
 };

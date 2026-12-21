@@ -85,7 +85,9 @@ class McpConnectionResourceTest {
         .thenReturn(List.of(new McpConnectionDAO.LiveGrant("alice", "client-1", "Claude", 1, 2)));
     // Calls come back only for the window asked for, so a dropped window shows as a missing row.
     when(connections.listCallGroups(anyString(), eq("limits"), eq(100L), eq(200L)))
-        .thenReturn(List.of(new McpConnectionDAO.CallGroup("bob", "Cursor", 120, 180, 3)));
+        .thenReturn(
+            List.of(
+                new McpConnectionDAO.CallGroup("bob", "Cursor", null, null, null, 120, 180, 3)));
 
     final var page = resource.list(context, 100L, 200L, 25, 0);
     final McpConnection bob =

@@ -7,11 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URI;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
+import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
@@ -21,9 +26,12 @@ import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.data.ActivateOntologyRelease;
 import org.openmetadata.schema.api.data.CaptureOntologyRelease;
+import org.openmetadata.schema.api.data.CaptureOntologyRelease.VersionBump;
 import org.openmetadata.schema.api.data.OntologyReleaseReview;
 import org.openmetadata.schema.api.tasks.ResolveTask;
+import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyRelease;
 import org.openmetadata.schema.entity.tasks.Task;
@@ -572,6 +580,197 @@ public class IndependentOntologyReviewRuleIT extends BaseOntologyApprovalIT {
 
   private static Set<UUID> ids(List<EntityReference> references) {
     return references.stream().map(EntityReference::getId).collect(Collectors.toSet());
+  }
+
+  @Test
+  void decidingReviewerCanPublishWithoutEditRightsAndBlankHtmlRejectionIsRefused(TestNamespace ns) {
+    final User first = createUser(ns, "rev1", "OntologyReviewer");
+    final User last = createUser(ns, "rev2", "OntologyReviewer");
+    final OpenMetadataClient firstClient = clientFor(first);
+    final OpenMetadataClient lastClient = clientFor(last);
+    final Ontology ontology =
+        reviewedOntology(
+            ns,
+            OntologyApprovalRule.AllReviewers,
+            first.getEntityReference(),
+            last.getEntityReference());
+    final OntologyRelease release = capture(ontology);
+    final Task task = submit(ns, RELEASE, release.getFullyQualifiedName());
+    final ActivateOntologyRelease activate = activateRequest(release, 0L);
+
+    assertEquals(
+        403,
+        assertThrows(
+                OpenMetadataException.class, () -> activateRelease(firstClient, ontology, activate))
+            .getStatusCode());
+    assertEquals(
+        400,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> vote(firstClient, task, TaskResolutionType.Rejected, "<p><br/></p>"))
+            .getStatusCode());
+
+    vote(firstClient, task, TaskResolutionType.Approved, null);
+    final Task decided = vote(lastClient, task, TaskResolutionType.Approved, null);
+    assertEquals(TaskEntityStatus.Approved, decided.getStatus());
+    assertEquals(
+        release.getId(), activateRelease(lastClient, ontology, activate).getActiveReleaseId());
+  }
+
+  @Test
+  void concurrentApprovalsRecordEveryVoterAndBlockUnrelatedAuthorPublication(TestNamespace ns)
+      throws Exception {
+    final User first = createUser(ns, "rev1", "OntologyReviewer");
+    final User last = createUser(ns, "rev2", "OntologyReviewer");
+    final User otherAuthor = createUser(ns, "other", "OntologyAuthor");
+    final Ontology ontology =
+        reviewedOntology(
+            ns,
+            OntologyApprovalRule.AllReviewers,
+            first.getEntityReference(),
+            last.getEntityReference());
+    final OntologyRelease release = capture(ontology);
+    final Task task = submit(ns, RELEASE, release.getFullyQualifiedName());
+
+    try (var executor = Executors.newFixedThreadPool(2)) {
+      final var firstVote =
+          executor.submit(() -> vote(clientFor(first), task, TaskResolutionType.Approved, null));
+      final var lastVote =
+          executor.submit(() -> vote(clientFor(last), task, TaskResolutionType.Approved, null));
+      assertEquals(task.getId(), firstVote.get(30, TimeUnit.SECONDS).getId());
+      assertEquals(task.getId(), lastVote.get(30, TimeUnit.SECONDS).getId());
+    }
+    assertEquals(
+        Set.of(first.getId(), last.getId()),
+        taskVotes(task).stream()
+            .map(entry -> entry.getVoter().getId())
+            .collect(Collectors.toSet()));
+    assertEquals(
+        403,
+        assertThrows(
+                OpenMetadataException.class,
+                () ->
+                    activateRelease(clientFor(otherAuthor), ontology, activateRequest(release, 0L)))
+            .getStatusCode());
+  }
+
+  @Test
+  void staleCapturePreservesApprovedVotesAndNewReviewSupersedesOlderRelease(TestNamespace ns) {
+    final User reviewer = createUser(ns, "rev", "OntologyReviewer");
+    final OpenMetadataClient admin = SdkClients.adminClient();
+    final Ontology ontology =
+        reviewedOntology(ns, OntologyApprovalRule.AnyReviewer, reviewer.getEntityReference());
+    final OntologyRelease release = capture(ontology);
+    final Task task = submit(ns, RELEASE, release.getFullyQualifiedName());
+    vote(clientFor(reviewer), task, TaskResolutionType.Approved, null);
+
+    declareClass(ontology, "Invoice", URI.create(ontology.getNamespace() + "Invoice"));
+    final OntologyState stale = ontologyState(ontology);
+    declareClass(ontology, "Payment", URI.create(ontology.getNamespace() + "Payment"));
+
+    assertEquals(
+        412,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> captureRelease(admin, ontology, replacement(stale)))
+            .getStatusCode());
+    final Task stillApproved = admin.tasks().get(task.getId().toString());
+    assertEquals(TaskEntityStatus.Approved, stillApproved.getStatus());
+    assertEquals(1, stillApproved.getReviewVotes().size());
+
+    final OntologyRelease nextRelease =
+        captureRelease(admin, ontology, replacement(ontologyState(ontology)));
+    final Task next = submit(ns, RELEASE, nextRelease.getFullyQualifiedName());
+    awaitTransitions(next);
+    assertEquals(
+        409,
+        assertThrows(
+                OpenMetadataException.class,
+                () -> activateRelease(admin, ontology, activateRequest(release, 0L)))
+            .getStatusCode());
+    assertNull(ontologyState(ontology).getActiveReleaseId());
+
+    vote(clientFor(reviewer), next, TaskResolutionType.Approved, null);
+    assertEquals(
+        nextRelease.getId(),
+        activateRelease(admin, ontology, activateRequest(nextRelease, 0L)).getActiveReleaseId());
+  }
+
+  private static ActivateOntologyRelease activateRequest(
+      final OntologyRelease release, final long expectedActivationRevision) {
+    return new ActivateOntologyRelease()
+        .withReleaseId(release.getId())
+        .withExpectedActivationRevision(expectedActivationRevision);
+  }
+
+  private static User createUser(final TestNamespace ns, final String prefix, final String role) {
+    final String name = ns.shortPrefix() + "_" + prefix;
+    final CreateUser request =
+        new CreateUser()
+            .withName(name)
+            .withEmail(name + "@openmetadata.org")
+            .withRoles(List.of(SdkClients.adminClient().roles().getByName(role).getId()));
+    return ns.trackRoot(Entity.USER, SdkClients.adminClient().users().create(request));
+  }
+
+  private static OpenMetadataClient clientFor(final User user) {
+    return SdkClients.createClient(user.getEmail(), user.getEmail(), new String[] {});
+  }
+
+  private static CaptureOntologyRelease replacement(final OntologyState state) {
+    return new CaptureOntologyRelease()
+        .withExpectedWorkingRevision(state.getWorkingRevision())
+        .withExpectedLatestReleaseRevision(state.getLastReleaseRevision())
+        .withExpectedActivationRevision(state.getActivationRevision())
+        .withVersionBump(VersionBump.MINOR);
+  }
+
+  private static OntologyState ontologyState(final Ontology ontology) {
+    return SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.GET,
+            "/v1/ontologies/" + ontology.getId() + "/state",
+            null,
+            OntologyState.class);
+  }
+
+  private static OntologyRelease captureRelease(
+      final OpenMetadataClient client,
+      final Ontology ontology,
+      final CaptureOntologyRelease request) {
+    return client
+        .getHttpClient()
+        .execute(
+            HttpMethod.POST,
+            "/v1/ontologies/" + ontology.getId() + "/releases",
+            request,
+            OntologyRelease.class);
+  }
+
+  private static OntologyState activateRelease(
+      final OpenMetadataClient client,
+      final Ontology ontology,
+      final ActivateOntologyRelease request) {
+    return client
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT,
+            "/v1/ontologies/" + ontology.getId() + "/activation",
+            request,
+            OntologyState.class);
+  }
+
+  private static void awaitTransitions(final Task task) {
+    Awaitility.await()
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofMillis(100))
+        .until(
+            () -> {
+              final Task current = SdkClients.adminClient().tasks().get(task.getId().toString());
+              return current.getAvailableTransitions() != null
+                  && current.getAvailableTransitions().size() == 2;
+            });
   }
 
   private static EntityReference user1() {

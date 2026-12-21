@@ -1,7 +1,7 @@
 # Creation drawers are SlideoutMenu's guide variants and ignore backdrop clicks
 
-- **Status:** Accepted
-- **Revisions:** v1 2026-12-04 (initial)
+- **Status:** Accepted; amended for conversations by ADR:2026-12-16-the-conversation-drawer-is-the-floating-slideout
+- **Revisions:** v1 2026-12-04 (initial) · 2026-12-16 in AI mode the conversation drawer is `floating`, not `default`; `default` stays for previews, filters and classic-mode feeds
 - **Deciders:** karanh37
 - **Guard:** `slideout-menu.test.tsx` (`guide variants`); `useDrawer.test.tsx`
   (`stays open on a backdrop click by default`); `reviewer` for the one-drawer rule

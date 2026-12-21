@@ -23,8 +23,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.unboundid.ldap.sdk.DN;
 import com.unboundid.ldap.sdk.LDAPConnectionOptions;
 import com.unboundid.util.ssl.AggregateTrustManager;
+import com.unboundid.util.ssl.HostNameSSLSocketVerifier;
 import com.unboundid.util.ssl.HostNameTrustManager;
 import com.unboundid.util.ssl.JVMDefaultTrustManager;
+import com.unboundid.util.ssl.SSLSocketVerifier;
+import com.unboundid.util.ssl.TrustAllSSLSocketVerifier;
 import com.unboundid.util.ssl.cert.PublicKeyAlgorithmIdentifier;
 import com.unboundid.util.ssl.cert.SignatureAlgorithmIdentifier;
 import java.security.cert.CertificateException;
@@ -36,6 +39,7 @@ import javax.net.ssl.X509TrustManager;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.auth.LdapConfiguration;
 import org.openmetadata.schema.auth.ldapTrustStoreConfig.HostNameConfig;
+import org.openmetadata.schema.auth.ldapTrustStoreConfig.JVMDefaultConfig;
 import org.openmetadata.schema.auth.ldapTrustStoreConfig.TrustAllConfig;
 import org.openmetadata.schema.auth.ldapTrustStoreConfig.TruststoreConfig;
 
@@ -128,5 +132,30 @@ class LdapUtilTest {
                 now + TimeUnit.DAYS.toMillis(1))
             .getFirst()
             .toCertificate();
+  }
+
+  @Test
+  void theHostNameIsVerifiedOnlyWhenTheSettingTurnsItOn() {
+    assertInstanceOf(
+        HostNameSSLSocketVerifier.class,
+        socketVerifierFor(new JVMDefaultConfig().withVerifyHostname(true)));
+    assertInstanceOf(TrustAllSSLSocketVerifier.class, socketVerifierFor(new JVMDefaultConfig()));
+    assertInstanceOf(
+        TrustAllSSLSocketVerifier.class,
+        socketVerifierFor(new JVMDefaultConfig().withVerifyHostname(null)));
+    assertInstanceOf(
+        TrustAllSSLSocketVerifier.class,
+        socketVerifierFor(new JVMDefaultConfig().withVerifyHostname(false)));
+  }
+
+  private static SSLSocketVerifier socketVerifierFor(JVMDefaultConfig jvmDefaultConfig) {
+    LdapConfiguration ldaps =
+        new LdapConfiguration()
+            .withSslEnabled(true)
+            .withTruststoreConfigType(LdapConfiguration.TruststoreConfigType.JVM_DEFAULT)
+            .withTrustStoreConfig(new TruststoreConfig().withJvmDefaultConfig(jvmDefaultConfig));
+    LDAPConnectionOptions connectionOptions = new LDAPConnectionOptions();
+    new LdapUtil().getLdapSSLConnection(ldaps, connectionOptions);
+    return connectionOptions.getSSLSocketVerifier();
   }
 }

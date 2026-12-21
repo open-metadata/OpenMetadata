@@ -28,6 +28,11 @@
 /.github/CODEOWNERS @akash-jain-10 @harshach @tutte @open-metadata/mergers
 /docker @akash-jain-10 @harshach @tutte
 
+# Frozen Java test guardrail baselines and rules (ADR:2026-12-20-java-test-guardrails-freeze-legacy-debt)
+/openmetadata-service/src/test/resources/test-guardrails/ @harshach @tutte @open-metadata/mergers
+/openmetadata-integration-tests/src/test/resources/test-guardrails/ @harshach @tutte @open-metadata/mergers
+/.github/scripts/check_java_test_guardrails.py @harshach @tutte @open-metadata/mergers
+
 # Playwright CI (workflow + scripts + config) — UI team owns reliability.
 # Every filename that already carries `playwright` in it is caught by the
 # `*playwright*` wildcards; scripts named after the Playwright timing

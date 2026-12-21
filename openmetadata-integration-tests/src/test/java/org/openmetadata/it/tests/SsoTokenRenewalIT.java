@@ -53,10 +53,10 @@ import org.openmetadata.service.security.session.SessionStatus;
  * token the session keeps for the provider's next ID token. What the provider answers decides
  * whether the session lives on (renewed), ends (rejected) or waits (no verdict).
  *
- * <p>The world it relies on: the server gives up on the provider's answer after {@code
- * TestSuiteBootstrap.SSO_PROVIDER_READ_TIMEOUT} (5 s), which the bootstrap sets for the whole
- * suite. RN-04 waits a held refresh out; RN-08 must answer its second refresh before the held first
- * one times out.
+ * <p>The world it relies on: the server gives up on the provider's answer after pac4j's {@code
+ * HttpConstants.DEFAULT_READ_TIMEOUT} (5 s)
+ * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). RN-04 waits a held refresh out;
+ * RN-08 must answer its second refresh before the held first one times out.
  */
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)
@@ -186,7 +186,7 @@ class SsoTokenRenewalIT {
         Named.of("unauthorized_client", RefreshOutcome.reject("unauthorized_client")));
   }
 
-  /** The server gives up on the held refresh after {@code SSO_PROVIDER_READ_TIMEOUT}. */
+  /** The server gives up on the held refresh after {@code HttpConstants.DEFAULT_READ_TIMEOUT}. */
   @Test
   @DisplayName("RN-04 a provider that does not answer in time keeps the session")
   void providerThatTimesOutKeepsTheSession(TestNamespace ns) {
@@ -294,7 +294,7 @@ class SsoTokenRenewalIT {
     try {
       assertTrue(
           gate.awaitArrival(HELD_RESPONSE_ARRIVAL), "the first refresh reached the provider");
-      // From here the held first refresh times out after SSO_PROVIDER_READ_TIMEOUT, so the second
+      // From here the held first refresh times out after DEFAULT_READ_TIMEOUT, so the second
       // refresh must be answered, and the first released, sooner.
 
       HttpResponse<String> second = refresh(browser);

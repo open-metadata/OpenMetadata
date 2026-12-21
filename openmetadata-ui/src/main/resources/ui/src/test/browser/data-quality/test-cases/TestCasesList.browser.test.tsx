@@ -18,7 +18,7 @@
  * check what the page sends and shows.
  */
 import { http, HttpResponse } from 'msw';
-import { beforeEach, describe, expect, test } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { Operation } from '../../../../generated/entity/policies/policy';
@@ -46,6 +46,7 @@ import { EMPTY_LIST, worker } from '../../msw';
 import { networkIdle } from '../../network';
 import { currentUrl, renderAiApp, renderApp } from '../../renderWithApp';
 import { scaled } from '../../timeouts';
+import { dashboardReport } from '../dashboard/dashboard';
 
 const TOTAL = 25;
 const PAGE_SIZE = 15;
@@ -286,9 +287,30 @@ describe('Data Quality test cases list filters (Classic)', () => {
         .poll(() => lastParams(calls)?.get('serviceName'))
         .toBe(service.name);
 
-      await userEvent.click(
-        page.getByRole('button', { name: 'Clear Service', exact: true })
-      );
+      // The pick re-renders the filter bar while its option search lands, and
+      // on a slow runner that drops this click: the URL keeps serviceName and
+      // the ✕ stays. Click again only while the ✕ is still there.
+      const clearService = page.getByRole('button', {
+        name: 'Clear Service',
+        exact: true,
+      });
+
+      await expect
+        .poll(
+          async () => {
+            if (clearService.query()) {
+              await userEvent
+                .click(clearService, { timeout: 2_000 })
+                .catch(() => {
+                  // Detached by a re-render; the next poll reads it again.
+                });
+            }
+
+            return Boolean(clearService.query());
+          },
+          { timeout: 10_000, interval: 300 }
+        )
+        .toBe(false);
 
       await expect
         .poll(() => lastParams(calls)?.has('serviceName'))
@@ -395,7 +417,7 @@ describe('Data Quality test cases list filters (Classic)', () => {
         .poll(
           () =>
             tableSearches.some((url) =>
-              url.searchParams.get('q')?.includes(TABLE_FQN)
+              url.searchParams.get('q')?.includes('orders')
             ),
           { timeout: 5_000 }
         )
@@ -435,9 +457,7 @@ describe('Data Quality test cases list filters (Classic)', () => {
         .poll(
           () =>
             dataProductSearches.some((url) =>
-              url.searchParams
-                .get('q')
-                ?.includes(dataProduct.fullyQualifiedName ?? '')
+              url.searchParams.get('q')?.includes(dataProduct.displayName ?? '')
             ),
           { timeout: 5_000 }
         )
@@ -861,6 +881,121 @@ describe('Data Quality test cases Last Run filter', () => {
         .poll(() => lastParams(calls)?.has('startTimestamp'))
         .toBe(false);
       await expect.element(lastRun).toHaveTextContent('Last Run: All time');
+    },
+    scaled(90_000)
+  );
+});
+
+// The browser-test viewport from vitest.browser.config.ts.
+const DEFAULT_VIEWPORT = { width: 1440, height: 900 };
+const SUMMARY_CARDS = [
+  'Total Tests',
+  'Healthy Data Assets',
+  'Data Assets Coverage',
+];
+
+const summaryCard = (title: string) => {
+  const chart = page
+    .getByRole('img', { name: new RegExp(`^${title}\\.`) })
+    .element();
+  // The AI card pads itself; the classic card pads its Card.Content child.
+  const content =
+    chart.closest('[data-testid="dq-summary-card"]') ??
+    chart.closest('.pie-chart-summary-panel')?.firstElementChild;
+  const label = [...(content?.querySelectorAll('*') ?? [])].find(
+    (element) =>
+      element.children.length === 0 && /%$/.test(element.textContent ?? '')
+  );
+
+  return { chart, content, label };
+};
+
+// How far each summary donut sticks out past its card's padding.
+const donutOverflows = () =>
+  SUMMARY_CARDS.map((title) => {
+    const { chart, content } = summaryCard(title);
+    const contentRight = content
+      ? content.getBoundingClientRect().right -
+        Number.parseFloat(getComputedStyle(content).paddingRight)
+      : 0;
+
+    return Math.max(0, chart.getBoundingClientRect().right - contentRight);
+  });
+
+// Whether each centre label fits the donut's hole, 63.75% of its width.
+const labelsFit = () =>
+  SUMMARY_CARDS.map((title) => {
+    const { chart, label } = summaryCard(title);
+
+    return (
+      (label?.getBoundingClientRect().width ?? Infinity) <=
+      chart.getBoundingClientRect().width * 0.6375
+    );
+  });
+
+// #40742: in the full app with the sidebar expanded the cards are 329px wide
+// at 1280px, 302px at 1200px and 244px at 1024px. renderApp has no sidebar,
+// so these viewports give the cards those widths.
+describe('Data Quality test cases summary cards', () => {
+  afterEach(() =>
+    page.viewport(DEFAULT_VIEWPORT.width, DEFAULT_VIEWPORT.height)
+  );
+
+  test.each([
+    [1280, 1052],
+    [1200, 970],
+    [1024, 796],
+  ])(
+    'keep their donuts inside the card at %ipx with the sidebar expanded',
+    async (_appWidth, viewport) => {
+      await page.viewport(viewport, 800);
+      serveDataQualityReport(dashboardReport);
+      await openList('/data-quality/test-cases');
+
+      await expect
+        .element(page.getByRole('img', { name: /^Total Tests\./ }), {
+          timeout: scaled(60_000),
+        })
+        .toBeVisible();
+
+      await expect.poll(donutOverflows).toEqual([0, 0, 0]);
+      expect(labelsFit()).toEqual([true, true, true]);
+    },
+    scaled(90_000)
+  );
+});
+
+// How far the AI card row runs past the panel that holds it.
+const aiRowOverflow = () => {
+  const row = page.getByTestId('dq-summary-card').elements()[0]?.parentElement;
+
+  return row ? row.scrollWidth - row.clientWidth : Infinity;
+};
+
+describe('Data Quality test cases summary cards (AI mode)', () => {
+  afterEach(() =>
+    page.viewport(DEFAULT_VIEWPORT.width, DEFAULT_VIEWPORT.height)
+  );
+
+  test.each([1280, 1024])(
+    'stay inside the panel, with donuts inside the card, at %ipx',
+    async (viewport) => {
+      await page.viewport(viewport, 800);
+      serveDataQualityReport(dashboardReport);
+      queryClient.clear();
+      servePersona(ADMIN);
+      serveTestCases(testCases);
+      await renderAiApp('/observability/data-quality/test-cases');
+
+      await expect
+        .element(page.getByRole('img', { name: /^Total Tests\./ }), {
+          timeout: scaled(60_000),
+        })
+        .toBeVisible();
+
+      await expect.poll(aiRowOverflow).toBe(0);
+      await expect.poll(donutOverflows).toEqual([0, 0, 0]);
+      expect(labelsFit()).toEqual([true, true, true]);
     },
     scaled(90_000)
   );

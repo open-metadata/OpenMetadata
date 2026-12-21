@@ -11,7 +11,7 @@
   <packaging>jar</packaging>
   <properties>
     <maven.surefire.version>3.1.2</maven.surefire.version>
-    <maven.failsafe.version>3.6.1</maven.failsafe.version>
+    <maven.failsafe.version>3.7.0</maven.failsafe.version>
     <junit.jupiter.version>${org.junit.jupiter.version}</junit.jupiter.version>
     <junit.platform.version>${org.junit.platform.version}</junit.platform.version>
     <dockerjava.version>3.7.1</dockerjava.version>
@@ -190,6 +190,13 @@
       <version>4.4.0</version>
       <scope>test</scope>
     </dependency>
+    <!-- ArchUnit for integration test architecture guardrails -->
+    <dependency>
+      <groupId>com.tngtech.archunit</groupId>
+      <artifactId>archunit-junit5</artifactId>
+      <version>1.5.1</version>
+      <scope>test</scope>
+    </dependency>
     <!-- JWT signing -->
     <dependency>
       <groupId>com.auth0</groupId>
@@ -201,7 +208,7 @@
     <dependency>
       <groupId>com.microsoft.playwright</groupId>
       <artifactId>playwright</artifactId>
-      <version>1.65.1</version>
+      <version>1.65.2</version>
       <scope>test</scope>
     </dependency>
     <!--
@@ -288,27 +295,26 @@
     <dependency>
       <groupId>org.apache.poi</groupId>
       <artifactId>poi</artifactId>
-      <version>6.0.0</version>
+      <version>6.0.1</version>
       <scope>test</scope>
     </dependency>
     <dependency>
       <groupId>org.apache.poi</groupId>
       <artifactId>poi-ooxml</artifactId>
-      <version>6.0.0</version>
+      <version>6.0.1</version>
       <scope>test</scope>
     </dependency>
   </dependencies>
   <build>
     <plugins>
-      <!-- The parent's surefire includes cover org.openmetadata.service.* packages, where ITs that
-           need package-private access live; they run only in the failsafe lanes. -->
+      <!-- All tests in this module (*IT.java and *Test.java) execute under maven-failsafe-plugin.
+           Skip surefire so mvn verify does not launch a zero-test JUnit session that boots and
+           tears down TestSuiteBootstrap containers before failsafe starts. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
-          <excludes>
-            <exclude>**/*IT.java</exclude>
-          </excludes>
+          <skip>true</skip>
         </configuration>
       </plugin>
       <plugin>
@@ -384,6 +390,19 @@
       <properties>
         <integrationTests.skipIsolated>true</integrationTests.skipIsolated>
         <integrationTests.skipParallel>false</integrationTests.skipParallel>
+      </properties>
+    </profile>
+    <profile>
+      <id>integration-lane-isolated</id>
+      <activation>
+        <property>
+          <name>integrationTests.lane</name>
+          <value>isolated</value>
+        </property>
+      </activation>
+      <properties>
+        <integrationTests.skipIsolated>false</integrationTests.skipIsolated>
+        <integrationTests.skipParallel>true</integrationTests.skipParallel>
       </properties>
     </profile>
     <profile>
@@ -529,6 +548,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>mysql</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -629,7 +649,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -741,6 +761,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
@@ -840,7 +861,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -953,6 +974,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
@@ -1053,7 +1075,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -1166,6 +1188,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -1265,7 +1288,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -1377,6 +1400,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>mysql</databaseType>
                     <searchType>opensearch</searchType>
@@ -1476,7 +1500,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -1587,6 +1611,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>mysql</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -1687,7 +1712,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
@@ -1815,6 +1840,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <databaseType>postgres</databaseType>
                     <searchType>elasticsearch</searchType>
@@ -1916,7 +1942,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -2035,6 +2061,7 @@
                     <include>**/CsvExportMultiNodeIT.java</include>
                     <include>**/SearchIndexRetryQueueIT.java</include>
                   </includes>
+                  <excludedGroups>scale,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>true</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -2135,7 +2162,7 @@
                        this JVM, so they must never share a fork with the concurrent suites; the file
                        excludes above say the same thing, and this tag filter is what keeps a newly
                        added one from silently landing here when someone forgets the file list. -->
-                  <excludedGroups>scale,multi-node</excludedGroups>
+                  <excludedGroups>scale,multi-node,benchmark</excludedGroups>
                   <systemPropertyVariables>
                     <enableRdf>true</enableRdf>
                     <databaseType>postgres</databaseType>
@@ -2246,6 +2273,8 @@
                     <include>**/tests/security/scale/*IT.java</include>
                     <include>**/tests/dataquality/scale/*IT.java</include>
                     <include>**/tests/csv/scale/*IT.java</include>
+                    <include>**/tests/LineageCountVisibilityIT.java</include>
+                    <include>**/tests/OntologyCheckReconcileCostIT.java</include>
                   </includes>
                   <includedGroups>scale</includedGroups>
                   <systemPropertyVariables>
@@ -2406,6 +2435,42 @@
                   <systemPropertyVariables>
                     <junit.jupiter.extensions.autodetection.enabled>true</junit.jupiter.extensions.autodetection.enabled>
                     <junit.jupiter.execution.parallel.enabled>false</junit.jupiter.execution.parallel.enabled>
+                  </systemPropertyVariables>
+                  <trimStackTrace>false</trimStackTrace>
+                  <reportFormat>plain</reportFormat>
+                  <useFile>true</useFile>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+    <!-- Fast bytecode architecture guardrails for integration tests (no Docker containers). -->
+    <profile>
+      <id>test-guardrails</id>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-failsafe-plugin</artifactId>
+            <version>${maven.failsafe.version}</version>
+            <executions>
+              <execution>
+                <id>test-guardrails</id>
+                <goals>
+                  <goal>integration-test</goal>
+                  <goal>verify</goal>
+                </goals>
+                <configuration>
+                  <forkCount>1</forkCount>
+                  <reuseForks>true</reuseForks>
+                  <includes>
+                    <include>**/architecture/*ArchitectureTest.java</include>
+                  </includes>
+                  <systemPropertyVariables>
+                    <skip.embedded.bootstrap>true</skip.embedded.bootstrap>
+                    <junit.jupiter.extensions.autodetection.enabled>false</junit.jupiter.extensions.autodetection.enabled>
                   </systemPropertyVariables>
                   <trimStackTrace>false</trimStackTrace>
                   <reportFormat>plain</reportFormat>

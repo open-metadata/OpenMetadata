@@ -1,9 +1,9 @@
 # MCP registration is operator-controlled and administrators can revoke a whole client
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-12 (error callbacks and proxy attribution) · v3 2026-11-12 (administrator controls) · v4 2026-11-13 (token inventory and revocation) · v5 2026-12-16 (connections view, per-user revocation and the clients list count)
+- **Revisions:** v1 2026-11-12 (initial) · v2 2026-11-12 (error callbacks and proxy attribution) · v3 2026-11-12 (administrator controls) · v4 2026-11-13 (token inventory and revocation) · v5 2026-12-16 (connections view, per-user revocation and the clients list count) · v6 2026-12-16 (usage rows name their credential)
 - **Deciders:** Mohit Yadav
-- **Guard:** `McpClientPolicyTest`, `McpOAuthClientResourceTest`, `McpGrantRevocationSqlIT`, `McpOAuthClientIT`, `AuthorizationHandlerTest`, `UserSSOOAuthProviderTest`, `OAuthHttpStatelessServerTransportProviderTest`, `McpConnectionServiceTest`, `McpConnectionResourceTest`, `McpGrantRevocationSqlIT`, `McpConnectionIT`, `AppRepositoryWindowedExtensionTest`
+- **Guard:** `McpClientPolicyTest`, `McpOAuthClientResourceTest`, `McpGrantRevocationSqlIT`, `McpOAuthClientIT`, `AuthorizationHandlerTest`, `UserSSOOAuthProviderTest`, `OAuthHttpStatelessServerTransportProviderTest`, `McpConnectionServiceTest`, `McpConnectionResourceTest`, `McpGrantRevocationSqlIT`, `McpConnectionIT`, `AppRepositoryWindowedExtensionTest`, `McpCallerTest`, `McpUsageRecorderTest`
 - **Related:** ADR:2026-10-23-mcp-sso-asks-consent-after-the-idp-round-trip, ADR:2026-10-29-mcp-access-tokens-are-stored-so-revoke-reaches-every-server
 
 ## Context
@@ -119,3 +119,25 @@ of a release read usage rows strictly and Collate's billing and telemetry read t
 field would fail those reads during a rolling upgrade or after a rollback. This release writes no
 new field and reads MCP usage rows leniently (`AppRepository.listAppExtensionInWindowByName`); the
 next release writes the fields, and the view can then attribute calls to grants and kinds.
+
+## Amendment v6 — usage rows name their credential
+
+This is the second of the two releases v5 described: it must ship in a later release than v5, never
+in the same one or a patch of it. v5 reaches 2.1 through its backport (#40826), so a 2.1 server must be on a
+patch that includes it before it meets rows this release writes, whether in a rolling upgrade or
+after a rollback. Each MCP usage row now records `tokenKind` (`OAuth`,
+`PersonalAccessToken`, `Bot` or `Other`), `oauthClientId` for an OAuth access token, and
+`actingBotUser`, the bot user behind an `X-Impersonate-User` call, whose `userName` stays the user it
+acted as. The kind comes from the verified token's claims: a user token that names a client is
+`OAuth`, since only an MCP client's sign-in issues one; a token the recorder cannot decode is
+`Other`, because recording never fails the call it records.
+
+The connections view groups calls by those fields too. An OAuth call joins the row of its live
+grant, which then shows calls and last use. Calls through a grant that has ended, revoked or
+expired, stay as an OAuth row with no last refresh and no revoke, under the client's registered
+name while it exists, until they leave the window, so an administrator can still see what a client
+did after it was cut off. Personal access token calls get their own row with the token
+revoke. A bot's calls as a user are a `Bot` row on that user, linked to the bot that owns the bot
+user. Rows recorded before this release, and `Other` tokens, keep the v5 grouping as `Unknown`, so
+for one window after upgrading a user may show an `Unknown` row next to a `PersonalAccessToken` row
+for the same client label.

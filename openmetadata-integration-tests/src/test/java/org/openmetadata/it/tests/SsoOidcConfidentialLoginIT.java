@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeFalse;
-import static org.openmetadata.it.bootstrap.TestSuiteBootstrap.SSO_PROVIDER_READ_TIMEOUT;
 import static org.openmetadata.it.sso.SsoFlows.SESSION_COOKIE;
 import static org.openmetadata.it.sso.SsoFlows.assertLoginEndsOnSignIn;
 import static org.openmetadata.it.sso.SsoFlows.idTokenFrom;
@@ -63,15 +62,16 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.service.security.session.SessionStatus;
 import org.openmetadata.service.security.session.UserSession;
+import org.pac4j.core.context.HttpConstants;
 
 /**
  * Confidential-client OIDC logins against an in-JVM identity provider: the browser signs in through
  * the server's authorization-code flow and receives the provider's own ID token.
  *
- * <p>The world it relies on: the server gives up on the provider's answer after {@code
- * TestSuiteBootstrap.SSO_PROVIDER_READ_TIMEOUT} (5 s), which the bootstrap sets for the whole
- * suite. OC-17 waits a held token exchange out; OC-24 releases two held exchanges before the first
- * one times out.
+ * <p>The world it relies on: the server gives up on the provider's answer after pac4j's {@code
+ * HttpConstants.DEFAULT_READ_TIMEOUT} (5 s)
+ * (ADR:2026-12-16-sso-provider-calls-have-their-own-timeouts). OC-17 waits a held token exchange
+ * out; OC-24 releases two held exchanges before the first one times out.
  */
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)
@@ -82,10 +82,10 @@ class SsoOidcConfidentialLoginIT {
   private static final String CODE_CHALLENGE = "code_challenge";
   private static final String PROMPT = "prompt";
   private static final Duration TOKEN_EXCHANGE_ARRIVAL = Duration.ofSeconds(10);
-  // The first held exchange times out SSO_PROVIDER_READ_TIMEOUT after it arrives, so the second
+  // The first held exchange times out DEFAULT_READ_TIMEOUT after it arrives, so the second
   // must arrive, and both be released, sooner.
   private static final Duration SECOND_TOKEN_EXCHANGE_ARRIVAL =
-      SSO_PROVIDER_READ_TIMEOUT.minusSeconds(1);
+      Duration.ofMillis(HttpConstants.DEFAULT_READ_TIMEOUT).minusSeconds(1);
   // A released answer reaches the mock at once; this only bounds a mock that never answers.
   private static final Duration RELEASED_EXCHANGE_COMPLETION = Duration.ofSeconds(10);
   // What the sign-in page is told about a failed sign-in: a fixed code, never the provider's text.
@@ -329,7 +329,7 @@ class SsoOidcConfidentialLoginIT {
     assertNoAccountFor(identity);
   }
 
-  /** The server gives up on the held exchange after {@code SSO_PROVIDER_READ_TIMEOUT}. */
+  /** The server gives up on the held exchange after {@code HttpConstants.DEFAULT_READ_TIMEOUT}. */
   @Test
   @DisplayName(
       "OC-17 a token endpoint that does not answer in time sends the browser back to sign in")

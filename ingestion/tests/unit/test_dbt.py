@@ -69,6 +69,7 @@ from metadata.ingestion.source.database.dbt.dbt_utils import (
     get_data_model_path,
     get_dbt_compiled_query,
     get_dbt_raw_query,
+    get_dbt_test_case_fqn,
     get_dbt_test_primary_table_fqn,
     get_manifest_column_name,
     get_snapshot_effective_schema_and_database,
@@ -81,6 +82,7 @@ from metadata.ingestion.source.database.dbt.dbt_utils import (
 )
 from metadata.ingestion.source.database.dbt.metadata import RESOLVED_TABLES_CACHE_SIZE, DbtSource
 from metadata.ingestion.source.database.dbt.models import DbtFiles, DbtObjects, UpstreamNode
+from metadata.utils import entity_link
 from metadata.utils.logger import ingestion_logger, set_loggers_level
 from metadata.utils.lru_cache import LRUCache
 from metadata.utils.tag_utils import get_tag_labels
@@ -4121,6 +4123,82 @@ class TestAddDbtTestResultSkipsCompiledOnly(TestCase):
             source.add_dbt_test_result(dbt_test)
 
         source.metadata.add_test_case_results.assert_called_once()
+
+
+class TestDbtTestCaseFqnMatchesServer:
+    """
+    The client must look a dbt test case up by the FQN the server gave it (#40795). The server
+    derives it from the entityLink as `<table fqn>.<column path>.<quoted test name>`, carrying
+    the column path verbatim, so a nested path (a BigQuery STRUCT field) is one FQN segment per
+    level and a quoted segment stays whole. Building it with fqn.build quoted a nested path as
+    one segment, so results never reached the test case and every run re-created it.
+    """
+
+    TABLE_FQN = "svc.db.schema.tbl"
+    TEST_NAME = "not_null_tbl_address_city"
+
+    @pytest.mark.parametrize(
+        "column_name, expected_fqn",
+        [
+            (None, "svc.db.schema.tbl.not_null_tbl_address_city"),
+            ("city", "svc.db.schema.tbl.city.not_null_tbl_address_city"),
+            ("address.city", "svc.db.schema.tbl.address.city.not_null_tbl_address_city"),
+            ('address."city.name"', 'svc.db.schema.tbl.address."city.name".not_null_tbl_address_city'),
+        ],
+        ids=["table", "top_level_column", "nested_column", "quoted_nested_column"],
+    )
+    def test_test_case_fqn_is_derived_from_the_entity_link(self, column_name, expected_fqn):
+        link = entity_link.get_entity_link(Table, fqn=self.TABLE_FQN, column_name=column_name)
+
+        assert get_dbt_test_case_fqn(link, self.TEST_NAME) == expected_fqn
+
+    def _dbt_test(self, column_name):
+        manifest_node = MagicMock()
+        manifest_node.name = self.TEST_NAME
+        manifest_node.description = None
+        manifest_node.column_name = column_name
+        manifest_node.test_metadata = None
+        return {
+            DbtCommonEnum.MANIFEST_NODE.value: manifest_node,
+            DbtCommonEnum.RESULTS.value: TestAddDbtTestResultSkipsCompiledOnly._make_parsed_test_result(
+                status="pass", message=None
+            ),
+            DbtCommonEnum.UPSTREAM.value: [self.TABLE_FQN],
+        }
+
+    @pytest.mark.parametrize(
+        "column_name, expected_fqn",
+        [
+            ("address.city", "svc.db.schema.tbl.address.city.not_null_tbl_address_city"),
+            ('address."city.name"', 'svc.db.schema.tbl.address."city.name".not_null_tbl_address_city'),
+            ("address.`city.name`", 'svc.db.schema.tbl.address."city.name".not_null_tbl_address_city'),
+        ],
+        ids=["nested_column", "quoted_nested_column", "backtick_quoted_nested_column"],
+    )
+    def test_nested_column_result_targets_server_test_case_fqn(self, column_name, expected_fqn):
+        source = TestAddDbtTestResultSkipsCompiledOnly._make_dbt_source()
+
+        source.add_dbt_test_result(self._dbt_test(column_name))
+
+        source.status.failed.assert_not_called()
+        source.metadata.add_test_case_results.assert_called_once()
+        assert source.metadata.add_test_case_results.call_args.kwargs["test_case_fqn"] == expected_fqn
+
+    def test_existing_nested_column_test_case_is_found_and_not_recreated(self):
+        from metadata.generated.schema.tests.testCase import TestCase as TestCaseEntity
+
+        expected_fqn = "svc.db.schema.tbl.address.city.not_null_tbl_address_city"
+        existing_test_case = MagicMock()
+        source = TestAddDbtTestResultSkipsCompiledOnly._make_dbt_source()
+        source.source_config = MagicMock()
+        source.metadata.get_by_name.side_effect = lambda entity, fqn, **_: (
+            existing_test_case if entity is TestCaseEntity and fqn == expected_fqn else None
+        )
+
+        results = list(source.create_dbt_test_case(self._dbt_test("address.city")))
+
+        assert results == []
+        source.metadata.get_by_name.assert_any_call(TestCaseEntity, expected_fqn, fields=["testDefinition,testSuite"])
 
 
 class TestAddDbtTestResultNullMessage:

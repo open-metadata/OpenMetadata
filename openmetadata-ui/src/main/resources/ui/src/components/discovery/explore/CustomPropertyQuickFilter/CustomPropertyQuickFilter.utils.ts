@@ -16,10 +16,21 @@ import {
   type JsonTree,
 } from '@react-awesome-query-builder/ui';
 import { isEmpty } from 'lodash';
+import { EntityReferenceFields } from '../../../../enums/AdvancedSearch.enum';
 import { parseExploreQueryFilterParam } from '../../../../utils/ExplorePureUtils';
 import { getJsonTreeFromQueryFilter } from '../../../../utils/QueryBuilderPureUtils';
 import type { QueryBuilderNode } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.types';
 import { countRules } from '../../../common/QueryBuilder/QueryBuilderCanvas/QueryBuilderCanvas.utils';
+
+/** Whether the advanced-search config has any custom property to filter on. */
+export const hasCustomPropertyFields = (config: Config): boolean =>
+  !isEmpty(
+    (
+      config.fields[EntityReferenceFields.EXTENSION] as
+        | { subfields?: unknown }
+        | undefined
+    )?.subfields
+  );
 
 /** The conditions a serialised filter applies, read back the way the builder reloads it. */
 export const countFilterConditions = (
@@ -56,3 +67,17 @@ export const getCustomPropertyFilterText = (
     return '';
   }
 };
+
+/**
+ * In AI mode the Custom Properties filter waits in "More filters" until it is
+ * opened or applied; classic mode always keeps it on the bar.
+ */
+export const isCustomPropertyFilterOnBar = ({
+  isAiMode,
+  hasValue,
+  isOpen,
+}: {
+  isAiMode: boolean;
+  hasValue: boolean;
+  isOpen: boolean;
+}): boolean => !isAiMode || hasValue || isOpen;

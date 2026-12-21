@@ -208,8 +208,14 @@ public class DefaultAuthorizer implements Authorizer {
       PolicyDeniedException denied = null;
       for (AuthRequest req : requests) {
         try {
+          // A reviewer needs no Allow rule on the entity it reviews, but an explicit Deny still
+          // refuses it (ADR:2026-12-01-an-explicit-deny-applies-to-reviewers); the same rule the
+          // single-request path applies in authorizeSubject.
           PolicyEvaluator.hasPermission(
-              subjectContext, req.resourceContext(), req.operationContext());
+              subjectContext,
+              req.resourceContext(),
+              req.operationContext(),
+              isReviewer(req.resourceContext(), subjectContext));
           anySuccess = true;
         } catch (PolicyDeniedException e) {
           denied = e;
@@ -225,7 +231,10 @@ public class DefaultAuthorizer implements Authorizer {
     } else { // ALL
       for (AuthRequest req : requests) {
         PolicyEvaluator.hasPermission(
-            subjectContext, req.resourceContext(), req.operationContext());
+            subjectContext,
+            req.resourceContext(),
+            req.operationContext(),
+            isReviewer(req.resourceContext(), subjectContext));
       }
     }
   }

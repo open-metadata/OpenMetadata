@@ -107,6 +107,10 @@ export interface CreateAIApplication {
      */
     qualityMetrics?: QualityMetrics;
     /**
+     * Users or teams responsible for reviewing this asset.
+     */
+    reviewers?: EntityReference[];
+    /**
      * Safety metrics
      */
     safetyMetrics?: SafetyMetrics;

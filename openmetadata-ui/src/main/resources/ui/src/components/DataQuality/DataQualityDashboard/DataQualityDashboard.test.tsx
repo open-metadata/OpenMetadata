@@ -141,25 +141,32 @@ jest.mock(
   () =>
     jest
       .fn()
-      .mockImplementation(({ label, onChange, onSearch, selectedKeys }) => (
-        <div>
-          <button
-            data-testid={`search-dropdown-${label}`}
-            onClick={() => onChange([{ key: 'tag1', label: 'Tag 1' }])}>
-            {label} SearchDropdown
-          </button>
-          {onSearch && (
+      .mockImplementation(
+        ({ label, onChange, onGetInitialOptions, onSearch, selectedKeys }) => (
+          <div>
             <button
-              data-testid={`search-dropdown-search-${label}`}
-              onClick={() => onSearch('pii')}>
-              Search {label}
+              data-testid={`search-dropdown-${label}`}
+              onClick={() => onChange([{ key: 'tag1', label: 'Tag 1' }])}>
+              {label} SearchDropdown
             </button>
-          )}
-          {selectedKeys
-            .map((option: SearchDropdownOption) => option.label)
-            .join(', ')}
-        </div>
-      ))
+            <button
+              data-testid={`search-dropdown-open-${label}`}
+              onClick={() => onGetInitialOptions()}>
+              Open {label}
+            </button>
+            {onSearch && (
+              <button
+                data-testid={`search-dropdown-search-${label}`}
+                onClick={() => onSearch('pii')}>
+                Search {label}
+              </button>
+            )}
+            {selectedKeys
+              .map((option: SearchDropdownOption) => option.label)
+              .join(', ')}
+          </div>
+        )
+      )
 );
 jest.mock('../../../utils/AdvancedSearchUtils', () => {
   return {
@@ -862,12 +869,16 @@ describe('DataQualityDashboard', () => {
       expect(mockSearchQuery).not.toHaveBeenCalled();
     });
 
-    it('calls tier/tag/glossary APIs when hideFilterBar is false (default)', async () => {
+    it('does not fetch filter options on mount when the filter bar is shown', async () => {
       render(<DataQualityDashboard />, { wrapper: MemoryRouter });
 
       await waitFor(() => {
-        expect(mockSearchQuery).toHaveBeenCalled();
+        expect(
+          screen.getByTestId('dq-dashboard-container')
+        ).toBeInTheDocument();
       });
+
+      expect(mockSearchQuery).not.toHaveBeenCalled();
     });
   });
 
@@ -1089,108 +1100,6 @@ describe('DataQualityDashboard', () => {
       ).toBeInTheDocument();
     });
 
-    it('does not fetch Tier or Certification when both are in hiddenFilters', async () => {
-      render(
-        <DataQualityDashboard hiddenFilters={['tier', 'certification']} />,
-        { wrapper: MemoryRouter }
-      );
-
-      await waitFor(() => {
-        expect(
-          screen.getByTestId('dq-dashboard-container')
-        ).toBeInTheDocument();
-      });
-
-      expect(mockSearchQuery).not.toHaveBeenCalledWith(
-        expect.objectContaining({
-          filters: 'disabled:false AND classification.name:Tier',
-        })
-      );
-      expect(mockSearchQuery).not.toHaveBeenCalledWith(
-        expect.objectContaining({
-          filters: 'disabled:false AND classification.name:Certification',
-        })
-      );
-    });
-
-    it('fetches Certification but not Tier when tier is in hiddenFilters', async () => {
-      render(<DataQualityDashboard hiddenFilters={['tier']} />, {
-        wrapper: MemoryRouter,
-      });
-
-      await waitFor(() => {
-        expect(mockSearchQuery).toHaveBeenCalledWith(
-          expect.objectContaining({
-            filters: 'disabled:false AND classification.name:Certification',
-          })
-        );
-      });
-
-      expect(mockSearchQuery).not.toHaveBeenCalledWith(
-        expect.objectContaining({
-          filters: 'disabled:false AND classification.name:Tier',
-        })
-      );
-    });
-
-    it('fetches Tier but not Certification when certification is in hiddenFilters', async () => {
-      render(<DataQualityDashboard hiddenFilters={['certification']} />, {
-        wrapper: MemoryRouter,
-      });
-
-      await waitFor(() => {
-        expect(mockSearchQuery).toHaveBeenCalledWith(
-          expect.objectContaining({
-            filters: 'disabled:false AND classification.name:Tier',
-          })
-        );
-      });
-
-      expect(mockSearchQuery).not.toHaveBeenCalledWith(
-        expect.objectContaining({
-          filters: 'disabled:false AND classification.name:Certification',
-        })
-      );
-    });
-
-    it('does not call tag search API when tags is in hiddenFilters', async () => {
-      render(
-        <DataQualityDashboard hiddenFilters={['tags', 'dataProducts']} />,
-        {
-          wrapper: MemoryRouter,
-        }
-      );
-
-      await waitFor(() => {
-        expect(
-          screen.getByTestId('dq-dashboard-container')
-        ).toBeInTheDocument();
-      });
-
-      // tier + certification + glossaryTerms fetches run — searchQuery called 3x
-      expect(mockSearchQuery).toHaveBeenCalledTimes(3);
-    });
-
-    it('does not call glossary term search API when glossaryTerms is in hiddenFilters', async () => {
-      render(
-        <DataQualityDashboard
-          hiddenFilters={['glossaryTerms', 'dataProducts']}
-        />,
-        {
-          wrapper: MemoryRouter,
-        }
-      );
-
-      await waitFor(() => {
-        expect(
-          screen.getByTestId('dq-dashboard-container')
-        ).toBeInTheDocument();
-      });
-
-      // tier + certification + tags fetches run — searchQuery called 3x
-      expect(mockSearchQuery).toHaveBeenCalledTimes(3);
-    });
-
     it('hideFilterBar is a hard override — hides the entire bar even when hiddenFilters is set', () => {
       render(<DataQualityDashboard hideFilterBar hiddenFilters={['tags']} />, {
         wrapper: MemoryRouter,
@@ -1390,13 +1299,15 @@ describe('DataQualityDashboard', () => {
     });
   });
 
-  describe('wildcard query fix in fetchTagOptions and fetchGlossaryTermOptions', () => {
+  describe('wildcard query fix in fetchTagOptions', () => {
     beforeEach(() => {
       jest.clearAllMocks();
     });
 
-    it('calls searchQuery with bare wildcard (*) on mount — not triple-star (***)', async () => {
+    it('calls searchQuery with bare wildcard (*) when a dropdown opens — not triple-star (***)', async () => {
       render(<DataQualityDashboard />, { wrapper: MemoryRouter });
+
+      fireEvent.click(screen.getByTestId('search-dropdown-open-label.tag'));
 
       await waitFor(() => {
         expect(mockSearchQuery).toHaveBeenCalled();
@@ -1410,7 +1321,7 @@ describe('DataQualityDashboard', () => {
           (args[0] as Record<string, unknown>).query === '***'
       );
 
-      expect(wildcardCalls.length).toBeGreaterThanOrEqual(4); // tags + glossaryTerms + data products + certification
+      expect(wildcardCalls).toHaveLength(1);
       expect(tripleStarCalls).toHaveLength(0);
     });
 

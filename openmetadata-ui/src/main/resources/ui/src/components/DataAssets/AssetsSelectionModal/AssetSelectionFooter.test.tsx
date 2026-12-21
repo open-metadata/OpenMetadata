@@ -122,6 +122,27 @@ describe('AssetSelectionFooter', () => {
     expect(screen.getByTestId('save-btn')).toBeDisabled();
   });
 
+  it('should disable cancel button while a saved change waits to be indexed', () => {
+    render(
+      <AssetSelectionFooter
+        {...defaultProps}
+        isRefreshPending
+        isSaveLoading
+        selectedCount={1}
+      />
+    );
+
+    expect(screen.getByTestId('cancel-btn')).toBeDisabled();
+  });
+
+  it('should keep cancel enabled while the save request is in flight', () => {
+    render(
+      <AssetSelectionFooter {...defaultProps} isSaveLoading selectedCount={1} />
+    );
+
+    expect(screen.getByTestId('cancel-btn')).toBeEnabled();
+  });
+
   it('should disable save button when hasAssetJobResponse is true', () => {
     render(
       <AssetSelectionFooter

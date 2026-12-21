@@ -139,9 +139,7 @@ public final class VectorSearchMemoryAccess {
     final JsonNode response =
         JsonUtils.readTree(index.executeGenericRequest("POST", "/" + target + "/_search", probe));
     final JsonNode hits = response.path("hits").path("hits");
-    if (response.path("timed_out").asBoolean()
-        || response.path("_shards").path("failed").asInt() > 0
-        || !hits.isArray()) {
+    if (VectorSearchCompleteness.isPartial(response) || !hits.isArray()) {
       throw new IllegalStateException("Incomplete file memory anchor search");
     }
     final Set<String> candidates = candidateAnchors(hits);

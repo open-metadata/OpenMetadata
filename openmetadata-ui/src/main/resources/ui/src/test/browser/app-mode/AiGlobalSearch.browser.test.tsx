@@ -71,19 +71,21 @@ const TABLE = {
 
 const DOMAIN_DOC = { ...DOMAIN, entityType: 'domain' };
 
-/** Data assets are the `dataAsset` alias; `all` holds every type. */
+/**
+ * Data assets are the `dataAsset` alias; `all` holds every type. Every other
+ * type is searched on its own index (ADR:2026-12-14-ai-mode-global-search-shows-sections-as-they-land).
+ */
 const CORPUS: SearchCorpus = {
   dataAsset: [TABLE],
   table: [TABLE],
+  glossaryTerm: [TERM],
+  domain: [DOMAIN_DOC],
   all: [TABLE, TERM, DOMAIN_DOC],
 };
 
 /**
- * What the search modal reads: hits from `CORPUS` (narrowed by each
- * request's entity-type filter), per index, the entity-type counts its
- * tabs come from, and no values for the Data assets tab's filters. A
- * destination page's handlers answer some searches too, so a test serves
- * this again before searching on such a page.
+ * The modal discovers non-asset types from counts on `all`, then fetches
+ * their rows from each type's own index.
  */
 const serveGlobalSearch = () => {
   const searches = serveSearch(CORPUS, undefined, { applyQueryFilter: true });
@@ -172,17 +174,14 @@ describe('AI mode global search', suiteTimeout(150_000), () => {
   });
 
   test('glossary term and domain hits open their own pages', async () => {
-    let searches = serveGlobalSearch();
+    const searches = serveGlobalSearch();
     await mountHome();
 
     await searchFor(TERM_NAME, TERM.id);
 
     expect(
       searches.some(
-        (q) =>
-          q.get('index') === 'all' &&
-          q.get('q') === TERM_NAME &&
-          (q.get('query_filter') ?? '').includes('glossaryTerm')
+        (q) => q.get('index') === 'glossaryTerm' && q.get('q') === TERM_NAME
       )
     ).toBe(true);
 
@@ -192,16 +191,11 @@ describe('AI mode global search', suiteTimeout(150_000), () => {
     await expectOnPage(`/glossary/${TERM.fullyQualifiedName}`);
     await waitForTermHeader();
 
-    // The term page answers `index=all` searches itself.
-    searches = serveGlobalSearch();
     await searchFor(DOMAIN.name, DOMAIN.id);
 
     expect(
       searches.some(
-        (q) =>
-          q.get('index') === 'all' &&
-          q.get('q') === DOMAIN.name &&
-          (q.get('query_filter') ?? '').includes('"domain"')
+        (q) => q.get('index') === 'domain' && q.get('q') === DOMAIN.name
       )
     ).toBe(true);
 
@@ -293,7 +287,7 @@ describe('AI mode global search', suiteTimeout(150_000), () => {
     mountApp(url, DefaultAppMode.AI);
     await waitForTermHeader();
 
-    // The term page answers `index=all` searches itself.
+    // Count only searches issued after the reload.
     const searches = serveGlobalSearch();
     const input = await openSearch();
     await userEvent.click(row(TERM_NAME));
@@ -301,7 +295,11 @@ describe('AI mode global search', suiteTimeout(150_000), () => {
     await expect.element(input).toHaveValue(TERM_NAME);
     await expect.element(row(TERM.id)).toBeVisible();
 
-    expect(searches.some((q) => q.get('q') === TERM_NAME)).toBe(true);
+    expect(
+      searches.some(
+        (q) => q.get('index') === 'glossaryTerm' && q.get('q') === TERM_NAME
+      )
+    ).toBe(true);
   });
 
   test('a page the user visited opens again from recently viewed', async () => {

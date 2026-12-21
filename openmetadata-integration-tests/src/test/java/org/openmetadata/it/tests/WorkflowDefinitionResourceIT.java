@@ -17,6 +17,7 @@ import static org.openmetadata.service.util.RestUtil.PENDING_CHANGE_HEADER;
 import static org.openmetadata.service.util.TestUtils.simulateWork;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -50,6 +51,7 @@ import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
@@ -88,6 +90,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junitpioneer.jupiter.RetryingTest;
 import org.openmetadata.it.bootstrap.SharedEntities;
@@ -125,8 +128,10 @@ import org.openmetadata.schema.api.services.CreateDashboardService;
 import org.openmetadata.schema.api.services.CreateDatabaseService;
 import org.openmetadata.schema.api.services.CreateDatabaseService.DatabaseServiceType;
 import org.openmetadata.schema.api.services.DatabaseConnection;
+import org.openmetadata.schema.api.tasks.BulkTaskOperation;
 import org.openmetadata.schema.api.tasks.CreateTask;
 import org.openmetadata.schema.api.tasks.CreateTaskComment;
+import org.openmetadata.schema.api.tasks.Payload;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -178,6 +183,9 @@ import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestPlatform;
 import org.openmetadata.schema.type.APIRequestMethod;
 import org.openmetadata.schema.type.ApiConnection;
+import org.openmetadata.schema.type.BulkTaskOperationParams;
+import org.openmetadata.schema.type.BulkTaskOperationResult;
+import org.openmetadata.schema.type.BulkTaskOperationType;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -191,6 +199,7 @@ import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskEntityType;
+import org.openmetadata.schema.type.TaskResolution;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.type.api.BulkAssets;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -218,9 +227,11 @@ import org.openmetadata.service.governance.workflows.elements.nodes.automatedTas
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
 import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
+import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.util.EntityUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -6932,6 +6943,13 @@ public class WorkflowDefinitionResourceIT {
         .atMost(Duration.ofMinutes(1))
         .until(() -> flowableTaskCount(approval) == tables.size());
 
+    // Both children share this catalog approval. A sibling on the same run and asset
+    // cannot identify which child, if any, is waiting on an overwritten ID.
+    String runId = approval.getWorkflowInstanceId().toString();
+    List<String> processes = processInstanceIdsForBusinessKey(runId);
+    closeThroughApi(client, approvalWithoutRuntimeLink(approval, approval.getAbout()));
+    assertEquals(processes, processInstanceIdsForBusinessKey(runId));
+    assertEquals(tables.size(), flowableTaskCount(approval));
     closeThroughApi(client, approval);
 
     assertEquals(0, flowableTaskCount(approval), "No process is left waiting on the closed task");
@@ -6955,8 +6973,11 @@ public class WorkflowDefinitionResourceIT {
    * Two approvals waiting in parallel branches of one run belong to the same process. Closing one
    * ends that process, so the other approval cannot be decided any more and is closed with it.
    */
-  @Test
-  void test_closingOneOfParallelApprovalsClosesItsSibling(TestNamespace ns) throws Exception {
+  @ParameterizedTest
+  @CsvSource({"false, true", "false, false", "true, true", "true, false"})
+  void test_closingOneOfParallelApprovalsClosesItsSibling(
+      boolean statusChangeDuringReview, boolean closeTaskNamedByProcess, TestNamespace ns)
+      throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
     SharedEntities shared = SharedEntities.get();
     ensureWorkflowEventConsumerIsActive(client);
@@ -7012,35 +7033,139 @@ public class WorkflowDefinitionResourceIT {
             .classifications()
             .create(
                 new CreateClassification()
-                    .withName(
-                        ns.prefix("parallel")
-                            .substring(0, Math.min(25, ns.prefix("parallel").length())))
+                    .withName(ns.shortPrefix("parallel"))
                     .withDescription("Classification for parallel approvals"));
+    Classification otherClassification =
+        client
+            .classifications()
+            .create(
+                new CreateClassification()
+                    .withName(ns.shortPrefix("control"))
+                    .withDescription("Second classification for approvals of same-named tags"));
+    List<Task> controls =
+        createTagWithParallelApprovals(client, otherClassification, "parallelApprovalTag");
+    List<Task> approvals =
+        createTagWithParallelApprovals(client, classification, "parallelApprovalTag");
+    String workflowInstanceId = approvals.getFirst().getWorkflowInstanceId().toString();
+    await("both approval branches committed")
+        .atMost(Duration.ofSeconds(30))
+        .until(() -> approvals.stream().anyMatch(task -> flowableTaskCount(task) == 2));
+
+    // The run matches, but the same-named tag belongs to a different classification.
+    List<String> processes = processInstanceIdsForBusinessKey(workflowInstanceId);
+    closeThroughApi(
+        client, approvalWithoutRuntimeLink(approvals.getFirst(), controls.getFirst().getAbout()));
+    assertEquals(processes, processInstanceIdsForBusinessKey(workflowInstanceId));
+
+    Task closing =
+        approvals.stream()
+            .filter(task -> (flowableTaskCount(task) > 0) == closeTaskNamedByProcess)
+            .findFirst()
+            .orElseThrow();
+    Task sibling =
+        approvals.stream()
+            .filter(task -> !task.getId().equals(closing.getId()))
+            .findFirst()
+            .orElseThrow();
+    if (statusChangeDuringReview) {
+      TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+      CompletableFuture<Void> statusChange;
+      try (TaskResolutionScope ignored = TaskResolutionScope.open(sibling.getId())) {
+        statusChange =
+            CompletableFuture.runAsync(
+                () ->
+                    tasks.executeInTransaction(
+                        () -> {
+                          tasks.closeApprovalTasksForEntity(
+                              closing.getAbout(), "admin", "Tag left review");
+                          return null;
+                        }));
+        await("the status change committed its cancellation")
+            .atMost(Duration.ofSeconds(30))
+            .until(
+                () ->
+                    client.tasks().get(closing.getId().toString()).getStatus()
+                        == TaskEntityStatus.Cancelled);
+        assertEquals(
+            TaskEntityStatus.Open, client.tasks().get(sibling.getId().toString()).getStatus());
+        assertFalse(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
+        // The reviewer has completed the engine step and still has to record the decision.
+        tasks.resolveTask(
+            sibling,
+            new TaskResolution()
+                .withType(TaskResolutionType.Rejected)
+                .withResolvedBy(shared.USER1_REF)
+                .withResolvedAt(System.currentTimeMillis()),
+            shared.USER1.getName());
+      }
+      statusChange.get(1, TimeUnit.MINUTES);
+    } else {
+      closeThroughApi(client, closing);
+    }
+    Task decidedSibling = client.tasks().get(sibling.getId().toString(), "resolution");
+    assertEquals(
+        statusChangeDuringReview ? TaskEntityStatus.Rejected : TaskEntityStatus.Cancelled,
+        decidedSibling.getStatus());
+    if (statusChangeDuringReview) {
+      assertEquals(shared.USER1.getId(), decidedSibling.getResolution().getResolvedBy().getId());
+    }
+    assertEquals(
+        TaskEntityStatus.Cancelled, client.tasks().get(closing.getId().toString()).getStatus());
+    assertTrue(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
+    ChangeRequestITSupport.awaitWorkflowInstanceOf(
+        closing, WorkflowInstance.WorkflowStatus.CANCELLED);
+    assertTrue(
+        listOpenApprovalTasks(client, closing.getAbout().getFullyQualifiedName())
+            .getData()
+            .isEmpty());
+    for (Task control : controls) {
+      assertEquals(
+          TaskEntityStatus.Open, client.tasks().get(control.getId().toString()).getStatus());
+    }
+    assertFalse(
+        processInstanceIdsForBusinessKey(controls.getFirst().getWorkflowInstanceId().toString())
+            .isEmpty());
+  }
+
+  private List<Task> createTagWithParallelApprovals(
+      OpenMetadataClient client, Classification classification, String tagName) {
     Tag tag =
         client
             .tags()
             .create(
                 new CreateTag()
-                    .withName("parallelApprovalTag")
+                    .withName(tagName)
                     .withClassification(classification.getFullyQualifiedName())
                     .withDescription("Tag approved in two parallel branches"));
-    List<Task> approvals =
-        await("two parallel approval tasks for " + tag.getFullyQualifiedName())
-            .atMost(Duration.ofMinutes(2))
-            .pollInterval(Duration.ofSeconds(1))
-            .ignoreExceptions()
-            .until(
-                () -> listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData(),
-                tasks -> tasks.size() == 2);
-    String workflowInstanceId = approvals.get(0).getWorkflowInstanceId().toString();
+    return await("two parallel approval tasks for " + tag.getFullyQualifiedName())
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () -> listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData(),
+            tasks -> tasks.size() == 2);
+  }
 
-    closeThroughApi(client, approvals.get(0));
-
-    assertTrue(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
-    assertTrue(listOpenApprovalTasks(client, tag.getFullyQualifiedName()).getData().isEmpty());
-    assertEquals(
-        TaskEntityStatus.Cancelled,
-        client.tasks().get(approvals.get(1).getId().toString()).getStatus());
+  private Task approvalWithoutRuntimeLink(Task source, EntityReference about) {
+    TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    final long now = System.currentTimeMillis();
+    Task unlinked =
+        tasks.create(
+            null,
+            new Task()
+                .withId(UUID.randomUUID())
+                .withCategory(TaskCategory.Approval)
+                .withType(source.getType())
+                .withCreatedAt(now)
+                .withCreatedBy(SharedEntities.get().USER1_REF)
+                .withAbout(about)
+                .withAssignees(source.getAssignees())
+                .withWorkflowDefinitionId(source.getWorkflowDefinitionId())
+                .withWorkflowInstanceId(source.getWorkflowInstanceId())
+                .withUpdatedBy("admin")
+                .withUpdatedAt(now));
+    assertEquals(0, flowableTaskCount(unlinked));
+    return unlinked;
   }
 
   private Task closeThroughApi(OpenMetadataClient client, Task task) throws IOException {
@@ -7183,6 +7308,7 @@ public class WorkflowDefinitionResourceIT {
     // concurrent change; the term is quiet once it waits on that review.
     awaitGlossaryTermStatus(client, term, EntityStatus.IN_REVIEW);
 
+    final Task statusReview = awaitOwnApprovalTask(client, term);
     String hookWorkflowId =
         deployHookWorkflow(
             client, "glossaryTerm", term.getFullyQualifiedName(), List.of("description"));
@@ -7209,6 +7335,15 @@ public class WorkflowDefinitionResourceIT {
     JsonNode request = onlyChangeRequest(client, term.getId());
     assertEquals("Pending", request.get("status").asText());
     assertEquals("admin", request.get("requestedBy").asText());
+
+    approve(statusReview);
+    awaitGlossaryTermStatus(client, term, EntityStatus.APPROVED);
+    assertEquals(
+        TaskEntityStatus.Approved, client.tasks().get(statusReview.getId().toString()).getStatus());
+    assertEquals(
+        TaskEntityStatus.Open, client.tasks().get(gateTask.getId().toString()).getStatus());
+    assertEquals("Pending", changeRequest(request.get("id").asText()).get("status").asText());
+    assertEquals(published, termById(term).getDescription());
   }
 
   @Test
@@ -18237,6 +18372,848 @@ public class WorkflowDefinitionResourceIT {
                 assertEquals(
                     EntityStatus.APPROVED,
                     admin.domains().get(domain.getId().toString()).getEntityStatus()));
+  }
+
+  /**
+   * A lifecycle playbook whose owners approve moving the asset to In Review then Approved, and that
+   * offers Deprecated on request with the owners approving: name, entity filter and entity type.
+   */
+  private static final String DEPRECATE_ON_REQUEST_PLAYBOOK =
+      """
+      {
+        "name": "%1$s",
+        "description": "Lifecycle playbook with an onboarding approval and on-request transitions",
+        "trigger": {
+          "type": "eventBasedEntity",
+          "config": {
+            "entityTypes": ["%3$s"],
+            "events": ["Created", "Updated"],
+            "exclude": ["entityStatus"],
+            "filter": {"%3$s": %2$s}
+          },
+          "output": ["relatedEntity", "updatedBy"]
+        },
+        "nodes": [
+          {"name": "start", "type": "startEvent", "subType": "startEvent"},
+          {"name": "Onboard", "type": "userTask", "subType": "userApprovalTask",
+           "config": {"assignees": {"addOwners": true, "emptyAssigneeStrategy": "wait"},
+                      "approvalThreshold": 1, "rejectionThreshold": 1,
+                      "lifecycleMove": {"stage": "Draft", "targetStage": "Approved"}},
+           "inputNamespaceMap": {"relatedEntity": "global"}, "output": ["updatedBy"]},
+          {"name": "SetApproved", "type": "automatedTask", "subType": "setEntityAttributeTask",
+           "config": {"fieldName": "status", "fieldValue": "Approved"},
+           "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "Onboard"}},
+          {"name": "end", "type": "endEvent", "subType": "endEvent"}
+        ],
+        "edges": [
+          {"from": "start", "to": "Onboard"},
+          {"from": "Onboard", "to": "SetApproved", "condition": "approve"},
+          {"from": "Onboard", "to": "end", "condition": "reject"},
+          {"from": "SetApproved", "to": "end"}
+        ],
+        "config": {
+          "storeStageStatus": true,
+          "lifecycle": {"version": 1, "entityType": "%3$s", "gates": [], "transitions": %4$s}
+        }
+      }""";
+
+  private static final String DEFAULT_TRANSITIONS =
+      """
+      [{"to": "Deprecated", "trigger": "onRequest", "approval": {"assignees": ["owners"]}},
+       {"from": ["Approved"], "to": "In Review", "trigger": "onRequest",
+        "approval": {"assignees": ["owners"]}}]""";
+
+  // Moves a Draft asset to In Review on every run; requests move it to Rejected and back to Draft.
+  private static final String DRAFT_TO_REVIEW_PLAYBOOK =
+      """
+      {
+        "name": "%1$s",
+        "description": "Lifecycle playbook that moves Draft assets to In Review",
+        "trigger": {
+          "type": "eventBasedEntity",
+          "config": {
+            "entityTypes": ["%3$s"],
+            "events": ["Created", "Updated"],
+            "exclude": ["entityStatus"],
+            "filter": {"%3$s": %2$s}
+          },
+          "output": ["relatedEntity", "updatedBy"]
+        },
+        "nodes": [
+          {"name": "start", "type": "startEvent", "subType": "startEvent"},
+          {"name": "InDraft", "type": "automatedTask", "subType": "checkEntityAttributesTask",
+           "config": {"rules": "{\\"==\\":[{\\"var\\":\\"entityStatus\\"},\\"Draft\\"]}"},
+           "inputNamespaceMap": {"relatedEntity": "global"}},
+          {"name": "SetInReview", "type": "automatedTask", "subType": "setEntityAttributeTask",
+           "config": {"fieldName": "status", "fieldValue": "In Review"},
+           "inputNamespaceMap": {"relatedEntity": "global", "updatedBy": "global"}},
+          {"name": "end", "type": "endEvent", "subType": "endEvent"}
+        ],
+        "edges": [
+          {"from": "start", "to": "InDraft"},
+          {"from": "InDraft", "to": "SetInReview", "condition": "true"},
+          {"from": "InDraft", "to": "end", "condition": "false"},
+          {"from": "SetInReview", "to": "end"}
+        ],
+        "config": {
+          "storeStageStatus": true,
+          "lifecycle": {"version": 1, "entityType": "%3$s", "gates": [], "transitions": %4$s}
+        }
+      }""";
+
+  @Test
+  @Order(224)
+  void test_approvedStatusRequestMovesTheAssetAndEndsItsOnboardingApproval(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    WorkflowDefinition playbook = deployDeprecateOnRequestPlaybook(admin, ns, "deprecateApproved");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("deprecateApproved"));
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+
+    Task request = requestStatus(admin, domain, "Deprecated", "Replaced by a newer domain");
+    assertEquals(
+        List.of("shared_user1"),
+        request.getAssignees().stream().map(EntityReference::getName).toList());
+    ownerClient
+        .tasks()
+        .resolve(
+            request.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    await("the approved request to deprecate the domain and end its onboarding approval")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              assertEquals(
+                  EntityStatus.DEPRECATED,
+                  admin.domains().get(domain.getId().toString()).getEntityStatus());
+              assertNotEquals(
+                  TaskEntityStatus.Open,
+                  admin.tasks().get(onboarding.getId().toString()).getStatus());
+            });
+    assertEquals(List.of(), requestableStages(admin, Entity.DOMAIN, domain.getId()));
+  }
+
+  @Test
+  @Order(225)
+  void test_rejectedStatusRequestLeavesTheStageAndTheOnboardingApproval(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    WorkflowDefinition playbook = deployDeprecateOnRequestPlaybook(admin, ns, "deprecateRejected");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("deprecateRejected"));
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+    EntityStatus before = admin.domains().get(domain.getId().toString()).getEntityStatus();
+
+    Task request = requestStatus(admin, domain, "Deprecated", "No longer used");
+    ownerClient
+        .tasks()
+        .resolve(
+            request.getId().toString(),
+            new ResolveTask()
+                .withResolutionType(TaskResolutionType.Rejected)
+                .withComment("Still in use"));
+
+    await("the rejected request to close")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () ->
+                assertNotEquals(
+                    TaskEntityStatus.Open,
+                    admin.tasks().get(request.getId().toString()).getStatus()));
+    assertEquals(before, admin.domains().get(domain.getId().toString()).getEntityStatus());
+    assertEquals(
+        TaskEntityStatus.Open, admin.tasks().get(onboarding.getId().toString()).getStatus());
+  }
+
+  @Test
+  @Order(226)
+  void test_statusRequestForAStageTheLifecycleDoesNotOfferIsRejected(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "archiveUnoffered");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("archiveUnoffered"));
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> requestStatus(admin, domain, "Archived", "Archive it"));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("does not offer Archived on request"));
+  }
+
+  @Test
+  @Order(227)
+  void test_secondStatusRequestWhileOneIsOpenIsRejected(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "requestTwice");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("requestTwice"));
+    requestStatus(admin, domain, "Deprecated", "First request");
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> requestStatus(admin, domain, "Deprecated", "Second request"));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("already has an open status request"));
+  }
+
+  @Test
+  @Order(228)
+  void test_requestableStagesFollowTheLifecycleThatOwnsTheEntity(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "requestOffered");
+    Domain offered = domainOwnedByUser1(admin, ns.shortPrefix("requestOffered"));
+    Domain notOffered = domainOwnedByUser1(admin, ns.shortPrefix("requestNotOffered"));
+
+    assertEquals(List.of("Deprecated"), requestableStages(admin, Entity.DOMAIN, offered.getId()));
+    assertEquals(List.of(), requestableStages(admin, Entity.DOMAIN, notOffered.getId()));
+    OpenMetadataException missing =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> requestableStages(admin, Entity.DOMAIN, UUID.randomUUID()));
+    assertEquals(404, missing.getStatusCode());
+  }
+
+  @Test
+  @Order(229)
+  void test_withdrawnStatusRequestCanBeRaisedAgain(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "requestWithdrawn");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("requestWithdrawn"));
+    Task request = requestStatus(admin, domain, "Deprecated", "Raised by mistake");
+
+    admin.tasks().close(request.getId().toString(), "Withdrawn");
+
+    assertNotEquals(
+        TaskEntityStatus.Open, admin.tasks().get(request.getId().toString()).getStatus());
+    Task again = requestStatus(admin, domain, "Deprecated", "Raised again");
+    assertEquals(TaskEntityStatus.Open, again.getStatus());
+  }
+
+  @Test
+  @Order(230)
+  void test_statusRequestIsDecidedAsRequested(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    deployDeprecateOnRequestPlaybook(admin, ns, "decidedAsRequested");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("decidedAsRequested"));
+    Task request = requestStatus(admin, domain, "Deprecated", "No longer used");
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                ownerClient
+                    .tasks()
+                    .resolve(
+                        request.getId().toString(),
+                        new ResolveTask()
+                            .withResolutionType(TaskResolutionType.Approved)
+                            .withPayload(
+                                new Payload().withAdditionalProperty("newStatus", "Archived"))));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("decided as requested"));
+    assertEquals(TaskEntityStatus.Open, admin.tasks().get(request.getId().toString()).getStatus());
+  }
+
+  @Test
+  @Order(231)
+  void test_statusRequestRaisedByTheOnlyOwnerGoesToTheAdmins(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "requestedByOwner");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("requestedByOwner"));
+
+    Task request =
+        requestStatus(SdkClients.user1Client(), domain, "Deprecated", "Moved to another domain");
+
+    List<String> approvers = request.getAssignees().stream().map(EntityReference::getName).toList();
+    assertFalse(approvers.contains("shared_user1"));
+    assertTrue(approvers.contains("admin"));
+  }
+
+  @Test
+  @Order(232)
+  void test_aTransitionIsOfferedOnlyFromItsStagesAndMovesTheAssetBackOntoThePath(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    WorkflowDefinition playbook = deployDeprecateOnRequestPlaybook(admin, ns, "reopened");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("reopened"));
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+
+    assertEquals(List.of("Deprecated"), requestableStages(admin, Entity.DOMAIN, domain.getId()));
+    OpenMetadataException notYet =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> requestStatus(admin, domain, "In Review", "Reopen it"));
+    assertEquals(400, notYet.getStatusCode());
+
+    ownerClient
+        .tasks()
+        .resolve(
+            onboarding.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+    await("the onboarding approval to approve the domain")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(
+            () ->
+                admin.domains().get(domain.getId().toString()).getEntityStatus()
+                    == EntityStatus.APPROVED);
+    assertEquals(
+        List.of("Deprecated", "In Review"),
+        requestableStages(admin, Entity.DOMAIN, domain.getId()));
+
+    Task reopen = requestStatus(admin, domain, "In Review", "Definitions changed, review again");
+    ownerClient
+        .tasks()
+        .resolve(
+            reopen.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    await("the approved request to move the domain back to In Review")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(
+            () ->
+                admin.domains().get(domain.getId().toString()).getEntityStatus()
+                    == EntityStatus.IN_REVIEW);
+    assertEquals(List.of("Deprecated"), requestableStages(admin, Entity.DOMAIN, domain.getId()));
+  }
+
+  @Test
+  @Order(233)
+  void test_aStatusRequestIsOfferedAndAcceptedOnlyWhileItsConditionsHold(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployPlaybook(
+        admin,
+        ns,
+        "retireWhenNoted",
+        DEPRECATE_ON_REQUEST_PLAYBOOK,
+        """
+        [{"to": "Archived", "trigger": "onRequest", "approval": {"assignees": ["owners"]},
+          "conditions": "{\\"in\\":[\\"retire\\",{\\"var\\":\\"description\\"}]}"}]""");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("retireWhenNoted"));
+
+    assertEquals(List.of(), requestableStages(admin, Entity.DOMAIN, domain.getId()));
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> requestStatus(admin, domain, "Archived", "Archive it"));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("does not meet the conditions"));
+
+    Domain noted = admin.domains().get(domain.getId().toString());
+    noted.setDescription("Scheduled to retire next quarter");
+    admin.domains().update(noted.getId().toString(), noted);
+
+    assertEquals(List.of("Archived"), requestableStages(admin, Entity.DOMAIN, domain.getId()));
+    assertEquals(
+        TaskEntityStatus.Open, requestStatus(admin, domain, "Archived", "Retiring").getStatus());
+  }
+
+  @Test
+  @Order(234)
+  void test_anApprovedRequestMovesTheAssetAndTheLifecycleCarriesOnAtOnce(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    deployPlaybook(
+        admin,
+        ns,
+        "reworked",
+        DRAFT_TO_REVIEW_PLAYBOOK,
+        """
+        [{"to": "Rejected", "trigger": "onRequest", "approval": {"assignees": ["owners"]}},
+         {"from": ["Rejected"], "to": "Draft", "trigger": "onRequest",
+          "approval": {"assignees": ["owners"]}}]""");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("reworked"));
+    approveRequest(ownerClient, requestStatus(admin, domain, "Rejected", "Not ready"));
+    awaitStage(admin, domain, EntityStatus.REJECTED);
+
+    approveRequest(ownerClient, requestStatus(admin, domain, "Draft", "Rework it"));
+
+    // The approved move lands on Draft, and the lifecycle runs again from there without any edit:
+    // its Draft step moves the domain on to In Review.
+    awaitStage(admin, domain, EntityStatus.IN_REVIEW);
+  }
+
+  @Test
+  @Order(235)
+  void test_aStatusRequestIsRefusedOnceTheAssetHasMovedSinceItWasRaised(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    WorkflowDefinition playbook = deployDeprecateOnRequestPlaybook(admin, ns, "movedSince");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("movedSince"));
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+    Task request = requestStatus(admin, domain, "Deprecated", "Raised before approval");
+
+    approveRequest(ownerClient, onboarding);
+    awaitStage(admin, domain, EntityStatus.APPROVED);
+
+    // The request was raised from the earlier stage, so its approvers are that transition's; the
+    // asset has moved since, so a new request has to go to the approvers of the stage it is in now.
+    OpenMetadataException refused =
+        assertThrows(OpenMetadataException.class, () -> approveRequest(ownerClient, request));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("has moved"));
+    assertEquals(
+        EntityStatus.APPROVED, admin.domains().get(domain.getId().toString()).getEntityStatus());
+  }
+
+  @Test
+  @Order(236)
+  void test_aStatusRequestIsDecidedOnlyByTheApproversItsTransitionNames(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    EntityReference approver = admin.users().getByName("shared_user2").getEntityReference();
+    deployPlaybook(
+        admin,
+        ns,
+        "namedApprover",
+        DEPRECATE_ON_REQUEST_PLAYBOOK,
+        """
+        [{"to": "Deprecated", "trigger": "onRequest",
+          "approval": {"assignees": [], "candidates": [{"id": "%s", "type": "user"}]}}]"""
+            .formatted(approver.getId()));
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("namedApprover"));
+    Task request = requestStatus(admin, domain, "Deprecated", "Replaced by a new domain");
+
+    // The owner may edit the domain but is not one of the transition's approvers.
+    OpenMetadataException notAssigned =
+        assertThrows(
+            OpenMetadataException.class, () -> approveRequest(SdkClients.user1Client(), request));
+    assertEquals(403, notAssigned.getStatusCode());
+
+    // Nor can the owner make themselves an approver: only an admin reassigns a status request.
+    EntityReference owner = admin.users().getByName("shared_user1").getEntityReference();
+    OpenMetadataException notReassignable =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                SdkClients.user1Client()
+                    .tasks()
+                    .patch(
+                        request.getId(),
+                        MAPPER.readTree(
+                            """
+                            [{"op": "add", "path": "/assignees/-",
+                              "value": {"id": "%s", "type": "user"}}]"""
+                                .formatted(owner.getId()))));
+    assertEquals(400, notReassignable.getStatusCode());
+    assertTrue(notReassignable.getMessage().contains("Only an admin can reassign"));
+    BulkTaskOperationResult bulkAssign =
+        SdkClients.user1Client()
+            .getHttpClient()
+            .execute(
+                HttpMethod.POST,
+                "/v1/tasks/bulk",
+                new BulkTaskOperation()
+                    .withTaskIds(List.of(request.getId().toString()))
+                    .withOperation(BulkTaskOperationType.Assign)
+                    .withParams(
+                        new BulkTaskOperationParams()
+                            .withAssignees(List.of(owner.getFullyQualifiedName()))),
+                BulkTaskOperationResult.class);
+    assertEquals(0, bulkAssign.getSuccessful());
+    assertEquals(1, bulkAssign.getFailed());
+    assertEquals(
+        List.of(approver.getId()),
+        admin.tasks().get(request.getId().toString(), "assignees").getAssignees().stream()
+            .map(EntityReference::getId)
+            .toList());
+
+    // The named approver decides it without being able to edit the domain.
+    approveRequest(SdkClients.user2Client(), request);
+    awaitStage(admin, domain, EntityStatus.DEPRECATED);
+  }
+
+  @Test
+  @Order(237)
+  void test_aRaisedStatusRequestCannotBeEdited(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "editedRequest");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("editedRequest"));
+    Task request = requestStatus(admin, domain, "Deprecated", "No longer used");
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                admin
+                    .tasks()
+                    .patch(
+                        request.getId(),
+                        MAPPER.readTree(
+                            """
+                            [{"op": "replace", "path": "/payload/newStatus",
+                              "value": "Archived"}]""")));
+    assertEquals(400, refused.getStatusCode());
+    assertTrue(refused.getMessage().contains("cannot be edited once raised"));
+    assertEquals(
+        "Deprecated",
+        JsonUtils.getMap(admin.tasks().get(request.getId().toString()).getPayload())
+            .get("newStatus"));
+  }
+
+  @Test
+  @Order(238)
+  void test_aWithdrawnStatusRequestEndsItsRunAsCancelled(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "withdrawnRun");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("withdrawnRun"));
+    Task request = requestStatus(admin, domain, "Deprecated", "Raised by mistake");
+    Task bound =
+        await("the status request to join its workflow run")
+            .atMost(Duration.ofSeconds(60))
+            .pollInterval(Duration.ofSeconds(1))
+            .until(
+                () -> admin.tasks().get(request.getId().toString()),
+                task -> task.getWorkflowInstanceId() != null);
+    String workflowName =
+        admin.workflowDefinitions().get(bound.getWorkflowDefinitionId().toString()).getName();
+    String runId = bound.getWorkflowInstanceId().toString();
+
+    admin.tasks().close(request.getId().toString(), "Withdrawn");
+
+    // A withdrawal is a user's close: the run is cancelled, and nothing later records it as failed.
+    await("the withdrawn request's run to stay CANCELLED")
+        .during(Duration.ofSeconds(5))
+        .atMost(Duration.ofSeconds(30))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(
+            () ->
+                WorkflowInstance.WorkflowStatus.CANCELLED
+                    .value()
+                    .equals(workflowInstanceStatus(admin, workflowName, runId)));
+  }
+
+  @Test
+  @Order(239)
+  void test_statusRequestsRaisedTogetherThroughPutLeaveOneOpen(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "putTwice");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("putTwice"));
+    String body =
+        MAPPER.writeValueAsString(
+            new CreateTask()
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.StatusUpdate)
+                .withAbout("<#E::domain::" + domain.getFullyQualifiedName() + ">")
+                .withDescription("Raised twice at once")
+                .withPayload(Map.of("newStatus", "Deprecated", "reason", "Raised twice")));
+    ExecutorService pool = Executors.newFixedThreadPool(2);
+    try {
+      List<Future<Boolean>> raised =
+          pool.invokeAll(
+              List.of(() -> putStatusRequest(admin, body), () -> putStatusRequest(admin, body)));
+      long created = 0;
+      for (Future<Boolean> attempt : raised) {
+        created += attempt.get() ? 1 : 0;
+      }
+      assertEquals(1, created, "exactly one of two requests raised at once is created");
+    } finally {
+      pool.shutdownNow();
+    }
+    assertEquals(1, openStatusRequests(admin, domain).size());
+  }
+
+  @Test
+  @Order(240)
+  void test_anApprovedRequestEndsTheOnboardingRunOfALifecycleChosenByAnUnloadedField(
+      TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    // The lifecycle owns only domains that report childrenCount, a field the status write does not
+    // load: the run it ends has to be found from a full read of the domain.
+    String domainName = ns.shortPrefix("unloadedField");
+    String filter =
+        MAPPER.writeValueAsString(
+            MAPPER.writeValueAsString(
+                Map.of(
+                    "or",
+                    List.of(
+                        Map.of("!=", List.of(Map.of("var", "name"), domainName)),
+                        Map.of("==", Arrays.asList(Map.of("var", "childrenCount"), null))))));
+    String workflowName = "ALifecycle_" + ns.shortPrefix();
+    WorkflowDefinition playbook =
+        admin
+            .workflowDefinitions()
+            .create(
+                MAPPER.readValue(
+                    DEPRECATE_ON_REQUEST_PLAYBOOK.formatted(
+                        workflowName, filter, Entity.DOMAIN, DEFAULT_TRANSITIONS),
+                    CreateWorkflowDefinition.class));
+    trackWorkflow(playbook.getName(), playbook.getId().toString());
+    waitForWorkflowDeployment(admin, workflowName);
+    Domain domain = domainOwnedByUser1(admin, domainName);
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+
+    approveRequest(ownerClient, requestStatus(admin, domain, "Deprecated", "Replaced"));
+
+    awaitStage(admin, domain, EntityStatus.DEPRECATED);
+    await("the onboarding approval to end with the move")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(
+            () ->
+                admin.tasks().get(onboarding.getId().toString()).getStatus()
+                    != TaskEntityStatus.Open);
+  }
+
+  @Test
+  @Order(241)
+  void test_aStatusRequestIsRejectedWithTheCommentItsRejectFormAsksFor(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    deployDeprecateOnRequestPlaybook(admin, ns, "rejectWithComment");
+    Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("rejectWithComment"));
+    Task request = requestStatus(admin, domain, "Deprecated", "Replaced by a new domain");
+    // The task panel sends the request's fields back with the reject form's comment.
+    Payload rejectForm =
+        MAPPER
+            .convertValue(request.getPayload(), Payload.class)
+            .withAdditionalProperty("comment", "Keep it until the new domain is live");
+
+    SdkClients.user1Client()
+        .tasks()
+        .resolve(
+            request.getId().toString(),
+            new ResolveTask()
+                .withTransitionId("reject")
+                .withResolutionType(TaskResolutionType.Rejected)
+                .withComment("Keep it until the new domain is live")
+                .withPayload(rejectForm));
+
+    assertEquals(
+        TaskEntityStatus.Rejected, admin.tasks().get(request.getId().toString()).getStatus());
+    assertTrue(openStatusRequests(admin, domain).isEmpty());
+  }
+
+  @Test
+  @Order(242)
+  void test_aLifecycleTransitionIsSavedOnlyWhenItIsMadeOnRequest(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    String workflowName = "ALifecycle_" + ns.shortPrefix("automaticMove");
+    // Sent as raw JSON: the typed request cannot carry a trigger the schema does not define.
+    String transition =
+        """
+        [{"to": "Archived", "trigger": "%s",
+          "conditions": "{\\"==\\":[1,1]}",
+          "approval": {"assignees": ["owners"]}}]""";
+    String filter = onlyEntityNamed(ns.shortPrefix("automaticMove"));
+    String body =
+        DEPRECATE_ON_REQUEST_PLAYBOOK.formatted(
+            workflowName, filter, Entity.DOMAIN, transition.formatted("automatic"));
+    // The same request made on request is well formed, so the trigger alone is refused.
+    assertDoesNotThrow(
+        () ->
+            MAPPER.readValue(
+                DEPRECATE_ON_REQUEST_PLAYBOOK.formatted(
+                    workflowName, filter, Entity.DOMAIN, transition.formatted("onRequest")),
+                CreateWorkflowDefinition.class));
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () ->
+                admin
+                    .getHttpClient()
+                    .executeForString(
+                        HttpMethod.POST,
+                        "/v1/governance/workflowDefinitions",
+                        body,
+                        RequestOptions.builder().build()));
+
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    OpenMetadataException missing =
+        assertThrows(
+            OpenMetadataException.class, () -> admin.workflowDefinitions().getByName(workflowName));
+    assertEquals(404, missing.getStatusCode(), missing.getMessage());
+  }
+
+  @Test
+  @Order(243)
+  void test_approvedRequestToAStageTheLifecycleFilterExcludesEndsItsOnboardingApproval(
+      TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    String domainName = ns.shortPrefix("deprecateFiltered");
+    // The lifecycle stops applying to the domain once it is Deprecated.
+    String filter =
+        MAPPER.writeValueAsString(
+            MAPPER.writeValueAsString(
+                Map.of(
+                    "or",
+                    List.of(
+                        Map.of("!=", List.of(Map.of("var", "name"), domainName)),
+                        Map.of("==", List.of(Map.of("var", "entityStatus"), "Deprecated"))))));
+    WorkflowDefinition playbook =
+        deployPlaybookWithFilter(
+            admin, ns, filter, DEPRECATE_ON_REQUEST_PLAYBOOK, DEFAULT_TRANSITIONS);
+    Domain domain = domainOwnedByUser1(admin, domainName);
+    Task onboarding =
+        awaitOpenApprovalTaskOf(ownerClient, domain.getFullyQualifiedName(), playbook.getId());
+
+    Task request = requestStatus(admin, domain, "Deprecated", "Replaced by a newer domain");
+    ownerClient
+        .tasks()
+        .resolve(
+            request.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+
+    await("the approved request to deprecate the domain and end its onboarding approval")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              assertEquals(
+                  EntityStatus.DEPRECATED,
+                  admin.domains().get(domain.getId().toString()).getEntityStatus());
+              assertNotEquals(
+                  TaskEntityStatus.Open,
+                  admin.tasks().get(onboarding.getId().toString()).getStatus());
+            });
+  }
+
+  private static boolean putStatusRequest(OpenMetadataClient client, String body) {
+    boolean created;
+    try {
+      client
+          .getHttpClient()
+          .executeForString(HttpMethod.PUT, "/v1/tasks", body, RequestOptions.builder().build());
+      created = true;
+    } catch (OpenMetadataException refused) {
+      assertEquals(400, refused.getStatusCode(), refused.getMessage());
+      created = false;
+    }
+    return created;
+  }
+
+  private static List<Task> openStatusRequests(OpenMetadataClient admin, Domain domain)
+      throws Exception {
+    String response =
+        admin
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/tasks?status=Open&type=StatusUpdate&limit=50&aboutEntity="
+                    + URLEncoder.encode(domain.getFullyQualifiedName(), StandardCharsets.UTF_8),
+                null,
+                RequestOptions.builder().build());
+    List<Task> open = new ArrayList<>();
+    for (JsonNode task : MAPPER.readTree(response).path("data")) {
+      open.add(MAPPER.treeToValue(task, Task.class));
+    }
+    return open;
+  }
+
+  private static void approveRequest(OpenMetadataClient approver, Task request) {
+    approver
+        .tasks()
+        .resolve(
+            request.getId().toString(),
+            new ResolveTask().withResolutionType(TaskResolutionType.Approved));
+  }
+
+  private static void awaitStage(OpenMetadataClient admin, Domain domain, EntityStatus stage) {
+    await("the domain to reach " + stage.value())
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofSeconds(1))
+        .until(() -> admin.domains().get(domain.getId().toString()).getEntityStatus() == stage);
+  }
+
+  private Domain domainOwnedByUser1(OpenMetadataClient admin, String name) {
+    EntityReference owner = admin.users().getByName("shared_user1").getEntityReference();
+    return admin
+        .domains()
+        .create(
+            new CreateDomain()
+                .withName(name)
+                .withDescription("Domain a user can request to deprecate")
+                .withDomainType(CreateDomain.DomainType.AGGREGATE)
+                .withOwners(List.of(owner)));
+  }
+
+  // Deployed before the domain is created, so the playbook owns the domain from its first edit.
+  private WorkflowDefinition deployDeprecateOnRequestPlaybook(
+      OpenMetadataClient admin, TestNamespace ns, String domainName) throws Exception {
+    return deployPlaybook(
+        admin, ns, domainName, DEPRECATE_ON_REQUEST_PLAYBOOK, DEFAULT_TRANSITIONS);
+  }
+
+  private WorkflowDefinition deployPlaybook(
+      OpenMetadataClient admin,
+      TestNamespace ns,
+      String domainName,
+      String playbook,
+      String transitions)
+      throws Exception {
+    return deployPlaybookWithFilter(
+        admin, ns, onlyEntityNamed(ns.shortPrefix(domainName)), playbook, transitions);
+  }
+
+  private WorkflowDefinition deployPlaybookWithFilter(
+      OpenMetadataClient admin,
+      TestNamespace ns,
+      String filter,
+      String playbook,
+      String transitions)
+      throws Exception {
+    // The name sorts before other stage workflows, such as the seeded approval workflows, so this
+    // playbook owns the entity's stage. It stays short: Flowable keeps the trigger's process
+    // definition id, "<name>Trigger:<version>:<deployment>", within 64 characters.
+    String workflowName = "ALifecycle_" + ns.shortPrefix();
+    WorkflowDefinition created =
+        admin
+            .workflowDefinitions()
+            .create(
+                MAPPER.readValue(
+                    playbook.formatted(workflowName, filter, Entity.DOMAIN, transitions),
+                    CreateWorkflowDefinition.class));
+    trackWorkflow(created.getName(), created.getId().toString());
+    waitForWorkflowDeployment(admin, workflowName);
+    return created;
+  }
+
+  private static List<String> requestableStages(
+      OpenMetadataClient client, String entityType, UUID id) throws Exception {
+    String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/metadata/types/lifecycleStages/%s/%s/requestableStages"
+                    .formatted(entityType, id),
+                null,
+                RequestOptions.builder().build());
+    return MAPPER.readValue(response, new TypeReference<List<String>>() {});
+  }
+
+  private static Task requestStatus(
+      OpenMetadataClient client, Domain domain, String stage, String reason) {
+    return client
+        .tasks()
+        .create(
+            new CreateTask()
+                .withCategory(TaskCategory.MetadataUpdate)
+                .withType(TaskEntityType.StatusUpdate)
+                .withAbout("<#E::domain::" + domain.getFullyQualifiedName() + ">")
+                .withDescription(reason)
+                .withPayload(Map.of("newStatus", stage, "reason", reason)));
   }
 
   private void deployHoldingPlaybook(

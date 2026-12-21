@@ -30,6 +30,7 @@ import org.openmetadata.mcp.server.auth.util.UriUtils;
 import org.openmetadata.mcp.server.transport.JsonRpcErrorBody;
 import org.openmetadata.mcp.server.transport.OAuthHttpStatelessServerTransportProvider;
 import org.openmetadata.mcp.tools.DefaultToolContext;
+import org.openmetadata.mcp.usage.McpCaller;
 import org.openmetadata.mcp.usage.McpUsageRecorder;
 import org.openmetadata.mcp.util.HiddenCharacters;
 import org.openmetadata.schema.api.configuration.MCPConfiguration;
@@ -149,15 +150,15 @@ public class McpServer implements McpServerProvider {
   /**
    * Advertises only the features this server can actually handle.
    *
-   * <p>Clients trust what we advertise and call it. If we claim a capability we have no handler for,
-   * the call comes back as MethodNotFound. So: no logging, because there is no logging/setLevel
-   * handler (VSCode used to call it), and no resources, because no resources are registered here.
-   * The resources flag would also advertise resources/subscribe, which protocol 2026-07-28 has
-   * replaced with subscriptions/listen. listChanged is false: a stateless server cannot send
-   * notifications/tools/list_changed, so a client sees a changed list when it lists again.
+   * <p>The stateless server can serve resource templates, but cannot send notifications or
+   * support subscriptions. Clients discover availability changes by listing again.
    */
   protected McpSchema.ServerCapabilities buildServerCapabilities() {
-    return McpSchema.ServerCapabilities.builder().tools(false).prompts(false).build();
+    return McpSchema.ServerCapabilities.builder()
+        .tools(false)
+        .prompts(false)
+        .resources(false, false)
+        .build();
   }
 
   /**
@@ -492,7 +493,14 @@ public class McpServer implements McpServerProvider {
   // rather than let the exception take down the whole /mcp endpoint.
   private void registerTool(McpStatelessSyncServer server, McpSchema.Tool tool) {
     try {
-      server.addTool(getTool(tool));
+      var specification = getTool(tool);
+      server.addTool(specification);
+      if (AiSkillResource.DETAILS_TOOL.equals(tool.name())
+          && server.getServerCapabilities().resources() != null) {
+        for (AiSkillResource resource : AiSkillResource.values()) {
+          server.addResourceTemplate(resource.template(specification));
+        }
+      }
     } catch (IllegalArgumentException e) {
       LOG.error("[MCP] Skipping tool '{}': {}", tool.name(), e.getMessage());
     }
@@ -528,8 +536,7 @@ public class McpServer implements McpServerProvider {
   private McpSchema.CallToolResult executeTool(
       McpSchema.Tool tool, McpTransportContext context, McpSchema.CallToolRequest req) {
     CatalogSecurityContext securityContext = securityContextFrom(context);
-    String userName = securityContext.getUserPrincipal().getName();
-    String clientName = (String) context.get(AuthEnrichedMcpContextExtractor.CLIENT_NAME);
+    final McpCaller caller = callerOf(context, securityContext);
     MCPConfiguration config = SecurityConfigurationManager.getCurrentMcpConfig();
     DefaultToolContext.CallToolOutcome outcome = null;
     try {
@@ -537,15 +544,27 @@ public class McpServer implements McpServerProvider {
       outcome =
           refusalReason(tool, config)
               .map(DefaultToolContext::forbidden)
-              .or(() -> overLimit(userName, config))
+              .or(() -> overLimit(caller.userName(), config))
               .orElseGet(
                   () ->
-                      toolContext.callToolWithMetadata(
-                          authorizer, limits, tool.name(), securityContext, req));
+                      McpToolMetrics.timed(
+                          tool.name(),
+                          toolContext.callToolWithMetadata(
+                              authorizer, limits, tool.name(), securityContext, req)));
       return withoutHiddenCharacters(outcome.result());
     } finally {
-      recordUsage(tool.name(), userName, clientName, outcome);
+      recordUsage(tool.name(), caller, outcome);
     }
+  }
+
+  /** The bot behind an impersonated call is the one the security context names. */
+  private static McpCaller callerOf(
+      final McpTransportContext context, final CatalogSecurityContext securityContext) {
+    return McpCaller.of(
+        securityContext.getUserPrincipal().getName(),
+        (String) context.get(AuthEnrichedMcpContextExtractor.CLIENT_NAME),
+        (String) context.get(AuthEnrichedMcpContextExtractor.AUTHORIZATION_HEADER),
+        securityContext.impersonatedUser());
   }
 
   /**
@@ -587,14 +606,12 @@ public class McpServer implements McpServerProvider {
   }
 
   private void recordUsage(
-      String toolName,
-      String userName,
-      String clientName,
-      DefaultToolContext.CallToolOutcome outcome) {
+      String toolName, McpCaller caller, DefaultToolContext.CallToolOutcome outcome) {
     boolean success = outcome != null && !Boolean.TRUE.equals(outcome.result().isError());
     Long latencyMs = outcome != null ? outcome.latencyMs() : null;
+    McpToolMetrics.count(toolName, outcome);
     McpToolCallUsage.ErrorCategory category = outcome != null ? outcome.errorCategory() : null;
-    McpUsageRecorder.record(toolName, userName, success, latencyMs, category, clientName);
+    McpUsageRecorder.record(toolName, caller, success, latencyMs, category);
   }
 
   McpStatelessServerFeatures.SyncPromptSpecification getPrompt(McpSchema.Prompt prompt) {

@@ -315,7 +315,7 @@ describe('DocumentsView', () => {
     expect(screen.getByText('500.0 KB')).toBeInTheDocument();
   });
 
-  it('renders uploadedBy and uploadedAt when provided', () => {
+  it('renders uploadedBy when provided', () => {
     renderWithQueryClient(
       <DocumentsView
         data={mockFiles}
@@ -328,6 +328,19 @@ describe('DocumentsView', () => {
       'alice'
     );
     expect(screen.getByTestId('user-popover-card')).toHaveTextContent('alice');
+  });
+
+  it('does not show the updated time in a row', () => {
+    renderWithQueryClient(
+      <DocumentsView
+        data={[mockFiles[0]]}
+        isLoading={false}
+        totalFileCount={1}
+      />
+    );
+
+    expect(screen.getByTestId('document-updated-by')).toBeInTheDocument();
+    expect(screen.queryByTestId('document-updated-at')).not.toBeInTheDocument();
   });
 
   it('does not open the preview when the updated-by user is clicked', () => {

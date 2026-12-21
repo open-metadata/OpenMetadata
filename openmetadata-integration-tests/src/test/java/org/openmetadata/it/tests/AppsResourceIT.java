@@ -48,6 +48,7 @@ import org.flowable.engine.ProcessEngines;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.flowable.engine.runtime.ProcessInstanceQuery;
 import org.flowable.job.service.impl.asyncexecutor.AsyncExecutor;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -149,6 +150,11 @@ public class AppsResourceIT {
   @BeforeAll
   static void setup() {
     Apps.setDefaultClient(SdkClients.adminClient());
+  }
+
+  @AfterAll
+  static void waitForTriggeredAppsToFinish() {
+    awaitAppIdle("SearchIndexingApplication");
   }
 
   @Test
@@ -256,39 +262,74 @@ public class AppsResourceIT {
     }
   }
 
-  private void waitForAppJobCompletion(String appName) {
-    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
+  private static void waitForAppJobCompletion(String appName) {
     try {
-      // AppRunRecord.status is a lowercase enum (see appRunRecord.json: started, running,
-      // completed, failed, success, activeError, stopped, ...). Comparing with case-insensitive
-      // matchers — using uppercase here matches none of the real values and silently makes the
-      // wait a no-op. 5-minute ceiling covers an in-flight reindex from another test class
-      // (e.g. SearchIndexingFieldsParityIT triggers an "all entities" reindex that can take
-      // minutes); a 30s ceiling fell through to the catch and let the trigger Awaitility below
-      // hit its own 2-minute "already running" wall.
-      Awaitility.await("Wait for app job completion: " + appName)
-          .atMost(Duration.ofMinutes(5))
-          .pollDelay(Duration.ofMillis(500))
-          .pollInterval(Duration.ofSeconds(2))
-          .ignoreExceptions()
-          .until(
-              () -> {
-                AppRunRecord latestRun =
-                    httpClient.execute(
-                        HttpMethod.GET,
-                        "/v1/apps/name/" + appName + "/runs/latest",
-                        null,
-                        AppRunRecord.class);
-                if (latestRun == null || latestRun.getStatus() == null) {
-                  return true;
-                }
-                String status = latestRun.getStatus().value();
-                return !"running".equalsIgnoreCase(status) && !"started".equalsIgnoreCase(status);
-              });
+      awaitAppIdle(appName);
     } catch (org.awaitility.core.ConditionTimeoutException e) {
-      // Best-effort wait — the app may be continuously running under parallel test load.
-      // The subsequent trigger call handles "already running" with its own retry.
+      // Best-effort wait before triggering — the app may still be finishing work from another test,
+      // and the subsequent trigger loop handles "already running" (409) with its own retry.
     }
+  }
+
+  private static void awaitAppIdle(String appName) {
+    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
+    // AppRunRecord.status is a lowercase enum (see appRunRecord.json: started, running,
+    // completed, failed, success, activeError, stopped, ...). Comparing with case-insensitive
+    // matchers — using uppercase here matches none of the real values and silently makes the
+    // wait a no-op. 5-minute ceiling covers an in-flight reindex from another test class
+    // (e.g. SearchIndexingFieldsParityIT triggers an "all entities" reindex that can take
+    // minutes); a 30s ceiling fell through and let the trigger Awaitility below hit its own
+    // 2-minute "already running" wall.
+    Awaitility.await("Wait for app job completion: " + appName)
+        .atMost(Duration.ofMinutes(5))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(() -> isAppIdle(httpClient, appName));
+  }
+
+  private static Long readLatestRunStartTime(HttpClient httpClient, String appName) {
+    Long startTime = null;
+    try {
+      AppRunRecord latestRun =
+          httpClient.execute(
+              HttpMethod.GET,
+              "/v1/apps/name/" + appName + "/runs/latest",
+              null,
+              AppRunRecord.class);
+      if (latestRun != null) {
+        startTime = latestRun.getStartTime();
+      }
+    } catch (Exception ignored) {
+      // No prior run record exists yet.
+    }
+    return startTime;
+  }
+
+  private static boolean isAppIdle(HttpClient httpClient, String appName) throws Exception {
+    AppRunRecord latestRun =
+        httpClient.execute(
+            HttpMethod.GET, "/v1/apps/name/" + appName + "/runs/latest", null, AppRunRecord.class);
+    boolean runTerminal =
+        latestRun == null
+            || latestRun.getStatus() == null
+            || (!"running".equalsIgnoreCase(latestRun.getStatus().value())
+                && !"started".equalsIgnoreCase(latestRun.getStatus().value()));
+    boolean idle = runTerminal;
+    if (idle && "SearchIndexingApplication".equals(appName)) {
+      // Distributed search reindex can still hold SEARCH_REINDEX_LOCK or an active job row right
+      // after triggering or before final lock release, which breaks subsequent isolated tests such
+      // as SearchReindexOrphanSweepIT if this class exits early.
+      var dao = Entity.getCollectionDAO();
+      var lockInfo = dao.searchReindexLockDAO().getLockInfo("SEARCH_REINDEX_LOCK");
+      boolean lockFree = lockInfo == null || lockInfo.isExpired();
+      boolean noActiveJobs =
+          dao.searchIndexJobDAO()
+              .findByStatuses(List.of("INITIALIZING", "READY", "RUNNING", "STOPPING"))
+              .isEmpty();
+      idle = lockFree && noActiveJobs;
+    }
+    return idle;
   }
 
   /** The app shell lists the installed apps on every page load (`GET /apps/installed`). */
@@ -559,39 +600,49 @@ public class AppsResourceIT {
     String appName = "SearchIndexingApplication";
 
     waitForAppJobCompletion(appName);
-
-    // Wait for any in-flight job to finish, then trigger
-    Awaitility.await("Trigger " + appName)
-        .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(3))
-        .ignoreException(ConflictException.class)
-        .until(
-            () -> {
-              Apps.trigger(appName).run();
-              return true;
-            });
-
     HttpClient httpClient = SdkClients.adminClient().getHttpClient();
-    Awaitility.await("Wait for app run record to be available")
-        .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
-        .ignoreExceptions()
-        .untilAsserted(
-            () -> {
-              AppRunRecord run =
-                  httpClient.execute(
-                      HttpMethod.GET,
-                      "/v1/apps/name/" + appName + "/runs/latest",
-                      null,
-                      AppRunRecord.class);
-              assertNotNull(run);
-              assertNotNull(run.getStatus());
-              assertEquals(
-                  "admin",
-                  run.getTriggeredBy(),
-                  "On-demand run must record the principal that triggered it");
-            });
+    Long previousStartTime = readLatestRunStartTime(httpClient, appName);
+
+    // try-with-resources ensures awaitAppIdle always runs and fails loudly on timeout when the
+    // test body succeeds, while attaching any cleanup timeout as suppressed instead of masking
+    // an assertion failure from the try body.
+    try (AutoCloseable ignored = () -> awaitAppIdle(appName)) {
+      // Wait for any in-flight job to finish, then trigger
+      Awaitility.await("Trigger " + appName)
+          .atMost(Duration.ofMinutes(2))
+          .pollInterval(Duration.ofSeconds(3))
+          .ignoreException(ConflictException.class)
+          .until(
+              () -> {
+                Apps.trigger(appName).run();
+                return true;
+              });
+
+      Awaitility.await("Wait for app run record to be available")
+          .atMost(Duration.ofSeconds(30))
+          .pollDelay(Duration.ofMillis(500))
+          .pollInterval(Duration.ofSeconds(2))
+          .ignoreExceptions()
+          .untilAsserted(
+              () -> {
+                AppRunRecord run =
+                    httpClient.execute(
+                        HttpMethod.GET,
+                        "/v1/apps/name/" + appName + "/runs/latest",
+                        null,
+                        AppRunRecord.class);
+                assertNotNull(run);
+                assertNotNull(run.getStatus());
+                assertTrue(
+                    previousStartTime == null
+                        || (run.getStartTime() != null && run.getStartTime() > previousStartTime),
+                    "Expected a new run record newer than " + previousStartTime);
+                assertEquals(
+                    "admin",
+                    run.getTriggeredBy(),
+                    "On-demand run must record the principal that triggered it");
+              });
+    }
   }
 
   @Test
@@ -604,35 +655,37 @@ public class AppsResourceIT {
     Map<String, Object> config = new HashMap<>();
     config.put("batchSize", 1234);
 
-    Awaitility.await("Trigger app with custom config")
-        .atMost(Duration.ofMinutes(2))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(3))
-        .ignoreException(ConflictException.class)
-        .until(
-            () -> {
-              httpClient.execute(
-                  HttpMethod.POST, "/v1/apps/trigger/" + appName, config, Void.class);
-              return true;
-            });
+    try (AutoCloseable ignored = () -> awaitAppIdle(appName)) {
+      Awaitility.await("Trigger app with custom config")
+          .atMost(Duration.ofMinutes(2))
+          .pollDelay(Duration.ofMillis(500))
+          .pollInterval(Duration.ofSeconds(3))
+          .ignoreException(ConflictException.class)
+          .until(
+              () -> {
+                httpClient.execute(
+                    HttpMethod.POST, "/v1/apps/trigger/" + appName, config, Void.class);
+                return true;
+              });
 
-    Awaitility.await("Wait for app run with custom config")
-        .atMost(Duration.ofSeconds(30))
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
-        .ignoreExceptions()
-        .untilAsserted(
-            () -> {
-              AppRunRecord run =
-                  httpClient.execute(
-                      HttpMethod.GET,
-                      "/v1/apps/name/" + appName + "/runs/latest",
-                      null,
-                      AppRunRecord.class);
-              assertNotNull(run);
-              assertNotNull(run.getConfig());
-              assertEquals(1234, run.getConfig().get("batchSize"));
-            });
+      Awaitility.await("Wait for app run with custom config")
+          .atMost(Duration.ofSeconds(30))
+          .pollDelay(Duration.ofMillis(500))
+          .pollInterval(Duration.ofSeconds(2))
+          .ignoreExceptions()
+          .untilAsserted(
+              () -> {
+                AppRunRecord run =
+                    httpClient.execute(
+                        HttpMethod.GET,
+                        "/v1/apps/name/" + appName + "/runs/latest",
+                        null,
+                        AppRunRecord.class);
+                assertNotNull(run);
+                assertNotNull(run.getConfig());
+                assertEquals(1234, run.getConfig().get("batchSize"));
+              });
+    }
   }
 
   @Test
@@ -2213,7 +2266,8 @@ public class AppsResourceIT {
     installExternalApp(httpClient, appName);
     IngestionPipelineRepository pipelineRepository =
         (IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE);
-    // NoopClient throws on every undeploy, so the pipeline delete fails after its row is deleted.
+    // NoopClient throws on every undeploy, so the pipeline delete fails before its rows go
+    // (ADR:2026-12-18-a-direct-pipeline-delete-removes-its-runner-schedule-first).
     pipelineRepository.setPipelineServiceClient(
         new NoopClient(new PipelineServiceClientConfiguration()));
     try {
@@ -2228,10 +2282,13 @@ public class AppsResourceIT {
     }
 
     assertNotNull(Apps.getByName(appName, "bot").getBot(), "the app keeps its bot");
-    assertNotFound(() -> SdkClients.adminClient().ingestionPipelines().getByName(pipelineFqn));
-    // With its pipeline already gone, uninstalling the app again completes.
+    assertNotNull(
+        SdkClients.adminClient().ingestionPipelines().getByName(pipelineFqn),
+        "the app keeps its pipeline");
+    // Once the pipeline service is back, uninstalling the app again completes.
     Apps.uninstall(appName, true);
     assertNotFound(() -> Apps.getByName(appName));
+    assertNotFound(() -> SdkClients.adminClient().ingestionPipelines().getByName(pipelineFqn));
   }
 
   private void installExternalApp(HttpClient httpClient, String appName) throws Exception {

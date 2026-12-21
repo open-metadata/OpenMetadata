@@ -281,6 +281,7 @@ public class InheritedFieldPropagationConflictIT {
     List<EntityReference> owners =
         List.of(SharedEntities.get().USER1_REF, SharedEntities.get().USER2_REF);
     List<Long> conflicts = new ArrayList<>();
+    Set<String> seenTaskIds = new HashSet<>();
     for (int attempt = 0; attempt < 4; attempt++) {
       long changedAt = System.currentTimeMillis();
       Table current = client.tables().get(table.getId().toString(), "owners");
@@ -289,7 +290,22 @@ public class InheritedFieldPropagationConflictIT {
           .update(
               table.getId().toString(),
               current.withOwners(List.of(owners.get(attempt % owners.size()))));
-      List<JsonNode> finished = finishedTasksSince(changedAt, COLUMN_TARGETS, 1);
+      // Filter out tasks from previous attempts so each update waits for its own column
+      // propagation task before starting the next owner change on the same 200 columns.
+      List<JsonNode> finished = new ArrayList<>();
+      Awaitility.await("attempt %d column propagation finishes".formatted(attempt))
+          .atMost(Duration.ofSeconds(60))
+          .pollInterval(Duration.ofMillis(500))
+          .ignoreExceptions()
+          .untilAsserted(
+              () -> {
+                finished.clear();
+                tasksSince(changedAt, COLUMN_TARGETS, "").stream()
+                    .filter(task -> !seenTaskIds.contains(task.path("_id").asText()))
+                    .forEach(finished::add);
+                assertTrue(!finished.isEmpty());
+              });
+      finished.forEach(task -> seenTaskIds.add(task.path("_id").asText()));
       conflicts.addAll(
           finished.stream()
               .map(task -> task.path("_source").path("response").path("version_conflicts").asLong())

@@ -174,4 +174,17 @@ describe('moveNavigationItem', () => {
     expect(moveNavigationItem(nodes, 'a', 'a', 'before')).toBe(nodes);
     expect(moveNavigationItem(nodes, 'a', 'missing', 'on')).toBe(nodes);
   });
+
+  it('rejects drops that nest deeper than a group and its children', () => {
+    const withSecondGroup: NavigationTreeNode[] = [
+      ...nodes,
+      { key: 'd', title: 'D', children: [{ key: 'd1', title: 'D1' }] },
+    ];
+
+    expect(moveNavigationItem(nodes, 'b', 'child', 'on')).toBe(nodes);
+    expect(moveNavigationItem(nodes, 'a', 'b', 'on')).toBe(nodes);
+    expect(moveNavigationItem(withSecondGroup, 'd', 'child', 'after')).toBe(
+      withSecondGroup
+    );
+  });
 });

@@ -19,7 +19,7 @@ from metadata.generated.schema.metadataIngestion.dashboardServiceMetadataPipelin
 )
 from metadata.ingestion.ometa.utils import model_str
 
-from ..features.dashboard.catalog import ExpectedDashboardCatalog, dashboard_catalog_matches
+from ..features.dashboard.catalog import ExpectedDashboardCatalog, catalog_unchanged, dashboard_catalog_matches
 from ..features.dashboard.entities import is_deleted
 from ..runtime import expect
 from .expected import TAG_CLASSIFICATION, redash_expected
@@ -68,10 +68,13 @@ def _ids(snapshot) -> dict[str, object]:
 
 @pytest.mark.e2e_contract("ingest.repeat")
 def test_repeat_ingest_preserves_ids_and_updates_changed_fields(cli, redash):
+    """An unchanged re-run keeps every id and version; a changed field is updated in place."""
     source = redash.source
     expected = redash_expected(redash.service_name, source)
     cli.run(redash.invocation())
     before = expect.poll(redash.catalog_query()).satisfies(dashboard_catalog_matches(expected))
+    cli.run(redash.invocation())
+    expect.poll(redash.catalog_query()).satisfies(catalog_unchanged(expected, before))
 
     source.update_dashboard("sales", name="Sales and Revenue", tags=[source.tag("sales")])
     source.update_visualization("customers_table", description="Every customer, active or not.")
