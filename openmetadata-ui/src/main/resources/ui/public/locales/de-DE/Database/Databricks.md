@@ -72,22 +72,13 @@ $$note
 Der Zugriff auf die Tabellen in `system.access` ist standardmäßig eingeschränkt. Diese Berechtigungen muss ein **Kontoadministrator** in der Kontokonsole von Databricks vergeben. Administratoren eines Arbeitsbereichs können keinen Zugriff auf Systemtabellen gewähren.
 $$
 
-### Usage & Lineage aus dem Abfrageverlauf
+### Usage
+
+Die Verwendung wird aus den Lese- und Schreibereignissen in `system.access.table_lineage` gezählt und braucht daher nur die oben genannte Lineage-Berechtigung. Die Zählung läuft auf Ihrem SQL Warehouse, und an OpenMetadata wird nur die Anzahl der Lese- und Schreibvorgänge pro Tabelle und Tag gesendet. Lese- und Schreibvorgänge des Benutzers oder Dienstprinzipals der Ingestion selbst werden nicht gezählt.
 
 $$note
-Für Verwendungs- und Lineage-Daten aus dem Abfrageverlauf brauchen Sie ein **Databricks-Premium-Konto**, weil diese Informationen über die History API Ihres SQL Warehouse abgerufen werden.
+Abfragetext wird nie gelesen: `system.query.history` wird nicht verwendet und braucht keine Berechtigung. Der Tab „Queries“, häufig verknüpfte Tabellen und Abfragekosten werden für diesen Connector nicht befüllt.
 $$
-
-Der Benutzer oder Dienstprinzipal braucht passende Berechtigungen für den Zugriff auf die SQL History API:
-
-- **Zugriff auf das SQL Warehouse**: Der Benutzer braucht für das SQL Warehouse mindestens die Berechtigungsstufe **CAN USE** (vergeben über die Databricks-Oberfläche, die API oder Terraform, nicht über SQL-GRANT-Befehle)
-- **Zugriff auf den Abfrageverlauf**: Berechtigung, den Abfrageverlauf über den Endpunkt `/api/2.0/sql/history/queries` abzurufen
-- **API-Authentifizierung**: gültiges Authentifizierungstoken (Personal Access Token) oder OAuth-Anmeldedaten mit aktiviertem API-Zugriff
-
-$$note
-Berechtigungen für SQL Warehouses vergeben Sie über die Databricks-Oberfläche („SQL Warehouses → Permissions“), die REST API oder Infrastructure-as-Code-Werkzeuge. Über SQL-GRANT-Anweisungen lassen sie sich nicht vergeben.
-$$
-
 
 ### Profiler & Data Quality
 
@@ -188,7 +179,7 @@ $$
 
 $$section
 ### Query History Table $(id="queryHistoryTable")
-Name der Tabelle, aus der der Abfrageverlauf gelesen wird.
+Wird nicht verwendet. Der Abfrageverlauf wird nie gelesen, daher wird diese Einstellung ignoriert.
 $$
 
 $$section
