@@ -191,11 +191,12 @@ chunks of a table with an owner of its own.
   every child was listed (or at once when there is nothing to schedule). A refresh that ran and
   failed (a failed listing, an unexpected failure) records a failed attempt on the same claim
   instead of writing the row again, so the row backs off and is dead-lettered after
-  `MAX_PROCESSING_ATTEMPTS`. A refresh that did not run (a full queue, a server stop) gives the
-  claim back with the longer retry backoff and spends no attempt. While the refresh is queued or
+  `MAX_PROCESSING_ATTEMPTS`. A refresh that did not run (a full queue) or that a server stop cut
+  short gives the claim back with the longer retry backoff and spends no attempt. While the refresh is queued or
   running, the worker renews the claim on its 60-second tick, so the stale recovery does not
-  replay a row whose refresh is still working; a refresh that has run for more than two hours
-  stops being renewed and its claim fails as one attempt. A crash renews nothing, so the claim
+  replay a row whose refresh is still working; two hours after the claim was handed to the
+  refresh thread (waiting in its queue included) the claim stops being renewed and fails as one
+  attempt. A crash renews nothing, so the claim
   goes stale and the stale recovery replays the row after ten minutes.
 - A table's owner, domain or tag change refreshes its test suites and test cases through the same
   queue as a schema's or a service's change. They stay in one queue: a change that does not fit

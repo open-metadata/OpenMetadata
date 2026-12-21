@@ -4026,6 +4026,7 @@ public class SearchRepository {
 
   /**
    * As above, for a row the retry worker holds: {@code claim} completes it when the refresh ends,
+   * gives it back without an attempt when the refresh did not run (a full queue, a server stop),
    * or records a failed attempt on it when the refresh cannot be carried, so the row is neither
    * deleted while the refresh is only queued nor requeued with its attempts reset.
    */
@@ -4053,7 +4054,8 @@ public class SearchRepository {
 
   /**
    * What a replay does with the retry row it came from. {@code completed} runs when the refresh
-   * ended or had nothing to do; {@code failed} when it could not be carried.
+   * ended or had nothing to do; {@code failed} when it could not be carried; {@code released}
+   * when it did not run (a full queue, a server stop), so the row goes back without an attempt.
    */
   record ReplayClaim(Runnable completed, Runnable failed, Runnable released) {
     static final ReplayClaim NONE = new ReplayClaim(() -> {}, null, null);

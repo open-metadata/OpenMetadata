@@ -78,10 +78,11 @@ public class SearchIndexRetryWorker implements Managed {
   private static final long STALE_THRESHOLD_MS = 10 * 60 * 1000;
 
   /**
-   * How long a claim handed to the chunk refresh thread is renewed. A holder listing takes up to
-   * {@code PAGE_WAIT} (10 minutes) a page and the refresh thread works one change at a time, so a
-   * wide rename takes hours at most; a refresh still running after this has stopped making
-   * progress, and its claim is failed as one attempt.
+   * How long a claim handed to the chunk refresh thread is renewed, counted from the hand-off, so
+   * time spent waiting in the refresh thread's queue counts. A holder listing takes up to
+   * {@code PAGE_WAIT} (10 minutes) a page and the refresh thread works one change at a time; a
+   * refresh not finished by this limit is taken to have stopped making progress, and its claim is
+   * failed as one attempt.
    */
   static final long MAX_HELD_CLAIM_MS = 2 * 60 * 60 * 1000;
 
