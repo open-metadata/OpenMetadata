@@ -67,13 +67,15 @@ until the kit exists, the I rules say how to meet them on the shared server. Kit
   `@Execution(SAME_THREAD)` or lock outside `SharedResourceLocks`.
 - I4. (R6, interim) A resource a few known classes share takes a named lock: a constant in
   `SharedResourceLocks`, declared READ_WRITE on every class that writes it and READ on every reader.
-  A new constant needs its code owners' review.
+  The constants are a closed list: a new one fails both guardrail checks until its name is added
+  to the baseline, which its code owners review.
 - I5. (R5, interim) A class is serial only if its subject is server-wide (security config, an
   infrastructure fault, a whole-table migration, a full reindex, scheduler control, exact counts on
   the shared event stream, a server setting, a seeded default). It carries `@Tag(TestLane.SERIAL)`;
   its Javadoc and PR body name the shared state and why it cannot be scoped; only the method that
-  needs it moves to a small serial class. An RDF class also keeps `@Tag(TestLane.RDF)` and runs in
-  the `rdf-isolated` lane, with RDF on; a class calling `/v1/rdf/sparql/agent` must.
+  needs it moves to a small serial class. An RDF class also keeps `@Tag(TestLane.RDF)`: its `rdf`
+  shard runs it one class at a time, with RDF on, before the other RDF classes. A class calling
+  `/v1/rdf/sparql/agent` must.
 - I6. (R9) No test hooks in production code: no static setter, `*ForTest` method or singleton so a
   test can swap something (U5).
 - I7. (R7, interim) Awaitility on a condition about your own entities, with an alias naming it and

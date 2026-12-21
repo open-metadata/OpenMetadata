@@ -188,13 +188,16 @@ def test_repo_partition_covers_every_runnable_class_without_overlap() -> None:
     rdf_serial_names = {
         c.simple_name
         for shard in shards.values()
-        if shard.pool == "rdf-serial"
+        if shard.pool == "rdf"
         for c in shard.classes
+        if c.is_isolated
     }
-    assert "RdfDisabledMarkLifecycleIT" not in rdf_names | rdf_serial_names
-    assert "LodResourceIT" in rdf_names
-    # The rdf classes that must run alone run in the rdf lane's isolated fork, with RDF on.
+    assert "RdfDisabledMarkLifecycleIT" not in rdf_names
+    assert "LodResourceIT" in rdf_names - rdf_serial_names
+    # The rdf classes that must run alone run one by one in their rdf shard, with RDF on.
     assert {"RdfResourceIT", "AgentSparqlResourceIT"} <= rdf_serial_names
+    # A scale measurement runs on demand, never in a merge-queue lane.
+    assert "RdfLibraryPackActivationIT" not in rdf_names
 
 
 def _timing_profiles() -> list[str]:
@@ -209,14 +212,10 @@ def _ci_shard_counts(model) -> dict[str, dict[str, int]]:
     )
 
 
-def test_checked_in_timings_cover_both_ci_profiles_and_fit_the_budget() -> None:
+def test_checked_in_timings_cover_both_ci_profiles() -> None:
     assert _timing_profiles() == ["mysql-elasticsearch", "postgres-opensearch-redis"]
-    model = SELECTOR.load_model(SELECTOR.DEFAULT_TIMINGS_PATH)
     for profile in _timing_profiles():
         classes = SELECTOR.discover_test_classes(profile=profile)
-        shards = SELECTOR.build_all_shards(classes, model, _ci_shard_counts(model)[profile])
-        # A pool at its shard or run cap that still misses the budget: see over_budget's warning.
-        assert SELECTOR.over_budget(shards, model) == [], profile
         unmeasured = [c.simple_name for c in classes if not c.measured]
         assert len(unmeasured) <= len(classes) * 0.05, unmeasured
 
@@ -397,7 +396,7 @@ def test_synthetic_inheritance_comments_and_lpt_balance(tmp_path: Path) -> None:
 
     shards = SELECTOR.build_all_shards(
         classes,
-        shard_counts={"parallel": 2, "serial": 2, "rdf": 1, "rdf-serial": 1, "multi-node": 1},
+        shard_counts={"parallel": 2, "serial": 2, "rdf": 1, "multi-node": 1},
     )
     assert [c.simple_name for c in shards["parallel-1"].classes] == ["SlowConcurrentIT"]
     assert [c.simple_name for c in shards["parallel-2"].classes] == ["FastConcurrentIT"]
@@ -405,10 +404,11 @@ def test_synthetic_inheritance_comments_and_lpt_balance(tmp_path: Path) -> None:
         "GlobalOneIT",
         "ChildLockedIT",
     }
-    # An rdf class that must run alone gets the rdf lane's isolated fork, never the serial lane.
-    assert [c.simple_name for c in shards["rdf-1"].classes] == ["RdfBetaIT"]
-    assert [c.simple_name for c in shards["rdf-serial-1"].classes] == ["RdfAlphaIT"]
-    assert shards["rdf-serial-1"].maven_lane == "rdf-isolated"
+    # An rdf class that must run alone runs one by one in its rdf shard, never the serial lane.
+    assert [c.simple_name for c in shards["rdf-1"].classes] == ["RdfAlphaIT", "RdfBetaIT"]
+    assert by_name["RdfAlphaIT"].is_isolated is True
+    assert by_name["RdfBetaIT"].is_isolated is False
+    assert shards["rdf-1"].maven_lane == "rdf"
 
 
 def test_same_stem_in_different_packages_string_comments_and_path_patterns(
@@ -542,7 +542,7 @@ def _cls(name: str, seconds: float, pool: str = "parallel", isolated: bool = Fal
     )
 
 
-MODEL = SELECTOR.PlanModel(startup_seconds=100.0, parallel_overlap=4.0, budget_seconds=600.0)
+MODEL = SELECTOR.PlanModel(startup_seconds=100.0, parallel_overlap=4.0, max_run_shards=26)
 
 
 def _pool_count(shards, pool: str) -> int:
@@ -561,7 +561,6 @@ def test_a_shard_is_added_only_while_it_ends_the_run_30_s_sooner() -> None:
     # Twice the classes: 5 shards of 8 at 300s; a sixth would save 25s.
     grown_shards = SELECTOR.build_all_shards(grown, MODEL)
     assert _pool_count(grown_shards, "parallel") == 5
-    assert SELECTOR.over_budget(grown_shards, MODEL) == []
 
 
 def test_serial_pools_sum_their_classes() -> None:
@@ -588,14 +587,24 @@ def test_long_concurrent_classes_land_on_different_shards() -> None:
     assert homes == {"parallel-1", "parallel-2"}
 
 
-def test_a_pool_at_its_cap_is_reported_over_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_pool_stops_at_its_shard_cap(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(SELECTOR.MAX_SHARDS, "serial", 2)
     # 1900s on 1 shard, 1000s on 2, 700s on 3: only the pool cap stops it at 2.
     serial = [_cls(f"Serial{i}IT", 300.0, pool="serial", isolated=True) for i in range(6)]
-    shards = SELECTOR.build_all_shards(serial, MODEL)
 
-    assert _pool_count(shards, "serial") == 2
-    assert SELECTOR.over_budget(shards, MODEL) == ["serial-1", "serial-2"]
+    assert _pool_count(SELECTOR.build_all_shards(serial, MODEL), "serial") == 2
+
+
+def test_an_rdf_shard_runs_its_serial_classes_before_its_parallel_ones() -> None:
+    classes = [
+        _cls("RdfAloneAIT", 60.0, pool="rdf", isolated=True),
+        _cls("RdfAloneBIT", 40.0, pool="rdf", isolated=True),
+        *[_cls(f"RdfShared{i}IT", 80.0, pool="rdf") for i in range(5)],
+    ]
+    shards = SELECTOR.build_all_shards(classes, MODEL, shard_counts={"rdf": 1})
+    # 100s startup, then 60s + 40s one by one, then 400s / 4 overlap: one runner, not two.
+    assert list(shards) == ["rdf-1"]
+    assert shards["rdf-1"].estimated_seconds == 300.0
 
 
 def test_a_shard_that_alone_gains_nothing_is_added_when_the_next_one_does() -> None:
@@ -637,33 +646,31 @@ def test_a_run_over_its_runner_cap_gives_its_runners_to_the_slowest_group() -> N
         SELECTOR.run_shard_counts(both, replace(MODEL, max_run_shards=1))
 
 
+def _repo_plan_runners(capsys: pytest.CaptureFixture[str]) -> int:
+    total = 0
+    for profile in ("mysql-elasticsearch", "postgres-opensearch-redis"):
+        assert SELECTOR.main(["--plan", "--format", "json", "--profile", profile]) == 0
+        total += len(json.loads(capsys.readouterr().out)["lanes"])
+    return total
+
+
 @pytest.mark.parametrize("cap", [26, 20, 12])
-def test_the_repo_plan_never_takes_more_runners_than_the_run_cap(
-    cap: int, capsys: pytest.CaptureFixture[str]
+def test_the_repo_plan_takes_the_runners_its_cap_file_allows(
+    cap: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    total = 0
-    for profile in ("mysql-elasticsearch", "postgres-opensearch-redis"):
-        args = ["--plan", "--format", "json", "--profile", profile, "--max-run-shards", str(cap)]
-        assert SELECTOR.main(args) == 0
-        total += len(json.loads(capsys.readouterr().out)["lanes"])
-    assert total <= cap
-    assert SELECTOR.load_model(SELECTOR.DEFAULT_TIMINGS_PATH).max_run_shards == 28
+    cap_file = tmp_path / "it-run-cap.json"
+    cap_file.write_text(json.dumps({"max_run_shards": cap}), encoding="utf-8")
+    monkeypatch.setattr(SELECTOR, "DEFAULT_RUN_CAP_PATH", cap_file)
+
+    assert _repo_plan_runners(capsys) == cap
 
 
-def test_the_run_cap_is_read_from_the_checked_in_model(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    seed = json.loads(SELECTOR.DEFAULT_TIMINGS_PATH.read_text(encoding="utf-8"))
-    seed["model"]["max_run_shards"] = 18
-    checked_in = tmp_path / "it-timings.json"
-    checked_in.write_text(json.dumps(seed), encoding="utf-8")
-
-    total = 0
-    for profile in ("mysql-elasticsearch", "postgres-opensearch-redis"):
-        args = ["--plan", "--format", "json", "--profile", profile, "--seed-timings", str(checked_in)]
-        assert SELECTOR.main(args) == 0
-        total += len(json.loads(capsys.readouterr().out)["lanes"])
-    assert total == 18
+def test_the_checked_in_run_cap_is_the_only_cap_and_code_owners_guard_it() -> None:
+    assert SELECTOR.PlanModel().max_run_shards == SELECTOR.load_run_cap()
+    timings = json.loads(SELECTOR.DEFAULT_TIMINGS_PATH.read_text(encoding="utf-8"))
+    assert "max_run_shards" not in timings["model"]
+    owners = (SELECTOR.REPO_ROOT / ".github/CODEOWNERS").read_text(encoding="utf-8")
+    assert "/.github/java-tests/it-run-cap.json @harshach @tutte @open-metadata/mergers" in owners
 
 
 def test_the_checked_in_model_and_seeds_win_over_the_refreshed_timings(
@@ -673,11 +680,11 @@ def test_the_checked_in_model_and_seeds_win_over_the_refreshed_timings(
     measured = "org.openmetadata.it.tests.TableResourceIT"
     refreshed, checked_in = tmp_path / "refreshed.json", tmp_path / "checked-in.json"
     refreshed.write_text(
-        json.dumps({"model": {"budget_seconds": 500}, "classes": {measured: 111.0}}), encoding="utf-8"
+        json.dumps({"model": {"startup_seconds": 500}, "classes": {measured: 111.0}}), encoding="utf-8"
     )
     checked_in.write_text(
         json.dumps(
-            {"model": {"budget_seconds": 700}, "classes": {seeded: 777.0, measured: 999.0}}
+            {"model": {"startup_seconds": 70}, "classes": {seeded: 777.0, measured: 999.0}}
         ),
         encoding="utf-8",
     )
@@ -690,7 +697,7 @@ def test_the_checked_in_model_and_seeds_win_over_the_refreshed_timings(
     assert weights[measured] == 111.0  # a measured class keeps its refreshed value
     args = ["--plan", "--format", "json", "--timings", str(refreshed), "--seed-timings", str(checked_in)]
     assert SELECTOR.main(args) == 0
-    assert json.loads(capsys.readouterr().out)["model"]["budget_seconds"] == 700.0
+    assert json.loads(capsys.readouterr().out)["model"]["startup_seconds"] == 70.0
 
 
 def test_lane_names_never_collide_with_legacy_unsharded_lanes() -> None:
@@ -706,7 +713,7 @@ def test_a_profiles_own_timings_win_over_the_shared_table(tmp_path: Path) -> Non
     timings.write_text(
         json.dumps(
             {
-                "model": {"startup_seconds": 60, "parallel_overlap": 3, "budget_seconds": 700},
+                "model": {"startup_seconds": 60, "parallel_overlap": 3},
                 "classes": {"SharedIT": 10.0, "org.openmetadata.it.tests.OwnIT": 20.0},
                 "profiles": {"mysql-elasticsearch": {"classes": {"org.openmetadata.it.tests.OwnIT": 90.0}}},
             }
@@ -717,8 +724,7 @@ def test_a_profiles_own_timings_win_over_the_shared_table(tmp_path: Path) -> Non
     mysql = SELECTOR.load_timings(timings, "mysql-elasticsearch")
     assert mysql == {"SharedIT": 10.0, "org.openmetadata.it.tests.OwnIT": 90.0}
     assert SELECTOR.load_timings(timings, "postgres-opensearch-redis")["org.openmetadata.it.tests.OwnIT"] == 20.0
-    assert SELECTOR.load_model(timings) == SELECTOR.PlanModel(60.0, 3.0, 700.0)
-    assert SELECTOR.load_model(timings, budget_seconds=500).budget_seconds == 500.0
+    assert SELECTOR.load_model(timings) == SELECTOR.PlanModel(60.0, 3.0)
     assert SELECTOR.load_model(tmp_path / "missing.json") == SELECTOR.PlanModel()
 
 

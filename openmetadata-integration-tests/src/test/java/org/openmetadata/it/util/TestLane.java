@@ -15,15 +15,16 @@ public final class TestLane {
   /**
    * Needs the whole server to itself: it changes, or asserts on, state other tests share and cannot
    * scope to its own data. Runs one class at a time: in CI in the {@code serial-N} shards, locally
-   * in the {@code global-state} Maven lane. The class Javadoc names that state and why it cannot be
-   * scoped.
+   * in the {@code global-state} Maven lane; a class also tagged {@link #RDF} runs one at a time in
+   * its {@code rdf} shard, before that shard's other classes. The class Javadoc names that state and
+   * why it cannot be scoped.
    */
   public static final String SERIAL = "serial";
 
   /** Starts extra servers in its own JVM; runs in the {@code multi-node} lane. */
   public static final String MULTI_NODE = "multi-node";
 
-  /** Needs the RDF store; runs in the {@code rdf} lane. */
+  /** Needs the RDF store; runs in the {@code rdf} lane, its {@link #SERIAL} classes first. */
   public static final String RDF = "rdf";
 
   /**

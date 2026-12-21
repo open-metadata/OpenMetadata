@@ -54,6 +54,7 @@ import org.openmetadata.service.rdf.OntologyReleaseProjection;
  * and activation times and the size of the projection written to the triple store.
  */
 @Tag(TestLane.RDF)
+@Tag(TestLane.SCALE)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfLibraryPackActivationIT extends BaseOntologyApprovalIT {

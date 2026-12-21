@@ -99,10 +99,10 @@ def test_a_rerun_attempt_replaces_the_first_attempt(tmp_path: Path) -> None:
 
 def test_the_shared_table_keeps_the_slowest_profile(tmp_path: Path) -> None:
     current = {
-        "model": {"budget_seconds": 900.0},
+        "model": {"startup_seconds": 240.0},
         "profiles": {"postgres-opensearch-redis": {"classes": {"a.OneIT": 50.0}}},
     }
     refreshed, _ = REFRESHER.refresh(current, {PROFILE: {"a.OneIT": 30.0}}, "1", 5, 0.9)
 
     assert refreshed["classes"] == {"a.OneIT": 50.0}
-    assert refreshed["model"] == {"budget_seconds": 900.0}
+    assert refreshed["model"] == {"startup_seconds": 240.0}

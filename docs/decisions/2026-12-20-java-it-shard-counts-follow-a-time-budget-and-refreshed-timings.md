@@ -1,7 +1,7 @@
 # Java IT shard counts end the run earliest within a runner cap, from nightly-refreshed class timings
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s); v3 2026-12-20 (the serial pool's shards are named `serial-N`); v4 2026-12-20 (a run uses at most `max_run_shards` runners, 26; the checked-in model and seeds always apply); v5 2026-12-20 (each next shard goes to the bottleneck pool; the 15-minute budget only warns); v6 2026-12-21 (the cap is 28: each profile gains an `rdf-serial` shard)
+- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s); v3 2026-12-20 (the serial pool's shards are named `serial-N`); v4 2026-12-20 (a run uses at most `max_run_shards` runners, 26; the checked-in model and seeds always apply); v5 2026-12-20 (each next shard goes to the bottleneck pool; the 15-minute budget only warns); v6 2026-12-21 (no time budget at all; the cap lives alone in a file code owners protect; an `rdf` shard runs its serial classes first)
 - **Deciders:** Platform
 - **Guard:** `.github/scripts/tests/test_select_java_it_shard.py`,
   `.github/scripts/tests/test_refresh_java_it_timings.py`, and
@@ -37,19 +37,24 @@ predicted every shard's job within about 2 minutes.
   For a min-max goal where more shards never slow a group down, feeding the bottleneck is
   optimal; packing inside a pool stays the longest-first heuristic below. A fixed time target
   was rejected: it leaves runners idle that could end a small suite sooner, and says nothing
-  useful once a growing suite cannot meet it. `budget_seconds` (15 minutes) remains only as a
-  warning for a shard estimated past it.
+  useful once a growing suite cannot meet it. No time budget remains, not as a target, a warning
+  or a test: the runner cap below is the only limit, and a slow class is reported by name
+  (`SLOW_CLASS_SECONDS`).
 - **A run never uses more than `max_run_shards` runners.** It is a hard cap on both CI profiles
-  together, set in the `model` section of `.github/java-tests/it-timings.json` (28: the fixed plan
-  of 19 Dec used 13 per profile, and each profile's `rdf-serial` pool, the rdf classes that must run
-  alone, adds one) and overridable with `--max-run-shards`. To change it, edit
-  that one value; the allocation above spreads whatever it allows by load. A cap below the
-  shards the run needs at least (one per non-empty pool, 10 today) fails the plan rather than
-  exceeding it. Each profile's plan job computes the same split from the same timings; a nightly
+  together, the one value in `.github/java-tests/it-run-cap.json` (26, what the fixed plan of
+  19 Dec used: 13 per profile). No flag or other file overrides it, and `.github/CODEOWNERS`
+  protects that file, so raising the cap takes a code owner's approval; the allocation above
+  spreads whatever it allows by load. A cap below the shards the run needs at least (one per
+  non-empty pool, 8 today) fails the plan rather than exceeding it. Each profile's plan job computes the same split from the same timings; a nightly
   refresh landing between the two jobs' fetches can move the run one runner off its cap, which
   the next run corrects.
 - **Packing minimises the estimate.** Serial classes, then concurrent ones longest first, each go
   to the shard whose estimate they raise least, which keeps long concurrent classes apart.
+- **An `rdf` shard runs its serial classes first.** An RDF class that must run alone
+  (`TestLane.RDF` and `TestLane.SERIAL`) is a serial class of the `rdf` pool: the `rdf` Maven lane
+  runs it in its isolated fork, one class at a time, before its parallel fork runs the other RDF
+  classes. A pool of its own was rejected: those classes total about 5 minutes, and a runner of
+  their own would spend 4 more starting up, a runner the cap then takes from the parallel pool.
 - **Each profile packs against its own timings.** `.github/java-tests/it-timings.json` holds, per
   CI profile label, each class's median over its last 5 nightly samples, keyed by FQCN; `classes`
   is the slowest profile's value for a profile with none; `model` holds the calibration above.

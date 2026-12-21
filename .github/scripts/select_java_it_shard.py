@@ -33,7 +33,7 @@ import fnmatch
 import json
 import re
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -42,21 +42,29 @@ DEFAULT_IT_SOURCE_ROOT = (
 )
 DEFAULT_POM_PATH = REPO_ROOT / "openmetadata-integration-tests/pom.xml"
 DEFAULT_TIMINGS_PATH = REPO_ROOT / ".github/java-tests/it-timings.json"
+# The run's runner cap lives alone in a file CODEOWNERS protects, so raising it takes an owner's
+# approval (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).
+DEFAULT_RUN_CAP_PATH = REPO_ROOT / ".github/java-tests/it-run-cap.json"
 
-POOLS: tuple[str, ...] = ("parallel", "serial", "rdf", "rdf-serial", "multi-node")
-# The isolated, rdf-isolated and multi-node Maven lanes turn JUnit parallelism off: their classes
-# run one by one.
-SERIAL_POOLS = frozenset({"serial", "rdf-serial", "multi-node"})
+POOLS: tuple[str, ...] = ("parallel", "serial", "rdf", "multi-node")
+# The isolated and multi-node Maven lanes turn JUnit parallelism off: their classes run one by one.
+# An rdf shard runs its serial classes one by one first, then the rest in parallel.
+SERIAL_POOLS = frozenset({"serial", "multi-node"})
 # The most shards the planner gives a pool.
 MAX_SHARDS: dict[str, int] = {
     "parallel": 12,
     "serial": 8,
     "rdf": 4,
-    "rdf-serial": 2,
     "multi-node": 1,
 }
 # A shard is added only if it ends the run's slowest shard at least this much sooner.
 MIN_SHARD_GAIN_SECONDS = 30.0
+
+
+def load_run_cap(cap_path: Path | None = None) -> int:
+    """The most runners one run may use, every CI profile together."""
+    path = cap_path or DEFAULT_RUN_CAP_PATH
+    return int(json.loads(path.read_text(encoding="utf-8"))["max_run_shards"])
 
 
 @dataclass(frozen=True)
@@ -66,16 +74,13 @@ class PlanModel:
     startup_seconds: job time outside the test classes (checkout, runtime restore, containers,
     server boot), median about 4 minutes on 20 Dec 2026. parallel_overlap: class-seconds a
     parallel shard completes per wall-clock second (sum of class elapsed / test span), median
-    5.6 on the same runs. budget_seconds: a shard estimated past it is reported as a warning;
-    it does not size the plan.
-    max_run_shards: the hard cap on runners for every profile of one run together; 28 is the
-    fixed plan of 19 Dec 2026 (13 per profile) plus each profile's rdf-isolated shard.
+    5.6 on the same runs. max_run_shards: the hard cap on runners for every profile of one run
+    together, read from DEFAULT_RUN_CAP_PATH.
     """
 
     startup_seconds: float = 240.0
     parallel_overlap: float = 5.6
-    budget_seconds: float = 900.0
-    max_run_shards: int = 28
+    max_run_shards: int = field(default_factory=load_run_cap)
 
 # Maps each pool to the Maven -DintegrationTests.lane=<profile> value in pom.xml. The serial pool's
 # shards (serial-N) are named after the tag their classes carry and run the pom's isolated profile.
@@ -83,7 +88,6 @@ POOL_MAVEN_LANE: dict[str, str] = {
     "parallel": "parallel",
     "serial": "isolated",
     "rdf": "rdf",
-    "rdf-serial": "rdf-isolated",
     "multi-node": "multi-node",
 }
 
@@ -211,21 +215,13 @@ def load_timings(timings_path: Path, profile: str | None = None) -> dict[str, fl
     return merged
 
 
-def load_model(
-    timings_path: Path, budget_seconds: float | None = None, max_run_shards: int | None = None
-) -> PlanModel:
+def load_model(timings_path: Path) -> PlanModel:
     """The timing model stored beside the timings, with the measured defaults for gaps."""
     stored = dict(_read_timings(timings_path).get("model", {}))
     default = PlanModel()
     return PlanModel(
         startup_seconds=float(stored.get("startup_seconds", default.startup_seconds)),
         parallel_overlap=max(1.0, float(stored.get("parallel_overlap", default.parallel_overlap))),
-        budget_seconds=float(
-            budget_seconds or stored.get("budget_seconds", default.budget_seconds)
-        ),
-        max_run_shards=int(
-            max_run_shards or stored.get("max_run_shards", default.max_run_shards)
-        ),
     )
 
 
@@ -394,9 +390,10 @@ def discover_test_classes(
             pool = "serial"
             is_isolated = True
         elif "rdf" in tags or matches_any_pattern(simple_name, rel_path, rdf_pats):
-            # An rdf class that must run alone keeps RDF on, so it runs in the rdf lane's own
-            # isolated fork, not in the serial lane.
-            pool = "rdf-serial" if is_isolated or "serial" in tags else "rdf"
+            # An rdf class that must run alone keeps RDF on: its rdf shard runs it one by one
+            # before the shard's parallel classes start, not in the serial lane.
+            pool = "rdf"
+            is_isolated = is_isolated or "serial" in tags
         elif is_isolated or "serial" in tags:
             pool = "serial"
             is_isolated = True
@@ -604,11 +601,6 @@ def build_all_shards(
     return shards
 
 
-def over_budget(shards: dict[str, ShardPlan], model: PlanModel) -> list[str]:
-    """Lanes the model expects to run past the budget even with the runners the run has."""
-    return [name for name, shard in shards.items() if shard.estimated_seconds > model.budget_seconds]
-
-
 def slow_classes(classes: list[TestClassInfo]) -> list[str]:
     """Measured classes over the I23 limit, slowest first."""
     slow = [cls for cls in classes if cls.measured and cls.weight_seconds > SLOW_CLASS_SECONDS]
@@ -679,11 +671,9 @@ def build_plan(
         "model": {
             "startup_seconds": model.startup_seconds,
             "parallel_overlap": model.parallel_overlap,
-            "budget_seconds": model.budget_seconds,
             "max_run_shards": model.max_run_shards,
         },
         "lanes": list(shards),
-        "over_budget": over_budget(shards, model),
         "slow_classes": slow_classes(classes),
         "shards": {name: shard.entry() for name, shard in shards.items()},
     }
@@ -699,7 +689,7 @@ def _write_github_output(output_path: Path, values: dict[str, object]) -> None:
 def _print_partition(classes: list[TestClassInfo], shards: dict[str, ShardPlan], model: PlanModel) -> None:
     print(
         f"Verified partition: {len(classes)} runnable classes across {len(shards)} shards "
-        f"(budget {model.budget_seconds / 60.0:.1f}m)"
+        f"(run cap {model.max_run_shards})"
     )
     for name, shard in shards.items():
         iso_cnt = sum(1 for c in shard.classes if c.is_isolated)
@@ -728,8 +718,6 @@ def main(argv: list[str] | None = None) -> int:
         help="Print every shard with its -Dit.test list; with --github-output, write lanes and plan",
     )
     parser.add_argument("--profile", help="CI profile label whose own timings to prefer")
-    parser.add_argument("--budget-seconds", type=float, help="Override the job-length budget")
-    parser.add_argument("--max-run-shards", type=int, help="Override the run's runner cap")
     parser.add_argument("--github-output", type=Path, help="Append step outputs here")
     parser.add_argument(
         "--it-test-file",
@@ -757,7 +745,7 @@ def main(argv: list[str] | None = None) -> int:
 
     classes = discover(args.profile)
     # The checked-in model wins over the refreshed copy, so a recalibration takes effect.
-    model = load_model(args.seed_timings, args.budget_seconds, args.max_run_shards)
+    model = load_model(args.seed_timings)
     # A CI profile shares the run's runners with the other CI profiles in the timings.
     run_profiles = sorted(dict(_read_timings(args.seed_timings).get("profiles", {})))
     shard_counts = None
@@ -773,14 +761,6 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(plan, indent=2))
     elif not args.lane:
         _print_partition(classes, shards, model)
-    for lane in plan["over_budget"]:  # type: ignore[union-attr]
-        minutes = shards[lane].estimated_seconds / 60.0
-        print(
-            f"::warning::Java IT shard {lane} is estimated at {minutes:.1f}m, over the "
-            f"{model.budget_seconds / 60.0:.1f}m budget within the shard caps "
-            f"(pool cap, run cap {model.max_run_shards})",
-            file=sys.stderr if args.format == "json" else sys.stdout,
-        )
     if not args.lane:
         for fqcn in plan["slow_classes"]:  # type: ignore[union-attr]
             print(

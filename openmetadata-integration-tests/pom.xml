@@ -468,32 +468,17 @@
         </property>
       </activation>
       <properties>
-        <integrationTests.skipIsolated>true</integrationTests.skipIsolated>
+        <integrationTests.skipIsolated>false</integrationTests.skipIsolated>
         <integrationTests.skipParallel>false</integrationTests.skipParallel>
         <integrationTests.enableRdf>true</integrationTests.enableRdf>
-        <!-- The classes tagged rdf (TestLane.RDF), which start Fuseki-backed RDF on the server. -->
-        <it.test>*IT</it.test>
-        <integrationTests.parallelGroups>rdf</integrationTests.parallelGroups>
-        <integrationTests.parallelExcludedGroups>serial,multi-node,search-cluster,scale,benchmark,load</integrationTests.parallelExcludedGroups>
-      </properties>
-    </profile>
-    <!-- The rdf classes that must run alone (TestLane.RDF and TestLane.SERIAL): the isolated fork,
-         one class at a time, with RDF on. The rdf lane leaves them out through its serial exclusion
-         (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane). -->
-    <profile>
-      <id>integration-lane-rdf-isolated</id>
-      <activation>
-        <property>
-          <name>integrationTests.lane</name>
-          <value>rdf-isolated</value>
-        </property>
-      </activation>
-      <properties>
-        <integrationTests.skipIsolated>false</integrationTests.skipIsolated>
-        <integrationTests.skipParallel>true</integrationTests.skipParallel>
-        <integrationTests.enableRdf>true</integrationTests.enableRdf>
+        <!-- The classes tagged rdf (TestLane.RDF), which start Fuseki-backed RDF on the server. The
+             ones that must run alone (also TestLane.SERIAL) run first, one class at a time in the
+             isolated fork; the rest then run in parallel, which leaves them out through its serial
+             exclusion (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane). -->
         <it.test>*IT</it.test>
         <integrationTests.isolatedGroups>rdf &amp; serial</integrationTests.isolatedGroups>
+        <integrationTests.parallelGroups>rdf</integrationTests.parallelGroups>
+        <integrationTests.parallelExcludedGroups>serial,multi-node,search-cluster,scale,benchmark,load</integrationTests.parallelExcludedGroups>
       </properties>
     </profile>
     <!-- MySQL + Elasticsearch (default) -->
