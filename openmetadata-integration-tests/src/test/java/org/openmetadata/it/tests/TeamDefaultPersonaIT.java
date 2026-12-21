@@ -23,7 +23,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Objects;
 import java.util.UUID;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.parallel.Execution;
@@ -1216,8 +1218,36 @@ public class TeamDefaultPersonaIT {
 
     assertEquals(teamPersona.getId(), response.getDefaultPersona().getId());
     assertEquals(Boolean.TRUE, response.getDefaultPersona().getInherited());
+    assertTrue(
+        recordsDeletedField(response, "defaultPersona"),
+        "The dropped default is recorded although the PATCH named only personas");
     assertEquals(teamPersona.getId(), afterRead.getId());
     assertEquals(Boolean.TRUE, afterRead.getInherited());
+  }
+
+  @Test
+  void test_putWithoutTheOwnDefaultPersonaFallsBackToTheTeam(TestNamespace ns) {
+    Persona teamPersona = createPersona(ns, "unassignPutTeamPersona");
+    Persona ownPersona = createPersona(ns, "unassignPutOwnPersona");
+    Team team = createGroupTeam(ns, "unassignPutTeam", teamPersona.getId());
+    User user = createUserHoldingDefault(ns, "unassignPutUser", team, ownPersona);
+    String body =
+        "{\"name\":\""
+            + user.getName()
+            + "\",\"email\":\""
+            + user.getEmail()
+            + "\",\"teams\":[\""
+            + team.getId()
+            + "\"],\"personas\":[]}";
+
+    SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.PUT, "/v1/users", body);
+    EntityReference afterRead = defaultPersonaOf(user);
+
+    assertEquals(teamPersona.getId(), afterRead.getId());
+    assertEquals(
+        Boolean.TRUE,
+        afterRead.getInherited(),
+        "The team fallback is resolved on read, not stored as the user's own default");
   }
 
   @Test
@@ -1299,6 +1329,13 @@ public class TeamDefaultPersonaIT {
     return JsonUtils.readValue(
         patchAndReturn(SdkClients.adminClient(), "/v1/users/" + user.getId(), jsonPatch),
         User.class);
+  }
+
+  private static boolean recordsDeletedField(User user, String field) {
+    return Stream.of(user.getChangeDescription(), user.getIncrementalChangeDescription())
+        .filter(Objects::nonNull)
+        .flatMap(change -> change.getFieldsDeleted().stream())
+        .anyMatch(change -> field.equals(change.getName()));
   }
 
   private static String personaRefJson(Persona persona) {

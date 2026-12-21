@@ -144,6 +144,7 @@ public class UserRepository extends EntityRepository<User> {
   public static final String AUTH_MECHANISM_FIELD = "authenticationMechanism";
   public static final String ALLOW_IMPERSONATION_FIELD = "allowImpersonation";
   private static final String IS_FIRST_TIME_USER_FIELD = "isFirstTimeUser";
+  private static final String DEFAULT_PERSONA_FIELD = "defaultPersona";
   private static final String FIELD_EXTERNAL_ID = "externalId";
   private static final String FIELD_SCIM_USER_NAME = "scimUserName";
   // lastLoginTime and lastActivityTime are loaded so a PATCH or a soft delete writes them back
@@ -2162,6 +2163,9 @@ public class UserRepository extends EntityRepository<User> {
      */
     private final UUID requestTeamDefaultId;
 
+    /** Set once this update drops an unassigned own default; see dropUnassignedDefaultPersona. */
+    private boolean droppedUnassignedDefault;
+
     public UserUpdater(User original, User updated, Operation operation) {
       super(original, updated, operation);
       EntityReference readDefault = original.getDefaultPersona();
@@ -2439,34 +2443,44 @@ public class UserRepository extends EntityRepository<User> {
 
     /**
      * A persona taken off the user is also dropped as their own default, unless a team still gives
-     * it, so they stop holding it and fall back to the team or organization persona.
+     * it, so they stop holding it and fall back to the team or organization persona. The PATCH
+     * named only personas, so the derived defaultPersona change is let into the change record.
      * ADR:2026-12-21-unassigning-a-persona-drops-it-as-the-users-default
      */
-    private void dropUnassignedDefaultPersona(List<EntityReference> unassigned) {
-      EntityReference ownDefault =
+    private void dropUnassignedDefaultPersona(final List<EntityReference> unassigned) {
+      final EntityReference ownDefault =
           getFromEntityRef(original.getId(), USER, Relationship.DEFAULTS_TO, Entity.PERSONA, false);
-      if (isUnassignedDefaultKeptByRequest(ownDefault, unassigned)) {
+      if (shouldDropUnassignedDefault(ownDefault, unassigned)) {
         deleteTo(original.getId(), USER, Relationship.DEFAULTS_TO, Entity.PERSONA);
-        recordChange("defaultPersona", ownDefault, null, true);
+        droppedUnassignedDefault = true;
+        recordChange(DEFAULT_PERSONA_FIELD, ownDefault, null, true);
         updated.setDefaultPersona(
             fallbackDefaultPersona(
                 getInheritedPersonas(updated), UserRepository.this::systemDefaultPersonaReference));
       }
     }
 
-    /** A request that names a different default persona has chosen it, so it is left alone. */
-    private boolean isUnassignedDefaultKeptByRequest(
-        EntityReference ownDefault, List<EntityReference> unassigned) {
-      EntityReference requested = updated.getDefaultPersona();
+    /**
+     * True when the user's own default was just unassigned and no team gives it. A request that
+     * names a different default has chosen it; one that names none (a PUT body) has not.
+     */
+    private boolean shouldDropUnassignedDefault(
+        final EntityReference ownDefault, final List<EntityReference> unassigned) {
+      final EntityReference requested = updated.getDefaultPersona();
       return ownDefault != null
-          && requested != null
-          && requested.getId().equals(ownDefault.getId())
+          && (requested == null || requested.getId().equals(ownDefault.getId()))
           && containsPersona(unassigned, ownDefault)
           && !containsPersona(getInheritedPersonas(updated), ownDefault);
     }
 
+    @Override
+    protected boolean shouldCompare(final String fieldName) {
+      return super.shouldCompare(fieldName)
+          || (droppedUnassignedDefault && DEFAULT_PERSONA_FIELD.equals(fieldName));
+    }
+
     private static boolean containsPersona(
-        List<EntityReference> personas, EntityReference persona) {
+        final List<EntityReference> personas, final EntityReference persona) {
       return personas.stream().anyMatch(candidate -> candidate.getId().equals(persona.getId()));
     }
 

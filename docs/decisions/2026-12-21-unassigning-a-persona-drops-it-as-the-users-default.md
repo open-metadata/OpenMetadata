@@ -4,6 +4,7 @@
 - **Revisions:** v1 2026-12-21 (initial)
 - **Deciders:** Chirag Madlani
 - **Guard:** `TeamDefaultPersonaIT` (`test_unassigningTheOwnDefaultPersonaFallsBackToTheTeam`,
+  `test_putWithoutTheOwnDefaultPersonaFallsBackToTheTeam`,
   `test_unassigningTheOwnDefaultPersonaStaysDroppedAcrossSessionEdits`,
   `test_unassigningAPersonaTheTeamStillGivesKeepsTheDefault`,
   `test_unassigningAnotherPersonaKeepsTheOwnDefault`,
