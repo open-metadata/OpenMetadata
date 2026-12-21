@@ -41,7 +41,10 @@ jest.mock('./TestSuiteUtils', () => ({
 }));
 
 jest.mock('./EntityLinkUtils', () => ({
-  getEntityLinkFromType: jest.fn(),
+  getEntityLinkFromType: jest.fn(
+    jest.requireActual<typeof import('./EntityLinkUtils')>('./EntityLinkUtils')
+      .getEntityLinkFromType
+  ),
 }));
 
 jest.mock('./EntityBreadcrumbPureUtils', () => ({
@@ -328,6 +331,16 @@ describe('SearchClassBase', () => {
     expect(result).toBe(expected);
   });
 
+  it('links a Context Center file hit with an id and no FQN to its preview', () => {
+    expect(
+      searchClassBase.getEntityLink({
+        entityType: EntityType.CONTEXT_FILE,
+        id: 'file-123',
+        name: 'guide.pdf',
+      })
+    ).toBe('/context-center/documents?document=file-123');
+  });
+
   it('should not call getTestSuiteDetailsPath if entity type is not TestSuite', () => {
     searchClassBase.getEntityLink({
       fullyQualifiedName: 'test.testSuite',
@@ -365,4 +378,24 @@ describe('SearchClassBase', () => {
       ).toEqual([SearchIndex.DATABASE]);
     });
   });
+});
+
+it.each([
+  'aiApplication',
+  'llmModel',
+  'mcpServer',
+  'promptTemplate',
+  'aiSkill',
+])('offers %s in Browse Estate and global search', (entityType) => {
+  const searchClassBase = new SearchClassBase();
+  const group = searchClassBase
+    .getExploreTree()
+    .find(({ key }) => key === 'aiRegistry');
+
+  expect(group?.children?.map(({ data }) => data?.entityType)).toContain(
+    entityType
+  );
+  expect(
+    searchClassBase.getGlobalSearchOptions().map(({ value }) => value)
+  ).toContain(entityType);
 });

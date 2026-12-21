@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import React, { useState } from 'react';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import type { SortDescriptor } from 'react-aria-components';
 import {
   ColumnResizer,
@@ -170,6 +170,27 @@ export const SmallSize: Story = {
                 {user.name}
               </span>
             </Table.Cell>
+            <Table.Cell>{user.email}</Table.Cell>
+            <Table.Cell>{user.role}</Table.Cell>
+          </Table.Row>
+        ))}
+      </AriaTableBody>
+    </Table>
+  ),
+};
+
+export const WithoutRowHover: Story = {
+  render: () => (
+    <Table aria-label="Users table (read-only)" highlightRowOnHover={false}>
+      <Table.Header>
+        <Table.Head isRowHeader label="Name" />
+        <Table.Head label="Email" />
+        <Table.Head label="Role" />
+      </Table.Header>
+      <AriaTableBody>
+        {SAMPLE_DATA.map((user) => (
+          <Table.Row id={String(user.id)} key={user.id}>
+            <Table.Cell>{user.name}</Table.Cell>
             <Table.Cell>{user.email}</Table.Cell>
             <Table.Cell>{user.role}</Table.Cell>
           </Table.Row>

@@ -152,8 +152,8 @@ describe('Tests for DataAssetsHeaderUtils', () => {
     expect(shownInfo(assetData)).toContain('label.type');
     expect(shownInfo(assetData)).toContain('Regular');
 
-    expect(shownInfo(assetData)).toContain('label.usage');
-    expect(shownInfo(assetData)).toContain('getUsagePercentile');
+    // TableUsageStrip draws a table's usage, not a header property.
+    expect(shownInfo(assetData)).not.toContain('label.usage');
 
     expect(shownInfo(assetData)).toContain('label.column-plural');
     expect(shownInfo(assetData)).toContain('12');

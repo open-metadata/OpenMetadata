@@ -3,9 +3,11 @@ package org.openmetadata.service.apps.bundles.dataContracts;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.apps.scheduler.OmAppJobListener.APP_RUN_STATS;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.openmetadata.schema.EntityInterface;
@@ -26,12 +28,13 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.AbstractNativeApplication;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.DataContractInheritedResultsCleanup;
 import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.DataProductRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
+import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.util.EntityUtil;
-import org.openmetadata.service.util.RestUtil;
 import org.quartz.JobExecutionContext;
 
 @Slf4j
@@ -42,6 +45,9 @@ public class DataContractValidationApp extends AbstractNativeApplication {
   private JobExecutionContext jobExecutionContext;
   private final IndexingError failureDetails =
       new IndexingError().withFailedEntities(new ArrayList<>());
+  // Collected while the first phase lists every contract, so the schema phase needs no extra scan.
+  private final List<DataContract> approvedSchemaContracts = new ArrayList<>();
+  private ResultsContractFreshness freshness = new ResultsContractFreshness();
 
   public DataContractValidationApp(CollectionDAO collectionDAO, SearchRepository searchRepository) {
     super(collectionDAO, searchRepository);
@@ -50,6 +56,8 @@ public class DataContractValidationApp extends AbstractNativeApplication {
   @Override
   public void startApp(JobExecutionContext jobExecutionContext) {
     this.jobExecutionContext = jobExecutionContext;
+    approvedSchemaContracts.clear();
+    freshness = new ResultsContractFreshness();
     try {
       LOG.info("Starting DataContractValidationApp to validate existing data contracts");
       setStats(0, 0, 0);
@@ -74,6 +82,11 @@ public class DataContractValidationApp extends AbstractNativeApplication {
       totalProcessed += phase2Results[0];
       totalErrors += phase2Results[1];
 
+      LOG.info("Phase 3: Validating tables that inherit an approved schema contract");
+      int[] phase3Results = processSchemaContracts(repository, totalProcessed, totalErrors);
+      totalProcessed += phase3Results[0];
+      totalErrors += phase3Results[1];
+
       LOG.info(
           "DataContractValidationApp completed. Processed: {}, Errors: {}",
           totalProcessed,
@@ -96,11 +109,20 @@ public class DataContractValidationApp extends AbstractNativeApplication {
     String after = null;
     int totalProcessed = 0;
     int totalErrors = 0;
+    int unchangedResults = 0;
     boolean hasMore = true;
+    // Counted once: one contract per asset makes a count on every page grow with the square of the
+    // catalog, so the pages below are read by keyset without one.
+    int total =
+        repository
+            .listAfter(null, EntityUtil.Fields.EMPTY_FIELDS, filter, 0, null)
+            .getPaging()
+            .getTotal();
 
     while (hasMore) {
       ResultList<DataContract> dataContracts =
-          repository.listAfter(null, EntityUtil.Fields.EMPTY_FIELDS, filter, limit, after);
+          repository.listAfterKeyset(
+              filter, limit, after, total, false, EntityUtil.Fields.EMPTY_FIELDS);
 
       List<DataContract> contractBatch = dataContracts.getData();
       LOG.info("Processing batch of {} data contracts", contractBatch.size());
@@ -111,15 +133,12 @@ public class DataContractValidationApp extends AbstractNativeApplication {
       }
 
       for (DataContract dataContract : contractBatch) {
+        collectIfApprovedSchemaContract(dataContract);
         try {
-          LOG.debug("Validating data contract: {}", dataContract.getFullyQualifiedName());
-          DataContractResult validationResult = validateWithInheritance(repository, dataContract);
-
-          LOG.debug(
-              "Validation completed for {}: Status = {}",
-              dataContract.getFullyQualifiedName(),
-              validationResult.getContractExecutionStatus());
+          Check check = checkContract(repository, dataContract);
+          LOG.debug("Data contract {}: {}", dataContract.getFullyQualifiedName(), check);
           totalProcessed++;
+          unchangedResults += check == Check.UNCHANGED ? 1 : 0;
         } catch (Exception e) {
           String msg =
               String.format(
@@ -140,119 +159,180 @@ public class DataContractValidationApp extends AbstractNativeApplication {
       updateStatsRecord(AppRunRecord.Status.RUNNING);
     }
 
+    LOG.info(
+        "Checked {} data contracts; {} holding an asset's results were unchanged and not re-run",
+        totalProcessed,
+        unchangedResults);
     return new int[] {totalProcessed, totalErrors};
   }
 
-  private int[] processDataProductContracts(
-      DataContractRepository contractRepository, int baseProcessed, int baseErrors) {
-    int totalProcessed = 0;
-    int totalErrors = 0;
+  /** What the first phase did with one stored contract. */
+  private enum Check {
+    VALIDATED,
+    UNCHANGED,
+    REMOVED
+  }
 
-    try {
-      DataProductRepository dataProductRepository =
-          (DataProductRepository) Entity.getEntityRepository(Entity.DATA_PRODUCT);
-
-      // Use listAll with null filter since data_product_entity doesn't have a deleted column
-      List<DataProduct> allDataProducts =
-          dataProductRepository.listAll(
-              dataProductRepository.getFields("id,fullyQualifiedName"), new ListFilter(null));
-
-      LOG.info("Found {} Data Products to process", allDataProducts.size());
-
-      for (DataProduct dataProduct : allDataProducts) {
-        try {
-          // Assets inherit only an approved Data Product contract
-          DataContract dpContract = contractRepository.getEntityDataContractSafely(dataProduct);
-          if (dpContract == null || dpContract.getEntityStatus() != EntityStatus.APPROVED) {
-            continue;
-          }
-
-          LOG.debug(
-              "Data Product {} has contract {}, checking assets",
-              dataProduct.getName(),
-              dpContract.getName());
-
-          // Paginate through all assets
-          int assetLimit = 100;
-          int assetOffset = 0;
-          boolean hasMoreAssets = true;
-
-          while (hasMoreAssets) {
-            ResultList<EntityReference> assetsResult =
-                dataProductRepository.getDataProductAssets(
-                    dataProduct.getId(), assetLimit, assetOffset);
-
-            if (nullOrEmpty(assetsResult.getData())) {
-              break;
-            }
-
-            // Process each asset in this batch
-            for (EntityReference assetRef : assetsResult.getData()) {
-              if (!contractRepository.isEntityTypeSupported(assetRef.getType())) {
-                LOG.warn(
-                    "Skipping asset {} (entity type '{}' is not supported for data contracts)",
-                    assetRef.getName(),
-                    assetRef.getType());
-                continue;
-              }
-              try {
-                // Get the asset entity
-                EntityInterface<?> asset =
-                    Entity.getEntity(
-                        assetRef.getType(), assetRef.getId(), "*", Include.NON_DELETED);
-
-                // An asset with a contract of its own, including one materialized on an earlier
-                // run, was validated with what it inherits in the first phase
-                if (contractRepository.getEntityDataContractSafely(asset) != null) {
-                  continue;
-                }
-
-                // The asset only inherits the contract: materialize one to hold the results
-                Optional<RestUtil.PutResponse<DataContractResult>> validationResponse =
-                    contractRepository.validateEntityContract(asset, SYSTEM_USER);
-                validationResponse.ifPresent(
-                    response ->
-                        LOG.debug(
-                            "Materialized and validated contract for {}: Status = {}",
-                            asset.getName(),
-                            response.getEntity().getContractExecutionStatus()));
-                totalProcessed += validationResponse.isPresent() ? 1 : 0;
-              } catch (Exception e) {
-                String msg =
-                    String.format(
-                        "Failed to process asset %s from Data Product %s: %s",
-                        assetRef.getName(), dataProduct.getName(), e.getMessage());
-                LOG.error(msg, e);
-                recordEntityFailure(assetRef.getFullyQualifiedName(), msg);
-                totalErrors++;
-              }
-            }
-
-            setStats(
-                baseProcessed + baseErrors + totalProcessed + totalErrors,
-                baseProcessed + totalProcessed,
-                baseErrors + totalErrors);
-            updateStatsRecord(AppRunRecord.Status.RUNNING);
-
-            // Move to next batch if we received a full batch
-            assetOffset += assetLimit;
-            hasMoreAssets = assetsResult.getData().size() == assetLimit;
-          }
-        } catch (Exception e) {
-          String msg =
-              String.format(
-                  "Failed to process Data Product %s: %s", dataProduct.getName(), e.getMessage());
-          LOG.error(msg, e);
-          recordEntityFailure(dataProduct.getFullyQualifiedName(), msg);
-          totalErrors++;
-        }
+  // A contract that only holds an asset's results is re-run only when something it depends on
+  // changed, and deleted once its asset no longer inherits a contract; any other is always re-run.
+  private Check checkContract(DataContractRepository repository, DataContract dataContract) {
+    Check check = Check.VALIDATED;
+    if (DataContractRepository.holdsOnlyResults(dataContract)) {
+      EntityReference ref = dataContract.getEntity();
+      EntityInterface<?> asset =
+          Entity.getEntity(ref.getType(), ref.getId(), "dataProducts", Include.NON_DELETED);
+      Optional<DataContract> parent = repository.findInheritableContract(asset);
+      if (parent.isEmpty()) {
+        check =
+            DataContractInheritedResultsCleanup.removeIfOrphaned(dataContract, asset)
+                ? Check.REMOVED
+                : Check.VALIDATED;
+      } else if (!freshness.needsValidation(
+          dataContract, asset, parent.get(), System.currentTimeMillis())) {
+        check = Check.UNCHANGED;
       }
-    } catch (Exception e) {
-      LOG.error("Error processing Data Products: {}", e.getMessage(), e);
-      recordEntityFailure("dataProductProcessing", e.getMessage());
     }
+    if (check == Check.VALIDATED) {
+      validateWithInheritance(repository, dataContract);
+    }
+    return check;
+  }
 
-    return new int[] {totalProcessed, totalErrors};
+  private int[] processDataProductContracts(
+      final DataContractRepository contractRepository,
+      final int baseProcessed,
+      final int baseErrors) {
+    final int[] tally = {0, 0};
+    try {
+      final DataProductRepository dataProducts =
+          (DataProductRepository) Entity.getEntityRepository(Entity.DATA_PRODUCT);
+      // The Data Product table has no deleted column.
+      final List<DataProduct> products =
+          dataProducts.listAll(
+              dataProducts.getFields("id,fullyQualifiedName"), new ListFilter(null));
+      for (final DataProduct product : products) {
+        processDataProduct(
+            contractRepository,
+            dataProducts,
+            product,
+            page -> {
+              page.forEach(asset -> processProductAsset(contractRepository, product, asset, tally));
+              recordProgress(tally, baseProcessed, baseErrors);
+            },
+            tally);
+      }
+    } catch (RuntimeException e) {
+      LOG.error("Error listing Data Products for contract validation", e);
+      recordEntityFailure("dataProductProcessing", e.getMessage());
+      tally[1]++;
+    }
+    return tally;
+  }
+
+  private void processDataProduct(
+      final DataContractRepository contractRepository,
+      final DataProductRepository dataProducts,
+      final DataProduct product,
+      final Consumer<List<EntityReference>> visit,
+      final int[] tally) {
+    try {
+      final DataContract contract = contractRepository.getEntityDataContractSafely(product);
+      if (contract != null && contract.getEntityStatus() == EntityStatus.APPROVED) {
+        dataProducts.forEachAssetPage(product.getId(), visit);
+      }
+    } catch (IOException | RuntimeException e) {
+      final String message =
+          "Failed to process Data Product %s: %s".formatted(product.getName(), e.getMessage());
+      LOG.error(message, e);
+      recordEntityFailure(product.getFullyQualifiedName(), message);
+      tally[1]++;
+    }
+  }
+
+  private void processProductAsset(
+      final DataContractRepository contractRepository,
+      final DataProduct product,
+      final EntityReference assetRef,
+      final int[] tally) {
+    if (contractRepository.isEntityTypeSupported(assetRef.getType())) {
+      try {
+        if (materializeProductAssetContract(contractRepository, assetRef)) {
+          tally[0]++;
+        }
+      } catch (RuntimeException e) {
+        final String message =
+            "Failed to process asset %s from Data Product %s: %s"
+                .formatted(assetRef.getName(), product.getName(), e.getMessage());
+        LOG.error(message, e);
+        recordEntityFailure(assetRef.getFullyQualifiedName(), message);
+        tally[1]++;
+      }
+    } else {
+      LOG.warn(
+          "Skipping asset {} with unsupported type {}", assetRef.getName(), assetRef.getType());
+    }
+  }
+
+  private boolean materializeProductAssetContract(
+      final DataContractRepository repository, final EntityReference assetRef) {
+    final EntityInterface<?> asset =
+        Entity.getEntity(assetRef.getType(), assetRef.getId(), "*", Include.NON_DELETED);
+    // Phase 1 already validated assets with stored contracts, including those from previous runs.
+    final boolean materialized =
+        repository.getEntityDataContractSafely(asset) == null
+            && repository.validateEntityContract(asset, SYSTEM_USER).isPresent();
+    return materialized;
+  }
+
+  private void collectIfApprovedSchemaContract(DataContract dataContract) {
+    if (SchemaContractTableValidator.isApprovedSchemaContract(dataContract)) {
+      approvedSchemaContracts.add(dataContract);
+    }
+  }
+
+  // The validation app has already validated every stored contract in the first phase, so only
+  // the tables with no contract of their own are left; progress is recorded after every page.
+  private int[] processSchemaContracts(
+      DataContractRepository contractRepository, int baseProcessed, int baseErrors) {
+    SchemaContractTableValidator validator =
+        new SchemaContractTableValidator(
+            contractRepository,
+            (TableRepository) Entity.getEntityRepository(Entity.TABLE),
+            collectionDAO.relationshipDAO());
+    int[] tally = {0, 0};
+    for (DataContract schemaContract : approvedSchemaContracts) {
+      try {
+        validator.validateTablesOf(
+            schemaContract,
+            SchemaContractTableValidator.Scope.TABLES_WITHOUT_CONTRACT,
+            SYSTEM_USER,
+            page -> recordPage(page, tally, baseProcessed, baseErrors));
+      } catch (RuntimeException e) {
+        String msg =
+            "Failed to process the tables of schema contract %s: %s"
+                .formatted(schemaContract.getFullyQualifiedName(), e.getMessage());
+        LOG.error(msg, e);
+        recordEntityFailure(schemaContract.getFullyQualifiedName(), msg);
+        tally[1]++;
+      }
+    }
+    return tally;
+  }
+
+  private void recordPage(
+      SchemaContractTableValidator.Outcome page, int[] tally, int baseProcessed, int baseErrors) {
+    tally[0] += page.processed();
+    tally[1] += page.failures().size();
+    failureDetails.getFailedEntities().addAll(page.failures());
+    recordProgress(tally, baseProcessed, baseErrors);
+  }
+
+  private void recordProgress(final int[] tally, final int baseProcessed, final int baseErrors) {
+    setStats(
+        baseProcessed + baseErrors + tally[0] + tally[1],
+        baseProcessed + tally[0],
+        baseErrors + tally[1]);
+    updateStatsRecord(AppRunRecord.Status.RUNNING);
   }
 
   /**

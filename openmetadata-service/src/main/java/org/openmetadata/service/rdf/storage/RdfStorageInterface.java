@@ -20,6 +20,7 @@ import org.apache.jena.sparql.modify.request.UpdateDataInsert;
 import org.apache.jena.sparql.modify.request.UpdateDrop;
 import org.apache.jena.update.UpdateRequest;
 import org.openmetadata.schema.api.configuration.rdf.RdfConfiguration;
+import org.openmetadata.service.rdf.KnowledgeGraphAccess;
 import org.openmetadata.service.rdf.RdfWriteMode;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
@@ -195,11 +196,8 @@ public interface RdfStorageInterface extends AutoCloseable {
    */
   default String executeSparqlQuery(String sparqlQuery, String format, AccessScope scope) {
     Objects.requireNonNull(scope, "scope");
-    if (scope.requiresUserPolicyPushdown()) {
-      throw new RdfStorageUnsupportedException(
-          "RDF storage backend "
-              + getClass().getSimpleName()
-              + " does not support Policy AST pushdown for non-admin SPARQL queries");
+    if (KnowledgeGraphAccess.filtersFor(scope)) {
+      throw new RdfPolicyFilterUnavailableException();
     }
     return executeSparqlQuery(sparqlQuery, format);
   }
@@ -316,6 +314,10 @@ public interface RdfStorageInterface extends AutoCloseable {
    * partial results.
    */
   default void ensureStorageReady() {}
+
+  default boolean refreshPolicyAstSupport() {
+    return false;
+  }
 
   /**
    * Whether this backend supports named rebuild datasets. Blue/green rebuilds require it;

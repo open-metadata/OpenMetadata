@@ -13,9 +13,12 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
+import org.openmetadata.schema.governance.workflows.LifecycleTransition;
+import org.openmetadata.schema.governance.workflows.LifecycleTransitionTrigger;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.WorkflowNodeDefinitionInterface;
 import org.openmetadata.schema.governance.workflows.elements.triggers.Config;
@@ -23,8 +26,10 @@ import org.openmetadata.schema.governance.workflows.elements.triggers.EventBased
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
+import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.CheckEntityAttributesImpl;
 import org.openmetadata.service.governance.workflows.elements.triggers.impl.TriggerEntityFilter;
 import org.openmetadata.service.jdbi3.WorkflowDefinitionRepository;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * The active governance workflows that own an entity type's lifecycle stage. A workflow owns the
@@ -45,9 +50,10 @@ public final class EntityStatusWorkflows implements StageOwnership {
   // The field names a Set Action resolves to the entity's lifecycle stage.
   private static final Set<String> STAGE_FIELD_NAMES = Set.of("status", Entity.FIELD_ENTITY_STATUS);
   private static final String FIELD_NAME_CONFIG = "fieldName";
+  private static final String UNPROCESSED = "Unprocessed";
 
-  // The active workflows that own a stage. A workflow change on this server invalidates it at
-  // once; the expiry bounds how long another server acts on a stale copy.
+  // The active workflows that own a stage. A workflow change on this server invalidates it once
+  // the change commits; the expiry bounds how long another server acts on a stale copy.
   private static final InvalidatingCache<List<WorkflowDefinition>> ACTIVE_STAGE_WORKFLOWS =
       new InvalidatingCache<>(
           Duration.ofSeconds(30), EntityStatusWorkflows::loadActiveStageWorkflows);
@@ -64,11 +70,17 @@ public final class EntityStatusWorkflows implements StageOwnership {
   }
 
   @Override
-  public Optional<String> owningStageOf(String entityType, EntityInterface<?> entity) {
+  public List<String> owningStageOf(String entityType, EntityInterface<?> entity) {
     return ACTIVE_STAGE_WORKFLOWS.get().stream()
         .filter(workflow -> appliesTo(workflow, entityType, entity))
         .map(WorkflowDefinition::getName)
         .sorted()
+        .toList();
+  }
+
+  static Optional<WorkflowDefinition> activeStageWorkflow(String name) {
+    return ACTIVE_STAGE_WORKFLOWS.get().stream()
+        .filter(workflow -> name.equals(workflow.getName()))
         .findFirst();
   }
 
@@ -87,6 +99,113 @@ public final class EntityStatusWorkflows implements StageOwnership {
         .orElse(false);
   }
 
+  @Override
+  public List<String> requestableStagesOf(
+      String entityType, EntityInterface<?> entity, String currentStage) {
+    return ACTIVE_STAGE_WORKFLOWS.get().stream()
+        .filter(workflow -> appliesTo(workflow, entityType, entity))
+        .min(Comparator.comparing(WorkflowDefinition::getName))
+        .map(
+            workflow ->
+                onRequestTargets(
+                    workflow,
+                    currentStage,
+                    conditions ->
+                        CheckEntityAttributesImpl.meetsRules(entityType, entity, conditions)))
+        .orElse(List.of());
+  }
+
+  /**
+   * The stages a user can request from {@code currentStage}: its on-request transitions whose
+   * conditions the asset meets, as {@code meets} judges them.
+   */
+  static List<String> onRequestTargets(
+      WorkflowDefinition workflow, String currentStage, Predicate<String> meets) {
+    return onRequestTransitionsLeaving(workflow, currentStage).stream()
+        .filter(
+            transition ->
+                nullOrEmpty(transition.getConditions()) || meets.test(transition.getConditions()))
+        .map(EntityStatusWorkflows::targetOf)
+        .distinct()
+        .toList();
+  }
+
+  /** The on-request transitions leaving {@code currentStage}, whatever their conditions. */
+  static List<LifecycleTransition> onRequestTransitionsLeaving(
+      WorkflowDefinition workflow, String currentStage) {
+    return transitionsOf(workflow).stream()
+        .filter(transition -> transition.getTrigger() == LifecycleTransitionTrigger.ON_REQUEST)
+        .filter(transition -> leaves(transition, currentStage))
+        .toList();
+  }
+
+  /** The playbook's on-request transition from one stage to the other, if it has one. */
+  public static Optional<LifecycleTransition> onRequestTransition(
+      WorkflowDefinition playbook, String from, String to) {
+    return transitionsOf(playbook).stream()
+        .filter(transition -> transition.getTrigger() == LifecycleTransitionTrigger.ON_REQUEST)
+        .filter(transition -> leaves(transition, from) && targetOf(transition).equals(to))
+        .findFirst();
+  }
+
+  /**
+   * Whether one of the playbook's transitions moves from one to the other. A step of the onboarding
+   * path made on request counts: its move leaves the stage that held the asset for the request.
+   */
+  static boolean makesTransition(WorkflowDefinition playbook, String from, String to) {
+    return transitionsOf(playbook).stream()
+        .anyMatch(transition -> leaves(transition, from) && targetOf(transition).equals(to));
+  }
+
+  /**
+   * Whether a lifecycle starting on this entity type has a transition from one stage to the other.
+   * It reads only the cached workflows, so a stage change that no transition makes needs no read
+   * of the asset.
+   */
+  public boolean anyTransitionMoves(String entityType, String from, String to) {
+    return anyTransitionMoves(ACTIVE_STAGE_WORKFLOWS.get(), entityType, from, to);
+  }
+
+  static boolean anyTransitionMoves(
+      List<WorkflowDefinition> stageWorkflows, String entityType, String from, String to) {
+    return stageWorkflows.stream()
+        .filter(workflow -> startsOn(workflow, entityType))
+        .anyMatch(workflow -> makesTransition(workflow, from, to));
+  }
+
+  /** Whether a transition leaving {@code from} for {@code to} exists, whatever its conditions. */
+  public static boolean offersOnRequest(WorkflowDefinition playbook, String from, String to) {
+    return onRequestTransition(playbook, from, to).isPresent();
+  }
+
+  /** The active lifecycle playbook of this name, when it is one and has transitions. */
+  public static Optional<WorkflowDefinition> playbookWithTransitions(String workflowName) {
+    return ACTIVE_STAGE_WORKFLOWS.get().stream()
+        .filter(workflow -> workflow.getName().equals(workflowName))
+        .filter(workflow -> !transitionsOf(workflow).isEmpty())
+        .findFirst();
+  }
+
+  // A transition with no from stages leaves every stage but its own target. Unprocessed is the
+  // enrolment state the lifecycle moves out of on its own, so no transition moves an asset to it.
+  private static boolean leaves(LifecycleTransition transition, String stage) {
+    String target = targetOf(transition);
+    boolean fromStage =
+        nullOrEmpty(transition.getFrom())
+            || transition.getFrom().stream().anyMatch(from -> from.value().equals(stage));
+    return fromStage && !target.equals(stage) && !UNPROCESSED.equals(target);
+  }
+
+  private static String targetOf(LifecycleTransition transition) {
+    return transition.getTo().value();
+  }
+
+  private static List<LifecycleTransition> transitionsOf(WorkflowDefinition workflow) {
+    return isLifecyclePlaybook(workflow)
+        ? listOrEmpty(workflow.getConfig().getLifecycle().getTransitions())
+        : List.of();
+  }
+
   private static boolean isLifecyclePlaybook(WorkflowDefinition workflow) {
     return workflow.getConfig() != null && workflow.getConfig().getLifecycle() != null;
   }
@@ -97,8 +216,10 @@ public final class EntityStatusWorkflows implements StageOwnership {
         || GOVERNANCE_BOT.equals(entity.getImpersonatedBy());
   }
 
+  // A restore runs the workflow hooks inside its transaction, so the cache is cleared only once
+  // the change commits. Outside a transaction it clears at once.
   public static void invalidate() {
-    ACTIVE_STAGE_WORKFLOWS.invalidate();
+    PostCommitActionQueue.runOrDefer(ACTIVE_STAGE_WORKFLOWS::invalidate);
   }
 
   /**
@@ -135,7 +256,7 @@ public final class EntityStatusWorkflows implements StageOwnership {
    * Enforce workflow's approval publishes the held change it reviewed, so only a node of its own
    * that writes the stage makes it an owner.
    */
-  static boolean ownsStage(WorkflowDefinition workflow) {
+  public static boolean ownsStage(WorkflowDefinition workflow) {
     final boolean setsStage =
         GovernanceApprovalRegistry.holdsChanges(workflow)
             ? writesStageInANode(workflow)

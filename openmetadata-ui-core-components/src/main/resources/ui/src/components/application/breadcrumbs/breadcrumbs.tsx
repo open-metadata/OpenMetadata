@@ -204,6 +204,10 @@ const CrumbLabel = ({
         title={maxItemWidth ? toText(item.label, '') || undefined : undefined}>
         {item.label}
       </span>
+      {/* A disabled crumb renders a span, which ignores aria-label. */}
+      {!item.label && item.ariaLabel && (
+        <span className="tw:sr-only">{item.ariaLabel}</span>
+      )}
     </span>
   );
 };
@@ -254,6 +258,12 @@ const EllipsisMenu = ({
   );
 };
 
+/**
+ * **What it is:** the trail from a parent page to the current one.
+ *
+ * **Use for** detail pages. Pass it to `PageHeader breadcrumb` (AI mode puts it inside the header)
+ * rather than placing it on its own.
+ */
 export const Breadcrumbs = ({
   items,
   type = 'text',

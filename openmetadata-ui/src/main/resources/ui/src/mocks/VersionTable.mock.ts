@@ -26,7 +26,7 @@ export const mockColumnsData: Column[] = [
     dataType: DataType.Numeric,
     dataTypeDisplay: 'numeric',
     description:
-      '<del>Unique identifier for the address.</del></span><span class="ant-typography diff-added" data-testid="diff-added"><u>new</u></span>',
+      '<del>Unique identifier for the address.</del></span><span class="diff-added" data-testid="diff-added"><u>new</u></span>',
     fullyQualifiedName:
       'sample_data.ecommerce_db.shopify.dim_address.address_id',
     tags: [],

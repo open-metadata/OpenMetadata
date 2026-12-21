@@ -115,6 +115,17 @@ describe('Test the User Page', () => {
     expect(userComponent).toBeInTheDocument();
   });
 
+  it("leaves a followed table's columns out of the Following tab", async () => {
+    const { container } = render(<UserPage />, { wrapper: MemoryRouter });
+    await findByText(container, /User Component/i);
+
+    const { queryFilters } = (Users as jest.Mock).mock.lastCall[0];
+
+    expect(queryFilters.following).toHaveProperty('query.bool.must_not', [
+      { term: { entityType: 'tableColumn' } },
+    ]);
+  });
+
   it('Should render error placeholder if api fails', async () => {
     (getUserByName as jest.Mock).mockImplementationOnce(() =>
       Promise.reject({
@@ -203,6 +214,96 @@ describe('Test the User Page', () => {
     });
 
     expect(mockUpdateCurrentUser).toHaveBeenCalledWith(UPDATED_USER_DATA);
+  });
+
+  it('takes the personas a teams save makes the user inherit', async () => {
+    const teamPersona = { id: 'p2', type: 'persona', inherited: true };
+    const newTeams = [{ id: 't2', type: 'team' }];
+    (Users as jest.Mock).mockImplementationOnce(({ updateUserDetails }) => (
+      <button onClick={() => updateUserDetails({ teams: newTeams }, 'teams')}>
+        UserComponentSaveButton
+      </button>
+    ));
+    (updateUserDetail as jest.Mock).mockImplementationOnce(() =>
+      Promise.resolve({
+        ...USER_DATA,
+        teams: newTeams,
+        inheritedPersonas: [teamPersona],
+        defaultPersona: teamPersona,
+      })
+    );
+
+    await act(async () => {
+      render(<UserPage />, { wrapper: MemoryRouter });
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('UserComponentSaveButton'));
+    });
+
+    expect(mockUpdateCurrentUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        teams: newTeams,
+        inheritedPersonas: [teamPersona],
+        defaultPersona: teamPersona,
+      })
+    );
+  });
+
+  it('takes the default persona a personas save resolves', async () => {
+    const teamPersona = { id: 'p2', type: 'persona', inherited: true };
+    (Users as jest.Mock).mockImplementationOnce(({ updateUserDetails }) => (
+      <button onClick={() => updateUserDetails({ personas: [] }, 'personas')}>
+        UserComponentSaveButton
+      </button>
+    ));
+    (updateUserDetail as jest.Mock).mockImplementationOnce(() =>
+      Promise.resolve({
+        ...USER_DATA,
+        personas: [],
+        inheritedPersonas: [teamPersona],
+        defaultPersona: teamPersona,
+      })
+    );
+
+    await act(async () => {
+      render(<UserPage />, { wrapper: MemoryRouter });
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('UserComponentSaveButton'));
+    });
+
+    expect(mockUpdateCurrentUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        personas: [],
+        inheritedPersonas: [teamPersona],
+        defaultPersona: teamPersona,
+      })
+    );
+  });
+
+  it('drops the default persona when a personas save resolves none', async () => {
+    (Users as jest.Mock).mockImplementationOnce(({ updateUserDetails }) => (
+      <button onClick={() => updateUserDetails({ personas: [] }, 'personas')}>
+        UserComponentSaveButton
+      </button>
+    ));
+    (updateUserDetail as jest.Mock).mockImplementationOnce(() =>
+      Promise.resolve({ ...USER_DATA, personas: [], defaultPersona: undefined })
+    );
+
+    await act(async () => {
+      render(<UserPage />, { wrapper: MemoryRouter });
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('UserComponentSaveButton'));
+    });
+
+    const [updatedUser] = mockUpdateCurrentUser.mock.calls.at(-1);
+
+    expect(updatedUser.defaultPersona).toBeUndefined();
   });
 
   it('Should not call updateCurrentUser if user is not currentUser logged in', async () => {

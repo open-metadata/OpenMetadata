@@ -25,16 +25,19 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowTriggeringBots;
+import org.openmetadata.service.governance.workflows.elements.triggers.EventBasedEntityTrigger;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.util.EntityUtil.Fields;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * Resolves the field-gating rules for an entity type from deployed governance workflows. A workflow
@@ -43,8 +46,8 @@ import org.openmetadata.service.util.EntityUtil.Fields;
  * {@code include} fields (opt-in), the {@code exclude} fields (used when {@code include} is empty),
  * and the workflow's entity {@code filter}.
  *
- * <p>Rules are held in one snapshot. A workflow change made on this server replaces it at once; each
- * server also re-validates it against the workflow-definition epoch (row count and latest update)
+ * <p>Rules are held in one snapshot. A workflow change made on this server replaces it once the
+ * change commits; each server also re-validates it against the workflow-definition epoch (row count and latest update)
  * at most every few seconds, so a workflow created or changed on another server gates here within
  * that interval. Resolution failures refuse the write rather than letting it publish ungated.
  */
@@ -56,7 +59,8 @@ public final class GovernanceApprovalRegistry {
   private static final String TRIGGERING_BOTS = "triggeringBots";
 
   // Each server re-reads the stored workflow definitions at most this often, so an ordinary write
-  // does not query them. A workflow change made on this server applies at once (invalidate()).
+  // does not query them. A workflow change made on this server applies once it commits
+  // (invalidate()).
   private static final long RECHECK_MILLIS = 5_000L;
 
   private record Snapshot(
@@ -64,7 +68,8 @@ public final class GovernanceApprovalRegistry {
       long checkedAt,
       Map<String, List<GatingRule>> rulesByEntityType,
       List<String> enforcedEntityTypes,
-      TriggeringBotUsers triggeringBotUsers) {}
+      TriggeringBotUsers triggeringBotUsers,
+      Set<String> inheritedChangeEntityTypes) {}
 
   /**
    * The users of the bots that workflows starting from change events list in {@code triggeringBots},
@@ -76,7 +81,20 @@ public final class GovernanceApprovalRegistry {
   private static final TriggeringBotUsers NO_TRIGGERING_BOTS =
       new TriggeringBotUsers(Map.of(), Map.of());
 
-  private static final AtomicReference<Snapshot> SNAPSHOT = new AtomicReference<>();
+  /**
+   * Holds the current snapshot. Every invalidation installs a new holder, and a rebuild stores its
+   * snapshot only if the holder it started from is still in place (compared by identity), so rules
+   * read before a workflow change can never be stored after that change dropped them.
+   */
+  private static final class Cache {
+    private final Snapshot snapshot;
+
+    private Cache(Snapshot snapshot) {
+      this.snapshot = snapshot;
+    }
+  }
+
+  private static final AtomicReference<Cache> CACHE = new AtomicReference<>(new Cache(null));
 
   private GovernanceApprovalRegistry() {}
 
@@ -130,7 +148,7 @@ public final class GovernanceApprovalRegistry {
    * for example right after a workflow changed, it cannot tell, so it answers true.
    */
   public static boolean mayHaveRules(String entityType) {
-    Snapshot snapshot = SNAPSHOT.get();
+    Snapshot snapshot = CACHE.get().snapshot;
     return snapshot == null || snapshot.rulesByEntityType().containsKey(entityType);
   }
 
@@ -157,8 +175,48 @@ public final class GovernanceApprovalRegistry {
     return bots;
   }
 
+  /**
+   * Entity types some active workflow starts on when a field they inherit changes on a parent. When
+   * the workflows cannot be read, none: an inherited change then starts nothing.
+   */
+  public static Set<String> inheritedChangeEntityTypes() {
+    Set<String> entityTypes = Set.of();
+    if (Entity.getCollectionDAO() != null) {
+      try {
+        entityTypes = currentSnapshot().inheritedChangeEntityTypes();
+      } catch (RuntimeException e) {
+        LOG.error(
+            "[ApprovalGate] Could not resolve the workflows that start on inherited changes", e);
+      }
+    }
+    return entityTypes;
+  }
+
+  /**
+   * Whether the workflow also starts for an entity when a field it inherits changes on a parent: an
+   * active workflow that starts from change events and listens to updates, judged as its deployed
+   * trigger judges it.
+   */
+  public static boolean startsOnInheritedChanges(WorkflowDefinition definition) {
+    return startsFromChangeEvents(definition)
+        && EventBasedEntityTrigger.startsOnInheritedChanges(
+            eventsOf(definition), holdsChanges(definition));
+  }
+
+  private static List<String> eventsOf(WorkflowDefinition definition) {
+    final List<String> events = new ArrayList<>();
+    JsonUtils.valueToTree(definition.getTrigger())
+        .path("config")
+        .path("events")
+        .forEach(event -> events.add(event.asText()));
+    return events;
+  }
+
+  // A restore runs the workflow hooks inside its transaction, so the cache is cleared only once
+  // the change commits; a rebuild that starts afterwards reads it. Outside a transaction it clears
+  // at once.
   public static void invalidate() {
-    SNAPSHOT.set(null);
+    PostCommitActionQueue.runOrDefer(() -> CACHE.set(new Cache(null)));
   }
 
   /**
@@ -182,8 +240,11 @@ public final class GovernanceApprovalRegistry {
     return types;
   }
 
+  // A rebuild that an invalidation overtook still answers its own request, which ran alongside the
+  // change, but is not stored: the next request rebuilds from the changed definitions.
   private static Snapshot currentSnapshot() {
-    Snapshot snapshot = SNAPSHOT.get();
+    Cache cache = CACHE.get();
+    Snapshot snapshot = cache.snapshot;
     long now = System.currentTimeMillis();
     if (snapshot == null || now - snapshot.checkedAt() >= RECHECK_MILLIS) {
       String epoch = currentEpoch();
@@ -194,9 +255,10 @@ public final class GovernanceApprovalRegistry {
                   now,
                   snapshot.rulesByEntityType(),
                   snapshot.enforcedEntityTypes(),
-                  snapshot.triggeringBotUsers())
+                  snapshot.triggeringBotUsers(),
+                  snapshot.inheritedChangeEntityTypes())
               : compute(epoch, now);
-      SNAPSHOT.set(snapshot);
+      CACHE.compareAndSet(cache, new Cache(snapshot));
     }
     return snapshot;
   }
@@ -215,7 +277,20 @@ public final class GovernanceApprovalRegistry {
         now,
         rulesOf(definitions),
         enforcedEntityTypesOf(definitions),
-        triggeringBotUsersOf(definitions));
+        triggeringBotUsersOf(definitions),
+        inheritedChangeEntityTypesOf(definitions));
+  }
+
+  // Entity types an active workflow that starts from change events also starts on when a field
+  // they inherit changes on a parent.
+  private static Set<String> inheritedChangeEntityTypesOf(List<WorkflowDefinition> definitions) {
+    return definitions.stream()
+        .filter(GovernanceApprovalRegistry::startsOnInheritedChanges)
+        .flatMap(
+            definition ->
+                targetEntityTypes(JsonUtils.valueToTree(definition.getTrigger()).path("config"))
+                    .stream())
+        .collect(Collectors.toUnmodifiableSet());
   }
 
   private static TriggeringBotUsers triggeringBotUsersOf(List<WorkflowDefinition> definitions) {

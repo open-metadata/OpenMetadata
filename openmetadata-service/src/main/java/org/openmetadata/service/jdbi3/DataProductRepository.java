@@ -32,6 +32,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.google.common.collect.Lists;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -44,6 +45,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -139,6 +141,8 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
           .toList();
     }
   }
+
+  private static final int ASSET_SCAN_PAGE_SIZE = 100;
 
   private InheritedFieldEntitySearch inheritedFieldEntitySearch;
 
@@ -935,6 +939,17 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
     return byChange;
   }
 
+  /** Scans all indexed assets of a Data Product for background jobs. */
+  public void forEachAssetPage(
+      final UUID dataProductId, final Consumer<List<EntityReference>> visit) throws IOException {
+    if (inheritedFieldEntitySearch == null) {
+      throw new IOException("Search is unavailable for Data Product assets");
+    }
+    final InheritedFieldQuery query =
+        InheritedFieldQuery.forDataProduct(dataProductId.toString(), 0, ASSET_SCAN_PAGE_SIZE);
+    inheritedFieldEntitySearch.forEachEntityPage(query, visit);
+  }
+
   public ResultList<EntityReference> getDataProductAssets(
       UUID dataProductId, int limit, int offset) {
     return getDataProductAssets(dataProductId, limit, offset, null);
@@ -952,7 +967,7 @@ public class DataProductRepository extends EntityRepository<DataProduct> {
 
     // Use InheritedFieldQuery for data product assets
     InheritedFieldQuery query =
-        InheritedFieldQuery.forDataProduct(dataProduct.getFullyQualifiedName(), offset, limit)
+        InheritedFieldQuery.forDataProduct(dataProduct.getId().toString(), offset, limit)
             .forCaller(caller);
 
     InheritedFieldResult result =

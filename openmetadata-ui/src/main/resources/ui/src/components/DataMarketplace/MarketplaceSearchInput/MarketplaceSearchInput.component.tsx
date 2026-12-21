@@ -11,8 +11,8 @@
  *  limitations under the License.
  */
 
-import { FormEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { useSearchStore } from '../../../hooks/useSearchStore';
+import { FormEvent, useCallback, useRef, useState } from 'react';
+import { useNlqSearchToggle } from '../../../hooks/useNlqSearchToggle';
 import { useListSearchInput } from '../../common/atoms/navigation/useListSearchInput';
 import { ExploreSearchInput } from '../../discovery/explore/ExploreHeader/ExploreSearchInput';
 import MarketplaceSearchResults from '../MarketplaceSearchResults/MarketplaceSearchResults.component';
@@ -45,18 +45,17 @@ const MarketplaceSearchInput = ({
   placeholder,
   isDisabled,
 }: MarketplaceSearchInputProps) => {
-  const { isNLPEnabled, isNLPActive, setNLPActive, initNLP } = useSearchStore();
+  const {
+    isEnabled: isNLPEnabled,
+    isActive: isNLPActive,
+    toggle: toggleNLP,
+  } = useNlqSearchToggle();
   const [isSearchBoxOpen, setIsSearchBoxOpen] = useState(false);
   const searchContainerRef = useRef<HTMLFormElement>(null);
   const showsResults = !onSearchChange;
   const isNlq = isNLPEnabled && isNLPActive;
   const { dataProducts, domains, isSearching, search } =
     useMarketplaceEntitySearch();
-
-  // GlobalSearchBar is absent on these pages, so bootstrap the store.
-  useEffect(() => {
-    initNLP();
-  }, [initNLP]);
 
   const { searchInputValue, handleChange, handleSubmit, handleClear } =
     useListSearchInput({
@@ -95,11 +94,6 @@ const MarketplaceSearchInput = ({
     setIsSearchBoxOpen(false);
   }, [handleClear]);
 
-  const handleNLPToggle = useCallback(
-    () => setNLPActive(!isNLPActive),
-    [isNLPActive, setNLPActive]
-  );
-
   const closePopover = useCallback(() => setIsSearchBoxOpen(false), []);
 
   return (
@@ -121,7 +115,7 @@ const MarketplaceSearchInput = ({
         />
       }
       onClearSearch={handleClearSearch}
-      onNLPToggle={handleNLPToggle}
+      onNLPToggle={toggleNLP}
       onSearchBoxOpenChange={setIsSearchBoxOpen}
       onSearchChange={handleSearchChange}
       onSubmit={handleFormSubmit}

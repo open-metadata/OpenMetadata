@@ -20,8 +20,13 @@ import {
   getOwnerRenderer,
   resolveOwnerHref,
 } from '../../application/owner/owner-renderer';
+import {
+  getSubtleOwnerAvatarProps,
+  type OwnerAvatarVariant,
+} from '../../application/owner/owner-utils';
 import { OwnerInheritedBadge } from '../../application/owner/owner-inherited-badge';
 import { OwnerOverflowPopoverContent } from '../../application/owner/owner-overflow-popover-content';
+import type { OwnerInteractivity } from '../../application/owner/owner.types';
 import type { AvatarSize, OwnerEntityReference } from '../../../types';
 import { getFirstAlphanumeric } from './utils';
 import type { AvatarProps } from './avatar';
@@ -43,6 +48,7 @@ const groupAvatarSizeMap: Record<number, AvatarProps['size']> = {
 };
 
 export interface AvatarGroupProps {
+  variant?: OwnerAvatarVariant;
   owners: OwnerEntityReference[];
   /** Max avatars shown before collapsing to +N. Default 3. */
   maxCount?: number;
@@ -56,13 +62,15 @@ export interface AvatarGroupProps {
   /** Show the "N Owners"/group labels in the overflow popover (default true). */
   showOverflowHeadings?: boolean;
   /**
-   * Set false for a read-only preview: avatars are not links, carry no owner
-   * hover card, and `+N` is a plain count instead of a list. @default true
+   * `true`: avatars link to their profiles, carry the owner hover card, and
+   * `+N` opens the list. `'links'`: the links only. `false`: none of them.
+   * @default true
    */
-  interactive?: boolean;
+  interactive?: OwnerInteractivity;
 }
 
 export const AvatarGroup = ({
+  variant,
   owners,
   maxCount = 3,
   avatarSize = 24,
@@ -110,6 +118,11 @@ export const AvatarGroup = ({
         }
         placeholderIcon={isTeam ? TeamIcon ?? TeamsIcon : undefined}
         size={resolvedSize}
+        {...(variant === 'subtle' &&
+          !isTeam && {
+            ...getSubtleOwnerAvatarProps(nameStr, avatarSize),
+            src: owner.profileUrl,
+          })}
       />
     );
 
@@ -142,7 +155,7 @@ export const AvatarGroup = ({
         aria-label={
           owner.inherited ? `${nameStr}, ${t('label.inherited')}` : nameStr
         }
-        className="tw:block"
+        className="tw:block tw:rounded-full tw:outline-focus-ring tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2"
         data-testid="owner-link"
         href={href}
         key={owner.id}>
@@ -156,7 +169,7 @@ export const AvatarGroup = ({
 
     // Wrap with the app-registered owner hover card so stacked avatars behave
     // like every other owner chip on hover.
-    const render = interactive ? getOwnerRenderer() : undefined;
+    const render = interactive === true ? getOwnerRenderer() : undefined;
 
     return render ? render(owner, chip) : chip;
   };
@@ -193,7 +206,7 @@ export const AvatarGroup = ({
         </span>
       ))}
       {overflowCount > 0 &&
-        (interactive ? (
+        (interactive === true ? (
           // A hover card, not a Tooltip: the list holds owner links, and a
           // react-aria Link inside a TooltipTrigger takes over the trigger's ref,
           // so the tooltip positioned itself against its own last link.

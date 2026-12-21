@@ -66,12 +66,6 @@ jest.mock('../../../../utils/ApplicationUtils', () => ({
   ]),
 }));
 
-jest.mock('../../../common/Badge/Badge.component', () =>
-  jest.fn().mockImplementation(({ label }) => {
-    return <div data-testid="app-badge">{`${label}-AppBadge`}</div>;
-  })
-);
-
 jest.mock('../../../../constants/constants', () => ({
   ...jest.requireActual('../../../../constants/constants'),
   ICON_DIMENSION: {
@@ -324,7 +318,7 @@ describe('AppLogsViewer component', () => {
   });
 
   it('should render entity stats table based if SuccessContext has data', () => {
-    render(<AppLogsViewer {...mockProps3} />);
+    const { container } = render(<AppLogsViewer {...mockProps3} />);
 
     expect(
       screen.getByTestId('app-entity-stats-history-table')
@@ -332,10 +326,15 @@ describe('AppLogsViewer component', () => {
 
     expect(screen.getByText('label.name')).toBeInTheDocument();
 
-    expect(screen.getAllByTestId('app-badge')).toHaveLength(3);
-    expect(screen.getByText('274-AppBadge')).toBeInTheDocument();
-    expect(screen.getByText('270-AppBadge')).toBeInTheDocument();
-    expect(screen.getByText('4-AppBadge')).toBeInTheDocument();
+    expect(container.querySelector('.entity-stats.total')).toHaveTextContent(
+      '274'
+    );
+    expect(container.querySelector('.entity-stats.success')).toHaveTextContent(
+      '270'
+    );
+    expect(container.querySelector('.entity-stats.failure')).toHaveTextContent(
+      '4'
+    );
   });
 
   it("should not render entity stats table based if failedContext doesn't have data", () => {
@@ -347,7 +346,7 @@ describe('AppLogsViewer component', () => {
   });
 
   it('should render entity stats table based if failedContext has data', () => {
-    render(<AppLogsViewer {...mockProps4} />);
+    const { container } = render(<AppLogsViewer {...mockProps4} />);
 
     expect(
       screen.getByTestId('app-entity-stats-history-table')
@@ -355,10 +354,15 @@ describe('AppLogsViewer component', () => {
 
     expect(screen.getByText('label.name')).toBeInTheDocument();
 
-    expect(screen.getAllByTestId('app-badge')).toHaveLength(3);
-    expect(screen.getByText('274-AppBadge')).toBeInTheDocument();
-    expect(screen.getByText('270-AppBadge')).toBeInTheDocument();
-    expect(screen.getByText('4-AppBadge')).toBeInTheDocument();
+    expect(container.querySelector('.entity-stats.total')).toHaveTextContent(
+      '274'
+    );
+    expect(container.querySelector('.entity-stats.success')).toHaveTextContent(
+      '270'
+    );
+    expect(container.querySelector('.entity-stats.failure')).toHaveTextContent(
+      '4'
+    );
   });
 
   it('should not render stats and entityStats component if successContext and failureContext stats is empty', () => {

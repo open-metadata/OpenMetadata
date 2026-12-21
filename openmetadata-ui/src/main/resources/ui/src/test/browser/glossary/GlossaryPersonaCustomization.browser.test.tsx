@@ -53,9 +53,11 @@ const TERM_TABS = [
 const tabCard = () => page.getByTestId('customize-tab-card');
 
 const editorTabIds = () =>
-  [...tabCard().element().querySelectorAll('[data-testid^="tab-"]')].map(
-    (tab) => tab.dataset.testid?.replace(/^tab-/, '')
-  );
+  [
+    ...tabCard()
+      .element()
+      .querySelectorAll<HTMLElement>('[data-testid^="tab-"]'),
+  ].map((tab) => tab.dataset.testid?.replace(/^tab-/, ''));
 
 /** Walks Customize UI > Governance > `label` to the persona's editor. */
 const openEditor = async (label: string) => {
@@ -126,6 +128,11 @@ describe('Glossary persona customization', suiteTimeout(150_000), () => {
 
     await userEvent.click(relationsGraph);
 
-    await expect.element(page.getByTestId('ontology-explorer')).toBeVisible();
+    // OntologyExplorer is a lazy chunk; cold under coverage it outlasts the default wait.
+    await expect
+      .element(page.getByTestId('ontology-explorer'), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
   });
 });

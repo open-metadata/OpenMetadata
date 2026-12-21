@@ -19,6 +19,8 @@ import {
   Conversation,
   ConversationSource,
 } from '../../../generated/entity/feed/conversation';
+import ActivityFeedCardNew from '../ActivityFeedCardNew/ActivityFeedcardNew.component';
+import ActivityFeedListV1New from '../ActivityFeedList/ActivityFeedListV1New.component';
 import FeedPanelBodyV1New from './FeedPanelBodyV1New';
 
 jest.mock('../ActivityFeedCardNew/ActivityFeedcardNew.component', () =>
@@ -124,5 +126,64 @@ describe('FeedPanelBodyV1New', () => {
     fireEvent.click(screen.getByTestId('reply'));
 
     expect(onFeedClick).toHaveBeenCalledWith(conversation);
+  });
+
+  it.each([
+    ['a conversation', { feed: conversation }],
+    ['an activity', { activity }],
+  ])('does not open %s again while it is open', (_, props) => {
+    const onFeedClick = jest.fn();
+    const onActivityClick = jest.fn();
+    render(
+      <FeedPanelBodyV1New
+        isActive
+        {...props}
+        onActivityClick={onActivityClick}
+        onFeedClick={onFeedClick}
+      />
+    );
+
+    fireEvent.click(screen.getByTestId('message-container'));
+
+    expect(onFeedClick).not.toHaveBeenCalled();
+    expect(onActivityClick).not.toHaveBeenCalled();
+  });
+
+  it('re-renders only the cards whose selection changed when another card is selected', () => {
+    const second: Conversation = {
+      ...conversation,
+      id: 'conversation-2',
+      updatedAt: 2,
+    };
+    const listProps = {
+      activityList: [activity],
+      emptyPlaceholderText: '',
+      feedList: [conversation, second],
+      isLoading: false,
+      onActivityClick: jest.fn(),
+      onFeedClick: jest.fn(),
+    };
+    const { rerender } = render(
+      <ActivityFeedListV1New
+        {...listProps}
+        activeFeedId={conversation.id}
+        selectedThread={conversation}
+      />
+    );
+    (ActivityFeedCardNew as jest.Mock).mockClear();
+
+    rerender(
+      <ActivityFeedListV1New
+        {...listProps}
+        activeFeedId={second.id}
+        selectedThread={second}
+      />
+    );
+
+    const renderedIds = (ActivityFeedCardNew as jest.Mock).mock.calls.map(
+      ([props]) => props.feed?.id ?? props.activity?.id
+    );
+
+    expect(renderedIds.sort()).toEqual([conversation.id, second.id]);
   });
 });

@@ -14,15 +14,16 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
-import org.junit.jupiter.api.parallel.Resources;
 import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateContainer;
@@ -71,17 +72,36 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
     supportsDataContract = true;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("ContainerResourceIT");
+  private static volatile StorageService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = StorageServiceTestFactory.createS3(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    sharedService = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private StorageService resolveService(TestNamespace ns) {
+    StorageService service = sharedService;
+    return service != null && ns.belongsTo(ContainerResourceIT.class)
+        ? service
+        : StorageServiceTestFactory.createS3(ns);
+  }
+
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
 
   @Override
   protected CreateContainer createMinimalRequest(TestNamespace ns) {
-    StorageService service = StorageServiceTestFactory.createS3(ns);
-
     CreateContainer request = new CreateContainer();
     request.setName(ns.prefix("container"));
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setDescription("Test container created by integration test");
 
     return request;
@@ -89,11 +109,9 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
 
   @Override
   protected CreateContainer createRequest(String name, TestNamespace ns) {
-    StorageService service = StorageServiceTestFactory.createS3(ns);
-
     CreateContainer request = new CreateContainer();
     request.setName(name);
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
 
     return request;
   }
@@ -1501,7 +1519,6 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
    * non-root descendants when no service prefix narrows the candidate set.
    */
   @Test
-  @ResourceLock(value = Resources.GLOBAL, mode = ResourceAccessMode.READ_WRITE)
   void test_rootListing_withoutServiceFilter_returnsRootsAcrossAllServices(TestNamespace ns) {
     // Two distinct services. Each gets a root container and a child container so we can
     // assert the listing covers both services and excludes children regardless of which
@@ -1521,20 +1538,26 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
     Container rootB = createEntity(rootBRequest);
     Container childB = createChild(ns, serviceB, rootB, "noservice_childB");
 
-    // ListParams with root=true but no service filter. Pagination: ask for a large page
-    // so both roots fit even if the tenant has unrelated rows from earlier tests.
-    ListParams params = new ListParams();
-    params.addFilter("root", "true");
-    params.setLimit(1000);
-
-    ListResponse<Container> rootContainers = SdkClients.adminClient().containers().list(params);
-    assertNotNull(rootContainers);
-    assertNotNull(rootContainers.getData());
-
-    Set<UUID> ids =
-        rootContainers.getData().stream()
-            .map(Container::getId)
-            .collect(java.util.stream.Collectors.toSet());
+    // Walk all pages of ?root=true (no service filter) so concurrent tests adding unrelated
+    // containers cannot push rootA/rootB past the first page.
+    Set<UUID> ids = new HashSet<>();
+    String after = null;
+    for (int page = 0; page < 50; page++) {
+      ListParams params = new ListParams();
+      params.addFilter("root", "true");
+      params.setLimit(1000);
+      if (after != null) {
+        params.setAfter(after);
+      }
+      ListResponse<Container> rootContainers = SdkClients.adminClient().containers().list(params);
+      assertNotNull(rootContainers);
+      assertNotNull(rootContainers.getData());
+      rootContainers.getData().forEach(container -> ids.add(container.getId()));
+      after = rootContainers.getPaging() == null ? null : rootContainers.getPaging().getAfter();
+      if (after == null) {
+        break;
+      }
+    }
 
     assertTrue(
         ids.contains(rootA.getId()),
@@ -1754,6 +1777,44 @@ public class ContainerResourceIT extends BaseEntityIT<Container, CreateContainer
         emptyPage.getData().isEmpty(),
         "no children should be returned when the query matches nothing");
     assertEquals(0, emptyPage.getPaging().getTotal().intValue(), "filtered total is 0");
+  }
+
+  /**
+   * The Containers tab sends {@code ?q=} and {@code ?include=} together. The name filter must
+   * narrow the parent's direct children, never replace the parent filter: a child with a
+   * matching name under a sibling parent stays out. And the include filter must still apply
+   * while searching, so a soft-deleted child is found by name only with {@code include=deleted}.
+   */
+  @Test
+  void test_listChildren_filterByQuery_scopedToParentAndComposesWithInclude(TestNamespace ns)
+      throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    StorageService service = StorageServiceTestFactory.createS3(ns);
+
+    CreateContainer parentRequest = new CreateContainer();
+    parentRequest.setName(ns.prefix("kids_qi_parent"));
+    parentRequest.setService(service.getFullyQualifiedName());
+    Container parent = createEntity(parentRequest);
+    CreateContainer siblingRequest = new CreateContainer();
+    siblingRequest.setName(ns.prefix("kids_qi_sibling_parent"));
+    siblingRequest.setService(service.getFullyQualifiedName());
+    Container siblingParent = createEntity(siblingRequest);
+
+    Container alice = createChild(ns, service, parent, "kids_qi_alice");
+    createChild(ns, service, siblingParent, "kids_qi_alice_clone");
+    Container removed = createChild(ns, service, parent, "kids_qi_removed");
+    deleteEntity(removed.getId().toString());
+
+    assertChildren(client, parent, "q=alice", "?q=alice", Set.of(alice.getId()));
+    assertChildren(
+        client, parent, "q=removed, non-deleted", "?q=removed&include=non-deleted", Set.of());
+    assertChildren(
+        client,
+        parent,
+        "q=removed, deleted",
+        "?q=removed&include=deleted",
+        Set.of(removed.getId()));
+    assertChildren(client, parent, "q=alice, deleted", "?q=alice&include=deleted", Set.of());
   }
 
   /**

@@ -69,6 +69,7 @@ import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.resources.glossary.GlossaryResource;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Integration tests for Glossary entity operations.
@@ -1723,6 +1724,55 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
     return String.join(",", row) + "\n";
   }
 
+  /**
+   * Values holding commas and double quotes survive import, export and re-import: the export
+   * doubles each quote inside a quoted field, and importing that export into another glossary
+   * recreates the same terms.
+   */
+  @Test
+  void importExportCsv_roundTripsQuotesAndCommas(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary source = createEntity(createMinimalRequest(ns));
+    Glossary target = createEntity(createRequest(ns.prefix("quotesTarget"), ns));
+    String header = client.glossaries().exportCsv(source.getName()).lines().findFirst().orElse("");
+    String csv =
+        header
+            + "\n"
+            + csvRow(
+                header,
+                Map.of(
+                    "name", "TermWithComma,AndQuote",
+                    "displayName", "Display name with \"\"quoted\"\" text, and comma",
+                    "description", "<p>Description with \"\"quotes\"\" and, commas</p>",
+                    "glossaryStatus", "Approved"))
+            + csvRow(
+                header,
+                Map.of(
+                    "name", "Term1",
+                    "description", "<p>Most recent \"\"login\"\" of this user, for PINs.</p>",
+                    "glossaryStatus", "Approved"));
+
+    assertImportedRows(client.glossaries().importCsv(source.getName(), csv, false), 2);
+    String exported = client.glossaries().exportCsv(source.getName());
+    assertTrue(exported.contains("\"TermWithComma,AndQuote\""), exported);
+    assertTrue(exported.contains("\"\"quoted\"\""), exported);
+    assertTrue(exported.contains("\"\"login\"\""), exported);
+
+    assertImportedRows(client.glossaries().importCsv(target.getName(), exported, false), 2);
+    GlossaryTerm reimported =
+        client
+            .glossaryTerms()
+            .getByName(FullyQualifiedName.add(target.getName(), "TermWithComma,AndQuote"));
+    assertEquals("Display name with \"quoted\" text, and comma", reimported.getDisplayName());
+    assertEquals("<p>Description with \"quotes\" and, commas</p>", reimported.getDescription());
+  }
+
+  private static void assertImportedRows(String resultJson, int rows) {
+    CsvImportResult result = JsonUtils.readValue(resultJson, CsvImportResult.class);
+    assertEquals(ApiStatus.SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    assertEquals(rows, result.getNumberOfRowsPassed(), result.getImportResultsCsv());
+  }
+
   /** Invalid glossaryStatus values must still surface as a clear validation failure. */
   @Test
   void test_importCsv_glossaryStatusInvalidValueFails(TestNamespace ns) {
@@ -2260,8 +2310,101 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
     }
   }
 
+  // ADR:2026-12-04-a-csv-writes-a-hyperlink-as-its-url-then-its-display-text
+  @Test
+  void test_csvImportHyperlinkCustomProperty(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String propertyName = ns.prefix("docsLink");
+    String regionProperty = ns.prefix("region");
+    try {
+      CustomPropertyTestSupport.registerProperty(
+          client, Entity.GLOSSARY_TERM, propertyName, "hyperlink-cp");
+      CustomPropertyTestSupport.registerProperty(
+          client, Entity.GLOSSARY_TERM, regionProperty, "string");
+      Glossary glossary = createEntity(createMinimalRequest(ns));
+      String linkTerm = ns.prefix("linkTerm");
+      String urlOnlyTerm = ns.prefix("urlOnlyTerm");
+      String unsafeTerm = ns.prefix("unsafeTerm");
+      String linkRow =
+          String.format(
+              ",%s,Link Term,desc,,,,,,,Approved,,,,\"%s:https://docs.example.com/a|Runbook | on-call;%s:eu-west-1\"\n",
+              linkTerm, propertyName, regionProperty);
+      String urlOnlyRow =
+          String.format(
+              ",%s,Url Term,desc,,,,,,,Approved,,,,%s:https://docs.example.com/b\n",
+              urlOnlyTerm, propertyName);
+
+      // A link that is not http or https fails its own row; the others pass.
+      String dryRunCsv =
+          GLOSSARY_TERM_CSV_HEADER
+              + linkRow
+              + urlOnlyRow
+              + String.format(
+                  ",%s,Unsafe Term,desc,,,,,,,Approved,,,,%s:javascript:alert(1)\n",
+                  unsafeTerm, propertyName);
+      CsvImportResult dryRunResult =
+          JsonUtils.readValue(
+              client.glossaries().importCsv(glossary.getFullyQualifiedName(), dryRunCsv, true),
+              CsvImportResult.class);
+      assertEquals(
+          ApiStatus.PARTIAL_SUCCESS, dryRunResult.getStatus(), dryRunResult.getImportResultsCsv());
+      assertEquals(2, dryRunResult.getNumberOfRowsPassed(), dryRunResult.getImportResultsCsv());
+      assertEquals(1, dryRunResult.getNumberOfRowsFailed(), dryRunResult.getImportResultsCsv());
+      assertTrue(
+          dryRunResult.getImportResultsCsv().contains("http or https"),
+          dryRunResult.getImportResultsCsv());
+
+      CsvImportResult importResult =
+          JsonUtils.readValue(
+              client
+                  .glossaries()
+                  .importCsv(
+                      glossary.getFullyQualifiedName(),
+                      GLOSSARY_TERM_CSV_HEADER + linkRow + urlOnlyRow,
+                      false),
+              CsvImportResult.class);
+      assertEquals(ApiStatus.SUCCESS, importResult.getStatus(), importResult.getImportResultsCsv());
+
+      Map<String, String> link =
+          Map.of("url", "https://docs.example.com/a", "displayText", "Runbook | on-call");
+      Map<String, String> urlOnly = Map.of("url", "https://docs.example.com/b");
+      assertEquals(link, storedExtension(client, glossary, linkTerm, propertyName));
+      assertEquals("eu-west-1", storedExtension(client, glossary, linkTerm, regionProperty));
+      assertEquals(urlOnly, storedExtension(client, glossary, urlOnlyTerm, propertyName));
+
+      // The export writes the same form, and it imports back unchanged.
+      String exportedCsv = client.glossaries().exportCsv(glossary.getFullyQualifiedName());
+      assertTrue(
+          exportedCsv.contains(propertyName + ":https://docs.example.com/a|Runbook | on-call"),
+          exportedCsv);
+      assertTrue(exportedCsv.contains(propertyName + ":https://docs.example.com/b"), exportedCsv);
+      CsvImportResult reimportResult =
+          JsonUtils.readValue(
+              client.glossaries().importCsv(glossary.getFullyQualifiedName(), exportedCsv, false),
+              CsvImportResult.class);
+      assertEquals(
+          ApiStatus.SUCCESS, reimportResult.getStatus(), reimportResult.getImportResultsCsv());
+      assertEquals(link, storedExtension(client, glossary, linkTerm, propertyName));
+      assertEquals("eu-west-1", storedExtension(client, glossary, linkTerm, regionProperty));
+      assertEquals(urlOnly, storedExtension(client, glossary, urlOnlyTerm, propertyName));
+    } finally {
+      CustomPropertyTestSupport.removeProperty(client, Entity.GLOSSARY_TERM, propertyName);
+      CustomPropertyTestSupport.removeProperty(client, Entity.GLOSSARY_TERM, regionProperty);
+    }
+  }
+
+  private static Object storedExtension(
+      OpenMetadataClient client, Glossary glossary, String termName, String propertyName) {
+    GlossaryTerm term =
+        client
+            .glossaryTerms()
+            .getByName(glossary.getFullyQualifiedName() + "." + termName, "extension");
+    return CustomPropertyTestSupport.extensionValue(term.getExtension(), propertyName);
+  }
+
   /**
    * ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read: reading by name a glossary a
+   * deny rule refuses is refused, which is what sends the UI to its permission page.
    * deny rule refuses is refused, which is what sends the UI to its permission page.
    */
   @Test

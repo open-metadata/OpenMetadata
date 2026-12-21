@@ -58,8 +58,8 @@ const KPIFormFields = ({ form, chartItems, isEditing }: KPIFormFieldsProps) => {
   const { t } = useTranslation();
   const metricType = form.watch('metricType');
   const startLabel = t('label.start-entity', { entity: t('label.date') });
-  const todayValue = toPickerValue(DateTime.now());
 
+  // Past days stay pickable (ADR:2026-12-18-kpi-dates-may-be-in-the-past).
   // A start date counts from the start of its day; an end date before it moves the start back.
   const handleStartDate = (value: DateTime | null) => {
     const startDate = value?.startOf('day') ?? null;
@@ -228,7 +228,6 @@ const KPIFormFields = ({ form, chartItems, isEditing }: KPIFormFieldsProps) => {
                   data-testid="start-date"
                   id="startDate"
                   isInvalid={Boolean(fieldState.error)}
-                  minValue={todayValue}
                   triggerVariant="input"
                   {...startPicker}
                 />
@@ -256,7 +255,6 @@ const KPIFormFields = ({ form, chartItems, isEditing }: KPIFormFieldsProps) => {
                   data-testid="end-date"
                   id="endDate"
                   isInvalid={Boolean(fieldState.error)}
-                  minValue={todayValue}
                   triggerVariant="input"
                   {...endPicker}
                 />

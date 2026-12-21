@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -32,6 +33,7 @@ import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
@@ -281,19 +283,16 @@ class CustomIndexTest {
   // ==================== TestCaseResultIndex ===================================================
 
   @Test
-  void testTestCaseResultIndex_setsTimestamp() {
+  void testTestCaseResultIndex_skipsResultWithoutTestCase() {
     TestCaseResult tcr =
         new TestCaseResult().withTimestamp(99999L).withTestCaseFQN("svc.db.sc.t.myTest");
 
-    // Mock Entity.getEntityByName to throw (test case not found)
     entityStaticMock
         .when(() -> Entity.getEntityByName(eq(Entity.TEST_CASE), anyString(), anyString(), any()))
-        .thenThrow(new org.openmetadata.service.exception.EntityNotFoundException("not found"));
+        .thenThrow(EntityNotFoundException.byName(tcr.getTestCaseFQN()));
 
-    Map<String, Object> doc = new HashMap<>();
-    Map<String, Object> result = new TestCaseResultIndex(tcr).buildSearchIndexDocInternal(doc);
-
-    assertEquals(99999L, result.get("@timestamp"));
+    assertThrows(
+        EntityNotFoundException.class, () -> new TestCaseResultIndex(tcr).buildSearchIndexDoc());
   }
 
   @Test
@@ -313,25 +312,23 @@ class CustomIndexTest {
             .withId(UUID.randomUUID())
             .withName("myTest")
             .withFullyQualifiedName("svc.db.sc.t.myTest")
-            .withEntityLink("<#E::table::svc.db.sc.t>")
-            .withDomains(List.of(domain));
+            .withEntityLink("<#E::table::svc.db.sc.t>");
 
     entityStaticMock
         .when(() -> Entity.getEntityByName(eq(Entity.TEST_CASE), anyString(), anyString(), any()))
         .thenReturn(testCase);
 
-    // Mock table lookup in setParentRelationships to throw (table not found)
     entityStaticMock
         .when(() -> Entity.getEntityByName(eq(Entity.TABLE), anyString(), anyString(), any()))
-        .thenThrow(
-            new org.openmetadata.service.exception.EntityNotFoundException("table not found"));
+        .thenReturn(
+            new Table().withId(UUID.randomUUID()).withName("t").withDomains(List.of(domain)));
 
     Map<String, Object> doc = new HashMap<>();
     Map<String, Object> result = new TestCaseResultIndex(tcr).buildSearchIndexDocInternal(doc);
 
     assertEquals(12345L, result.get("@timestamp"));
     assertNotNull(result.get("testCase"));
-    assertNotNull(result.get("domains"));
+    assertEquals(List.of(domain), result.get("domains"));
   }
 
   @Test

@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.callerWithout;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.creates;
 import static org.openmetadata.it.tests.OntologyDraftFixtures.draft;
@@ -30,7 +31,9 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.RdfAccessFixtures;
+import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -47,7 +50,14 @@ import org.openmetadata.service.Entity;
 /**
  * A change set is a draft, read with the draft read right and with its evidence masked per reader,
  * so the knowledge graph holds none of it and its RDF view refuses every caller.
+ *
+ * <p>Isolated like the other {@code /v1/rdf/sparql/agent} tests ({@link AgentSparqlResourceIT},
+ * {@link RdfAgentCallersIT}, {@link RdfPolicyRevocationIT}): this test calls {@link
+ * RdfAccessFixtures#markProjectionReady()} and polls the shared projection over several seconds, so
+ * concurrent bulk RDF imports can otherwise lag {@code rdf_live_write_queue} past {@code
+ * MAX_HEALTHY_LAG_MILLIS} mid-loop and flip the projection to {@code DEGRADED}.
  */
+@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class RdfOntologyChangeSetViewIT extends BaseOntologyApprovalIT {
   private static final String COLUMN = "hidden_evidence_column";
@@ -58,6 +68,7 @@ class RdfOntologyChangeSetViewIT extends BaseOntologyApprovalIT {
   @Test
   void noCallerReadsAChangeSetAsRdfOrFindsItsOperationsInTheGraph(final TestNamespace ns)
       throws InterruptedException {
+    assumeTrue(RdfTestUtils.isRdfEnabled(), "Requires the RDF integration-test profile");
     final Ontology ontology = createOntology(ns);
     try (var editor = new RdfAccessFixtures("rdfEditor" + ns.shortPrefix());
         var viewer = new RdfAccessFixtures("rdfViewer" + ns.shortPrefix())) {

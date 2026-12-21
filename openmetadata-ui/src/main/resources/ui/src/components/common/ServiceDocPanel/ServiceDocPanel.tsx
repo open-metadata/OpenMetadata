@@ -67,6 +67,8 @@ interface ServiceDocPanelProp {
   isWorkflow?: boolean;
   workflowType?: PipelineType;
   selectedEntity?: SearchedDataProps['data'][number]['_source'];
+  /** Renders the selected-entity summary block above the docs (default true). */
+  showEntitySummary?: boolean;
 }
 
 const supportedLocales = Object.values(SupportedLocales) as string[];
@@ -193,7 +195,11 @@ interface RequirementLabels {
   profiler: string;
 }
 
-const OPEN_LISTBOX_TRIGGER = '[aria-haspopup="listbox"][aria-expanded="true"]';
+// A field whose popup is open, or focused and about to open it as the user
+// types. Core Select/ComboBox inputs carry role="combobox" with no aria-haspopup.
+const POPUP_FIELD =
+  '[aria-haspopup="listbox"][aria-expanded="true"], [role="combobox"][aria-expanded="true"], ' +
+  '[aria-haspopup="listbox"]:focus, [role="combobox"]:focus';
 
 const getScrollParent = (node: HTMLElement | null): HTMLElement | null => {
   let parent = node?.parentElement ?? null;
@@ -220,14 +226,20 @@ const getScrollParent = (node: HTMLElement | null): HTMLElement | null => {
  * scrolls). Scrolling only the nearest scroll parent keeps the popover open.
  * When the doc panel is not its own scroller, that parent is the container
  * shared with the form (e.g. app configuration), so the scroll is skipped
- * while a field's listbox is open there.
+ * while a popup field there is open or focused, and a smooth scroll still
+ * running from an earlier field is stopped: focus comes before the popup
+ * opens, so a scroll started or still running then would close it.
  */
 const scrollDocElementIntoView = (
   element: HTMLElement,
   alignToStart: boolean
 ): void => {
   const scrollParent = getScrollParent(element);
-  if ((scrollParent ?? document).querySelector(OPEN_LISTBOX_TRIGGER)) {
+  if ((scrollParent ?? document).querySelector(POPUP_FIELD)) {
+    // With no scroll parent, the running scroll is scrollIntoView's on the page.
+    const scroller = scrollParent ?? document.scrollingElement;
+    scroller?.scrollTo({ top: scroller.scrollTop, behavior: 'instant' });
+
     return;
   }
 
@@ -608,6 +620,7 @@ const ServiceDocPanel: FC<ServiceDocPanelProp> = ({
   isWorkflow,
   workflowType,
   selectedEntity,
+  showEntitySummary = true,
 }) => {
   const { i18n, t } = useTranslation();
 
@@ -947,16 +960,18 @@ const ServiceDocPanel: FC<ServiceDocPanelProp> = ({
 
     return (
       <>
-        <div className="entity-summary-in-docs" data-id="selected-entity">
-          {selectedEntity && (
-            <EntitySummaryPanel
-              entityDetails={{
-                details: selectedEntity,
-              }}
-              handleClosePanel={noop}
-            />
-          )}
-        </div>
+        {showEntitySummary && (
+          <div className="entity-summary-in-docs" data-id="selected-entity">
+            {selectedEntity && (
+              <EntitySummaryPanel
+                entityDetails={{
+                  details: selectedEntity,
+                }}
+                handleClosePanel={noop}
+              />
+            )}
+          </div>
+        )}
         <RichTextEditorPreviewerV1
           className={`service-doc-content${
             focusedMode ? ' service-doc-content-focused' : ''
@@ -980,6 +995,7 @@ const ServiceDocPanel: FC<ServiceDocPanelProp> = ({
     selectedEntity,
     serviceName,
     serviceType,
+    showEntitySummary,
     t,
   ]);
 

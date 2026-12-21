@@ -13,6 +13,7 @@
 
 import { render, screen } from '@testing-library/react';
 import { AuthProvider } from '../../../generated/settings/settings';
+import ServiceDocPanel from '../../common/ServiceDocPanel/ServiceDocPanel';
 import SSODocPanel from './SSODocPanel';
 
 jest.mock('react-i18next', () => ({
@@ -57,6 +58,15 @@ describe('SSODocPanel', () => {
     );
     expect(screen.getByTestId('doc-section')).toHaveTextContent(
       new RegExp(`^${section}$`)
+    );
+  });
+
+  it('turns off the entity summary block of the docs panel', () => {
+    render(<SSODocPanel serviceName={AuthProvider.Google} />);
+
+    expect(ServiceDocPanel).toHaveBeenCalledWith(
+      expect.objectContaining({ showEntitySummary: false }),
+      expect.anything()
     );
   });
 

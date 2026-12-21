@@ -11,13 +11,18 @@
  *  limitations under the License.
  */
 
-import { Typography } from '@openmetadata/ui-core-components';
+import { Box, Typography } from '@openmetadata/ui-core-components';
 import classNames from 'classnames';
 import React, { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { getSafeHttpUrl } from '../../../utils/StringUtils';
+import { getSafeEmbedUrl } from '../../../utils/StringUtils';
 import Loader from '../../common/Loader/Loader';
-import './storylane-tour.less';
+import {
+  PLAYER_CONTAINER_CLASS,
+  PLAYER_IFRAME_CLASS,
+  PLAYER_LOADING_CLASS,
+  PLAYER_PADDING_CLASS,
+} from './ResourcePlayer.constants';
 
 interface StorylaneTourProps {
   url: string;
@@ -36,9 +41,8 @@ export const StorylaneTour: React.FC<StorylaneTourProps> = ({
 }) => {
   const { t } = useTranslation();
   const [isLoading, setIsLoading] = useState(true);
-  // Same rule as VideoPlayer: the frame allows scripts and same-origin, so only
-  // an http(s) URL may become its src.
-  const tourUrl = getSafeHttpUrl(url);
+  // Same rule as VideoPlayer: refuse non-web and same-origin URLs.
+  const tourUrl = getSafeEmbedUrl(url);
 
   const handleLoad = useCallback(() => {
     setIsLoading(false);
@@ -55,21 +59,29 @@ export const StorylaneTour: React.FC<StorylaneTourProps> = ({
   }
 
   return (
-    <div
+    <Box
+      align="center"
       className={classNames(
         'storylane-tour-wrapper',
-        { 'storylane-tour-wrapper--fill': fill },
+        fill ? 'storylane-tour-wrapper--fill' : PLAYER_PADDING_CLASS,
         className
-      )}>
-      <div className="storylane-tour-container">
+      )}
+      justify="center">
+      <div
+        className={classNames(
+          'storylane-tour-container',
+          fill
+            ? 'tw:relative tw:h-full tw:w-full tw:overflow-hidden'
+            : PLAYER_CONTAINER_CLASS
+        )}>
         {isLoading && (
-          <div className="storylane-tour-loading">
+          <div className={`storylane-tour-loading ${PLAYER_LOADING_CLASS}`}>
             <Loader />
           </div>
         )}
         {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- onLoad hides spinner */}
         <iframe
-          className="storylane-tour-iframe"
+          className={`storylane-tour-iframe ${PLAYER_IFRAME_CLASS}`}
           frameBorder="0"
           sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-forms"
           src={tourUrl}
@@ -77,6 +89,6 @@ export const StorylaneTour: React.FC<StorylaneTourProps> = ({
           onLoad={handleLoad}
         />
       </div>
-    </div>
+    </Box>
   );
 };

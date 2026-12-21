@@ -26,6 +26,7 @@ import {
   GlobalSettingOptions,
   GlobalSettingsMenuCategory,
 } from '../constants/GlobalSettings.constants';
+import { EntityTabs } from '../enums/entity.enum';
 import { useAppModeStore } from '../hooks/useAppMode';
 import { isAppModeSessionActive } from './appModeSession';
 import { isDev } from './EnvironmentUtils';
@@ -75,7 +76,7 @@ const {
   EDIT_NOTIFICATION,
   SEARCH_SETTINGS,
 } = GlobalSettingOptions;
-const MEMBER_LISTS: string[] = [USERS, ADMINS, ONLINE_USERS];
+const MEMBER_LISTS: Set<string> = new Set([USERS, ADMINS, ONLINE_USERS]);
 
 // Classic preferences option → platform-settings page id.
 const PREFERENCE_PAGES: Record<string, string> = {
@@ -121,12 +122,16 @@ const USER_PAGE_TABS: Record<string, UserDetailTab> = {
 // `/users/password/reset` and `/users/registrationConfirmation` are auth pages.
 const AUTH_USER_PATHS = new Set(['password', 'registrationConfirmation']);
 
-const mapUser: HashMapper = ([name, tab]) =>
+// `/users/<name>/activity_feed/tasks` (a task about a user) opens the Tasks tab.
+const mapUser: HashMapper = ([name, tab, subTab]) =>
   name && !AUTH_USER_PATHS.has(name)
     ? `members/${membersViewToSubPath({
         type: 'user-detail',
         name: decode(name),
-        tab: (tab && lookup(USER_PAGE_TABS, tab)) || 'overview',
+        tab:
+          subTab === EntityTabs.TASKS
+            ? 'tasks'
+            : (tab && lookup(USER_PAGE_TABS, tab)) || 'overview',
       })}`
     : undefined;
 
@@ -150,7 +155,7 @@ const mapMembers: HashMapper = ([option, fqn], query) => {
     return name ? withActiveTab(hash, query.get('activeTab')) : hash;
   }
 
-  return MEMBER_LISTS.includes(option) ? `members/${option}` : undefined;
+  return MEMBER_LISTS.has(option) ? `members/${option}` : undefined;
 };
 
 // Sub-paths parsed by the Access Control panel's `hashSubPathToView`.

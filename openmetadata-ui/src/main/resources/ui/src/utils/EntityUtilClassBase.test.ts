@@ -13,6 +13,7 @@
 
 import { EntityTabs, EntityType } from '../enums/entity.enum';
 import { SearchIndex } from '../enums/search.enum';
+import { updateContextFile } from '../rest/assetAPI';
 import { EntityUtilClassBase } from './EntityUtilClassBase';
 import {
   getEntityDetailsPath,
@@ -109,6 +110,10 @@ jest.mock('../pages/SpreadsheetDetailsPage/SpreadsheetDetailsPage', () =>
 jest.mock('../pages/WorksheetDetailsPage/WorksheetDetailsPage', () =>
   jest.fn()
 );
+
+jest.mock('../rest/assetAPI', () => ({
+  updateContextFile: jest.fn(),
+}));
 
 jest.mock('../constants/LeftSidebar.constants', () => ({
   SIDEBAR_NESTED_KEYS: {},
@@ -350,6 +355,19 @@ describe('EntityUtilClassBase', () => {
     );
   });
 
+  describe('getEntityPatchAPI', () => {
+    it('patches a Context Center document through its own endpoint', async () => {
+      const patch = [{ op: 'add' as const, path: '/tags/0', value: {} }];
+
+      await entityUtil.getEntityPatchAPI(EntityType.CONTEXT_FILE)(
+        'id-1',
+        patch
+      );
+
+      expect(updateContextFile).toHaveBeenCalledWith('id-1', patch);
+    });
+  });
+
   describe('getFqnParts', () => {
     it('should return undefined columnFqn if type is NOT provided', () => {
       const fqn = 'service.database.schema.table';
@@ -449,16 +467,64 @@ describe('EntityUtilClassBase', () => {
       expect(entityUtil.hasEntityLink(EntityType.TABLE)).toBe(true);
       expect(entityUtil.hasEntityLink(EntityType.DASHBOARD)).toBe(true);
       expect(entityUtil.hasEntityLink(EntityType.GLOSSARY_TERM)).toBe(true);
+      expect(entityUtil.hasEntityLink(EntityType.CONTEXT_FILE)).toBe(true);
     });
 
     // getEntityLink sends any other type to a table page that does not exist.
     it('does not claim a route for a type that falls back to a table', () => {
-      expect(entityUtil.hasEntityLink('contextFile')).toBe(false);
       expect(entityUtil.hasEntityLink(EntityType.QUERY)).toBe(false);
       expect(entityUtil.hasEntityLink('constructor')).toBe(false);
       expect(entityUtil.hasEntityLink(EntityType.INGESTION_PIPELINE)).toBe(
         false
       );
+    });
+  });
+
+  describe('isPagelessEntityType', () => {
+    it.each([
+      EntityType.TEST_DEFINITION,
+      EntityType.INCIDENT,
+      EntityType.DATA_INSIGHT_CUSTOM_CHART,
+      EntityType.CONTEXT_MEMORY,
+      EntityType.TASK,
+      EntityType.ANNOUNCEMENT,
+      EntityType.LEARNING_RESOURCE,
+    ])('treats %s as a type with no page', (entityType) => {
+      expect(entityUtil.isPagelessEntityType(entityType)).toBe(true);
+    });
+
+    it('keeps a routed type and an unlisted one as having a page', () => {
+      expect(entityUtil.isPagelessEntityType(EntityType.TABLE)).toBe(false);
+      expect(entityUtil.isPagelessEntityType(EntityType.QUERY)).toBe(false);
+    });
+
+    it('gives a listed type its page back once a subclass routes it', () => {
+      class RoutedTasks extends EntityUtilClassBase {
+        public hasEntityLink(indexType: string): boolean {
+          return (
+            indexType === EntityType.TASK || super.hasEntityLink(indexType)
+          );
+        }
+      }
+
+      expect(new RoutedTasks().isPagelessEntityType(EntityType.TASK)).toBe(
+        false
+      );
+    });
+
+    it('lets a subclass add types of its own', () => {
+      class WithOwnTypes extends EntityUtilClassBase {
+        public isPagelessEntityType(entityType: string): boolean {
+          return (
+            entityType === 'skill' || super.isPagelessEntityType(entityType)
+          );
+        }
+      }
+      const downstream = new WithOwnTypes();
+
+      expect(downstream.isPagelessEntityType('skill')).toBe(true);
+      expect(downstream.isPagelessEntityType(EntityType.TASK)).toBe(true);
+      expect(downstream.isPagelessEntityType(EntityType.TABLE)).toBe(false);
     });
   });
 

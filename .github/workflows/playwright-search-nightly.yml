@@ -59,14 +59,14 @@ jobs:
           ingestion_dependency: 'all'
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@v7
         with:
           node-version-file: 'openmetadata-ui/src/main/resources/ui/.nvmrc'
 
       - name: Install dependencies
         working-directory: openmetadata-ui/src/main/resources/ui/
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           # Retry transient registry failures (5xx on tarball fetches) —
           # Yarn retries each request, but not a sustained outage.
           for attempt in 1 2 3; do

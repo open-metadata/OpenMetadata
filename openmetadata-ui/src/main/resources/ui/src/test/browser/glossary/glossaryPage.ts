@@ -172,6 +172,16 @@ export const serveGlossaryPage = (
         paging: { total: glossaries.length },
       })
     ),
+    http.get('/api/v1/glossaries/:id', ({ params }) => {
+      const entry = glossaries.find((g) => g.glossary.id === params.id);
+
+      return entry ? HttpResponse.json(entry.glossary) : undefined;
+    }),
+    http.get('/api/v1/glossaryTerms/:id/relationsGraph', ({ params }) => {
+      const term = terms.find((item) => item.id === params.id);
+
+      return term ? HttpResponse.json({ nodes: [term], edges: [] }) : undefined;
+    }),
     http.get('/api/v1/glossaries/name/:fqn', ({ params }) =>
       HttpResponse.json(
         glossaries.find((g) => g.glossary.fullyQualifiedName === params.fqn)
@@ -179,15 +189,19 @@ export const serveGlossaryPage = (
       )
     ),
     http.get('/api/v1/glossaryTerms/byIds', ({ request }) => {
-      const ids = (new URL(request.url).searchParams.get('ids') ?? '').split(
-        ','
+      const ids = new Set(
+        (new URL(request.url).searchParams.get('ids') ?? '').split(',')
       );
 
       // A plain array, unlike the paged listings.
-      return HttpResponse.json(terms.filter((t) => ids.includes(t.id)));
+      return HttpResponse.json(terms.filter((t) => ids.has(t.id)));
     }),
     http.get('/api/v1/glossaryTerms/name/:fqn', ({ params }) =>
       HttpResponse.json(byFqn(String(params.fqn)))
+    ),
+    // A move is allowed unless a test serves problems for it.
+    http.post('/api/v1/glossaryTerms/:id/moveCheck', () =>
+      HttpResponse.json({ problems: [], total: 0 })
     ),
     http.post('/api/v1/glossaryTerms', async ({ request }) => {
       const body = (await request.json()) as CreateGlossaryTerm;
@@ -238,7 +252,12 @@ export const serveGlossaryPage = (
     http.get('/api/v1/glossaryTerms/search', ({ request }) => {
       const params = record('search', request);
       const q = (params.get('q') ?? '').toLowerCase();
-      const matches = descendants(params.get('glossaryFqn') ?? '')
+      const glossary = glossaries.find(
+        (g) => g.glossary.id === params.get('glossary')
+      )?.glossary;
+      const matches = descendants(
+        params.get('glossaryFqn') ?? glossary?.fullyQualifiedName ?? ''
+      )
         .filter((t) =>
           [t.name, t.displayName ?? ''].some((v) => v.toLowerCase().includes(q))
         )

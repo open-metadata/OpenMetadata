@@ -19,7 +19,6 @@ import { ExploreSearchCard } from './ExploreSearchCard';
 const mockNavigate = jest.fn();
 const mockGetExplorePath = jest.fn();
 const mockAddToRecentSearched = jest.fn();
-const mockInitNLP = jest.fn();
 const mockSetNLPActive = jest.fn();
 const mockSearchQuery = jest.fn();
 const mockSetPreference = jest.fn();
@@ -99,6 +98,7 @@ jest.mock('../../../../hooks/currentUserStore/useCurrentUserStore', () => ({
     preferences: { isNLPActive: mockPersistedNLPActive },
     setPreference: mockSetPreference,
   }),
+  useSetCurrentUserPreference: () => mockSetPreference,
 }));
 
 jest.mock('../../../../hooks/useApplicationStore', () => ({
@@ -115,12 +115,18 @@ jest.mock('../../../../hooks/useApplicationStore', () => ({
 }));
 
 jest.mock('../../../../hooks/useSearchStore', () => ({
-  useSearchStore: () => ({
-    initNLP: mockInitNLP,
-    isNLPActive: mockIsNLPActive,
-    isNLPEnabled: mockIsNLPEnabled,
-    setNLPActive: mockSetNLPActive,
-  }),
+  useSearchStore: (
+    selector: (state: {
+      isNLPActive: boolean;
+      isNLPEnabled: boolean;
+      setNLPActive: jest.Mock;
+    }) => unknown
+  ) =>
+    selector({
+      isNLPActive: mockIsNLPActive,
+      isNLPEnabled: mockIsNLPEnabled,
+      setNLPActive: mockSetNLPActive,
+    }),
 }));
 
 jest.mock('../../../../rest/searchAPI', () => ({
@@ -238,33 +244,20 @@ jest.mock('@openmetadata/ui-core-components', () => ({
 }));
 
 jest.mock('@openmetadata/ui-core-components/icons', () => ({
+  KeyboardSlash: (props: React.SVGProps<SVGSVGElement>) => (
+    <svg data-testid="icon-keyboard-slash" {...props} />
+  ),
+  ExploreHeaderIcon: (props: React.SVGProps<SVGSVGElement>) => (
+    <svg {...props} />
+  ),
+  SuggestionsActive: (props: React.SVGProps<SVGSVGElement>) => (
+    <svg data-testid="icon-suggestions-active" {...props} />
+  ),
   Plus: (props: React.SVGProps<SVGSVGElement>) => (
     <svg data-testid="icon-plus" {...props} />
   ),
   Search: (props: React.SVGProps<SVGSVGElement>) => (
     <svg data-testid="icon-search" {...props} />
-  ),
-}));
-
-jest.mock(
-  '../../../../assets/svg/explore-header-icon.svg',
-  () => ({
-    ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
-      <svg data-testid="explore-search-card-icon" {...props} />
-    ),
-  }),
-  { virtual: true }
-);
-
-jest.mock('../../../../assets/svg/ic-suggestions-active.svg', () => ({
-  ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
-    <svg data-testid="icon-suggestions-active" {...props} />
-  ),
-}));
-
-jest.mock('../../../../assets/svg/ic-suggestions-blue.svg', () => ({
-  ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
-    <svg data-testid="icon-suggestions-blue" {...props} />
   ),
 }));
 
@@ -282,7 +275,6 @@ describe('ExploreSearchCard', () => {
     mockGetExplorePath.mockReturnValue(
       '/explore/tables?search=orders&sort=_score'
     );
-    mockInitNLP.mockClear();
     mockSetNLPActive.mockClear();
     mockSetPreference.mockClear();
     mockSearchQuery.mockReset();
@@ -310,7 +302,6 @@ describe('ExploreSearchCard', () => {
     expect(
       screen.queryByTestId('explore-search-card-subtitle')
     ).not.toBeInTheDocument();
-    expect(mockInitNLP).toHaveBeenCalled();
   });
 
   it('removes the core input outline from the embedded search field', () => {
@@ -635,14 +626,6 @@ describe('ExploreSearchCard', () => {
 
     expect(mockSetNLPActive).toHaveBeenCalledWith(true);
     expect(mockSetPreference).toHaveBeenCalledWith({ isNLPActive: true });
-  });
-
-  it('restores the persisted NLP search preference on refresh', () => {
-    mockPersistedNLPActive = true;
-
-    render(<ExploreSearchCard />);
-
-    expect(mockSetNLPActive).toHaveBeenCalledWith(true);
   });
 
   it('persists NLP search being explicitly disabled', () => {

@@ -41,6 +41,13 @@ final class RowStorages {
 
   private static final Map<String, Declared> DECLARED =
       Map.ofEntries(
+          entry(Entity.AI_APPLICATION, OWN_VALUES),
+          entry(Entity.PROMPT_TEMPLATE, OWN_VALUES),
+          entry(Entity.AI_SKILL, OWN_VALUES),
+          entry(Entity.LLM_SERVICE, OWN_VALUES),
+          entry(Entity.MCP_SERVICE, OWN_VALUES),
+          entry(Entity.LLM_MODEL, domainsFrom(Entity.LLM_SERVICE, 1)),
+          entry(Entity.MCP_SERVER, domainsFrom(Entity.MCP_SERVICE, 1)),
           entry(Entity.DATABASE_SERVICE, OWN_VALUES),
           entry(Entity.DASHBOARD_SERVICE, OWN_VALUES),
           entry(Entity.PIPELINE_SERVICE, OWN_VALUES),
@@ -86,9 +93,20 @@ final class RowStorages {
         dao.getTableName(),
         dao.getNameHashColumn(),
         source(repository.isSupportsOwners(), declared.owners(), RowStorage::owners),
-        source(repository.isSupportsDomains(), declared.domains(), RowStorage::domains),
+        domains(entityType, repository, declared),
         reviewers(repository.isSupportsReviewers(), declared),
         repository.isSupportsTags());
+  }
+
+  /**
+   * A data contract stores no domains, yet {@code ResourceContext#getDomains} gives it the domains
+   * of the entity it governs, so SQL cannot compute them and each row is checked after the query.
+   */
+  private static ValueSource domains(
+      String entityType, EntityRepository<?> repository, Declared declared) {
+    return Entity.DATA_CONTRACT.equals(entityType)
+        ? new Uncovered()
+        : source(repository.isSupportsDomains(), declared.domains(), RowStorage::domains);
   }
 
   /** The types whose owners and domains SQL computes. */

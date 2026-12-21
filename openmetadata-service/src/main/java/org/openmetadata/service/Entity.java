@@ -236,6 +236,7 @@ public final class Entity {
   //
   public static final String AI_APPLICATION = "aiApplication";
   public static final String LLM_MODEL = "llmModel";
+  public static final String AI_SKILL = "aiSkill";
   public static final String PROMPT_TEMPLATE = "promptTemplate";
   public static final String AGENT_EXECUTION = "agentExecution";
   public static final String AI_GOVERNANCE_POLICY = "aiGovernancePolicy";
@@ -261,6 +262,7 @@ public final class Entity {
   //
   public static final String TABLE_COLUMN = "tableColumn";
   public static final String DASHBOARD_DATA_MODEL_COLUMN = "dashboardDataModelColumn";
+  public static final String TOPIC_FIELD = "topicField";
 
   //
   // Policy entity
@@ -955,6 +957,7 @@ public final class Entity {
             TAG,
             CLASSIFICATION,
             AI_APPLICATION,
+            AI_SKILL,
             LLM_MODEL)
         .contains(entityType);
   }

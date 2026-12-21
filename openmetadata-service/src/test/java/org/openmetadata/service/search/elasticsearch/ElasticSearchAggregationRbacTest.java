@@ -45,11 +45,13 @@ import org.openmetadata.service.search.ReadOperation;
 import org.openmetadata.service.search.ReadPolicy;
 import org.openmetadata.service.search.ReadPolicyFactory;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.search.security.RBACConditionEvaluator.CompiledPredicate;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.listaccess.RowPredicate;
+import org.openmetadata.service.security.policyenforcement.PolicyEnforcementStubs;
 import org.openmetadata.service.security.policyevaluator.CompiledRule;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
@@ -83,7 +85,6 @@ class ElasticSearchAggregationRbacTest {
         CommonUtil.getResourceAsStream(EntityRepository.class.getClassLoader(), files.getFirst());
     aclOffSettings = JsonUtils.readValue(json, SearchSettings.class);
     aclOnSettings = JsonUtils.readValue(json, SearchSettings.class);
-    aclOnSettings.getGlobalSettings().setEnableAccessControl(true);
   }
 
   @BeforeEach
@@ -97,6 +98,7 @@ class ElasticSearchAggregationRbacTest {
     settings
         .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
         .thenReturn(aclOnSettings);
+    PolicyEnforcementStubs.enforceSearch(settings, true);
     ElasticsearchTransport transport = mock(ElasticsearchTransport.class);
     when(transport.jsonpMapper()).thenReturn(MAPPER);
     client = mock(ElasticsearchClient.class);
@@ -139,6 +141,25 @@ class ElasticSearchAggregationRbacTest {
         "the subject's own domain id must reach the query: " + json);
   }
 
+  /**
+   * The quick filters of the Documents page read their options here, so a Private file's owners
+   * and tags must not reach a bucket for a caller who cannot see the file.
+   */
+  @Test
+  void nonAdminAggregationAppliesTheCallersFileVisibility() throws Exception {
+    ElasticSearchAggregationManager manager =
+        new ElasticSearchAggregationManager(client, evaluator);
+    SubjectContext subject = domainScopedSubject(false);
+    aggregate(manager, evaluator, subject);
+    String query = json(sent.getFirst()).path("query").toString();
+    assertTrue(
+        query.contains(Entity.CONTEXT_FILE),
+        "files must be scoped by their own visibility clause: " + query);
+    assertTrue(
+        query.contains(subject.user().getId().toString()),
+        "the clause must admit the caller's own files by their id: " + query);
+  }
+
   @Test
   void adminSubjectIsNotRbacFiltered() throws Exception {
     ElasticSearchAggregationManager manager =
@@ -168,6 +189,7 @@ class ElasticSearchAggregationRbacTest {
     settings
         .when(() -> SettingsCache.getSetting(SettingsType.SEARCH_SETTINGS, SearchSettings.class))
         .thenReturn(aclOffSettings);
+    PolicyEnforcementStubs.enforceSearch(settings, false);
     ElasticSearchAggregationManager manager =
         new ElasticSearchAggregationManager(client, evaluator);
     aggregate(manager, evaluator, domainScopedSubject(false));
@@ -212,6 +234,48 @@ class ElasticSearchAggregationRbacTest {
     assertTrue(
         query.findValues("query_string").stream().allMatch(clause -> clause.hasNonNull("fields")),
         () -> "Page aggregation must avoid unscoped query_string clauses: " + query);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {".*", ""})
+  void termsAggregationOmitsMatchAllAndEmptyIncludeRegex(String fieldValue) throws Exception {
+    ElasticSearchAggregationManager manager =
+        new ElasticSearchAggregationManager(client, evaluator);
+    AggregationRequest request = baseRequest().withFieldValue(fieldValue);
+    ReadPolicy policy =
+        ReadPolicyFactory.withDefaultVisibility(evaluator)
+            .forRead(AccessScope.forUser(domainScopedSubject(true)), TABLE_INDEX);
+    try (Response response =
+        manager.executeAggregate(new ReadOperation.Aggregate(request), policy)) {
+      assertEquals(200, response.getStatus());
+    }
+
+    JsonNode terms = json(sent.getFirst()).path("aggregations").path("entityType").path("terms");
+    assertEquals("entityType", terms.path("field").asText());
+    assertFalse(
+        terms.has("include"),
+        () -> "Match-all/empty fieldValue should not emit a terms.include regex: " + terms);
+  }
+
+  @Test
+  void termsAggregationKeepsSelectiveIncludeRegex() throws Exception {
+    ElasticSearchAggregationManager manager =
+        new ElasticSearchAggregationManager(client, evaluator);
+    AggregationRequest request = baseRequest().withFieldValue("tab");
+    ReadPolicy policy =
+        ReadPolicyFactory.withDefaultVisibility(evaluator)
+            .forRead(AccessScope.forUser(domainScopedSubject(true)), TABLE_INDEX);
+    try (Response response =
+        manager.executeAggregate(new ReadOperation.Aggregate(request), policy)) {
+      assertEquals(200, response.getStatus());
+    }
+
+    JsonNode terms =
+        json(sent.getFirst())
+            .path("aggregations")
+            .path(SearchUtils.exactAggKey("entityType"))
+            .path("terms");
+    assertEquals("tab", terms.path("include").asText());
   }
 
   private AggregationRequest baseRequest() {

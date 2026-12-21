@@ -98,6 +98,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.StringUtils;
 import org.jetbrains.annotations.Nullable;
@@ -109,6 +110,7 @@ import org.openmetadata.schema.api.security.AuthenticationConfiguration;
 import org.openmetadata.schema.api.security.AuthorizerConfiguration;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.teams.UserPreferences;
+import org.openmetadata.schema.api.teams.preferences.AiModeIntroVideoPreference;
 import org.openmetadata.schema.api.teams.preferences.AppModePreference;
 import org.openmetadata.schema.auth.ActiveSession;
 import org.openmetadata.schema.auth.BasicAuthMechanism;
@@ -130,6 +132,7 @@ import org.openmetadata.schema.auth.TokenRefreshRequest;
 import org.openmetadata.schema.auth.TokenType;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
@@ -147,6 +150,7 @@ import org.openmetadata.service.exception.CatalogExceptionMessage;
 import org.openmetadata.service.exception.CustomExceptionMessage;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.RoleRepository;
 import org.openmetadata.service.jdbi3.TeamRepository;
@@ -1109,6 +1113,7 @@ public class UserResource extends EntityResource<User, UserRepository> {
             .withAuthType(AuthenticationMechanism.AuthType.JWT);
     user.setAuthenticationMechanism(authenticationMechanism);
     repository.createOrUpdate(uriInfo, user, securityContext.getUserPrincipal().getName());
+    redeployPipelinesOfBot(user);
 
     return Response.status(Response.Status.OK).entity(jwtAuthMechanism).build();
   }
@@ -1162,6 +1167,7 @@ public class UserResource extends EntityResource<User, UserRepository> {
             .withAuthType(AuthenticationMechanism.AuthType.JWT);
     user.setAuthenticationMechanism(authenticationMechanism);
     repository.createOrUpdate(uriInfo, user, securityContext.getUserPrincipal().getName());
+    redeployPipelinesOfBot(user);
     return Response.status(Response.Status.OK).entity(jwtAuthMechanism).build();
   }
 
@@ -1569,7 +1575,11 @@ public class UserResource extends EntityResource<User, UserRepository> {
 
   /** Preference {@code type} discriminator -> the concrete POJO it deserializes to. */
   private static final Map<String, Class<?>> PREFERENCE_TYPES =
-      Map.of(AppModePreference.Type.APP_MODE.value(), AppModePreference.class);
+      Map.of(
+          AppModePreference.Type.APP_MODE.value(),
+          AppModePreference.class,
+          AiModeIntroVideoPreference.Type.AI_MODE_INTRO_VIDEO.value(),
+          AiModeIntroVideoPreference.class);
 
   @GET
   @Path("/{userId}/preferences")
@@ -2612,8 +2622,24 @@ public class UserResource extends EntityResource<User, UserRepository> {
     addRolesToBot(user, uriInfo);
     PutResponse<User> response =
         repository.createOrUpdate(uriInfo, user, securityContext.getUserPrincipal().getName());
+    if (changedToken(response.getEntity().getIncrementalChangeDescription())) {
+      redeployPipelinesOfBot(response.getEntity());
+    }
     decryptOrNullify(securityContext, response.getEntity());
     return response.toResponse();
+  }
+
+  // A PUT re-issues a bot's token only when it had none, e.g. after a revoke
+  static boolean changedToken(ChangeDescription change) {
+    return change != null
+        && Stream.concat(change.getFieldsAdded().stream(), change.getFieldsUpdated().stream())
+            .anyMatch(field -> AUTH_MECHANISM_FIELD.equals(field.getName()));
+  }
+
+  /** Agents deployed with the bot's previous token get its new one (e.g. a scheduled agent). */
+  private static void redeployPipelinesOfBot(User botUser) {
+    ((IngestionPipelineRepository) Entity.getEntityRepository(Entity.INGESTION_PIPELINE))
+        .redeployPipelinesOfBotUser(botUser.getId());
   }
 
   private EntityInterface<?> retrieveBot(String botName) {

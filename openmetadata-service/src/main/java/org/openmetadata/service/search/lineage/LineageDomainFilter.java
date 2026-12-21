@@ -19,12 +19,14 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Supplier;
 import org.openmetadata.schema.api.lineage.EsLineageData;
 import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
@@ -67,8 +69,35 @@ public final class LineageDomainFilter {
     return result;
   }
 
-  private static Set<String> visibleNodes(
-      SearchLineageResult result, SubjectContext subjectContext) {
+  /**
+   * {@link #prune} for a filtered lineage, decided on {@code wholeLineage}: the nodes the root
+   * reaches on the whole lineage it is cut from. A graph page draws only links that walk found, so
+   * a node the root reaches through visible nodes on the page itself is settled there, and the
+   * walk is asked for only when a visible node is cut off on the page, or a cross link reaches a
+   * node on another page, which only the walk can decide. Any other filtered lineage draws edges
+   * the walk never followed, so it is always decided on the walk.
+   */
+  public static SearchLineageResult pruneFilteredPage(
+      SearchLineageResult page,
+      SubjectContext subjectContext,
+      String rootFqn,
+      boolean graphPage,
+      Supplier<Set<String>> wholeLineage) {
+    if (shouldApply(subjectContext) && page != null && !nullOrEmpty(page.getNodes())) {
+      boolean settlesOnThePage =
+          graphPage && page.getNodes().containsKey(rootFqn) && !reachesOtherPages(page);
+      Set<String> visible = settlesOnThePage ? visibleNodes(page, subjectContext) : Set.of();
+      Set<String> keep =
+          settlesOnThePage ? reachableFromRoot(page, visible, rootFqn) : new HashSet<>();
+      if (!settlesOnThePage || !keep.containsAll(visible)) {
+        keep.addAll(wholeLineage.get());
+      }
+      retain(page, keep);
+    }
+    return page;
+  }
+
+  static Set<String> visibleNodes(SearchLineageResult result, SubjectContext subjectContext) {
     Set<String> visible = new HashSet<>();
     for (Map.Entry<String, NodeInformation> entry : result.getNodes().entrySet()) {
       if (subjectContext.hasDomains(nodeDomains(entry.getValue()))) {
@@ -122,6 +151,77 @@ public final class LineageDomainFilter {
     return domainRefs;
   }
 
+  /**
+   * {@code candidates} ordered by BFS distance from {@code rootFqn} over {@code result}'s edges;
+   * any remaining candidates follow by node depth from the root, then FQN.
+   */
+  static List<String> bfsOrder(SearchLineageResult result, Set<String> candidates, String rootFqn) {
+    List<String> ordered = new ArrayList<>(candidates.size());
+    Set<String> visited = new HashSet<>();
+    if (rootFqn != null && candidates.contains(rootFqn)) {
+      collectBfs(result, candidates, rootFqn, visited, ordered);
+    }
+    appendUnvisitedByDepth(result, candidates, visited, ordered);
+    return ordered;
+  }
+
+  private static void collectBfs(
+      SearchLineageResult result,
+      Set<String> candidates,
+      String rootFqn,
+      Set<String> visited,
+      List<String> ordered) {
+    Map<String, Set<String>> adjacency = buildAdjacency(result, candidates);
+    Deque<String> queue = new ArrayDeque<>();
+    queue.add(rootFqn);
+    visited.add(rootFqn);
+    ordered.add(rootFqn);
+    while (!queue.isEmpty()) {
+      List<String> neighbors = new ArrayList<>(adjacency.getOrDefault(queue.poll(), Set.of()));
+      neighbors.sort(String::compareTo);
+      for (String neighbor : neighbors) {
+        if (visited.add(neighbor)) {
+          queue.add(neighbor);
+          ordered.add(neighbor);
+        }
+      }
+    }
+  }
+
+  private static void appendUnvisitedByDepth(
+      SearchLineageResult result,
+      Set<String> candidates,
+      Set<String> visited,
+      List<String> ordered) {
+    List<String> remaining = new ArrayList<>(candidates.size());
+    for (String candidate : candidates) {
+      if (!visited.contains(candidate)) {
+        remaining.add(candidate);
+      }
+    }
+    remaining.sort(
+        Comparator.<String, Integer>comparing(fqn -> absNodeDepth(result, fqn))
+            .thenComparing(Comparator.naturalOrder()));
+    ordered.addAll(remaining);
+  }
+
+  private static int absNodeDepth(SearchLineageResult result, String fqn) {
+    NodeInformation node = result.getNodes() == null ? null : result.getNodes().get(fqn);
+    Integer depth = node == null ? null : node.getNodeDepth();
+    return depth == null ? Integer.MAX_VALUE : Math.abs(depth);
+  }
+
+  /** The nodes one edge of {@code result} links to one of {@code nodes}, other than those. */
+  static Set<String> neighbours(SearchLineageResult result, Set<String> nodes) {
+    Set<String> linked = new HashSet<>();
+    Map<String, Set<String>> adjacency = buildAdjacency(result, result.getNodes().keySet());
+    for (String node : nodes) {
+      linked.addAll(adjacency.getOrDefault(node, Set.of()));
+    }
+    linked.removeAll(nodes);
+    return linked;
+  }
+
   /** The visible nodes reachable from {@code rootFqn} through visible nodes only. */
   static Set<String> reachableFromRoot(
       SearchLineageResult result, Set<String> visible, String rootFqn) {
@@ -148,6 +248,7 @@ public final class LineageDomainFilter {
     List<EsLineageData> edges = new ArrayList<>();
     edges.addAll(edgesOf(result.getUpstreamEdges()));
     edges.addAll(edgesOf(result.getDownstreamEdges()));
+    edges.addAll(edgesOf(result.getCrossEdges()));
     for (EsLineageData edge : edges) {
       String from = edgeFqn(edge.getFromEntity());
       String to = edgeFqn(edge.getToEntity());
@@ -161,7 +262,8 @@ public final class LineageDomainFilter {
     return adjacency;
   }
 
-  private static String pipelineFqn(Object pipeline) {
+  /** The FQN of an edge's pipeline reference, or null. */
+  static String pipelineFqn(Object pipeline) {
     return pipeline instanceof Map<?, ?> ref && ref.get(FQN_FIELD) != null
         ? ref.get(FQN_FIELD).toString()
         : null;
@@ -179,10 +281,29 @@ public final class LineageDomainFilter {
     }
   }
 
+  /** Keeps only the nodes in {@code keep}, and the edges whose two ends are both kept. */
+  public static SearchLineageResult retain(SearchLineageResult result, Set<String> keep) {
+    if (result != null && result.getNodes() != null) {
+      result.getNodes().keySet().retainAll(keep);
+      retainEdges(result, keep);
+    }
+    return result;
+  }
+
   /** Keeps only the edges whose two ends are both in {@code keep}. */
   static void retainEdges(SearchLineageResult result, Set<String> keep) {
     edgesOf(result.getUpstreamEdges()).removeIf(edge -> !edgeKept(edge, keep));
     edgesOf(result.getDownstreamEdges()).removeIf(edge -> !edgeKept(edge, keep));
+    edgesOf(result.getCrossEdges()).removeIf(edge -> !edgeKept(edge, keep));
+  }
+
+  /** Whether a cross link of {@code page} has an end on another page. */
+  static boolean reachesOtherPages(SearchLineageResult page) {
+    return edgesOf(page.getCrossEdges()).stream()
+        .anyMatch(
+            edge ->
+                !page.getNodes().containsKey(edgeFqn(edge.getFromEntity()))
+                    || !page.getNodes().containsKey(edgeFqn(edge.getToEntity())));
   }
 
   private static boolean edgeKept(EsLineageData edge, Set<String> keep) {
@@ -191,7 +312,7 @@ public final class LineageDomainFilter {
     return from != null && to != null && keep.contains(from) && keep.contains(to);
   }
 
-  private static String edgeFqn(RelationshipRef ref) {
+  static String edgeFqn(RelationshipRef ref) {
     return ref == null ? null : ref.getFullyQualifiedName();
   }
 }

@@ -211,6 +211,11 @@ def resolve_secret_reference(reference: str) -> str | None:
     ADR:2026-11-19-an-unreadable-secret-reference-stops-ingestion
     """
     # Importing inside function to avoid circular import error
+    from metadata.utils.secrets.secrets_manager import (  # pylint: disable=import-outside-toplevel,cyclic-import
+        describe_error,
+        is_reference_hidden,
+        loggable_reference,
+    )
     from metadata.utils.secrets.secrets_manager_factory import (  # pylint: disable=import-outside-toplevel,cyclic-import
         DBSecretsManager,
         SecretsManagerFactory,
@@ -222,13 +227,15 @@ def resolve_secret_reference(reference: str) -> str | None:
         return reference
     provider = getattr(factory.secrets_manager_provider, "value", factory.secrets_manager_provider)
     secret_id = reference.removeprefix(SECRET)
-    logger.info("Getting secret value for %s", secret_id)
+    logger.info("Getting secret value for %s", loggable_reference(secret_id))
     try:
         return secrets_manager.get_string_value(secret_id)
     except Exception as exc:
+        # A hidden id must not come back through the manager's error, nor through its traceback.
         raise SecretReferenceError(
-            f"Cannot resolve the secret reference [{reference}] with the [{provider}] secrets manager: {exc}"
-        ) from exc
+            f"Cannot resolve the secret reference [{SECRET}{loggable_reference(secret_id)}] with the [{provider}]"
+            f" secrets manager: {describe_error(exc, secret_id)}"
+        ) from (None if is_reference_hidden(secret_id) else exc)
 
 
 class _CustomSecretStr(SecretStr):

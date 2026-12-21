@@ -22,6 +22,7 @@ import {
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import { FilterSelect } from './filter-select';
+import { DropdownStagedFooter } from './filter-select.shared';
 import type { FilterSelectProps } from './filter-select.types';
 
 // The test env registers no i18n backend, so resolve the keys this component
@@ -133,6 +134,29 @@ describe('FilterSelect', () => {
 
     expect(onChange).toHaveBeenCalledWith(
       expect.arrayContaining(['redshift', 'snowflake'])
+    );
+  });
+
+  it('bolds the trigger label only while its menu is open', () => {
+    const props = {
+      label: 'Service',
+      options: OPTIONS,
+      triggerVariant: 'button' as const,
+      onChange: vi.fn(),
+    };
+    const { rerender } = render(
+      <FilterSelect {...props} isOpen={false} selectedValues={[]} />
+    );
+    const text = screen.getByTestId('search-dropdown-Service');
+
+    expect(text).not.toHaveClass('tw:font-bold');
+    // The reserved bold width comes from the label itself, so the row doesn't shift on open.
+    expect(text).toHaveAttribute('data-label', 'Service');
+
+    rerender(<FilterSelect {...props} isOpen selectedValues={[]} />);
+
+    expect(screen.getByTestId('search-dropdown-Service')).toHaveClass(
+      'tw:font-bold'
     );
   });
 
@@ -908,6 +932,47 @@ describe('FilterSelect', () => {
     expect(screen.getByRole('menu')).toBeInTheDocument();
   });
 
+  it.each<[string, Partial<FilterSelectProps>]>([
+    ['chips', { triggerDisplay: 'chips', triggerVariant: 'input' }],
+    ['default', {}],
+  ])(
+    'keeps an open %s filter open when a late scroll event left its field in place',
+    (_, triggerProps) => {
+      renderFilter({
+        isOpen: undefined,
+        'data-testid': 'filter-trigger',
+        ...triggerProps,
+      });
+      fireEvent.click(screen.getByTestId('filter-trigger'));
+
+      fireEvent.scroll(document.body);
+
+      expect(screen.getByRole('menu')).toBeInTheDocument();
+    }
+  );
+
+  it('closes an open chips filter when a scroll moves its field', () => {
+    const onOpenChange = vi.fn();
+    renderFilter({
+      isOpen: undefined,
+      'data-testid': 'chips-trigger',
+      triggerDisplay: 'chips',
+      triggerVariant: 'input',
+      onOpenChange,
+    });
+    const trigger = screen.getByTestId('chips-trigger');
+    fireEvent.click(trigger);
+    vi.spyOn(
+      trigger.parentElement as HTMLElement,
+      'getBoundingClientRect'
+    ).mockReturnValue(new DOMRect(0, -120, 256, 40));
+
+    fireEvent.scroll(document.body);
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+  });
+
   it('consumes Escape so a host drawer does not also dismiss', () => {
     const hostKeyDown = vi.fn();
     const onOpenChange = vi.fn();
@@ -1242,5 +1307,33 @@ describe('FilterSelect', () => {
 
       expect(screen.queryByText('Important datasets')).not.toBeInTheDocument();
     });
+  });
+});
+
+describe('DropdownStagedFooter', () => {
+  it('disables Apply only when isApplyDisabled is set', () => {
+    const onApply = vi.fn();
+    const { rerender } = render(
+      <DropdownStagedFooter
+        isApplyDisabled
+        count={1}
+        onApply={onApply}
+        onCancel={vi.fn()}
+        onClear={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('update-btn')).toBeDisabled();
+
+    rerender(
+      <DropdownStagedFooter
+        count={1}
+        onApply={onApply}
+        onCancel={vi.fn()}
+        onClear={vi.fn()}
+      />
+    );
+
+    expect(screen.getByTestId('update-btn')).toBeEnabled();
   });
 });

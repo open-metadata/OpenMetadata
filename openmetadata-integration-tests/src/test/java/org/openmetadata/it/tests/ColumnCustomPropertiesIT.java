@@ -1667,6 +1667,54 @@ public class ColumnCustomPropertiesIT {
     }
   }
 
+  /**
+   * Checks the stored rows straight after the removal: re-adding the column in the same session is
+   * consolidated against the version that still had it, which would hide a leftover row.
+   */
+  @Test
+  void test_tableColumn_removedStructColumnDropsNestedValues(TestNamespace ns) throws Exception {
+    OpenMetadataClient client = SdkClients.adminClient();
+    String refProp = addTeamReferenceProperty(client, TABLE_COLUMN, ns, ENTITY_REFERENCE_LIST_TYPE);
+    String textProp = ns.prefix("label");
+    addCustomPropertyToColumnType(client, TABLE_COLUMN, textProp, STRING_TYPE, null);
+    try {
+      Team team = createTeam(client, ns.prefix("held"));
+      Column leaf =
+          new Column()
+              .withName("leaf")
+              .withDataType(ColumnDataType.VARCHAR)
+              .withDataLength(32)
+              .withExtension(Map.of(refProp, List.of(teamRef(team)), textProp, "pii"));
+      DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
+      DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+      Table table =
+          Tables.create()
+              .name(ns.prefix("droppedStructTable"))
+              .inSchema(schema.getFullyQualifiedName())
+              .withColumns(
+                  List.of(
+                      new Column().withName("id").withDataType(ColumnDataType.INT),
+                      structColumn("outer", leaf)))
+              .execute();
+      String leafKey = FullyQualifiedName.buildHash(table.getFullyQualifiedName() + ".outer.leaf");
+      assertNotNull(
+          Entity.getCollectionDAO().entityExtensionDAO().getExtension(table.getId(), leafKey));
+      assertEquals(1, referenceRowsTo(team.getId()).size());
+
+      Table current = tableWith(client, table, "columns");
+      current.setColumns(
+          current.getColumns().stream().filter(c -> !"outer".equals(c.getName())).toList());
+      client.tables().update(table.getId().toString(), current);
+
+      assertNull(
+          Entity.getCollectionDAO().entityExtensionDAO().getExtension(table.getId(), leafKey));
+      assertTrue(referenceRowsTo(team.getId()).isEmpty());
+    } finally {
+      removeColumnTypeProperty(client, TABLE_COLUMN, refProp);
+      removeColumnTypeProperty(client, TABLE_COLUMN, textProp);
+    }
+  }
+
   @Test
   void test_dataModelColumn_referenceList_hardDeletedTargetIsRemoved(TestNamespace ns)
       throws Exception {

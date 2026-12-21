@@ -14,7 +14,7 @@ import { TableClass } from '../../../support/entity/TableClass';
 import { performAdminLogin } from '../../../utils/admin';
 import { getApiContext, redirectToHomePage } from '../../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../../utils/entity';
-import { getTaskCard } from '../../../utils/task';
+import { getTaskCard } from '../../../utils/taskWorkflow';
 import { waitForResponseWithStatus } from '../../../utils/waitHelpers';
 import { expect, test } from '../../fixtures/pages';
 
@@ -99,7 +99,7 @@ test.describe('Tag suggestion task', () => {
         );
         await waitForAllLoadersToDisappear(page);
 
-        const taskCard = getTaskCard(page, taskId);
+        const taskCard = getTaskCard(page, { id: taskEntityId, taskId });
         await expect(taskCard).toBeVisible();
         await taskCard.click();
 
@@ -124,7 +124,23 @@ test.describe('Tag suggestion task', () => {
         await expect(taskPanel).not.toContainText('"tagFQN"');
       });
 
+      const columnTagFqns = async () => {
+        const tableResponse = await apiContext.get(
+          `/api/v1/tables/${table.entityResponseData.id}?fields=columns,tags`
+        );
+        const { columns } = await tableResponse.json();
+
+        return (
+          columns
+            .find((column: { name: string }) => column.name === columnName)
+            ?.tags?.map((tag: { tagFQN: string }) => tag.tagFQN) ?? []
+        );
+      };
+
       await test.step('Accepting applies the tag to the column', async () => {
+        // Without this the poll below would pass on a tag the column already had.
+        expect(await columnTagFqns()).not.toContain(suggestedTag.tagFQN);
+
         const resolveResponse = waitForResponseWithStatus(
           page,
           (response) =>
@@ -132,21 +148,12 @@ test.describe('Tag suggestion task', () => {
             response.request().method() === 'POST',
           200
         );
-        await getTaskCard(page, taskId).getByTestId('approve-button').click();
+        await getTaskCard(page, { id: taskEntityId, taskId })
+          .getByTestId('approve-button')
+          .click();
         await resolveResponse;
 
-        await expect
-          .poll(async () => {
-            const tableResponse = await apiContext.get(
-              `/api/v1/tables/${table.entityResponseData.id}?fields=columns,tags`
-            );
-            const { columns } = await tableResponse.json();
-
-            return columns
-              .find((column: { name: string }) => column.name === columnName)
-              ?.tags?.map((tag: { tagFQN: string }) => tag.tagFQN);
-          })
-          .toContain(suggestedTag.tagFQN);
+        await expect.poll(columnTagFqns).toContain(suggestedTag.tagFQN);
       });
     } finally {
       await afterAction();

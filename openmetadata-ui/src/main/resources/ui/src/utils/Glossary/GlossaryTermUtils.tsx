@@ -115,6 +115,7 @@ export const getGlossaryTermDetailPageTabs = (
     handleAssetClick,
     handleAssetSave,
     getEntityFeedCount,
+    handleFeedCount,
     refreshActiveGlossaryTerm,
     setAssetModalVisible,
     setPreviewAsset,
@@ -181,9 +182,10 @@ export const getGlossaryTermDetailPageTabs = (
     key: EntityTabs.ASSETS,
     children: (
       <ResizablePanels
-        className="h-full glossary-term-resizable-panel"
+        className="h-full glossary-term-resizable-panel tw:overflow-y-hidden"
         firstPanel={{
-          className: 'glossary-term-resizable-panel-container',
+          className:
+            'glossary-term-resizable-panel-container tw:h-full tw:overflow-y-auto',
           children: (
             <AssetsTabs
               addDisabledMessage={assetsAddDisabledMessage}
@@ -220,7 +222,7 @@ export const getGlossaryTermDetailPageTabs = (
           ),
           ...COMMON_RESIZABLE_PANEL_CONFIG.ENTITY_SUMMARY_PANEL,
           className:
-            'entity-summary-resizable-right-panel-container glossary-term-resizable-panel-container',
+            'entity-summary-resizable-right-panel-container glossary-term-resizable-panel-container tw:h-full tw:overflow-y-auto',
           flex: 0.3,
           wrapInCard: false,
         }}
@@ -254,6 +256,7 @@ export const getGlossaryTermDetailPageTabs = (
         owners={glossaryTerm.owners}
         onFeedUpdate={getEntityFeedCount}
         onUpdateEntityDetails={refreshActiveGlossaryTerm}
+        onUpdateFeedCount={handleFeedCount}
       />
     ),
   });

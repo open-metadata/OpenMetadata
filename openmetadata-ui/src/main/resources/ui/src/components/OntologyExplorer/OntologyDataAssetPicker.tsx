@@ -28,7 +28,7 @@ import {
 import {
   Activity,
   ChevronDown,
-  Database01,
+  Database,
   InfoCircle,
   Link01,
   Search,
@@ -44,7 +44,6 @@ import { SearchIndex } from '../../enums/search.enum';
 import { GlossaryTerm } from '../../generated/entity/data/glossaryTerm';
 import { EntityReference } from '../../generated/entity/type';
 import { useOntologyDirtyForm } from '../../hooks/governance/ontology/useOntologyDraftGuard';
-import { useIsAiMode } from '../../hooks/useAppMode';
 import { NativeBindingBatchOutcome } from '../../interface/governance/ontology/ontologyConceptBindings.types';
 import { addAssetsToGlossaryTerm } from '../../rest/glossaryAPI';
 import { searchQuery } from '../../rest/searchAPI';
@@ -232,15 +231,13 @@ const buildNativeQueryFilter = (
   };
 };
 
-const getOptionClassName = (isDialog: boolean, isAiMode: boolean) => {
+const getOptionClassName = (isDialog: boolean) => {
   if (isDialog) {
     return 'tw:flex tw:items-start tw:gap-3 tw:px-3.5 tw:py-3';
   }
 
   // A size container, so the label inside can be measured against the row.
-  return isAiMode
-    ? 'tw:@container tw:px-3.5 tw:py-2.5'
-    : 'tw:@container tw:px-3 tw:py-2.5';
+  return 'tw:@container tw:px-4 tw:py-2.5';
 };
 
 // The core checkbox label sizes to its text, so a long path would never ellipsize; inline,
@@ -266,7 +263,6 @@ const OntologyDataAssetPicker = ({
   onPartialSave,
 }: OntologyDataAssetPickerProps) => {
   const { t } = useTranslation();
-  const isAiMode = useIsAiMode();
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<AssetScope>('all');
   const [results, setResults] = useState<EntityReference[]>([]);
@@ -631,7 +627,7 @@ const OntologyDataAssetPicker = ({
   };
 
   const renderDialogLabel = (asset: EntityReference) => {
-    const TypeIcon = TYPE_ICONS[asset.type] ?? Database01;
+    const TypeIcon = TYPE_ICONS[asset.type] ?? Database;
     const { service } = details.get(asset.id) ?? {};
 
     return (
@@ -690,7 +686,7 @@ const OntologyDataAssetPicker = ({
 
   // The design's row: type tile, then name and type, the path, and any reason under them.
   const renderInlineLabel = (asset: EntityReference) => {
-    const TypeIcon = TYPE_ICONS[asset.type] ?? Database01;
+    const TypeIcon = TYPE_ICONS[asset.type] ?? Database;
 
     return (
       <span className="tw:flex tw:min-w-0 tw:items-center tw:gap-3">
@@ -729,7 +725,7 @@ const OntologyDataAssetPicker = ({
     );
   };
 
-  const optionClassName = getOptionClassName(isDialog, isAiMode);
+  const optionClassName = getOptionClassName(isDialog);
   const labelClassName = getLabelClassName(isDialog);
 
   const renderOption = (asset: EntityReference, reason?: SuggestionReason) => {
@@ -839,6 +835,11 @@ const OntologyDataAssetPicker = ({
       </Alert>
     ) : null;
 
+  const headingClassName = classNames(
+    'tw:bg-secondary tw:py-1.5',
+    isDialog ? 'tw:px-3' : 'tw:px-4'
+  );
+
   const renderList = () =>
     isFirstPagePending ? (
       <div className="tw:flex tw:justify-center tw:px-3 tw:py-6">
@@ -853,7 +854,7 @@ const OntologyDataAssetPicker = ({
         )}>
         {openSuggestions.length > 0 ? (
           <li
-            className="tw:bg-secondary tw:px-3 tw:py-1.5"
+            className={headingClassName}
             data-testid="ontology-data-asset-suggested-heading">
             <Typography
               as="span"
@@ -868,7 +869,7 @@ const OntologyDataAssetPicker = ({
           renderOption(asset, reason)
         )}
         {openSuggestions.length > 0 && listed.length > 0 ? (
-          <li className="tw:bg-secondary tw:px-3 tw:py-1.5">
+          <li className={headingClassName}>
             <Typography
               as="span"
               color="secondary"
@@ -1096,7 +1097,8 @@ const OntologyDataAssetPicker = ({
         {renderFilters()}
         <Box className="tw:ml-auto">{renderSelectAll()}</Box>
       </Box>
-      <Box className="tw:min-w-0 tw:overflow-hidden" direction="col">
+      {/* Bleeds past the card's 16px padding so rows and dividers run edge to edge. */}
+      <Box className="tw:-mx-4 tw:min-w-0 tw:overflow-hidden" direction="col">
         {renderList()}
         {renderListFooter()}
       </Box>
