@@ -39,6 +39,7 @@ import {
   renderSettings,
   resetSettingsModalAfterEach,
 } from '../settings/settingsModal';
+import { isDark, surfaceLuminance } from '../theme';
 import { scaled, suiteTimeout } from '../timeouts';
 
 resetSettingsModalAfterEach();
@@ -657,31 +658,6 @@ describe('Settings › Entity search settings', suiteTimeout(180_000), () => {
     );
   });
 });
-
-const isDark = () => document.documentElement.classList.contains('dark-mode');
-
-/**
- * Luminance of the first opaque background behind `element`: the surface the
- * content is painted on. A 1x1 canvas normalises any CSS colour to sRGB.
- */
-const surfaceLuminance = (element: Element) => {
-  const context = document
-    .createElement('canvas')
-    .getContext('2d', { willReadFrequently: true });
-  let node: Element | null = element;
-  while (node && context) {
-    context.clearRect(0, 0, 1, 1);
-    context.fillStyle = getComputedStyle(node).backgroundColor;
-    context.fillRect(0, 0, 1, 1);
-    const [r, g, b, a] = context.getImageData(0, 0, 1, 1).data;
-    if (a === 255) {
-      return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-    }
-    node = node.parentElement;
-  }
-
-  return null;
-};
 
 describe(
   'Settings › Entity search settings theme in AI mode',
