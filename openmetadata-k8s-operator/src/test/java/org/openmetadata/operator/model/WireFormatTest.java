@@ -26,7 +26,10 @@ import io.kubernetes.client.openapi.models.V1EnvVar;
 import io.kubernetes.client.openapi.models.V1LocalObjectReference;
 import io.kubernetes.client.openapi.models.V1PodSecurityContext;
 import io.kubernetes.client.openapi.models.V1ResourceRequirements;
+import io.kubernetes.client.openapi.models.V1SecretVolumeSource;
 import io.kubernetes.client.openapi.models.V1Toleration;
+import io.kubernetes.client.openapi.models.V1Volume;
+import io.kubernetes.client.openapi.models.V1VolumeMount;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -267,6 +270,12 @@ class WireFormatTest {
                         "cpu",
                         new io.kubernetes.client.custom.Quantity(
                             new BigDecimal("0.5"), Format.DECIMAL_SI))))
+        .volumes(
+            List.of(
+                new V1Volume()
+                    .name("cert")
+                    .secret(new V1SecretVolumeSource().secretName("ssl-secret"))))
+        .volumeMounts(List.of(new V1VolumeMount().name("cert").mountPath("/certs").readOnly(true)))
         .nodeSelector(Map.of("pool", "ingestion"))
         .tolerations(
             List.of(
@@ -291,6 +300,9 @@ class WireFormatTest {
     assertEquals("metadata", podSpec.getEnv().get(0).getValue());
     assertEquals(new Quantity("500m"), podSpec.getResources().getLimits().get("cpu"));
     assertEquals(Map.of("pool", "ingestion"), podSpec.getNodeSelector());
+    assertEquals("ssl-secret", podSpec.getVolumes().getFirst().getSecret().getSecretName());
+    assertEquals("/certs", podSpec.getVolumeMounts().getFirst().getMountPath());
+    assertEquals(true, podSpec.getVolumeMounts().getFirst().getReadOnly());
     Toleration toleration = podSpec.getTolerations().get(0);
     assertEquals("dedicated", toleration.getKey());
     assertEquals("NoSchedule", toleration.getEffect());

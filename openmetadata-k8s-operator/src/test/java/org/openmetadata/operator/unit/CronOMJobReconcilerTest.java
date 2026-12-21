@@ -19,6 +19,8 @@ import static org.mockito.Mockito.*;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.Toleration;
 import io.fabric8.kubernetes.api.model.TolerationBuilder;
+import io.fabric8.kubernetes.api.model.VolumeBuilder;
+import io.fabric8.kubernetes.api.model.VolumeMountBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
 import io.fabric8.kubernetes.client.dsl.MixedOperation;
 import io.fabric8.kubernetes.client.dsl.NamespaceableResource;
@@ -165,7 +167,7 @@ class CronOMJobReconcilerTest {
 
   @Test
   @SuppressWarnings("unchecked")
-  void testReconcilePropagatesTolerationsFromCronOMJobToScheduledOMJob() {
+  void testReconcilePropagatesVolumesAndTolerationsToScheduledOMJob() {
     List<Toleration> tolerations =
         List.of(
             new TolerationBuilder()
@@ -181,7 +183,18 @@ class CronOMJobReconcilerTest {
                 .withTolerationSeconds(300L)
                 .build());
 
-    cronOMJob.getSpec().getOmJobSpec().getMainPodSpec().setTolerations(tolerations);
+    final var main = cronOMJob.getSpec().getOmJobSpec().getMainPodSpec();
+    main.setVolumes(
+        List.of(
+            new VolumeBuilder()
+                .withName("cert")
+                .withNewSecret()
+                .withSecretName("ssl-secret")
+                .endSecret()
+                .build()));
+    main.setVolumeMounts(
+        List.of(new VolumeMountBuilder().withName("cert").withMountPath("/certs").build()));
+    main.setTolerations(tolerations);
     cronOMJob.getSpec().getOmJobSpec().getExitHandlerSpec().setTolerations(tolerations);
 
     cronOMJob.getSpec().setSchedule("* * * * *");
@@ -193,7 +206,8 @@ class CronOMJobReconcilerTest {
     verify(mixedOp).resource(captor.capture());
     OMJobResource scheduled = captor.getValue();
 
-    assertNotNull(scheduled.getSpec(), "Scheduled OMJob spec must not be null");
+    assertEquals(main.getVolumes(), scheduled.getSpec().getMainPodSpec().getVolumes());
+    assertEquals(main.getVolumeMounts(), scheduled.getSpec().getMainPodSpec().getVolumeMounts());
     assertNotNull(
         scheduled.getSpec().getMainPodSpec().getTolerations(),
         "Main pod tolerations must be propagated from CronOMJob template");

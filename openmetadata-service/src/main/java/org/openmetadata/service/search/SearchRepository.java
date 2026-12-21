@@ -176,6 +176,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.CustomPropertyReferences;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.QueryRepository;
+import org.openmetadata.service.jdbi3.TestCaseRepository;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 import org.openmetadata.service.resources.settings.SettingsCache;
 import org.openmetadata.service.search.InheritedFieldPropagationCheck.Origin;
@@ -2424,9 +2425,13 @@ public class SearchRepository {
       try {
         IndexMapping indexMapping = entityIndexMap.get(entityType);
         SearchIndex index = searchIndexFactory.buildIndex(entityType, entity);
-        String doc = JsonUtils.pojoToJson(index.buildSearchIndexDoc());
+        Map<String, Object> document = index.buildSearchIndexDoc();
+        String doc = JsonUtils.pojoToJson(document);
         for (String writeIndex : getWriteIndexNames(indexMapping)) {
           searchClient.createTimeSeriesEntity(writeIndex, entityId, doc);
+        }
+        if (Entity.TEST_CASE_RESULT.equals(entityType)) {
+          TestCaseResultDomains.afterResultWrite(this, entityId, document);
         }
       } catch (Exception ie) {
         SearchIndexRetryQueue.enqueue(
@@ -2459,6 +2464,9 @@ public class SearchRepository {
         Map<String, Object> doc = elasticSearchIndex.buildSearchIndexDoc();
         for (String writeIndex : getWriteIndexNames(indexMapping)) {
           searchClient.updateEntity(writeIndex, entityId, doc, DEFAULT_UPDATE_SCRIPT);
+        }
+        if (Entity.TEST_CASE_RESULT.equals(entityType)) {
+          TestCaseResultDomains.afterResultWrite(this, entityId, doc);
         }
       } catch (RuntimeException e) {
         SearchIndexRetryQueue.enqueue(
@@ -2922,6 +2930,7 @@ public class SearchRepository {
         listOrEmpty(entity.getDomains()));
     reindexQueriesForDomainSource(
         entityReference.getType(), entityReference.getId(), entity.getFullyQualifiedName());
+    TestCaseResultDomains.afterChange(this, entity.getEntityReference());
   }
 
   /**
@@ -3616,6 +3625,13 @@ public class SearchRepository {
     propagateCertificationTags(entityType, entity, changeDescription);
     propagateServiceStyle(entityType, entity, changeDescription);
     propagateToRelatedEntities(entityType, changeDescription, indexMapping, entity);
+    if (changesTestResultDomains(entityType, changeDescription)) {
+      if (propagated.origin() == Origin.REPLAY) {
+        TestCaseResultDomains.replay(this, entity.getEntityReference());
+      } else {
+        TestCaseResultDomains.afterChange(this, entity.getEntityReference());
+      }
+    }
   }
 
   private void enqueueEntityRetry(EntityInterface<?> entity, String failureReason) {
@@ -3938,11 +3954,12 @@ public class SearchRepository {
             .collect(Collectors.toSet());
 
     return Stream.of(
-            changeDescription.getFieldsAdded(),
-            changeDescription.getFieldsUpdated(),
-            changeDescription.getFieldsDeleted())
-        .flatMap(List::stream)
-        .anyMatch(field -> propagatedFields.contains(field.getName()));
+                changeDescription.getFieldsAdded(),
+                changeDescription.getFieldsUpdated(),
+                changeDescription.getFieldsDeleted())
+            .flatMap(List::stream)
+            .anyMatch(field -> propagatedFields.contains(field.getName()))
+        || changesTestResultDomains(entityType, changeDescription);
   }
 
   public void propagateInheritedFieldsToChildren(
@@ -4403,8 +4420,13 @@ public class SearchRepository {
       assetIdsByType.forEach(
           (entityType, assetIds) ->
               propagateInheritedDomainsForType(entityType, assetIds, newDomains));
+      assets.forEach(asset -> TestCaseResultDomains.afterChange(this, asset));
       refreshMovedAssetsChunkAccess(assets);
     }
+  }
+
+  public void refreshTestResultScopesAfterDomainChange(final List<EntityReference> assets) {
+    TestCaseResultDomains.afterDomainChange(this, assets);
   }
 
   /**
@@ -4899,7 +4921,9 @@ public class SearchRepository {
       IndexMapping indexMapping,
       EntityInterface<?> entity) {
 
-    reindexQueriesForDomainChange(entityType, changeDescription, entity);
+    if (hasFieldChange(changeDescription, FIELD_DOMAINS)) {
+      reindexQueriesForDomainSource(entityType, entity.getId(), entity.getFullyQualifiedName());
+    }
     relabelReferenceCopies(entityType, changeDescription, entity);
 
     if (changeDescription != null && entityType.equalsIgnoreCase(Entity.PAGE)) {
@@ -4998,11 +5022,12 @@ public class SearchRepository {
     }
   }
 
-  private void reindexQueriesForDomainChange(
-      String entityType, ChangeDescription changeDescription, EntityInterface<?> entity) {
-    if (hasFieldChange(changeDescription, FIELD_DOMAINS)) {
-      reindexQueriesForDomainSource(entityType, entity.getId(), entity.getFullyQualifiedName());
-    }
+  private boolean changesTestResultDomains(String entityType, ChangeDescription change) {
+    return TestCaseResultDomains.isSource(entityType)
+        && (hasFieldChange(change, FIELD_DOMAINS)
+            || (Entity.TEST_CASE.equals(entityType)
+                && (hasFieldChange(change, "entity")
+                    || hasFieldChange(change, TestCaseRepository.FIELD_ENTITY_LINK))));
   }
 
   private void reindexQueriesForDomainSource(String entityType, UUID entityId, String entityFqn) {

@@ -36,29 +36,36 @@ class GenericBackgroundWorkerTest {
   }
 
   @ParameterizedTest
-  @ValueSource(strings = {"CONTEXT_MEMORY_EXTRACTION", "MEMORY_GLOSSARY_DERIVATION"})
-  void memoryJobLeavesWorkerCapacityForOtherJobs(String firstType) throws InterruptedException {
+  @ValueSource(
+      strings = {
+        BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION,
+        BackgroundJobTypes.MEMORY_GLOSSARY_DERIVATION,
+        BackgroundJobTypes.TEST_RESULT_SCOPE_REFRESH
+      })
+  void longJobLeavesWorkerCapacityForOtherJobs(String firstType) throws InterruptedException {
     JobDAO jobDao = mock(JobDAO.class);
-    CountDownLatch firstMemoryStarted = new CountDownLatch(1);
-    CountDownLatch releaseFirstMemory = new CountDownLatch(1);
-    CountDownLatch secondMemoryStarted = new CountDownLatch(1);
+    CountDownLatch firstJobStarted = new CountDownLatch(1);
+    CountDownLatch releaseFirstJob = new CountDownLatch(1);
+    CountDownLatch secondJobStarted = new CountDownLatch(1);
     CountDownLatch exportStarted = new CountDownLatch(1);
     AtomicBoolean firstOffered = new AtomicBoolean();
     AtomicBoolean secondOffered = new AtomicBoolean();
     AtomicBoolean exportOffered = new AtomicBoolean();
-    BackgroundJob firstMemory = job(1L, firstType);
-    BackgroundJob secondMemory = job(2L, BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION);
+    boolean resultScope = BackgroundJobTypes.TEST_RESULT_SCOPE_REFRESH.equals(firstType);
+    BackgroundJob firstJob = job(1L, firstType);
+    BackgroundJob secondJob =
+        job(2L, resultScope ? firstType : BackgroundJobTypes.CONTEXT_MEMORY_EXTRACTION);
     BackgroundJob export = job(3L, BackgroundJobTypes.CSV_EXPORT);
 
-    when(jobDao.fetchPendingJob(anyBoolean()))
+    when(jobDao.fetchPendingJob(anyBoolean(), anyBoolean()))
         .thenAnswer(
             invocation -> {
-              boolean includeMemory = invocation.getArgument(0);
-              if (includeMemory && firstOffered.compareAndSet(false, true)) {
-                return Optional.of(firstMemory);
+              boolean includeLimited = invocation.getArgument(resultScope ? 1 : 0);
+              if (includeLimited && firstOffered.compareAndSet(false, true)) {
+                return Optional.of(firstJob);
               }
-              if (includeMemory && secondOffered.compareAndSet(false, true)) {
-                return Optional.of(secondMemory);
+              if (includeLimited && secondOffered.compareAndSet(false, true)) {
+                return Optional.of(secondJob);
               }
               if (exportOffered.compareAndSet(false, true)) {
                 return Optional.of(export);
@@ -73,15 +80,15 @@ class GenericBackgroundWorkerTest {
         new JobHandler() {
           @Override
           public void runJob(BackgroundJob job) {
-            if (job.getId().equals(firstMemory.getId())) {
-              firstMemoryStarted.countDown();
+            if (job.getId().equals(firstJob.getId())) {
+              firstJobStarted.countDown();
               try {
-                releaseFirstMemory.await();
+                releaseFirstJob.await();
               } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
               }
-            } else if (job.getId().equals(secondMemory.getId())) {
-              secondMemoryStarted.countDown();
+            } else if (job.getId().equals(secondJob.getId())) {
+              secondJobStarted.countDown();
             } else {
               exportStarted.countDown();
             }
@@ -96,12 +103,12 @@ class GenericBackgroundWorkerTest {
     GenericBackgroundWorker worker = new GenericBackgroundWorker(jobDao, registry);
     worker.start();
     try {
-      assertTrue(firstMemoryStarted.await(5, TimeUnit.SECONDS));
+      assertTrue(firstJobStarted.await(5, TimeUnit.SECONDS));
       assertTrue(exportStarted.await(5, TimeUnit.SECONDS));
       assertFalse(secondOffered.get());
-      assertEquals(1L, secondMemoryStarted.getCount());
+      assertEquals(1L, secondJobStarted.getCount());
     } finally {
-      releaseFirstMemory.countDown();
+      releaseFirstJob.countDown();
       worker.stop();
     }
   }
@@ -111,7 +118,7 @@ class GenericBackgroundWorkerTest {
     JobDAO jobDao = mock(JobDAO.class);
     BackgroundJob downstreamJob = job(4L, "DOWNSTREAM_REINDEX");
     AtomicBoolean offered = new AtomicBoolean();
-    when(jobDao.fetchPendingJob(anyBoolean()))
+    when(jobDao.fetchPendingJob(anyBoolean(), anyBoolean()))
         .thenAnswer(
             invocation ->
                 offered.compareAndSet(false, true) ? Optional.of(downstreamJob) : Optional.empty());
@@ -150,7 +157,7 @@ class GenericBackgroundWorkerTest {
   void pollerKeepsRunningJobsAfterAnOutOfMemoryError() throws InterruptedException {
     final JobDAO jobDao = mock(JobDAO.class);
     final BackgroundJob queuedJob = job(5L, "QUEUED_AFTER_ERROR");
-    when(jobDao.fetchPendingJob(anyBoolean()))
+    when(jobDao.fetchPendingJob(anyBoolean(), anyBoolean()))
         .thenThrow(new OutOfMemoryError("Java heap space"))
         .thenReturn(Optional.of(queuedJob))
         .thenReturn(Optional.empty());
@@ -175,7 +182,7 @@ class GenericBackgroundWorkerTest {
     final CountDownLatch firstEmptyPoll = new CountDownLatch(1);
     final AtomicBoolean available = new AtomicBoolean(false);
     final AtomicBoolean offered = new AtomicBoolean(false);
-    when(jobDao.fetchPendingJob(anyBoolean()))
+    when(jobDao.fetchPendingJob(anyBoolean(), anyBoolean()))
         .thenAnswer(
             ignored -> {
               if (!available.get()) {
@@ -209,7 +216,7 @@ class GenericBackgroundWorkerTest {
     final BackgroundJob queuedJob = job(7L, BackgroundJobTypes.CSV_EXPORT);
     final AtomicBoolean firstPoll = new AtomicBoolean(true);
     final AtomicBoolean offered = new AtomicBoolean(false);
-    when(jobDao.fetchPendingJob(anyBoolean()))
+    when(jobDao.fetchPendingJob(anyBoolean(), anyBoolean()))
         .thenAnswer(
             ignored -> {
               if (firstPoll.compareAndSet(true, false)) {
@@ -283,10 +290,12 @@ class GenericBackgroundWorkerTest {
     "CONTEXT_MEMORY_EXTRACTION, true, false, true",
     "CONTEXT_MEMORY_EXTRACTION, false, true, true",
     "CONTEXT_MEMORY_EXTRACTION, false, false, false",
+    "TEST_RESULT_SCOPE_REFRESH, true, false, true",
+    "TEST_RESULT_SCOPE_REFRESH, false, false, false",
     "CUSTOM_PROPERTY_ENUM_CLEANUP, true, false, false",
     "CUSTOM_PROPERTY_ENUM_CLEANUP, false, true, false"
   })
-  void onlyAMemoryJobCutShortByAStopIsLeftForRecovery(
+  void onlyARecoverableJobCutShortByAStopIsLeftForRecovery(
       String type, boolean interrupted, boolean serverStopping, boolean expected) {
     ServerStopping.set(serverStopping);
     Throwable cause =
@@ -342,7 +351,7 @@ class GenericBackgroundWorkerTest {
       JobDAO jobDao, BackgroundJob job, CountDownLatch statusWritten) {
     Map<Long, BackgroundJob.Status> statuses = new ConcurrentHashMap<>();
     AtomicBoolean offered = new AtomicBoolean();
-    when(jobDao.fetchPendingJob(anyBoolean()))
+    when(jobDao.fetchPendingJob(anyBoolean(), anyBoolean()))
         .thenAnswer(
             ignored -> offered.compareAndSet(false, true) ? Optional.of(job) : Optional.empty());
     when(jobDao.claimPendingJob(job.getId()))
