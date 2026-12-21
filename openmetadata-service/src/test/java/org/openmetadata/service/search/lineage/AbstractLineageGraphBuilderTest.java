@@ -6,6 +6,9 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.service.Entity.FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD;
+import static org.openmetadata.service.search.SearchUtils.DOWNSTREAM_NODE_KEY;
+import static org.openmetadata.service.search.SearchUtils.PIPELINE_AS_EDGE_KEY;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -23,6 +26,8 @@ import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.type.lineage.NodeInformation;
+import org.openmetadata.service.cache.CacheConfig;
+import org.openmetadata.service.cache.InMemoryCacheProvider;
 import org.openmetadata.service.util.FullyQualifiedName;
 
 class AbstractLineageGraphBuilderTest {
@@ -33,7 +38,15 @@ class AbstractLineageGraphBuilderTest {
 
   @BeforeEach
   void setUp() {
-    builder = new TestableLineageGraphBuilder();
+    InMemoryCacheProvider cacheProvider = new InMemoryCacheProvider();
+    CacheConfig cacheConfig = new CacheConfig();
+    cacheConfig.provider = CacheConfig.Provider.redis;
+    cacheConfig.lineageTtlSeconds = 60;
+    cacheConfig.redis.keyspace = "om:test";
+    LineageGraphConfiguration config = LineageGraphConfiguration.getDefault();
+    builder =
+        new TestableLineageGraphBuilder(
+            config, new RedisLineageGraphCache(config, () -> cacheProvider, () -> cacheConfig));
   }
 
   // --- applyEntityCountPagination tests ---
@@ -433,6 +446,10 @@ class AbstractLineageGraphBuilderTest {
 
   private static class TestableLineageGraphBuilder extends AbstractLineageGraphBuilder {
 
+    TestableLineageGraphBuilder(LineageGraphConfiguration config, LineageGraphCache cache) {
+      super(config, cache);
+    }
+
     int searchFqnsCalls = 0;
     Set<String> lastSearchedHashes = Set.of();
     Set<String> searchFqnsMatches = Set.of();
@@ -522,19 +539,25 @@ class AbstractLineageGraphBuilderTest {
   }
 
   @Test
-  void invalidateLineageCacheForFqnDropsEntryWhereFqnAppearsInNodes() {
-    SearchLineageRequest request =
+  void invalidateLineageCacheForFqnDropsAllVariantsForThatRoot() {
+    SearchLineageRequest depth1 =
+        new SearchLineageRequest().withFqn("svc.db.root").withUpstreamDepth(1);
+    SearchLineageRequest depth3 =
         new SearchLineageRequest().withFqn("svc.db.root").withUpstreamDepth(3);
     SearchLineageResult result = new SearchLineageResult().withNodes(new HashMap<>());
     result.getNodes().put("svc.db.target", new NodeInformation().withNodeDepth(1));
 
-    builder.cacheResultForTest(request, result);
+    builder.cacheResultForTest(depth1, result);
+    builder.cacheResultForTest(depth3, result);
 
-    builder.invalidateLineageCacheForFqn("svc.db.target");
+    builder.invalidateLineageCacheForFqn("svc.db.root");
 
     assertFalse(
-        builder.checkCacheForTest(request).isPresent(),
-        "Entry containing the FQN in its nodes must be evicted");
+        builder.checkCacheForTest(depth1).isPresent(),
+        "All cached variants for the invalidated root FQN must be evicted");
+    assertFalse(
+        builder.checkCacheForTest(depth3).isPresent(),
+        "All cached variants for the invalidated root FQN must be evicted");
   }
 
   @Test
@@ -792,5 +815,51 @@ class AbstractLineageGraphBuilderTest {
     assertEquals(1, builder.searchFqnsCalls);
     assertEquals(Set.of(FullyQualifiedName.buildHash(leafFqn)), builder.lastSearchedHashes);
     assertEquals(Set.of(ROOT_FQN, leafFqn), result.getNodes().keySet());
+  }
+
+  @Test
+  void firstHopFromAResolvedRootMatchesItsIdNotItsFqn() {
+    UUID rootId = UUID.randomUUID();
+    Set<String> hashes = Set.of("root-hash");
+    Set<String> keys =
+        Set.of(FIELD_FULLY_QUALIFIED_NAME_HASH_KEYWORD, DOWNSTREAM_NODE_KEY, PIPELINE_AS_EDGE_KEY);
+
+    assertEquals(
+        Map.of(
+            "_id", Set.of(rootId.toString()),
+            "upstreamLineage.fromEntity.id.keyword", Set.of(rootId.toString()),
+            "upstreamLineage.pipeline.id.keyword", Set.of(rootId.toString())),
+        AbstractLineageGraphBuilder.hopTerms(keys, hashes, rootId));
+    assertEquals(
+        Map.of(DOWNSTREAM_NODE_KEY, hashes),
+        AbstractLineageGraphBuilder.hopTerms(Set.of(DOWNSTREAM_NODE_KEY), hashes, null));
+  }
+
+  @Test
+  void firstHopFromAResolvedRootRejectsAKeyWithNoIdField() {
+    Set<String> keys = Set.of("upstreamEntityRelationship.entity.fqnHash.keyword");
+
+    IllegalStateException error =
+        assertThrows(
+            IllegalStateException.class,
+            () -> AbstractLineageGraphBuilder.hopTerms(keys, Set.of("h"), UUID.randomUUID()));
+
+    assertTrue(error.getMessage().contains("upstreamEntityRelationship.entity.fqnHash.keyword"));
+  }
+
+  @Test
+  void edgeStartsInFrontierByRootIdWhenTheRootIsResolved() {
+    UUID rootId = UUID.randomUUID();
+    RelationshipRef sameFqnOtherEntity =
+        new RelationshipRef().withId(UUID.randomUUID()).withFqnHash("root-hash");
+    RelationshipRef root = new RelationshipRef().withId(rootId).withFqnHash("root-hash");
+
+    assertFalse(
+        AbstractLineageGraphBuilder.startsInFrontier(
+            sameFqnOtherEntity, Set.of("root-hash"), rootId));
+    assertTrue(AbstractLineageGraphBuilder.startsInFrontier(root, Set.of("root-hash"), rootId));
+    assertTrue(
+        AbstractLineageGraphBuilder.startsInFrontier(
+            sameFqnOtherEntity, Set.of("root-hash"), null));
   }
 }

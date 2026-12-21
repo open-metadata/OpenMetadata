@@ -89,6 +89,7 @@ import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryDsl;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
@@ -500,7 +501,8 @@ public class ElasticSearchClient implements SearchClient {
       boolean includeDeleted,
       String entityType,
       Long startTime,
-      Long endTime)
+      Long endTime,
+      UUID rootId)
       throws IOException {
     return ensureLineageBuilder()
         .getLineagePaginationInfo(
@@ -511,7 +513,8 @@ public class ElasticSearchClient implements SearchClient {
             includeDeleted,
             entityType,
             startTime,
-            endTime);
+            endTime,
+            rootId);
   }
 
   @Override
@@ -548,10 +551,12 @@ public class ElasticSearchClient implements SearchClient {
 
   @Override
   public void invalidateLineageCache(String fqn) {
-    if (lineageGraphBuilder == null) {
-      return;
+    ESLineageGraphBuilder builder = lineageGraphBuilder;
+    if (builder != null) {
+      builder.invalidateLineageCacheForFqn(fqn);
+    } else {
+      RedisLineageGraphCache.invalidator().invalidate(null, null, fqn);
     }
-    lineageGraphBuilder.invalidateLineageCacheForFqn(fqn);
   }
 
   @Override
@@ -565,13 +570,14 @@ public class ElasticSearchClient implements SearchClient {
   @Override
   public Response searchDataQualityLineage(
       String fqn,
+      UUID rootId,
       int upstreamDepth,
       String queryFilter,
       boolean deleted,
       SubjectContext subjectContext)
       throws IOException {
     return searchManager.searchDataQualityLineage(
-        fqn, upstreamDepth, queryFilter, deleted, subjectContext);
+        fqn, rootId, upstreamDepth, queryFilter, deleted, subjectContext);
   }
 
   @Override

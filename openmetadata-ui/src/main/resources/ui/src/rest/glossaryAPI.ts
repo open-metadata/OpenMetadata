@@ -60,6 +60,7 @@ export type SearchGlossaryTermsParams = ListParamsWithOffset & {
 };
 
 const BASE_URL = '/glossaries';
+const TERMS_BASE_URL = '/glossaryTerms';
 
 export const getGlossariesList = async (
   params?: ListParams,

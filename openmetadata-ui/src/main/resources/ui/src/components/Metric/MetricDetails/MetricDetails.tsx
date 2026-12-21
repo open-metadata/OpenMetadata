@@ -30,11 +30,13 @@ import { AssetsOfEntity } from '../../../enums/Assets.enum';
 import { EntityTabs, EntityType } from '../../../enums/entity.enum';
 import { Tag } from '../../../generated/entity/classification/tag';
 import { Metric } from '../../../generated/entity/data/metric';
+import { Operation } from '../../../generated/entity/policies/policy';
 import { PageType } from '../../../generated/system/ui/page';
 import LimitWrapper from '../../../hoc/LimitWrapper';
 import { useApplicationStore } from '../../../hooks/useApplicationStore';
 import { useCustomPages } from '../../../hooks/useCustomPages';
 import { useFqn } from '../../../hooks/useFqn';
+import { useLifecycleRequests } from '../../../hooks/useLifecycleRequests';
 import { useMetricLinkedAssets } from '../../../hooks/useMetricLinkedAssets';
 import { FeedCounts } from '../../../interface/feed.interface';
 import { restoreMetric } from '../../../rest/metricsAPI';
@@ -267,6 +269,15 @@ const MetricDetails: React.FC<MetricDetailsProps> = ({
     [metricPermissions, editAllPermission]
   );
 
+  const lifecycleRequests = useLifecycleRequests({
+    entityType: EntityType.METRIC,
+    entityId: metricDetails.id,
+    entityFqn: metricDetails.fullyQualifiedName,
+    entityStatus: metricDetails.entityStatus,
+    canRequest: flags.can(Operation.CreateTask) && !deleted,
+    openTaskCount: feedCount.openTaskCount,
+  });
+
   const openAssetModal = useCallback(() => setIsAssetModalOpen(true), []);
 
   const assetSelectionQueryFilter = useMemo(
@@ -384,6 +395,7 @@ const MetricDetails: React.FC<MetricDetailsProps> = ({
                 </Button>
               )
             }
+            lifecycleRequests={lifecycleRequests}
             openTaskCount={feedCount.openTaskCount}
             permissions={metricPermissions}
             softDeleteMessagePostFix={` ${t(

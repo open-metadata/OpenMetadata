@@ -209,7 +209,8 @@ export const getDataQualityHealthRow = (
 
 export const getDataObservabilityHealthRow = (
   hasTests: boolean,
-  incidents: TestCaseResolutionStatus[]
+  incidents: TestCaseResolutionStatus[],
+  openIncidentCount?: number
 ): AssetHealthRow => {
   let row: AssetHealthRow;
 
@@ -221,11 +222,17 @@ export const getDataObservabilityHealthRow = (
       'message.not-configured'
     );
   } else {
+    // The incidents query filters to open statuses server-side, so `incidents` holds only
+    // open records; the `Resolved` filter below is defense in depth. `openIncidentCount`
+    // (paging.total) is the authoritative open count and is correct even when it exceeds
+    // the fetched page, so the badge count and tone are not capped by the page size. Without
+    // it, the page's own open records are the count, so open incidents never read as none.
     const unresolved = incidents.filter(
       (incident) =>
         incident.testCaseResolutionStatusType !==
         TestCaseResolutionStatusTypes.Resolved
     );
+    const openCount = openIncidentCount ?? unresolved.length;
     const latestTimestamp = incidents.reduce<number | undefined>(
       (latest, incident) =>
         !isNil(incident.timestamp) && incident.timestamp > (latest ?? 0)
@@ -243,7 +250,7 @@ export const getDataObservabilityHealthRow = (
           time: getShortRelativeTime(latestTimestamp),
         });
 
-    if (unresolved.length === 0) {
+    if (openCount === 0) {
       row = buildStatusRow(
         AssetHealthCategory.DataObservability,
         AssetHealthTone.Success,
@@ -255,7 +262,7 @@ export const getDataObservabilityHealthRow = (
         category: AssetHealthCategory.DataObservability,
         tone: hasHighSeverity ? AssetHealthTone.Error : AssetHealthTone.Warning,
         subtitle,
-        badgeLabel: t('message.count-anomaly', { count: unresolved.length }),
+        badgeLabel: t('message.count-anomaly', { count: openCount }),
       });
     }
   }

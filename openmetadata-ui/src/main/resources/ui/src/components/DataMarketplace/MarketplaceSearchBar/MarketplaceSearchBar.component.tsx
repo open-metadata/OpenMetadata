@@ -23,14 +23,18 @@ import { useTranslation } from 'react-i18next';
 import { ReactComponent as IconSuggestionsActive } from '../../../assets/svg/ic-suggestions-active.svg';
 import { ReactComponent as IconSuggestionsBlue } from '../../../assets/svg/ic-suggestions-blue.svg';
 import { useMarketplaceRecentSearches } from '../../../hooks/useMarketplaceRecentSearches';
-import { useSearchStore } from '../../../hooks/useSearchStore';
+import { useNlqSearchToggle } from '../../../hooks/useNlqSearchToggle';
 import MarketplaceSearchResults from '../MarketplaceSearchResults/MarketplaceSearchResults.component';
 import { useMarketplaceEntitySearch } from '../MarketplaceSearchResults/useMarketplaceEntitySearch';
 import './marketplace-search-bar.less';
 
 const MarketplaceSearchBar = ({ isEditView }: { isEditView?: boolean }) => {
   const { t } = useTranslation();
-  const { isNLPEnabled, isNLPActive, setNLPActive, initNLP } = useSearchStore();
+  const {
+    isEnabled: isNLPEnabled,
+    isActive: isNLPActive,
+    toggle: toggleNLP,
+  } = useNlqSearchToggle();
   const [searchValue, setSearchValue] = useState('');
   const [isOpen, setIsOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -38,11 +42,6 @@ const MarketplaceSearchBar = ({ isEditView }: { isEditView?: boolean }) => {
   const { dataProducts, domains, isSearching, search } =
     useMarketplaceEntitySearch();
   const isNlq = isNLPEnabled && isNLPActive;
-
-  // GlobalSearchBar is absent on marketplace pages, so bootstrap the store if not yet populated.
-  useEffect(() => {
-    initNLP();
-  }, [initNLP]);
 
   const debouncedSearch = useMemo(() => debounce(search, 400), [search]);
 
@@ -85,8 +84,8 @@ const MarketplaceSearchBar = ({ isEditView }: { isEditView?: boolean }) => {
   // A keyword search still waiting on the debounce would otherwise fire as NLQ.
   const handleNLPToggle = useCallback(() => {
     debouncedSearch.cancel();
-    setNLPActive(!isNLPActive);
-  }, [debouncedSearch, isNLPActive, setNLPActive]);
+    toggleNLP();
+  }, [debouncedSearch, toggleNLP]);
 
   const closePopover = useCallback(() => setIsOpen(false), []);
 
