@@ -118,10 +118,8 @@ class EntityRepositoryEntityStatusTest {
     }
 
     @Override
-    public Optional<String> owningStageOf(String entityType, EntityInterface<?> entity) {
-      return EXCLUDED_METRIC.equals(entity.getName())
-          ? Optional.empty()
-          : Optional.of(STAGE_WORKFLOW);
+    public List<String> owningStageOf(String entityType, EntityInterface<?> entity) {
+      return EXCLUDED_METRIC.equals(entity.getName()) ? List.of() : List.of(STAGE_WORKFLOW);
     }
   }
 

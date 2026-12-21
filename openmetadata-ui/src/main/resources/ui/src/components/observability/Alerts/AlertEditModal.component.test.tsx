@@ -167,7 +167,7 @@ describe('AlertEditModal', () => {
     );
   });
 
-  it('passes the form values, and no antd form, to extra form buttons', async () => {
+  it('passes the form values, not a form ref, to extra form buttons', async () => {
     const ExtraButton = jest.fn(
       ({ values }: { values?: ModifiedCreateEventSubscription }) => (
         <span data-testid="extra-button">{values?.resources?.[0]}</span>

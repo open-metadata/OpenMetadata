@@ -13,6 +13,7 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -22,6 +23,9 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import com.google.common.cache.CacheLoader;
+import java.lang.reflect.Field;
+import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -33,6 +37,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+import org.openmetadata.schema.api.lineage.SearchLineageRequest;
+import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -41,6 +47,10 @@ import org.openmetadata.service.cache.CacheConfig;
 import org.openmetadata.service.cache.CacheKeys;
 import org.openmetadata.service.cache.CachedEntityDao;
 import org.openmetadata.service.cache.InMemoryCacheProvider;
+import org.openmetadata.service.cache.Invalidatable;
+import org.openmetadata.service.search.lineage.LineageCacheKey;
+import org.openmetadata.service.search.lineage.LineageGraphConfiguration;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
 
@@ -167,7 +177,9 @@ class EntityCacheLoadRaceTest {
     EntityRepository.clearCacheInvalidations();
     EntityRepository.CACHE_WITH_ID.invalidate(key);
     EntityRepository.CACHE_WITH_NAME.invalidate(nameKey);
-    cacheBundle.close();
+    if (!cacheBundle.isClosed()) {
+      cacheBundle.close();
+    }
     Entity.setCollectionDAO(null);
   }
 
@@ -219,16 +231,76 @@ class EntityCacheLoadRaceTest {
         "the miss must not leave the soft-deleted copy in L1 after the drain returned");
   }
 
+  @Test
+  @SuppressWarnings("unchecked")
+  void renameEvictsBothOldAndNewSearchLineageGraphHashes() throws ReflectiveOperationException {
+    cacheBundle.close();
+    InMemoryCacheProvider provider = new InMemoryCacheProvider();
+    CacheConfig config = new CacheConfig();
+    config.provider = CacheConfig.Provider.redis;
+    config.lineageTtlSeconds = 60;
+    config.redis.keyspace = "om-test";
+
+    Field providerField = CacheBundle.class.getDeclaredField("cacheProvider");
+    providerField.setAccessible(true);
+    Field configField = CacheBundle.class.getDeclaredField("cacheConfig");
+    configField.setAccessible(true);
+    Field invalidatablesField = CacheBundle.class.getDeclaredField("INVALIDATABLES");
+    invalidatablesField.setAccessible(true);
+
+    providerField.set(null, provider);
+    configField.set(null, config);
+    ((List<Invalidatable>) invalidatablesField.get(null)).clear();
+    CacheBundle.registerInvalidatable(RedisLineageGraphCache.invalidator());
+
+    try {
+      RedisLineageGraphCache searchLineageCache =
+          new RedisLineageGraphCache(LineageGraphConfiguration.getDefault());
+      Pipeline original = pipeline(false, "service.pipeline_old");
+      Pipeline renamed = pipeline(false, "service.pipeline_new");
+      LineageCacheKey oldKey =
+          LineageCacheKey.fromRequest(
+              new SearchLineageRequest().withFqn("service.pipeline_old").withDownstreamDepth(2));
+      LineageCacheKey newKey =
+          LineageCacheKey.fromRequest(
+              new SearchLineageRequest().withFqn("service.pipeline_new").withDownstreamDepth(2));
+      searchLineageCache.put(oldKey, new SearchLineageResult().withNodes(Map.of()));
+      searchLineageCache.put(newKey, new SearchLineageResult().withNodes(Map.of()));
+
+      repository.new EntityUpdater(original, renamed, EntityRepository.Operation.PUT)
+          .invalidateCachesAfterStore();
+
+      assertFalse(
+          searchLineageCache.get(oldKey).isPresent(),
+          "renaming an entity must evict cached search-lineage graphs rooted at originalFqn");
+      assertFalse(
+          searchLineageCache.get(newKey).isPresent(),
+          "renaming an entity must evict cached search-lineage graphs rooted at the new FQN");
+    } finally {
+      EntityRepository.CACHE_WITH_NAME.invalidate(
+          EntityRepository.cacheNameKey(Entity.PIPELINE, "service.pipeline_old"));
+      EntityRepository.CACHE_WITH_NAME.invalidate(
+          EntityRepository.cacheNameKey(Entity.PIPELINE, "service.pipeline_new"));
+      ((List<Invalidatable>) invalidatablesField.get(null)).clear();
+      providerField.set(null, null);
+      configField.set(null, null);
+    }
+  }
+
   private void refreshAfterRestore() {
     repository.new EntityUpdater(softDeleted, pipeline(false), EntityRepository.Operation.PUT)
         .invalidateCachesAfterStore();
   }
 
   private Pipeline pipeline(boolean deleted) {
+    return pipeline(deleted, "service.pipeline");
+  }
+
+  private Pipeline pipeline(boolean deleted, String fqn) {
     return new Pipeline()
         .withId(id)
         .withName("pipeline")
-        .withFullyQualifiedName("service.pipeline")
+        .withFullyQualifiedName(fqn)
         .withUpdatedBy("admin")
         .withDeleted(deleted);
   }

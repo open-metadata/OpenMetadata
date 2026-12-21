@@ -32,7 +32,6 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import ActivityFeedTabLabel from '../../../components/activity-feed/ActivityFeed/ActivityFeedTabLabel';
 import { ActivityFeedTab } from '../../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.component';
 import { ActivityFeedLayoutType } from '../../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
-import ActivityThreadPanel from '../../../components/ActivityFeed/ActivityThreadPanel/ActivityThreadPanel';
 import BlockEditor from '../../../components/BlockEditor/BlockEditor';
 import { BlockEditorRef } from '../../../components/BlockEditor/BlockEditor.interface';
 import type {
@@ -105,6 +104,10 @@ import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlace
 import KnowledgePageDetailRightPanel from '../KnowledgePageDetailRightPanel/KnowledgePageDetailRightPanel';
 import { TitleComponent } from '../TitleComponent/TitleComponent';
 import KnowledgePageDetailSkeleton from './KnowledgePageDetailSkeleton';
+
+const ThreadLinkDrawer = withSuspenseFallback(
+  lazy(() => import('../../activity-feed/ConversationDrawer/ThreadLinkDrawer'))
+);
 
 const CustomPropertyTable = withSuspenseFallback(
   lazy(() =>
@@ -1136,10 +1139,9 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       />
       {activeTabContent}
       {threadLink ? (
-        <ActivityThreadPanel
-          open={Boolean(threadLink)}
+        <ThreadLinkDrawer
           threadLink={threadLink}
-          onCancel={() => setThreadLink('')}
+          onClose={() => setThreadLink('')}
         />
       ) : null}
     </>

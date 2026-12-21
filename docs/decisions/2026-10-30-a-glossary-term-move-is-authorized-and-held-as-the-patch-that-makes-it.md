@@ -6,7 +6,7 @@
 - **Guard:** `WorkflowDefinitionResourceIT` (`test_glossaryTermMoveIsHeldForApproval`,
   `test_rejectedGlossaryTermMoveLeavesTheTermInPlace`,
   `test_glossaryTermMoveOutsideTheGatedFieldsRunsAsAJob`);
-  `GlossaryTermResourceIT.test_moveTermNeedsTheAccessChangingItsParentNeeds`;
+  `GlossaryTermHierarchyIT.test_moveTermNeedsTheAccessChangingItsParentNeeds`;
   `ChangeParentHierarchy.test.tsx`
 - **Related:** ADR:2026-10-21-domain-moves-are-authorized-in-the-write-pipeline
 

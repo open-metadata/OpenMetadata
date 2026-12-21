@@ -44,6 +44,22 @@ class FilteredLineagePageTest {
   }
 
   @Test
+  void nodeCountsIncludeOnlyVisibleChildrenKeptByTheGraphFilter() {
+    Walk walk =
+        new Walk()
+            .downstream(ROOT, "visible", 1)
+            .downstream(ROOT, "hidden", 1)
+            .downstream(ROOT, "unmatched", 1)
+            .upstream("hiddenUp", ROOT, -1);
+    FilteredLineagePage page =
+        FilteredLineagePage.of(walk.result, ROOT, Set.of("visible", "hidden", "hiddenUp"));
+    Set<String> visible = Set.of(ROOT, "visible", "unmatched");
+
+    assertEquals(1, page.downstreamCount(ROOT, visible));
+    assertEquals(0, page.upstreamCount(ROOT, visible));
+  }
+
+  @Test
   void upstreamMatchKeepsTheNodesBetweenItAndTheRoot() {
     Walk walk = new Walk().upstream("near", ROOT, -1).upstream("far", "near", -2);
     walk.upstream("unrelated", ROOT, -1);

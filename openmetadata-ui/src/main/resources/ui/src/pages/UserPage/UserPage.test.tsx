@@ -216,6 +216,40 @@ describe('Test the User Page', () => {
     expect(mockUpdateCurrentUser).toHaveBeenCalledWith(UPDATED_USER_DATA);
   });
 
+  it('takes the personas a teams save makes the user inherit', async () => {
+    const teamPersona = { id: 'p2', type: 'persona', inherited: true };
+    const newTeams = [{ id: 't2', type: 'team' }];
+    (Users as jest.Mock).mockImplementationOnce(({ updateUserDetails }) => (
+      <button onClick={() => updateUserDetails({ teams: newTeams }, 'teams')}>
+        UserComponentSaveButton
+      </button>
+    ));
+    (updateUserDetail as jest.Mock).mockImplementationOnce(() =>
+      Promise.resolve({
+        ...USER_DATA,
+        teams: newTeams,
+        inheritedPersonas: [teamPersona],
+        defaultPersona: teamPersona,
+      })
+    );
+
+    await act(async () => {
+      render(<UserPage />, { wrapper: MemoryRouter });
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByText('UserComponentSaveButton'));
+    });
+
+    expect(mockUpdateCurrentUser).toHaveBeenCalledWith(
+      expect.objectContaining({
+        teams: newTeams,
+        inheritedPersonas: [teamPersona],
+        defaultPersona: teamPersona,
+      })
+    );
+  });
+
   it('Should not call updateCurrentUser if user is not currentUser logged in', async () => {
     (useApplicationStore as unknown as jest.Mock).mockImplementation(() => ({
       currentUser: { ...USER_DATA, id: '123' },

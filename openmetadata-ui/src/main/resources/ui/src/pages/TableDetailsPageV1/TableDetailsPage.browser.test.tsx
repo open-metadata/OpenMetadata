@@ -62,6 +62,7 @@ const openTable = async (
 ) => {
   const base = entityConfig('Table');
   let served: ReturnType<typeof serveColumns> | undefined;
+  const fieldsAsked: string[][] = [];
   const config = {
     ...base,
     url: TABLE_URL,
@@ -73,7 +74,13 @@ const openTable = async (
       worker.use(
         http.get('/api/v1/dataQuality/testCases', () =>
           HttpResponse.json(EMPTY_LIST)
-        )
+        ),
+        // Records the read, then falls through to serveEntity's handler.
+        http.get('/api/v1/tables/name/:fqn', ({ request }) => {
+          fieldsAsked.push(
+            (new URL(request.url).searchParams.get('fields') ?? '').split(',')
+          );
+        })
       );
     },
   };
@@ -83,6 +90,7 @@ const openTable = async (
     ...entityPage,
     config,
     columns: served as ReturnType<typeof serveColumns>,
+    fieldsAsked,
   };
 };
 
@@ -391,6 +399,63 @@ describe('Table page', suiteTimeout(120_000), () => {
 
     await expect.element(button).toHaveAttribute('href', sourceUrl);
     await expect.element(button).toHaveAttribute('target', '_blank');
+  });
+
+  describe('query usage strip', () => {
+    const usageSummary = {
+      // The server sends a `date` field as `YYYY-MM-DD`; the model types it Date.
+      date: '2026-12-15' as unknown as Date,
+      dailyStats: { count: 128, percentileRank: 40 },
+      weeklyStats: { count: 842, percentileRank: 68 },
+      monthlyStats: { count: 3620, percentileRank: 71 },
+    };
+    const strip = () => header().getByTestId('table-usage-strip');
+
+    test('shows the query counts, their date and the percentile, in place of the Usage property', async () => {
+      const { fieldsAsked } = await openTable({ usageSummary });
+
+      await expect
+        .element(strip().getByTestId('usage-daily'))
+        .toHaveTextContent('128');
+      await expect
+        .element(strip().getByTestId('usage-weekly'))
+        .toHaveTextContent('842');
+      await expect
+        .element(strip().getByTestId('usage-monthly'))
+        .toHaveTextContent('3,620');
+      await expect
+        .element(strip().getByTestId('usage-as-of'))
+        .toHaveTextContent('Dec 15, 2026');
+      await expect
+        .element(strip().getByTestId('usage-percentile'))
+        .toHaveTextContent('68th percentile');
+      await expect
+        .element(header().getByTestId('header-property-usage'))
+        .not.toBeInTheDocument();
+      expect(fieldsAsked[0]).toContain('usageSummary');
+    });
+
+    test('a vote keeps the strip, though it refetches the table', async () => {
+      const { server, fieldsAsked } = await openTable({ usageSummary });
+
+      await expect.element(strip()).toBeVisible();
+
+      await userEvent.click(header().getByTestId('up-vote-btn'));
+
+      await expect.poll(() => server.votes.length).toBe(1);
+      await expect.poll(() => fieldsAsked.length).toBeGreaterThanOrEqual(2);
+      expect(fieldsAsked[fieldsAsked.length - 1]).toContain('usageSummary');
+      await expect
+        .element(strip().getByTestId('usage-weekly'))
+        .toHaveTextContent('842');
+    });
+
+    test('is absent when the table has no usage recorded', async () => {
+      await openTable();
+
+      await expect.element(header()).toBeVisible();
+      await expect.element(strip()).not.toBeInTheDocument();
+    });
   });
 
   test('the open-task stat shows the count and opens the Tasks tab', async () => {

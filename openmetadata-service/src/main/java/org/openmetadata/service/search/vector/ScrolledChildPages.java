@@ -157,8 +157,7 @@ final class ScrolledChildPages implements ChildChunkAccessRefresh.ChildPages {
    * children. Taking it as complete would leave the missing children stale with nothing retried.
    */
   private static JsonNode requireEveryShard(String subject, JsonNode response) {
-    if (response.path("timed_out").asBoolean(false)
-        || response.path("_shards").path("failed").asInt(0) > 0) {
+    if (VectorSearchCompleteness.isPartial(response)) {
       throw new IllegalStateException(
           "A page of "
               + subject

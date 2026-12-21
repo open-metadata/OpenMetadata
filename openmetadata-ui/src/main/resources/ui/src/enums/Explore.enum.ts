@@ -19,6 +19,11 @@ export enum QueryFilterFieldsEnum {
 
 export enum ExplorePageTabs {
   TABLES = 'tables',
+  AI_APPLICATION = 'aiApplication',
+  LLM_MODEL = 'llmModel',
+  MCP_SERVER = 'mcpServer',
+  PROMPT_TEMPLATE = 'promptTemplate',
+  AI_SKILL = 'aiSkill',
   COLUMNS = 'columns',
   TOPICS = 'topics',
   DASHBOARDS = 'dashboards',

@@ -183,7 +183,7 @@ const GlossaryTermsSection: React.FC<GlossaryTermsSectionProps> = ({
     }
 
     return (
-      <div className="glossary-terms-display">
+      <div>
         <Box className="glossary-terms-list" gap={2} wrap="wrap">
           {(showAllTerms
             ? glossaryTerms
@@ -242,9 +242,7 @@ const GlossaryTermsSection: React.FC<GlossaryTermsSectionProps> = ({
         </Typography>
         {editButton}
       </Box>
-      <div
-        className="glossary-terms-content tw:px-3.5 tw:pb-4"
-        data-testid="glossary-container">
+      <div className="tw:px-3.5 tw:pb-4" data-testid="glossary-container">
         {glossaryTermsContent}
       </div>
     </div>
