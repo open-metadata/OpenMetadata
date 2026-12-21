@@ -238,24 +238,18 @@ jobs:
     timeout-minutes: 60
     if: ${{ github.event_name == 'schedule' || inputs.workload == 'all' || inputs.workload == 'java' }}
     outputs:
-      timings-key: ${{ steps.timings.outputs.cache-matched-key }}
+      timings-sha: ${{ steps.timings.outputs.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      # One timings cache entry for the whole run, so every profile's plan job splits the same
-      # runners from the same data and the run stays within its cap. The newest entry main's
-      # nightly saved wins; with none, the plan uses the checked-in timings.
+      # One timings commit for the whole run, so every profile's plan job splits the same runners
+      # from the same data and the run stays within its cap.
       - name: Pin the shard timings
         id: timings
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .java-it-timings
-          key: java-it-timings-${{ github.run_id }}-pin
-          restore-keys: java-it-timings-
-          lookup-only: true
+        run: echo "sha=$(git ls-remote origin refs/heads/ci/java-it-timing | cut -f1)" >> "$GITHUB_OUTPUT"
       - name: Build the Java integration test runtime
         uses: ./.github/actions/java-integration-build
         with:
@@ -272,7 +266,7 @@ jobs:
       profile_label: mysql-elasticsearch
       maven_profile: mysql-elasticsearch
       artifact_name: java-it-build-${{ github.run_id }}
-      timings_key: ${{ needs.integration-test-build.outputs.timings-key }}
+      timings_sha: ${{ needs.integration-test-build.outputs.timings-sha }}
       store_database_version: oldest
 
   # The merge queue runs this profile only when Java paths change, and pushes to
@@ -287,11 +281,12 @@ jobs:
       profile_label: postgres-opensearch-redis
       maven_profile: postgres-os-redis
       artifact_name: java-it-build-${{ github.run_id }}
-      timings_key: ${{ needs.integration-test-build.outputs.timings-key }}
+      timings_sha: ${{ needs.integration-test-build.outputs.timings-sha }}
 
-  # Feeds tonight's class times to the shard planner. They go to the Actions cache under a new key
-  # per run, so no workflow token writes to the repository; runs on any branch read main's newest
-  # entry (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).
+  # Feeds tonight's class times to the shard planner. They go to the data-only ci/java-it-timing
+  # branch: main takes changes only through the merge queue, and the branch has no ruleset, so the
+  # workflow token pushes to it directly
+  # (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).
   refresh-it-timings:
     name: Refresh Java IT timings
     needs: [it-mysql-elasticsearch, it-postgres-opensearch-redis]
@@ -302,18 +297,14 @@ jobs:
       needs.it-postgres-opensearch-redis.result != 'skipped'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # One refresh at a time, so each starts from the entry the previous one saved.
-    concurrency:
-      group: refresh-java-it-timings
-      cancel-in-progress: false
     permissions:
-      contents: read
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
-          persist-credentials: false
+          persist-credentials: true
       - name: Download MySQL and Elasticsearch reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -324,38 +315,56 @@ jobs:
         with:
           pattern: java-it-reports-postgres-opensearch-redis-*-${{ github.run_id }}-*
           path: ${{ runner.temp }}/reports/postgres-opensearch-redis
-      - name: Restore the latest timings
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .java-it-timings
-          key: java-it-timings-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: java-it-timings-
-      - name: Refresh the timings
+      - name: Refresh timings on ci/java-it-timing
         env:
           RUN_ID: ${{ github.run_id }}
+          DATA_BRANCH: ci/java-it-timing
         run: |
-          timings=.java-it-timings/it-timings.json
+          data="$RUNNER_TEMP/timing-data"
           reports="$RUNNER_TEMP/reports"
           # A profile with no reports is skipped by the script rather than failing the refresh.
           mkdir -p "$reports/mysql-elasticsearch" "$reports/postgres-opensearch-redis"
-          # First refresh, or the entry was evicted: start from the checked-in timings.
-          if [[ ! -s "$timings" ]]; then
-            mkdir -p .java-it-timings
-            cp .github/java-tests/it-timings.json "$timings"
-          fi
-          python3 .github/scripts/refresh_java_it_timings.py \
-            --reports "mysql-elasticsearch=$reports/mysql-elasticsearch" \
-            --reports "postgres-opensearch-redis=$reports/postgres-opensearch-redis" \
-            --current "$timings" \
-            --output "$timings" \
-            --source-run-id "$RUN_ID" \
-            --summary "$RUNNER_TEMP/timings-summary.md"
-          cat "$RUNNER_TEMP/timings-summary.md" >> "$GITHUB_STEP_SUMMARY"
-      - name: Save the timings
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: .java-it-timings
-          key: java-it-timings-${{ github.run_id }}-${{ github.run_attempt }}
+          # Regenerate inside the retry loop so a concurrent refresh landing first changes the
+          # input rather than producing a rejected push.
+          for attempt in 1 2 3; do
+            rm -rf "$data"
+            git worktree prune
+            if git fetch --no-tags origin "$DATA_BRANCH"; then
+              git worktree add --detach "$data" FETCH_HEAD
+            else
+              # First refresh: start the branch from the checked-in timings. A fetch that failed
+              # for another reason makes the push below a rejected non-fast-forward.
+              git worktree add --detach "$data" HEAD
+              git -C "$data" checkout -q --orphan java-it-timing
+              git -C "$data" rm -rqf .
+              cp .github/java-tests/it-timings.json "$data/it-timings.json"
+            fi
+            git -C "$data" config user.email "github-actions[bot]@users.noreply.github.com"
+            git -C "$data" config user.name "github-actions[bot]"
+
+            python3 .github/scripts/refresh_java_it_timings.py \
+              --reports "mysql-elasticsearch=$reports/mysql-elasticsearch" \
+              --reports "postgres-opensearch-redis=$reports/postgres-opensearch-redis" \
+              --current "$data/it-timings.json" \
+              --output "$data/it-timings.json" \
+              --source-run-id "$RUN_ID" \
+              --summary "$RUNNER_TEMP/timings-summary.md"
+
+            git -C "$data" add it-timings.json
+            if git -C "$data" diff --cached --quiet; then
+              echo "Timings unchanged; nothing to commit."
+              exit 0
+            fi
+            git -C "$data" commit -q -m "Refresh Java IT timings from run ${RUN_ID}" \
+              -m "$(cat "$RUNNER_TEMP/timings-summary.md")"
+            if git -C "$data" push origin "HEAD:refs/heads/$DATA_BRANCH"; then
+              cat "$RUNNER_TEMP/timings-summary.md" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "Push rejected (attempt $attempt); retrying on the latest $DATA_BRANCH."
+          done
+          echo "Could not push $DATA_BRANCH after 3 attempts." >&2
+          exit 1
 
   nightly-status:
     name: Nightly status

@@ -15,7 +15,7 @@
 Reads lane membership properties from openmetadata-integration-tests/pom.xml,
 scans concrete *IT.java and *Test.java classes under the IT source root, and
 packs them against measured per-class durations (.github/java-tests/it-timings.json,
-or the fresher copy the nightly keeps in the Actions cache) with zero
+or the fresher copy the nightly keeps on the ci/java-it-timing branch) with zero
 skipped or duplicated classes.
 
 The run's runners (at most max_run_shards) go to the pools so the slowest shard ends as

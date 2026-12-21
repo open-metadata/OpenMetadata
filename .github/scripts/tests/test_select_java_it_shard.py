@@ -28,8 +28,6 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = REPO_ROOT / ".github/scripts/select_java_it_shard.py"
 WORKFLOWS = REPO_ROOT / ".github/workflows"
-TIMINGS_CACHE_PATH = ".java-it-timings"
-TIMINGS_CACHE_PREFIX = "java-it-timings-"
 
 
 def load_selector():
@@ -241,37 +239,18 @@ def test_ci_workflows_leave_the_shard_lanes_to_the_plan(workflow_name: str) -> N
 
 
 @pytest.mark.parametrize("workflow_name", ["ci-merge-queue.yml", "ci-nightly.yml"])
-def test_every_profile_of_a_run_plans_from_one_pinned_timings_entry(workflow_name: str) -> None:
+def test_every_profile_of_a_run_plans_from_one_pinned_timings_commit(workflow_name: str) -> None:
     workflow = yaml.safe_load((WORKFLOWS / workflow_name).read_text(encoding="utf-8"))
     build = workflow["jobs"]["integration-test-build"]
     [pin] = [s for s in build["steps"] if s.get("id") == "timings"]
-    assert pin["uses"].startswith("actions/cache/restore@")
-    assert pin["with"]["lookup-only"] is True
-    assert pin["with"]["restore-keys"] == TIMINGS_CACHE_PREFIX
-    assert pin["with"]["path"] == TIMINGS_CACHE_PATH
-    assert build["outputs"]["timings-key"] == "${{ steps.timings.outputs.cache-matched-key }}"
+    assert "refs/heads/ci/java-it-timing" in pin["run"]
+    assert build["outputs"]["timings-sha"] == "${{ steps.timings.outputs.sha }}"
     for name in ("it-mysql-elasticsearch", "it-postgres-opensearch-redis"):
         job = workflow["jobs"][name]
         assert "integration-test-build" in job["needs"], f"{workflow_name}:{name}"
-        assert job["with"]["timings_key"] == (
-            "${{ needs.integration-test-build.outputs.timings-key }}"
+        assert job["with"]["timings_sha"] == (
+            "${{ needs.integration-test-build.outputs.timings-sha }}"
         ), f"{workflow_name}:{name}"
-
-
-def test_the_nightly_saves_the_timings_where_the_runs_pin_them() -> None:
-    nightly = yaml.safe_load((WORKFLOWS / "ci-nightly.yml").read_text(encoding="utf-8"))
-    refresh = nightly["jobs"]["refresh-it-timings"]
-    # The cache needs no write access to the repository.
-    assert refresh["permissions"] == {"contents": "read"}
-    [save] = [s for s in refresh["steps"] if s.get("uses", "").startswith("actions/cache/save@")]
-    [restore] = [
-        s for s in refresh["steps"] if s.get("uses", "").startswith("actions/cache/restore@")
-    ]
-    # A cache entry's version depends on its path, so a different path would never be found.
-    assert save["with"]["path"] == restore["with"]["path"] == TIMINGS_CACHE_PATH
-    assert save["with"]["key"] == restore["with"]["key"]
-    assert save["with"]["key"].startswith(TIMINGS_CACHE_PREFIX)
-    assert restore["with"]["restore-keys"] == TIMINGS_CACHE_PREFIX
 
 
 def test_a_plan_job_fails_rather_than_plan_from_other_timings_than_the_run_pinned() -> None:
@@ -279,13 +258,11 @@ def test_a_plan_job_fails_rather_than_plan_from_other_timings_than_the_run_pinne
         (WORKFLOWS / "reusable-java-integration-lanes.yml").read_text(encoding="utf-8")
     )
     steps = lanes["jobs"]["plan-shards"]["steps"]
-    [restore] = [s for s in steps if s.get("uses", "").startswith("actions/cache/restore@")]
+    [fetch] = [s for s in steps if "timings_sha" in str(s.get("env", {}))]
     # A fallback in one profile only would split the run's runners from different data.
-    assert not restore.get("continue-on-error")
-    assert restore["with"]["fail-on-cache-miss"] is True
-    assert restore["with"]["key"] == "${{ inputs.timings_key }}"
-    assert restore["with"]["path"] == TIMINGS_CACHE_PATH
-    assert "restore-keys" not in restore["with"]
+    assert not fetch.get("continue-on-error")
+    assert 'git fetch --depth=1 --no-tags origin "$TIMINGS_SHA"' in fetch["run"]
+    assert "|| " not in fetch["run"]
 
 
 def test_every_shard_runs_the_one_plan_its_profile_made() -> None:
