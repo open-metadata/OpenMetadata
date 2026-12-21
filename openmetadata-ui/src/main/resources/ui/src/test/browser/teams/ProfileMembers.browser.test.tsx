@@ -431,7 +431,9 @@ describe('Profile › Members › Online users', suiteTimeout(240_000), () => {
     const windows = serveOnlineUsers([ONLINE]);
     await openMembers('members/online-users');
 
-    await expect.element(page.getByTestId('online-users-table')).toBeVisible();
+    await expect
+      .element(page.getByTestId('online-users-table').getByTestId(ONLINE.name))
+      .toBeVisible();
 
     for (const column of ['Name', 'Email', 'Last Activity']) {
       await expect
@@ -442,7 +444,7 @@ describe('Profile › Members › Online users', suiteTimeout(240_000), () => {
     await expect
       .element(page.getByTestId('time-window-select'))
       .toHaveTextContent('Last 24 hours');
-    expect(windows).toEqual(['1440']);
+    await expect.poll(() => windows).toEqual(['1440']);
   });
 
   test('picking a time window asks for that window', async () => {
