@@ -34,6 +34,7 @@ from airflow.serialization.definitions.dag import SerializedDAG
 from metadata.domain.tags import TagDefinition
 from metadata.generated.schema.api.data.createPipeline import CreatePipelineRequest
 from metadata.generated.schema.api.lineage.addLineage import AddLineageRequest
+from metadata.generated.schema.entity.classification.tag import Tag
 from metadata.generated.schema.entity.data.pipeline import (
     Pipeline,
     PipelineState,
@@ -64,11 +65,19 @@ from metadata.generated.schema.type.entityLineage import Source as LineageSource
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.generated.schema.type.pipelineObservability import PipelineObservability
+from metadata.generated.schema.type.tagLabel import (
+    LabelType,
+    State,
+    TagFQN,
+    TagLabel,
+    TagSource,
+)
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.connections.session import create_and_bind_session
 from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
+from metadata.ingestion.models.patch_request import PatchRequest
 from metadata.ingestion.models.pipeline_status import OMetaPipelineStatus
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.pipeline.airflow.lineage_parser import (
@@ -94,6 +103,8 @@ from metadata.utils.logger import ingestion_logger
 logger = ingestion_logger()
 
 AIRFLOW_TAG_CATEGORY = "AirflowTags"
+# A DAG tag `Tier.<name>`, such as `Tier.Tier1`, sets the pipeline's Tier instead
+TIER_CLASSIFICATION = "Tier"
 
 
 class AirflowTaskStatus(Enum):
@@ -161,6 +172,7 @@ class AirflowSource(PipelineServiceSource):
         self._execution_date_column = None
         self._is_remote_airflow_3 = None
         self._dag_listing_complete = True
+        self._tier_labels: dict[str, TagLabel | None] = {}
 
     @property
     def is_remote_airflow_3(self):
@@ -262,6 +274,8 @@ class AirflowSource(PipelineServiceSource):
         if dag is None:
             return
         for tag_name in dag.tags or []:
+            if self._tier_label(tag_name):
+                continue
             yield from self.register_tag(
                 entity_fqn=self.get_pipeline_fqn(pipeline_details),
                 definition=TagDefinition(
@@ -271,6 +285,87 @@ class AirflowSource(PipelineServiceSource):
                     classification_description="Tags associated with airflow entities.",
                 ),
             )
+
+    def _tier_label(self, tag_name: str) -> TagLabel | None:
+        """
+        The Tier a DAG tag names, such as `Tier.Tier1`. None when the tag is not a Tier tag, or
+        names a Tier that does not exist: such a tag stays an Airflow tag.
+        """
+        classification, _, tier = tag_name.partition(fqn.FQN_SEPARATOR)
+        if classification.lower() != TIER_CLASSIFICATION.lower() or not tier:
+            return None
+        tier_fqn = f"{TIER_CLASSIFICATION}{fqn.FQN_SEPARATOR}{tier}"
+        if tier_fqn not in self._tier_labels:
+            try:
+                exists = self.metadata.get_by_name(entity=Tag, fqn=tier_fqn) is not None
+            except Exception as exc:
+                # Not cached: a later DAG retries. This DAG keeps the tag as an Airflow tag
+                logger.warning(f"Could not look up Tier [{tier_fqn}] for DAG tag [{tag_name}]: {exc}")
+                return None
+            if not exists:
+                logger.warning(f"DAG tag [{tag_name}] names no existing Tier; it is ingested as an Airflow tag")
+            self._tier_labels[tier_fqn] = (
+                TagLabel(
+                    tagFQN=TagFQN(tier_fqn),
+                    labelType=LabelType.Automated,
+                    state=State.Confirmed,
+                    source=TagSource.Classification,
+                )
+                if exists
+                else None
+            )
+        return self._tier_labels[tier_fqn]
+
+    def _dag_tier(self, pipeline_details: AirflowDagDetails) -> TagLabel | None:
+        """The one Tier the DAG's tags declare. A DAG that declares several sets none"""
+        dag = pipeline_details.data.dag
+        tiers = {
+            label.tagFQN.root: label for label in map(self._tier_label, (dag.tags if dag else None) or []) if label
+        }
+        if len(tiers) > 1:
+            logger.warning(f"DAG [{pipeline_details.dag_id}] declares several Tiers {sorted(tiers)}; none is set")
+        return next(iter(tiers.values())) if len(tiers) == 1 else None
+
+    def yield_pipeline_tier(self, pipeline_details: AirflowDagDetails) -> Iterable[Either[PatchRequest]]:
+        """
+        Set the pipeline's Tier from a `Tier.<name>` DAG tag. The DAG wins over a Tier already on
+        the pipeline, as dbt's tier does over a table's. Removing the tag from the DAG leaves the
+        Tier in place
+        (ADR:2026-12-21-an-airflow-dag-tier-tag-sets-the-pipeline-tier).
+        """
+        try:
+            tier = self._dag_tier(pipeline_details) if self.source_config.includeTags else None
+            pipeline = (
+                self.metadata.get_by_name(entity=Pipeline, fqn=self.get_pipeline_fqn(pipeline_details), fields=["tags"])
+                if tier
+                else None
+            )
+            tags = (pipeline.tags if pipeline else None) or []
+            stored = {tag.tagFQN.root for tag in tags if self._is_tier(tag)}
+            if tier and pipeline and stored != {tier.tagFQN.root}:
+                yield Either(
+                    left=None,
+                    right=PatchRequest(
+                        original_entity=pipeline,
+                        new_entity=pipeline.model_copy(
+                            update={"tags": [tag for tag in tags if not self._is_tier(tag)] + [tier]}
+                        ),
+                        override_metadata=True,
+                    ),
+                )
+        except Exception as exc:
+            yield Either(
+                right=None,
+                left=StackTraceError(
+                    name=f"{pipeline_details.dag_id} Tier",
+                    error=f"Error setting the Tier of DAG [{pipeline_details.dag_id}]: {exc}",
+                    stackTrace=traceback.format_exc(),
+                ),
+            )
+
+    @staticmethod
+    def _is_tier(tag: TagLabel) -> bool:
+        return tag.tagFQN.root.startswith(f"{TIER_CLASSIFICATION}{fqn.FQN_SEPARATOR}")
 
     def get_pipeline_status(self, dag_id: str) -> list[DagRun]:
         """
