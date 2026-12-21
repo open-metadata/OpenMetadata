@@ -19,11 +19,16 @@ server rejects the whole request and the pipeline stops updating.
 
 ## Decision
 
-- A DAG tag `Tier.<name>` (classification matched case-insensitively) whose Tier exists sets the
-  pipeline's Tier. It is not also ingested as an Airflow tag. A tag naming a Tier that does not
-  exist stays an Airflow tag. A DAG declaring more than one Tier sets none and logs a warning.
+- A DAG tag `Tier.<name>` whose Tier exists sets the pipeline's Tier, on both the database and
+  the REST API (including MWAA) connections (`DagTierMixin`). The classification is matched
+  case-insensitively; the Tier name is looked up as written, since the server may match names
+  case-sensitively, and the label carries the server's FQN. It is not also ingested as an Airflow
+  tag. A tag naming a Tier that does not exist stays an Airflow tag. A DAG declaring more than one
+  Tier sets none and logs a warning.
 - The Tier is applied by the pipeline topology's `yield_pipeline_tier` stage, after the pipeline
-  exists, as a `PatchRequest` whose tags are the stored ones with the Tier swapped.
+  exists, as a `PatchRequest` whose tags are the stored ones with the Tier swapped. Only
+  classification labels count as a Tier: a glossary term under a glossary named `Tier` is kept.
+  The pipeline is read with its tasks, because the patch sorts them and would otherwise empty them.
 - The DAG's Tier replaces any Tier already stored, including one set in the UI, without
   `overrideMetadata`. This matches dbt, whose tier replaces a table's stored one (the server merges
   a dbt data model's tags with incoming precedence), so code stays the source of truth for Tier.
@@ -35,5 +40,5 @@ server rejects the whole request and the pipeline stops updating.
 - A Tier set in the UI on a pipeline whose DAG declares one is reverted on the next run.
 - The pipeline is written before this stage runs, so a new DAG gets its Tier on its first run.
 - Each DAG that declares a Tier costs one extra read per run, and a patch only when the Tier
-  changes. Tier lookups are cached per run.
+  changes. Tier lookups are cached per run, in an LRU of 256 names.
 - Another pipeline connector can declare a Tier by overriding `yield_pipeline_tier`.
