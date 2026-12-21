@@ -658,6 +658,20 @@ describe('MetadataAgentsView', () => {
       expect(groupAgent().deployed).toBe(false);
     });
 
+    it.each([['unknown'], [undefined]])(
+      'should keep the deploy state while the platform is %s',
+      (platform) => {
+        mockAirflowStatus.mockReturnValue({
+          isAirflowAvailable: false,
+          isFetchingStatus: true,
+          platform,
+        });
+        render(viewWithAgents([undeployed]));
+
+        expect(groupAgent().deployed).toBe(false);
+      }
+    );
+
     it('should drop the deploy state on a platform that runs without a deploy', () => {
       mockAirflowStatus.mockReturnValue({
         isAirflowAvailable: true,

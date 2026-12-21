@@ -168,8 +168,12 @@ const MetadataAgentsView: FC<MetadataAgentsViewProps> = ({
   }, [connectionConfig, ingestionPipelineList, serviceCategory]);
   // Only Airflow runs a pipeline from what deploy put there. Other platforms
   // (Kubernetes runs a Job with the saved config inline) can run an undeployed
-  // agent, so their deploy state must not hide Run or show the badge.
-  const runNeedsDeploy = platform === PIPELINE_SERVICE_PLATFORM;
+  // agent, so their deploy state must not hide Run or show the badge. Until the
+  // status request names the platform it is 'unknown', and Airflow's rule holds,
+  // so Run never shows on an agent that might not be able to run.
+  const isPlatformKnown = Boolean(platform) && platform !== 'unknown';
+  const runNeedsDeploy =
+    !isPlatformKnown || platform === PIPELINE_SERVICE_PLATFORM;
   const withRunState = useCallback(
     (agent: Agent): Agent =>
       runNeedsDeploy || agent.deployed === undefined
