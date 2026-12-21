@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,11 +58,13 @@ import org.openmetadata.service.security.policyevaluator.SubjectCache;
 class CacheBundleTest {
   private static final String USER_NAME = "bundleUser";
   private static final AtomicInteger USER_VERSION = new AtomicInteger();
+  private static EntityRepository<?> previousUserRepository;
 
   @BeforeAll
-  static void registerUserRepository() {
+  static void registerUserRepository() throws ReflectiveOperationException {
+    Map<String, EntityRepository<?>> repositories = entityRepositories();
+    previousUserRepository = repositories.get(Entity.USER);
     UserRepository userRepository = mock(UserRepository.class);
-    Entity.registerEntity(User.class, Entity.USER, userRepository);
     when(userRepository.getByName(
             isNull(), anyString(), isNull(), any(Include.class), anyBoolean()))
         .thenAnswer(
@@ -70,6 +73,25 @@ class CacheBundleTest {
                     .withName(USER_NAME)
                     .withId(UUID.randomUUID())
                     .withDisplayName("v" + USER_VERSION.incrementAndGet()));
+    repositories.put(Entity.USER, userRepository);
+  }
+
+  @AfterAll
+  static void restoreUserRepository() throws ReflectiveOperationException {
+    Map<String, EntityRepository<?>> repositories = entityRepositories();
+    if (previousUserRepository == null) {
+      repositories.remove(Entity.USER);
+    } else {
+      repositories.put(Entity.USER, previousUserRepository);
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, EntityRepository<?>> entityRepositories()
+      throws ReflectiveOperationException {
+    Field registry = Entity.class.getDeclaredField("ENTITY_REPOSITORY_MAP");
+    registry.setAccessible(true);
+    return (Map<String, EntityRepository<?>>) registry.get(null);
   }
 
   @BeforeEach
