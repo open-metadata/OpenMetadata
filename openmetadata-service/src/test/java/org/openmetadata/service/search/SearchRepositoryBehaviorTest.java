@@ -4190,36 +4190,6 @@ class SearchRepositoryBehaviorTest {
   }
 
   /**
-   * A table whose column documents could not be written from the table, and not upserted either, is
-   * not reported as written: its reconcile and its propagation write them.
-   */
-  @Test
-  void aTableWhoseColumnWriteAndUpsertFailedLeavesItsColumnsToThePropagation() throws Exception {
-    final SearchRepository repo =
-        newRepository(
-            Map.of(Entity.TABLE, TABLE_MAPPING, Entity.TABLE_COLUMN, COLUMN_MAPPING), "cluster");
-    final Table table =
-        followedTableWithOneColumn(
-            new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER));
-    doThrow(new IOException("conflicts left after retries"))
-        .when(searchClient)
-        .updateChildren(anyList(), eq(TABLE_ID_FIELD), anyList(), any(Pair.class));
-    doThrow(new RuntimeException("engine down"))
-        .when(searchClient)
-        .createEntities(anyString(), anyList());
-
-    final Object written =
-        invokePrivateMethod(
-            repo,
-            "syncTableColumns",
-            new Class<?>[] {Table.class, ChangeDescription.class},
-            table,
-            ownersAdded());
-
-    assertEquals(false, written);
-  }
-
-  /**
    * A change that leaves the column tree as it is upserts the column documents from the table when
    * the in-place write fails, rather than deleting them and indexing them again: a failed index
    * write would leave the table with no column documents, which no later update-by-query matches.
@@ -4267,12 +4237,6 @@ class SearchRepositoryBehaviorTest {
     final EntityReference ownerB = user("owner-b");
     final Table table = tableOwnedBy(ownerB);
     final ColumnOwners columns = ColumnOwners.of(searchClient, table.getId(), ownerA);
-    doThrow(new IOException("engine down"))
-        .when(searchClient)
-        .deleteEntityByFields(anyList(), anyList());
-    doThrow(new RuntimeException("engine down"))
-        .when(searchClient)
-        .createEntities(anyString(), anyList());
     doReturn(List.of(table))
         .when(Entity.getEntityRepository(Entity.TABLE))
         .get(isNull(), anyList(), isNull(), eq(Include.ALL));

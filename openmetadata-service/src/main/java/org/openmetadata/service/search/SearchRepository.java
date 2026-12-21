@@ -2151,8 +2151,9 @@ public class SearchRepository {
   }
 
   // The change leaves the column tree as it is, so each column document is overwritten by its
-  // deterministic id rather than deleted and indexed again: a failed write leaves the older
-  // documents in place, which the reconcile and the propagation then match, instead of none.
+  // deterministic id rather than deleted and indexed again, so a failed write leaves the older
+  // documents in place, where the reconcile and the propagation can match them, until the retry
+  // queue processes the column ids that write queued.
   private void upsertTableColumns(Table table) {
     try {
       indexTableColumns(table);
@@ -2221,7 +2222,7 @@ public class SearchRepository {
    * then it runs here and retries such documents. An owner or domain change needs the retry: a
    * database, schema or service reconcile page that read the table before the change and writes
    * these documents in between would otherwise keep its older value on them, and the table's own
-   * reconcile does not write them (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source).
+   * reconcile writes them only when this write did not (ADR:2026-12-16-inherited-owners-and-domains-in-search-follow-the-nearest-source).
    */
   private void writeColumnInheritedFields(
       List<String> columnIndexes,
@@ -3392,8 +3393,8 @@ public class SearchRepository {
   }
 
   /**
-   * A table change that did not write its column documents has its reconcile write the table's own
-   * document and those columns from a read of the table. A column document carries its table's
+   * A table owner or domain change, or a replay of one, that did not write its column documents
+   * has its reconcile write the table's own document and those columns from a read of the table. A column document carries its table's
    * owners and domains without the inherited mark, which the plain update-by-query looks for and so
    * would leave them as they were; a retry-worker reindex of a table without test suites writes the
    * table's document only.

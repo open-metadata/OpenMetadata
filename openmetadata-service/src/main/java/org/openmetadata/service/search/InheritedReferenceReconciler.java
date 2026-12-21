@@ -61,7 +61,8 @@ import lombok.extern.slf4j.Slf4j;
  *
  * <p>A slot holds one change, which may cover many parents of one type: the parents of a domain
  * move chunk, or those a {@link #batch} collected from a bulk write. A single change whose parent
- * has no descendant to write, such as a table without test suites or test cases, takes no slot.
+ * has no descendant to write, such as a table without test suites or test cases, takes no slot,
+ * unless it carries an id to write its own document and columns.
  * Neither changes the order above: a change is still queued after its parents' commit, and reads
  * their descendants when it runs.
  *
@@ -106,7 +107,7 @@ final class InheritedReferenceReconciler {
    * than the parent entity, since a queued change keeps it until it runs.
    *
    * <p>The {@code id} is set for a parent whose own document the change also writes: an asset that
-   * a move re-homed. A move changes the asset's relationships and its search document but leaves
+   * a move re-homed, or a table whose owner or domain change did not write its column documents. A move changes the asset's relationships and its search document but leaves
    * its {@code updatedAt}, so a page of an ancestor that read the asset before the move would write
    * the earlier value over it; the change writes the asset again from a read after that page, with
    * the other parents' own documents of the change, a page of them at a time, before it walks any
