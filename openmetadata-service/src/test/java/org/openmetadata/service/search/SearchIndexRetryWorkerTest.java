@@ -49,6 +49,8 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -269,6 +271,7 @@ class SearchIndexRetryWorkerTest {
     final String queuedUnder = "Sales" + SearchRepository.QUEUED_DELETE_SUFFIX;
 
     retryWorker.replayQueuedChunkRefresh(queuedDelete(domainId, queuedUnder, 0));
+    // A row that names no queued change has nothing to replay and is completed at once.
     retryWorker.replayQueuedChunkRefresh(
         new SearchIndexRetryRecord(
             domainId.toString(),
@@ -287,7 +290,8 @@ class SearchIndexRetryWorkerTest {
             replayed.capture(),
             any(SearchRepository.ReplayClaim.class));
     assertEquals("Sales", replayed.getValue().getFieldsDeleted().getFirst().getOldValue());
-    verify(queue, never()).deleteClaimed(anyString(), anyString(), anyString());
+    verify(queue, never()).deleteClaimed(domainId.toString(), queuedUnder, "claim");
+    verify(queue).deleteClaimed(domainId.toString(), queuedUnder, null);
   }
 
   /**
@@ -337,7 +341,7 @@ class SearchIndexRetryWorkerTest {
             anyString(),
             eq(STATUS_PENDING_RETRY_1),
             eq("claim"));
-    verify(queue, never()).deleteClaimed(anyString(), anyString(), anyString());
+    verify(queue, never()).deleteClaimed(row.getEntityId(), row.getEntityFqn(), "claim");
   }
 
   /** The attempts are counted across failures, so a refresh that keeps failing is dead-lettered. */
@@ -354,7 +358,6 @@ class SearchIndexRetryWorkerTest {
         new SearchIndexRetryWorker(collectionDAO, searchRepository);
     final String queuedUnder = "Sales" + SearchRepository.QUEUED_DELETE_SUFFIX;
     final UUID domainId = UUID.randomUUID();
-    final List<String> statuses = new ArrayList<>();
     for (int attempts = 0; attempts < 3; attempts++) {
       final SearchIndexRetryRecord row = queuedDelete(domainId, queuedUnder, attempts);
       replayedClaim(retryWorker, searchRepository, row).failed().run();
@@ -364,8 +367,144 @@ class SearchIndexRetryWorkerTest {
     verify(queue, times(3))
         .updateFailureAndRetryCount(
             anyString(), anyString(), anyString(), status.capture(), anyString());
-    statuses.addAll(status.getAllValues());
-    assertEquals(List.of(STATUS_PENDING_RETRY_1, STATUS_PENDING_RETRY_2, STATUS_FAILED), statuses);
+    assertEquals(
+        List.of(STATUS_PENDING_RETRY_1, STATUS_PENDING_RETRY_2, STATUS_FAILED),
+        status.getAllValues());
+  }
+
+  /** A refresh the queue had no room for, or a stop cut short, did not fail: no attempt is spent. */
+  @Test
+  void aChunkRefreshThatWasNotRunIsReleasedWithoutSpendingAnAttempt() {
+    final SearchRepository searchRepository = mock(SearchRepository.class);
+    final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+    when(queue.releaseClaim(anyString(), anyString(), anyString(), anyString())).thenReturn(1);
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(collectionDAO, searchRepository);
+    final SearchIndexRetryRecord row =
+        queuedDelete(UUID.randomUUID(), "Sales" + SearchRepository.QUEUED_DELETE_SUFFIX, 1);
+
+    replayedClaim(retryWorker, searchRepository, row).released().run();
+
+    verify(queue)
+        .releaseClaim(row.getEntityId(), row.getEntityFqn(), STATUS_PENDING_RETRY_2, "claim");
+    verify(queue, never())
+        .updateFailureAndRetryCount(
+            anyString(), anyString(), anyString(), anyString(), anyString());
+    verify(queue, never()).deleteClaimed(row.getEntityId(), row.getEntityFqn(), "claim");
+  }
+
+  /**
+   * The lease of the claim a refresh holds: the stale recovery returns a claim that was not
+   * renewed within the threshold to the queue, as the database does.
+   */
+  private static final class Lease {
+    final AtomicLong now = new AtomicLong(1_000_000_000L);
+    final AtomicLong claimedAt = new AtomicLong(now.get());
+    final AtomicBoolean claimed = new AtomicBoolean(true);
+    final SearchRepository searchRepository = mock(SearchRepository.class);
+    final SearchIndexRetryQueueDAO queue = mock(SearchIndexRetryQueueDAO.class);
+    final SearchIndexRetryWorker worker;
+
+    Lease() {
+      final CollectionDAO collectionDAO = mock(CollectionDAO.class);
+      when(collectionDAO.searchIndexRetryQueueDAO()).thenReturn(queue);
+      when(queue.renewClaim(anyString(), anyString(), anyString()))
+          .thenAnswer(
+              call -> {
+                final boolean held = claimed.get();
+                if (held) {
+                  claimedAt.set(now.get());
+                }
+                return held ? 1 : 0;
+              });
+      when(queue.recoverStaleInProgress(any()))
+          .thenAnswer(
+              call -> {
+                final long cutoff = call.<java.sql.Timestamp>getArgument(0).getTime();
+                return claimed.get() && claimedAt.get() < cutoff && claimed.getAndSet(false)
+                    ? 1
+                    : 0;
+              });
+      when(queue.deleteClaimed(anyString(), anyString(), anyString()))
+          .thenAnswer(call -> claimed.getAndSet(false) ? 1 : 0);
+      when(queue.updateFailureAndRetryCount(
+              anyString(), anyString(), anyString(), anyString(), anyString()))
+          .thenAnswer(call -> claimed.getAndSet(false) ? 1 : 0);
+      worker = new SearchIndexRetryWorker(collectionDAO, searchRepository, now::get);
+    }
+
+    void tick(int minutes) {
+      for (int minute = 0; minute < minutes; minute++) {
+        now.addAndGet(60_000);
+        worker.recoverStaleInProgressIfNeeded();
+      }
+    }
+  }
+
+  @Test
+  void aChunkRefreshThatOutlastsTheStaleThresholdKeepsItsClaimWhileItRuns() {
+    final Lease lease = new Lease();
+    final SearchIndexRetryRecord row =
+        queuedDelete(UUID.randomUUID(), "Sales" + SearchRepository.QUEUED_DELETE_SUFFIX, 0);
+    final SearchRepository.ReplayClaim claim =
+        replayedClaim(lease.worker, lease.searchRepository, row);
+
+    lease.tick(45);
+
+    assertTrue(lease.claimed.get(), "renewed on every tick, never returned to the queue");
+    claim.completed().run();
+    verify(lease.queue).deleteClaimed(row.getEntityId(), row.getEntityFqn(), "claim");
+    assertFalse(lease.claimed.get());
+    lease.tick(2);
+    verify(lease.queue, times(45)).renewClaim(row.getEntityId(), row.getEntityFqn(), "claim");
+  }
+
+  @Test
+  void aChunkRefreshThatNeverEndsStopsBeingRenewedAtTheCapAndCountsOneFailedAttempt() {
+    final Lease lease = new Lease();
+    final SearchIndexRetryRecord row =
+        queuedDelete(UUID.randomUUID(), "Sales" + SearchRepository.QUEUED_DELETE_SUFFIX, 0);
+    replayedClaim(lease.worker, lease.searchRepository, row);
+    final int renewals = (int) (SearchIndexRetryWorker.MAX_HELD_CLAIM_MS / 60_000);
+
+    lease.tick(renewals + 20);
+
+    verify(lease.queue, times(renewals)).renewClaim(row.getEntityId(), row.getEntityFqn(), "claim");
+    verify(lease.queue, times(1))
+        .updateFailureAndRetryCount(
+            eq(row.getEntityId()),
+            eq(row.getEntityFqn()),
+            anyString(),
+            eq(STATUS_PENDING_RETRY_1),
+            eq("claim"));
+  }
+
+  @Test
+  void aCrashedWorkerThatRenewsNothingIsStillRecoveredByTheStaleRecovery() {
+    final Lease lease = new Lease();
+
+    lease.tick(9);
+    assertTrue(lease.claimed.get(), "within the stale threshold");
+    lease.tick(3);
+
+    assertFalse(lease.claimed.get(), "returned to the queue once the threshold passed");
+    verify(lease.queue, never()).renewClaim(anyString(), anyString(), anyString());
+  }
+
+  @Test
+  void aClaimThatWasTakenOverOrReleasedStopsBeingRenewed() {
+    final Lease lease = new Lease();
+    final SearchIndexRetryRecord row =
+        queuedDelete(UUID.randomUUID(), "Sales" + SearchRepository.QUEUED_DELETE_SUFFIX, 0);
+    replayedClaim(lease.worker, lease.searchRepository, row);
+    lease.tick(1);
+    lease.claimed.set(false);
+
+    lease.tick(3);
+
+    verify(lease.queue, times(2)).renewClaim(row.getEntityId(), row.getEntityFqn(), "claim");
   }
 
   private SearchRepository.ReplayClaim replayedClaim(

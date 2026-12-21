@@ -77,6 +77,8 @@ public final class ChildChunkAccessRefresh {
   private static final String LISTING_FAILED = "listing_failed";
   private static final String PAGE_TIMEOUT = "page_timeout";
   private static final String STOPPED = "stopped";
+  // A change that was not run, as against one that ran and failed.
+  private static final Set<String> NOT_RUN = Set.of(QUEUE_FULL, STOPPED);
   private static final String FAILED = "failed";
   private static final List<String> LOADED_ACCESS_FIELDS =
       List.of(
@@ -161,6 +163,9 @@ public final class ChildChunkAccessRefresh {
    * it cannot be carried now; replaying it schedules the refresh again. {@code completed} runs once
    * every child was listed, or at once when there is nothing to refresh; a replay of a retry row
    * uses it to complete the row's claim, and {@code requeue} to record a failed attempt on it.
+   * {@code released} runs instead of {@code requeue} when the change was only not run, because the
+   * queue was full or the server stopped; a replay uses it to give the row back without counting an
+   * attempt.
    */
   public record Refresh(
       List<EntityReference> entities,
@@ -168,7 +173,18 @@ public final class ChildChunkAccessRefresh {
       List<HeldName> heldNames,
       List<Listing> listings,
       Runnable requeue,
-      Runnable completed) {
+      Runnable completed,
+      Runnable released) {
+    public Refresh(
+        List<EntityReference> entities,
+        List<Children> children,
+        List<HeldName> heldNames,
+        List<Listing> listings,
+        Runnable requeue,
+        Runnable completed) {
+      this(entities, children, heldNames, listings, requeue, completed, requeue);
+    }
+
     public Refresh(
         List<EntityReference> entities,
         List<Children> children,
@@ -195,6 +211,11 @@ public final class ChildChunkAccessRefresh {
     public static Refresh ofHeldNames(
         List<HeldName> heldNames, Runnable requeue, Runnable completed) {
       return new Refresh(List.of(), List.of(), heldNames, List.of(), requeue, completed);
+    }
+
+    public static Refresh ofHeldNames(
+        List<HeldName> heldNames, Runnable requeue, Runnable completed, Runnable released) {
+      return new Refresh(List.of(), List.of(), heldNames, List.of(), requeue, completed, released);
     }
 
     boolean isEmpty() {
@@ -545,8 +566,9 @@ public final class ChildChunkAccessRefresh {
 
   private static void requeue(Refresh refresh, String reason) {
     Metrics.counter(MISSED_METRIC, "reason", reason).increment();
+    final Runnable handBack = NOT_RUN.contains(reason) ? refresh.released() : refresh.requeue();
     try {
-      refresh.requeue().run();
+      handBack.run();
     } catch (RuntimeException e) {
       LOG.warn(
           "Could not queue a retry of the chunk access refresh of {}: {}",

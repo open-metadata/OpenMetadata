@@ -8,10 +8,12 @@
   domain, tag, glossary term or logical test suite; a soft-deleted tag's or glossary term's
   tagged assets evicted from the cache; sub-domains and a suite's test cases listed
   from the database a page at a time; a queued rename keyed by the name it left; the own chunks of
-  the domains below a renamed domain; a column-tag change of a table without test cases); v5 2026-12-21 (a queued rename or
-  delete refresh kept in a retry row of its own and replayed from its change); v6 2026-12-21
-  (the holder listing refreshes the chunk index first; a replaced or dropped column counts as a
-  column-tag change; a queued rename or delete row keeps its claim until its refresh ends; the exclusions of reviewers, a re-created name and a sub-domain's rewrite stated)
+  the domains below a renamed domain; a column-tag change of a table without test cases); v5
+  2026-12-21 (a queued rename or delete refresh kept in a retry row of its own and replayed from
+  its change); v6 2026-12-21 (the holder listing refreshes the chunk index first; a replaced or
+  dropped column counts as a column-tag change; a queued rename or delete row keeps its claim
+  until its refresh ends and renews it meanwhile; the exclusions of reviewers, a re-created name
+  and a sub-domain's rewrite stated)
 - **Deciders:** Search and vector search maintainers
 - **Guard:** `VectorChunkParentChangeIT` (both engine pairs: schema, sub-domains at two levels
   and their data products, data product move, domain / tag / classification / glossary-term
@@ -186,12 +188,15 @@ chunks of a table with an owner of its own.
   resolving the row, so the refresh runs the same whether the entity was deleted since or another
   entity now has its name. The suffix lengthens the stored name by 20 characters. The row keeps
   its claim until the refresh it handed to the refresh thread ends: the claim is completed when
-  every child was listed (or at once when there is nothing to schedule), and a refresh that cannot
-  be carried (a full queue, a failed listing, an unexpected failure, a stop) records a failed
-  attempt on the same claim instead of writing the row again, so the row backs off and is
-  dead-lettered after `MAX_PROCESSING_ATTEMPTS`. A crash leaves the row claimed, and the stale
-  recovery replays it after ten minutes; a refresh that waited longer than that in the queue is
-  replayed a second time, which the fingerprint check makes cheap.
+  every child was listed (or at once when there is nothing to schedule). A refresh that ran and
+  failed (a failed listing, an unexpected failure) records a failed attempt on the same claim
+  instead of writing the row again, so the row backs off and is dead-lettered after
+  `MAX_PROCESSING_ATTEMPTS`. A refresh that did not run (a full queue, a server stop) gives the
+  claim back with the longer retry backoff and spends no attempt. While the refresh is queued or
+  running, the worker renews the claim on its 60-second tick, so the stale recovery does not
+  replay a row whose refresh is still working; a refresh that has run for more than two hours
+  stops being renewed and its claim fails as one attempt. A crash renews nothing, so the claim
+  goes stale and the stale recovery replays the row after ten minutes.
 - A table's owner, domain or tag change refreshes its test suites and test cases through the same
   queue as a schema's or a service's change. They stay in one queue: a change that does not fit
   goes to the retry queue, so a burst of table edits delays a parent's refresh but does not lose

@@ -1290,6 +1290,25 @@ public interface SearchReindexDAOs {
     int recoverStaleInProgress(@Bind("cutoff") java.sql.Timestamp cutoff);
 
     @SqlUpdate(
+        "UPDATE search_index_retry_queue SET claimedAt = NOW() "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn "
+            + "AND status = 'IN_PROGRESS' AND claimToken = :claimToken")
+    int renewClaim(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("claimToken") String claimToken);
+
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET status = :status, claimedAt = NOW(), claimToken = NULL "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn "
+            + "AND status = 'IN_PROGRESS' AND claimToken = :claimToken")
+    int releaseClaim(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("status") String status,
+        @Bind("claimToken") String claimToken);
+
+    @SqlUpdate(
         "UPDATE search_index_retry_queue SET status = :status, failureReason = :failureReason, "
             + "retryCount = retryCount + 1, claimedAt = NOW(), claimToken = NULL "
             + "WHERE entityId = :entityId AND entityFqn = :entityFqn "

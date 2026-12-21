@@ -22,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.tests.TestSuite;
@@ -76,6 +77,14 @@ public class SearchIndexRetryWorker implements Managed {
   private static final long STALE_RECOVERY_INTERVAL_MS = 60_000;
   private static final long STALE_THRESHOLD_MS = 10 * 60 * 1000;
 
+  /**
+   * How long a claim handed to the chunk refresh thread is renewed. A holder listing takes up to
+   * {@code PAGE_WAIT} (10 minutes) a page and the refresh thread works one change at a time, so a
+   * wide rename takes hours at most; a refresh still running after this has stopped making
+   * progress, and its claim is failed as one attempt.
+   */
+  static final long MAX_HELD_CLAIM_MS = 2 * 60 * 60 * 1000;
+
   private final CollectionDAO collectionDAO;
   private final SearchRepository searchRepository;
   private final AtomicBoolean running = new AtomicBoolean(false);
@@ -83,14 +92,23 @@ public class SearchIndexRetryWorker implements Managed {
   private final Object candidateTypesLock = new Object();
   private final Object staleRecoveryLock = new Object();
 
+  private final LongSupplier clock;
+  private final Set<HeldClaim> heldClaims = ConcurrentHashMap.newKeySet();
+
   private volatile long lastStaleRecoveryAt;
   private volatile long candidateTypesLastRefreshAt;
   private volatile List<String> cachedCandidateEntityTypes = Collections.emptyList();
   private final AtomicInteger consecutiveUnavailableCount = new AtomicInteger();
 
   public SearchIndexRetryWorker(CollectionDAO collectionDAO, SearchRepository searchRepository) {
+    this(collectionDAO, searchRepository, System::currentTimeMillis);
+  }
+
+  SearchIndexRetryWorker(
+      CollectionDAO collectionDAO, SearchRepository searchRepository, LongSupplier clock) {
     this.collectionDAO = collectionDAO;
     this.searchRepository = searchRepository;
+    this.clock = clock;
   }
 
   // ---------------------------------------------------------------------------
@@ -769,16 +787,98 @@ public class SearchIndexRetryWorker implements Managed {
     final ChangeDescription queued =
         SearchIndexRetryQueue.getPropagationContext(record.getFailureReason());
     if (queued != null && SearchIndexRetryQueue.isUuid(entityId)) {
-      searchRepository.replayQueuedChunkRefresh(
-          SearchRepository.QueuedUnder.ofQueuedRow(
-              normalize(record.getEntityType()),
-              UUID.fromString(entityId),
-              normalize(record.getEntityFqn())),
-          queued,
-          new SearchRepository.ReplayClaim(
-              () -> completeClaim(record), () -> recordChunkRefreshFailure(record)));
+      final HeldClaim held = new HeldClaim(record, clock.getAsLong());
+      heldClaims.add(held);
+      try {
+        searchRepository.replayQueuedChunkRefresh(
+            SearchRepository.QueuedUnder.ofQueuedRow(
+                normalize(record.getEntityType()),
+                UUID.fromString(entityId),
+                normalize(record.getEntityFqn())),
+            queued,
+            new SearchRepository.ReplayClaim(
+                () -> endHold(held, () -> completeClaim(record)),
+                () -> endHold(held, () -> recordChunkRefreshFailure(record)),
+                () -> endHold(held, () -> releaseClaim(record))));
+      } catch (RuntimeException e) {
+        heldClaims.remove(held);
+        throw e;
+      }
     } else {
       completeClaim(record);
+    }
+  }
+
+  private void endHold(HeldClaim held, Runnable end) {
+    heldClaims.remove(held);
+    end.run();
+  }
+
+  /**
+   * Gives the row back for another replay, delayed by the longer retry backoff, without counting an
+   * attempt: the refresh did not run, which is not a failure of the work.
+   */
+  boolean releaseClaim(SearchIndexRetryRecord record) {
+    int released =
+        collectionDAO
+            .searchIndexRetryQueueDAO()
+            .releaseClaim(
+                record.getEntityId(),
+                record.getEntityFqn(),
+                STATUS_PENDING_RETRY_2,
+                record.getClaimToken());
+    if (released == 0) {
+      recordSuperseded(record);
+    }
+    return released > 0;
+  }
+
+  /**
+   * Keeps the claims held for chunk refreshes from going stale while the refresh thread works on
+   * them. A claim that is gone (completed, failed or taken over) stops being renewed, and one held
+   * past {@value #MAX_HELD_CLAIM_MS} ms is failed as one attempt.
+   */
+  void renewHeldClaims() {
+    final long now = clock.getAsLong();
+    heldClaims.forEach(held -> renewOrExpire(held, now));
+  }
+
+  private void renewOrExpire(HeldClaim held, long now) {
+    try {
+      if (now - held.heldSince() > MAX_HELD_CLAIM_MS) {
+        if (heldClaims.remove(held)) {
+          LOG.warn(
+              "The chunk refresh of entityId={} entityFqn={} has run longer than {} ms; failing "
+                  + "its claim as one attempt",
+              held.record().getEntityId(),
+              held.record().getEntityFqn(),
+              MAX_HELD_CLAIM_MS);
+          recordChunkRefreshFailure(held.record());
+        }
+      } else if (renewClaim(held.record()) == 0) {
+        heldClaims.remove(held);
+      }
+    } catch (RuntimeException e) {
+      LOG.warn("Failed to renew a held retry claim: {}", e.getMessage());
+    }
+  }
+
+  private int renewClaim(SearchIndexRetryRecord record) {
+    return collectionDAO
+        .searchIndexRetryQueueDAO()
+        .renewClaim(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
+  }
+
+  private record HeldClaim(SearchIndexRetryRecord record, long heldSince) {
+    // Compared by identity: two holds of equal rows are two refreshes.
+    @Override
+    public boolean equals(Object other) {
+      return this == other;
+    }
+
+    @Override
+    public int hashCode() {
+      return System.identityHashCode(this);
     }
   }
 
@@ -917,18 +1017,19 @@ public class SearchIndexRetryWorker implements Managed {
   // Scheduling
   // ---------------------------------------------------------------------------
 
-  private void recoverStaleInProgressIfNeeded() {
-    long now = System.currentTimeMillis();
+  void recoverStaleInProgressIfNeeded() {
+    long now = clock.getAsLong();
     if (now - lastStaleRecoveryAt < STALE_RECOVERY_INTERVAL_MS) {
       return;
     }
 
     synchronized (staleRecoveryLock) {
-      long currentTime = System.currentTimeMillis();
+      long currentTime = clock.getAsLong();
       if (currentTime - lastStaleRecoveryAt < STALE_RECOVERY_INTERVAL_MS) {
         return;
       }
       lastStaleRecoveryAt = currentTime;
+      renewHeldClaims();
 
       try {
         java.sql.Timestamp cutoff = new java.sql.Timestamp(currentTime - STALE_THRESHOLD_MS);

@@ -4055,11 +4055,19 @@ public class SearchRepository {
    * What a replay does with the retry row it came from. {@code completed} runs when the refresh
    * ended or had nothing to do; {@code failed} when it could not be carried.
    */
-  record ReplayClaim(Runnable completed, Runnable failed) {
-    static final ReplayClaim NONE = new ReplayClaim(() -> {}, null);
+  record ReplayClaim(Runnable completed, Runnable failed, Runnable released) {
+    static final ReplayClaim NONE = new ReplayClaim(() -> {}, null, null);
+
+    ReplayClaim(Runnable completed, Runnable failed) {
+      this(completed, failed, null);
+    }
 
     Runnable failedOr(Runnable otherwise) {
       return failed == null ? otherwise : failed;
+    }
+
+    Runnable releasedOr(Runnable otherwise) {
+      return released == null ? otherwise : released;
     }
   }
 
@@ -4144,7 +4152,8 @@ public class SearchRepository {
         ChildChunkAccessRefresh.Refresh.ofHeldNames(
             List.of(new ChildChunkAccessRefresh.HeldName(fields, renamed.fqn())),
             claim.failedOr(() -> renamed.requeue(QUEUED_RENAME_SUFFIX, renaming)),
-            claim.completed());
+            claim.completed(),
+            claim.releasedOr(() -> renamed.requeue(QUEUED_RENAME_SUFFIX, renaming)));
     deferIfFlushScopeActive(
         () -> childChunkAccess.schedule(refresh),
         "refreshChunkAccessAfterRename",
@@ -4271,16 +4280,18 @@ public class SearchRepository {
         .toList();
   }
 
+  private static void requeueDeleted(QueuedUnder deleted, List<FieldChange> removed) {
+    deleted.requeue(QUEUED_DELETE_SUFFIX, new ChangeDescription().withFieldsDeleted(removed));
+  }
+
   private void scheduleAfterDelete(
       QueuedUnder deleted, List<FieldChange> removed, ReplayClaim claim) {
     final ChildChunkAccessRefresh.Refresh refresh =
         ChildChunkAccessRefresh.Refresh.ofHeldNames(
             removed.stream().map(SearchRepository::heldAfterDelete).toList(),
-            claim.failedOr(
-                () ->
-                    deleted.requeue(
-                        QUEUED_DELETE_SUFFIX, new ChangeDescription().withFieldsDeleted(removed))),
-            claim.completed());
+            claim.failedOr(() -> requeueDeleted(deleted, removed)),
+            claim.completed(),
+            claim.releasedOr(() -> requeueDeleted(deleted, removed)));
     deferIfFlushScopeActive(
         () -> childChunkAccess.schedule(refresh),
         "refreshChunkAccessAfterDelete",

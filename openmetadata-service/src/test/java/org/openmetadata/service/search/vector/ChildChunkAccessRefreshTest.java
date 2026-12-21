@@ -837,6 +837,65 @@ class ChildChunkAccessRefreshTest {
     assertEquals(0, completed.get());
   }
 
+  /** A change that never ran is handed back without a failure: only `released` runs. */
+  @Test
+  void aRefreshTheQueueHasNoRoomForIsReleasedAndNotCountedAsAFailure() {
+    final ChildChunkAccessRefresh children =
+        refresh(
+            holders(refs(table())),
+            (type, ids) -> List.of(),
+            command -> {
+              throw new RejectedExecutionException("queue full");
+            });
+    final AtomicInteger released = new AtomicInteger();
+
+    children.schedule(
+        Refresh.ofHeldNames(
+            List.of(new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN"), "Cls.old")),
+            requeued::incrementAndGet,
+            completed::incrementAndGet,
+            released::incrementAndGet));
+
+    assertEquals(1, released.get());
+    assertEquals(0, requeued.get());
+    assertEquals(0, completed.get());
+  }
+
+  @Test
+  void aStopReleasesTheQueuedChangesAndTheOneInProgressWithoutCountingAFailure() throws Exception {
+    ThreadPoolExecutor pool =
+        new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(10));
+    CountDownLatch waiting = new CountDownLatch(1);
+    ChildChunkAccessRefresh children =
+        new ChildChunkAccessRefresh(
+            () -> vectorService,
+            holders(refs(table())),
+            (entities, operation, work) -> {
+              waiting.countDown();
+              return new CompletableFuture<>();
+            },
+            (type, ids) -> List.of(),
+            pool);
+    final AtomicInteger released = new AtomicInteger();
+    final ChildChunkAccessRefresh.HeldName held =
+        new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN"), "Cls.old");
+    for (int change = 0; change < 2; change++) {
+      children.schedule(
+          Refresh.ofHeldNames(
+              List.of(held),
+              requeued::incrementAndGet,
+              completed::incrementAndGet,
+              released::incrementAndGet));
+    }
+    assertTrue(waiting.await(10, TimeUnit.SECONDS), "the first change waits on its lanes");
+
+    children.close();
+
+    assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS), "the refresh thread ends");
+    assertEquals(2, released.get());
+    assertEquals(0, requeued.get());
+  }
+
   @Test
   void aRefreshWithNothingToCarryIsCompletedAtOnce() {
     final ChildChunkAccessRefresh children = refresh(holders(), (type, ids) -> List.of(), INLINE);
