@@ -336,7 +336,11 @@ class AirflowSource(PipelineServiceSource):
         try:
             tier = self._dag_tier(pipeline_details) if self.source_config.includeTags else None
             pipeline = (
-                self.metadata.get_by_name(entity=Pipeline, fqn=self.get_pipeline_fqn(pipeline_details), fields=["tags"])
+                # tasks too: the patch sorts them, so a pipeline read without them would have its
+                # tasks replaced with an empty list
+                self.metadata.get_by_name(
+                    entity=Pipeline, fqn=self.get_pipeline_fqn(pipeline_details), fields=["tags", "tasks"]
+                )
                 if tier
                 else None
             )

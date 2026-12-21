@@ -36,7 +36,13 @@ from metadata.generated.schema.entity.services.connections.database.sqliteConnec
 from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
-from metadata.ingestion.models.patch_request import PatchRequest
+from metadata.ingestion.models.patch_request import (
+    ALLOWED_COMMON_PATCH_FIELDS,
+    ARRAY_ENTITY_FIELDS,
+    RESTRICT_UPDATE_LIST,
+    PatchRequest,
+    build_patch,
+)
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.pipeline.airflow.metadata import (
     AirflowSource,
@@ -1944,14 +1950,16 @@ class TestAirflow(TestCase):
                     {"tagFQN": fqn, "source": "Classification", "labelType": "Manual", "state": "Confirmed"}
                     for fqn in stored_tags
                 ],
+                "tasks": [{"name": "extract"}, {"name": "load"}],
             }
         )
         existing_tiers = {"Tier.Tier1", "Tier.Tier2"}
 
-        def get_by_name(entity, fqn, **_):
+        def get_by_name(entity, fqn, fields=None, **_):
             if entity is Tag:
                 return MagicMock() if fqn in existing_tiers else None
-            return pipeline
+            # Like the server, a pipeline read without `tasks` comes back without them
+            return pipeline if "tasks" in (fields or []) else pipeline.model_copy(update={"tasks": None})
 
         with (
             patch.object(self.airflow.metadata, "get_by_name", side_effect=get_by_name),
@@ -1974,6 +1982,22 @@ class TestAirflow(TestCase):
         results = self._tier_patches(["Tier.Tier1", "finance"], ["AirflowTags.finance"])
         assert self._tags_after(results) == ["AirflowTags.finance", "Tier.Tier1"]
         assert self._patch(results).override_metadata
+
+    def test_tier_patch_touches_only_the_tier(self):
+        """The patch sent to the server: a Tier swap must not also replace the pipeline's tasks"""
+        request = self._patch(self._tier_patches(["Tier.Tier2"], ["AirflowTags.finance", "Tier.Tier1"]))
+        patch_ops = build_patch(
+            source=request.original_entity,
+            destination=request.new_entity,
+            allowed_fields=ALLOWED_COMMON_PATCH_FIELDS,
+            restrict_update_fields=RESTRICT_UPDATE_LIST,
+            array_entity_fields=ARRAY_ENTITY_FIELDS,
+            override_metadata=request.override_metadata,
+        )
+        assert patch_ops is not None
+        ops = {(op["op"], op["path"], op["value"]) for op in patch_ops.patch}
+        assert ("replace", "/tags/1/tagFQN", "Tier.Tier2") in ops
+        assert all(path.startswith("/tags/1/") for _, path, _ in ops), ops
 
     def test_dag_tier_tag_replaces_a_stored_tier(self):
         results = self._tier_patches(["Tier.Tier2"], ["AirflowTags.finance", "Tier.Tier1"])
