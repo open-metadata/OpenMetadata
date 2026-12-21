@@ -4118,19 +4118,7 @@ class TestAddDbtTestResultNullMessage:
 
     @staticmethod
     def _make_source():
-        source = MagicMock(spec=DbtSource)
-        # add_dbt_test_result only dispatches; the compiled-only guard and the
-        # result building live in the builders, so they have to be the real
-        # implementations or the mock would answer for the behaviour under test.
-        for name in (
-            "add_dbt_test_result",
-            "_build_run_result_test_case_result",
-            "_build_freshness_test_case_result",
-            "_resolve_dbt_test_timestamp",
-        ):
-            setattr(source, name, getattr(DbtSource, name).__get__(source, DbtSource))
-        for name in ("_map_dbt_test_status", "_get_freshness_result_details"):
-            setattr(source, name, getattr(DbtSource, name))
+        source = DbtSource.__new__(DbtSource)
         source.metadata = MagicMock()
         source.status = MagicMock()
         source.context = MagicMock()
