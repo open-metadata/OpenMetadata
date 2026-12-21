@@ -73,6 +73,7 @@ const mockOnFieldValueSelect = jest.fn();
 const mockGetAggregationOptions = jest.fn();
 
 jest.mock('@openmetadata/ui-core-components', () => ({
+  ...jest.requireActual('@openmetadata/ui-core-components'),
   FilterSelect: ({
     'data-testid': testId,
     options,
@@ -81,6 +82,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     nullOption,
     hideCounts,
     isLoading,
+    isOpen,
     onChange,
     onSearch,
     onOpenChange,
@@ -88,7 +90,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
     const searchKey = (testId ?? '').replace('search-dropdown-', '');
 
     return (
-      <div data-testid={testId}>
+      <div data-testid={testId} tabIndex={-1}>
         <span data-testid={`label-${searchKey}`}>{searchKey}</span>
         <span data-testid={`single-select-${searchKey}`}>
           {selectionMode === 'single' ? 'true' : 'false'}
@@ -102,6 +104,7 @@ jest.mock('@openmetadata/ui-core-components', () => ({
         <span data-testid={`selected-count-${searchKey}`}>
           {selectedValues?.length ?? 0}
         </span>
+        <span data-testid={`is-open-${searchKey}`}>{String(isOpen)}</span>
         <span data-testid={`suggestions-loading-${searchKey}`}>
           {isLoading ? 'true' : 'false'}
         </span>
@@ -1687,6 +1690,122 @@ describe('ExploreQuickFilters component', () => {
       render(<ExploreQuickFilters {...mockProps} />);
 
       expect(mockGetAggregationOptions).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('More filters', () => {
+    const cappedProps = { ...mockProps, maxVisibleFields: 4 };
+
+    it('shows only the capped filters and lists the rest under More filters', async () => {
+      render(<ExploreQuickFilters {...cappedProps} />);
+
+      expect(
+        screen.getByTestId('search-dropdown-owner.displayName')
+      ).toBeInTheDocument();
+      expect(
+        screen.queryByTestId('search-dropdown-tags.tagFQN')
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('explore-more-filters')).toHaveTextContent('2');
+
+      fireEvent.click(screen.getByTestId('explore-more-filters'));
+
+      expect(
+        await screen.findByTestId('more-filters-item-tags.tagFQN')
+      ).toHaveTextContent('Tag');
+      expect(
+        screen.getByTestId('more-filters-item-service.name')
+      ).toBeInTheDocument();
+    });
+
+    it('opens a filter picked from the menu on the bar and fetches its options', async () => {
+      render(<ExploreQuickFilters {...cappedProps} />);
+
+      fireEvent.click(screen.getByTestId('explore-more-filters'));
+      fireEvent.click(
+        await screen.findByTestId('more-filters-item-tags.tagFQN')
+      );
+
+      expect(screen.getByTestId('is-open-tags.tagFQN')).toHaveTextContent(
+        'true'
+      );
+      expect(screen.getByTestId('is-open-owner.displayName')).toHaveTextContent(
+        'undefined'
+      );
+      expect(screen.getByTestId('explore-more-filters')).toHaveTextContent('1');
+
+      await waitFor(() => expect(getAggregationOptions).toHaveBeenCalled());
+    });
+
+    it('moves focus to a filter picked from the menu', async () => {
+      render(<ExploreQuickFilters {...cappedProps} />);
+
+      fireEvent.click(screen.getByTestId('explore-more-filters'));
+      fireEvent.click(
+        await screen.findByTestId('more-filters-item-tags.tagFQN')
+      );
+
+      await waitFor(() =>
+        expect(screen.getByTestId('search-dropdown-tags.tagFQN')).toHaveFocus()
+      );
+    });
+
+    it('returns a filter closed without a value to the menu', async () => {
+      render(<ExploreQuickFilters {...cappedProps} />);
+
+      fireEvent.click(screen.getByTestId('explore-more-filters'));
+      fireEvent.click(
+        await screen.findByTestId('more-filters-item-tags.tagFQN')
+      );
+      fireEvent.click(screen.getByTestId('onClose-tags.tagFQN'));
+
+      expect(
+        screen.queryByTestId('search-dropdown-tags.tagFQN')
+      ).not.toBeInTheDocument();
+      expect(screen.getByTestId('explore-more-filters')).toHaveTextContent('2');
+    });
+
+    it('keeps a filter past the cap on the bar while it has a value', () => {
+      render(
+        <ExploreQuickFilters
+          {...cappedProps}
+          fields={mockFields.map((field) =>
+            field.key === 'tags.tagFQN'
+              ? { ...field, value: [{ key: 'PII.Sensitive', label: 'PII' }] }
+              : field
+          )}
+        />
+      );
+
+      expect(
+        screen.getByTestId('search-dropdown-tags.tagFQN')
+      ).toBeInTheDocument();
+      expect(screen.getByTestId('explore-more-filters')).toHaveTextContent('1');
+    });
+
+    it('lists extra menu items and runs their action', async () => {
+      const onSelect = jest.fn();
+
+      render(
+        <ExploreQuickFilters
+          {...mockProps}
+          moreFilterItems={[
+            { key: 'extension', label: 'Custom Properties', onSelect },
+          ]}
+        />
+      );
+
+      fireEvent.click(screen.getByTestId('explore-more-filters'));
+      fireEvent.click(await screen.findByTestId('more-filters-item-extension'));
+
+      expect(onSelect).toHaveBeenCalledTimes(1);
+    });
+
+    it('renders no More filters menu without a cap or extra items', () => {
+      render(<ExploreQuickFilters {...mockProps} />);
+
+      expect(
+        screen.queryByTestId('explore-more-filters')
+      ).not.toBeInTheDocument();
     });
   });
 });

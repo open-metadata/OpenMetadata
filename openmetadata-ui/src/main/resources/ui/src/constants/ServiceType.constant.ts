@@ -360,6 +360,7 @@ export const SERVICE_TYPE_WITH_DISPLAY_NAME = new Map<string, string>([
   [PipelineServiceType.KafkaConnect, 'Kafka Connect'],
   [DatabaseServiceType.SapERP, 'SAP ERP'],
   [DatabaseServiceType.SapHana, 'SAP HANA'],
+  [DatabaseServiceType.SapS4HanaApplication, 'SAP S/4HANA Application'],
   [DatabaseServiceType.UnityCatalog, 'Unity Catalog'],
   [PipelineServiceType.DataFactory, 'Data Factory'],
   [PipelineServiceType.DBTCloud, 'DBT Cloud'],

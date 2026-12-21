@@ -17,6 +17,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import org.openmetadata.service.search.security.DataInsightSnapshotPolicy;
+import org.openmetadata.service.search.security.IndexFieldPresence;
 import org.openmetadata.service.security.listaccess.RowPredicate;
 import org.openmetadata.service.security.listaccess.RowPredicate.And;
 import org.openmetadata.service.security.listaccess.RowPredicate.Approx;
@@ -36,16 +37,26 @@ public record ReadPolicy(
     RowPredicate rows,
     Set<String> hiddenFields,
     boolean exact,
-    DataInsightSnapshotPolicy.Rewrite snapshot) {
+    DataInsightSnapshotPolicy.Rewrite snapshot,
+    IndexFieldPresence fieldPresence) {
   public static final ReadPolicy UNRESTRICTED = new ReadPolicy(RowPredicate.TRUE, Set.of(), true);
 
   public ReadPolicy {
     rows = Objects.requireNonNull(rows, "rows");
     hiddenFields = Set.copyOf(Objects.requireNonNull(hiddenFields, "hiddenFields"));
+    fieldPresence = fieldPresence == null ? IndexFieldPresence.MAPPED : fieldPresence;
   }
 
   public ReadPolicy(RowPredicate rows, Set<String> hiddenFields, boolean exact) {
-    this(rows, hiddenFields, exact, null);
+    this(rows, hiddenFields, exact, null, IndexFieldPresence.MAPPED);
+  }
+
+  public ReadPolicy(
+      RowPredicate rows,
+      Set<String> hiddenFields,
+      boolean exact,
+      DataInsightSnapshotPolicy.Rewrite snapshot) {
+    this(rows, hiddenFields, exact, snapshot, IndexFieldPresence.MAPPED);
   }
 
   /** Whether this policy reads the Data Insights snapshot copy with its own rewrite. */
@@ -75,7 +86,7 @@ public record ReadPolicy(
   /** The same policy with every context-memory leaf listing memories through {@code anchors}. */
   public ReadPolicy withMemoryListingAnchors(Set<String> anchors) {
     Objects.requireNonNull(anchors, "anchors");
-    return new ReadPolicy(withAnchors(rows, anchors), hiddenFields, exact, snapshot);
+    return new ReadPolicy(withAnchors(rows, anchors), hiddenFields, exact, snapshot, fieldPresence);
   }
 
   private static Optional<ContextMemoryVisibleTo> findMemoryLeaf(RowPredicate predicate) {

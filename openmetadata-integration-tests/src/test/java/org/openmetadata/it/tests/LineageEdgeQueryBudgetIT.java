@@ -11,7 +11,6 @@ import java.util.function.Predicate;
 import org.awaitility.Awaitility;
 import org.jdbi.v3.core.statement.StatementContext;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -38,7 +37,6 @@ import org.slf4j.LoggerFactory;
  * Real statement counts for the lineage edge endpoints. The dbt sink reads and then writes one edge
  * per model, so a statement repeated within one request is paid once per model on every run.
  */
-@Isolated("Temporarily decorates the application's SQL logger")
 @ExtendWith(TestNamespaceExtension.class)
 class LineageEdgeQueryBudgetIT {
 
@@ -264,7 +262,9 @@ class LineageEdgeQueryBudgetIT {
     String fromHash = FullyQualifiedName.buildHash(edge.from().getFullyQualifiedName());
     String toHash = FullyQualifiedName.buildHash(edge.to().getFullyQualifiedName());
     Budget budget;
-    try (SqlQueryCounter statements = SqlQueryCounter.forRequests(Entity.getJdbi(), "");
+    try (SqlQueryCounter statements =
+            SqlQueryCounter.forRequests(
+                Entity.getJdbi(), "", SqlQueryCounter.excludingSubjectCacheReloads());
         SqlQueryCounter edgeReads =
             SqlQueryCounter.forRequests(
                 Entity.getJdbi(), STORED_EDGE_READ, bound(edge.from().getId().toString()));

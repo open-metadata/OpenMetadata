@@ -68,6 +68,7 @@ import {
   isOntologyReviewTask,
 } from '../../../../../utils/TaskUtils';
 import { showErrorToast } from '../../../../../utils/ToastUtils';
+import { isTaskAboutEntity } from '../../../../ActivityFeed/ActivityFeedTab/ActivityFeedTab.utils';
 import CommentComposer from '../../../../common/CommentComposer/CommentComposer';
 import NoDataPlaceholder from '../../../../common/EmptyPlaceholder/NoDataPlaceholder';
 import TaskReviewVotes from '../../../../Entity/Task/TaskReviewVotes/TaskReviewVotes';
@@ -125,6 +126,8 @@ const TRANSITION_SYNC_INTERVALS_MS = [1000, 3000];
 
 export interface TaskDetailPanelProps {
   taskId: string;
+  // An asset-denied deep link can show only the matching task and its own reference.
+  restrictedAsset?: { type: string; fullyQualifiedName: string };
   // The list row, used as header fallback while the full task loads.
   fallbackTask?: Task;
   // Fired when a transition is applied and the task may leave its bucket.
@@ -369,8 +372,28 @@ const TaskUnavailable = ({
   );
 };
 
+function getTaskForAsset(
+  task: Task | undefined,
+  taskId: string,
+  restrictedAsset: TaskDetailPanelProps['restrictedAsset']
+) {
+  if (!restrictedAsset || !task) {
+    return task;
+  }
+
+  return task.id === taskId &&
+    isTaskAboutEntity(
+      task,
+      restrictedAsset.type,
+      restrictedAsset.fullyQualifiedName
+    )
+    ? task
+    : undefined;
+}
+
 const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   taskId,
+  restrictedAsset,
   fallbackTask,
   onResolved,
   onTaskUpdated,
@@ -386,7 +409,8 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   const currentUserIds = useCurrentUserIds();
   const { getContributions } = useApplicationsProvider();
   const ReviewPanel = ontologyExplorerClassBase.getReviewPanel();
-  const [task, setTask] = useState<Task | undefined>(fallbackTask);
+  const [loadedTask, setTask] = useState<Task | undefined>(fallbackTask);
+  const task = getTaskForAsset(loadedTask, taskId, restrictedAsset);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<AxiosError>();
   const [readyReviewTask, setReadyReviewTask] = useState<string>();
@@ -423,6 +447,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   const [formAction, setFormAction] = useState<TaskResolveAction>();
   const [formSchema, setFormSchema] = useState<TaskFormSchema>();
 
+  const isRestricted = Boolean(restrictedAsset);
   const loadTask = useCallback(async () => {
     setIsLoading(true);
     let result: Task | undefined;
@@ -434,6 +459,10 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
       result = res.data;
     } catch (error) {
       setLoadError(error as AxiosError);
+      if (isRestricted) {
+        setTask(undefined);
+        setLoadedTaskId(undefined);
+      }
       if (hasTaskRef.current) {
         showErrorToast(error as AxiosError);
       }
@@ -442,7 +471,7 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     }
 
     return result;
-  }, [taskId]);
+  }, [isRestricted, taskId]);
 
   // Reload the task, then notify the list so its comment-count badge re-syncs.
   const handleCommentMutated = useCallback(async () => {
@@ -862,7 +891,10 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
     [task, handleCommentMutated]
   );
 
-  const { about, isLoading: isAboutLoading } = useTaskAboutEntity(task);
+  const { about, isLoading: isAboutLoading } = useTaskAboutEntity(
+    task,
+    !isRestricted
+  );
 
   // Rendered as a helper so the modal's optional-label fallbacks do not push
   // the component's cyclomatic complexity over the lint threshold — the
@@ -887,6 +919,10 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
       />
     );
   };
+
+  if (loadedTask !== task) {
+    return <PermissionPlaceholder />;
+  }
 
   if (!task || !descriptor) {
     return isLoading ? (
@@ -917,19 +953,21 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   ) : null;
   const LegacyPanel = contribution?.component;
   const renderDetails = () => {
-    if (isOntologyReviewTask(task) && ReviewPanel) {
+    if (!isRestricted && isOntologyReviewTask(task) && ReviewPanel) {
       return <ReviewPanel task={task} onReadyChange={handleReviewReady} />;
     }
 
     return (
       <>
-        <TaskAssetCard
-          StatTiles={contribution?.stats}
-          about={about}
-          isLoading={isAboutLoading}
-          task={task}
-        />
-        {LegacyPanel ? (
+        {!isRestricted && (
+          <TaskAssetCard
+            StatTiles={contribution?.stats}
+            about={about}
+            isLoading={isAboutLoading}
+            task={task}
+          />
+        )}
+        {LegacyPanel && !isRestricted ? (
           <LegacyPanel id={task.id} task={task} />
         ) : (
           <TaskDetailSummary

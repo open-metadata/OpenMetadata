@@ -15,7 +15,10 @@ import { migratedTo } from '../../constant/migration';
 import { test } from '../../support/fixtures/base';
 import { createNewPage, redirectToHomePage } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
-import { clickUpdateButtonIfVisible } from '../../utils/explore';
+import {
+  clickUpdateButtonIfVisible,
+  openExploreQuickFilter,
+} from '../../utils/explore';
 import {
   createApiEndpointEntity,
   createContainerEntity,
@@ -228,7 +231,7 @@ test.describe('API Endpoint Entity Summary Panel - Nested columns with duplicate
         value: apiService.service.name,
       });
       // Interact with Service dropdown
-      await page.getByTestId('search-dropdown-Service').click();
+      await openExploreQuickFilter(page, 'Service');
       await page.getByTestId('search-input').fill(apiService.service.name);
       await serviceSearchResponse;
       const filteredSearchResponse = page.waitForResponse(
