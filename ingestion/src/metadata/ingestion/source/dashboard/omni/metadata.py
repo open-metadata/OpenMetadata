@@ -51,6 +51,7 @@ from metadata.generated.schema.type.entityReferenceList import EntityReferenceLi
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
 from metadata.ingestion.models.barrier import Barrier
+from metadata.ingestion.models.delete_entity import DeleteEntity
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.source.dashboard.dashboard_service import DashboardServiceSource
@@ -170,6 +171,21 @@ class OmniSource(DashboardServiceSource):
                     self._topic_name_index[key].append(topic)
                 for key in self._topic_alias_keys(topic):
                     self._topic_alias_index[key].append(topic)
+        # A per-kind ``modelKind`` request (e.g. ``SHARED_EXTENSION``) or a
+        # model's YAML read that failed leaves the seen-set partial. Mark the
+        # listing failed so ``mark_datamodels_as_deleted`` skips the soft-delete
+        # step -- otherwise the missing models would be deleted even though they
+        # still exist on the server. Only do this when we actually indexed topics:
+        # an empty seen-set (no models fetched at all, or every model's YAML read
+        # failed) is already safe -- the base class's ``allow_empty_seen`` guard
+        # prevents deletion -- and marking it failed would skip the base-class call
+        # entirely. ``is True`` avoids a truthy ``MagicMock`` client (which
+        # attributes every access) falsely marking the listing failed. The listing
+        # is marked complete once every data model has been yielded (in
+        # ``_yield_bulk_datamodel_lineage``), not here -- mirroring PowerBI, which
+        # confirms the listing at the end of the data-model stage.
+        if self.topics and getattr(self.client, "models_listing_failed", False) is True:
+            self.datamodel_listing.mark_failed()
         logger.info("Fetched %d Omni topics across models", len(self.topics))
         if self.source_config.includeOwners:
             self._load_owner_emails()
@@ -216,19 +232,38 @@ class OmniSource(DashboardServiceSource):
         yield from self.topics
         yield _DATAMODEL_LINEAGE_SENTINEL
 
+    def mark_datamodels_as_deleted(self) -> Iterable[Either[DeleteEntity]]:
+        """Skip stale data-model deletion when the semantic-model listing was incomplete.
+
+        A failed per-kind ``modelKind`` request (e.g. ``SHARED_EXTENSION``) yields a
+        partial seen-set. With ``markDeletedDataModels`` on, the server would
+        soft-delete every extension model not in the seen-set, even though they
+        still exist -- so we skip the delete step entirely in that case (mirroring
+        Looker and SSRS). The successful models already fetched are still ingested.
+        """
+        if self.source_config.markDeletedDataModels and self.datamodel_listing.has_failed:
+            logger.warning("Omni semantic-model listing was incomplete; not marking stale data models deleted.")
+            return
+        yield from super().mark_datamodels_as_deleted()
+
     @staticmethod
     def _datamodel_name(topic: OmniTopic) -> str:
         # Qualify by model so identically-named views/topics in different models do
         # not collide on the same data model FQN (and so lineage cannot misroute).
         return f"{topic.model_name or topic.model_id}.{topic.name}"
 
-    def _resolve_topic(self, table_ref: str | None) -> OmniTopic | None:
+    def _resolve_topic(self, table_ref: str | None, model_id: str | None = None) -> OmniTopic | None:
         """Resolve a tile's table/view reference to a single topic.
 
         Returns None when the reference is unknown or several data models share it
         (the same name in two models, or two topics of one model sitting on a base
         view that has no data model of its own), so we never attach lineage to the
         wrong data model.
+
+        When ``model_id`` is given (a tile carries its ``query.modelId``), the
+        match is scoped to that semantic model so a view name shared by a SHARED
+        model and its SHARED_EXTENSION resolves to the tile's own model instead of
+        being flagged ambiguous and dropping lineage.
         """
         if not table_ref:
             return None
@@ -240,6 +275,8 @@ class OmniSource(DashboardServiceSource):
         key = canonical_ref(table_ref)
         for index in (self._topic_name_index, self._topic_alias_index):
             matches: list[OmniTopic] = index.get(key) or []
+            if model_id is not None:
+                matches = [topic for topic in matches if topic.model_id == model_id]
             if len(matches) == 1:
                 return matches[0]
             if len(matches) > 1:
@@ -318,6 +355,14 @@ class OmniSource(DashboardServiceSource):
         Runs in the bulk data-model stage (before any dashboard is processed), so
         table lineage is emitted even for models/topics that no dashboard uses.
         """
+        # Every topic has been yielded, so the listing is complete -- mark it so
+        # an empty seen-set is sent as authoritative (``allowEmptySeenFqns=True``).
+        # Don't override a failure flag set during ``prepare`` or signal an
+        # incomplete listing (both per-kind requests failed): those runs must stay
+        # ambiguous. The ``is True`` guard mirrors ``prepare`` and keeps a truthy
+        # ``MagicMock`` client from marking the listing either way.
+        if not self.datamodel_listing.has_failed and getattr(self.client, "models_listing_failed", False) is not True:
+            self.datamodel_listing.mark_complete()
         # Persist the data models buffered by this stage before resolving them.
         yield Either(right=Barrier(reason="omni_datamodel_lineage_flush"))
         for db_service_prefix in self.get_db_service_prefixes() or [None]:
@@ -564,13 +609,25 @@ class OmniSource(DashboardServiceSource):
         """
         if not tile.query:
             return
+        # ``query.modelId`` can be a WORKBOOK id, while the ingested topics
+        # carry their SHARED/SHARED_EXTENSION model id. Resolve through
+        # ``baseModelId`` before filtering so a tile that names a workbook
+        # still links to its base model's data model (``getattr`` keeps tests
+        # that stub ``client`` working).
+        model_id = tile.modelId
+        if model_id is not None:
+            resolver = getattr(self.client, "resolve_base_model_id", None)
+            if callable(resolver):
+                resolved = resolver(model_id)
+                if isinstance(resolved, str):
+                    model_id = resolved
         refs = [tile.query.table]
         refs.extend(field.split(".")[0] for field in tile.query.fields or [] if "." in field)
         # Distinct references can resolve to the same data model (a bare view name
         # and its schema-qualified handle), so dedupe on what they resolve to.
         seen: set[str] = set()
         for ref in refs:
-            topic = self._resolve_topic(ref) if ref else None
+            topic = self._resolve_topic(ref, model_id=model_id) if ref else None
             if not topic or self._datamodel_name(topic) in seen:
                 continue
             seen.add(self._datamodel_name(topic))
