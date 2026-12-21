@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 
-import { Page } from '@playwright/test';
+import { Page, Response } from '@playwright/test';
 import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { Domain } from '../../support/domain/Domain';
@@ -46,6 +46,10 @@ const test = base.extend<{
   },
 });
 
+const isDomainPatch = (domain: Domain) => (response: Response) =>
+  response.request().method() === 'PATCH' &&
+  response.url().includes(`/api/v1/domains/${domain.responseData.id}`);
+
 test.describe('Domain Owner Management', () => {
   test('Add owner to domain via UI', async ({ page }) => {
     // Same reasoning as `Add expert to domain via UI` — allow room for the
@@ -62,15 +66,12 @@ test.describe('Domain Owner Management', () => {
       await sidebarClick(page, SidebarItem.DOMAIN);
       await selectDomain(page, domain.data);
 
-      // Click add owner button
       await page.getByTestId('add-owner').click();
 
-      // Wait for popover to appear
       await page.getByTestId('select-owner-tabs').waitFor({
         state: 'visible',
       });
 
-      // Switch to Users tab
       await page.getByRole('tab', { name: 'Users' }).click();
       await waitForAllLoadersToDisappear(page);
 
@@ -112,17 +113,15 @@ test.describe('Domain Owner Management', () => {
       await ownerItem.waitFor({ state: 'visible', timeout: 5000 });
       await ownerItem.click();
 
-      // Click update button and wait for patch
-      const patchRes = page.waitForResponse('/api/v1/domains/*');
-      await page.getByTestId('selectable-list-update-btn').click();
-      await patchRes;
+      await Promise.all([
+        page.waitForResponse(isDomainPatch(domain)),
+        page.getByTestId('selectable-list-update-btn').click(),
+      ]);
 
-      // Wait for popover to close
       await page.getByTestId('select-owner-tabs').waitFor({
         state: 'detached',
       });
 
-      // Verify owner was added by checking that edit-owner button now appears
       await expect(page.getByTestId('edit-owner')).toBeVisible({
         timeout: 10000,
       });
@@ -148,7 +147,6 @@ test.describe('Domain Owner Management', () => {
     try {
       await domain.create(apiContext);
 
-      // Add owner via API
       await domain.patch({
         apiContext,
         patchData: [
@@ -176,25 +174,21 @@ test.describe('Domain Owner Management', () => {
         page.getByTestId('owner-link').filter({ visible: true })
       ).not.toHaveCount(0);
 
-      // Click edit owner button
       await page.getByTestId('edit-owner').click();
 
-      // Wait for popover to appear
       await page.getByTestId('select-owner-tabs').waitFor({
         state: 'visible',
       });
 
-      // Switch to Users tab
       await page.getByRole('tab', { name: 'Users' }).click();
       await waitForAllLoadersToDisappear(page);
 
-      // Click clear all button to remove all owners
       await page.getByTestId('clear-all-button').click();
 
-      // Click update button and wait for patch
-      const patchRes = page.waitForResponse('/api/v1/domains/*');
-      await page.getByTestId('selectable-list-update-btn').click();
-      await patchRes;
+      await Promise.all([
+        page.waitForResponse(isDomainPatch(domain)),
+        page.getByTestId('selectable-list-update-btn').click(),
+      ]);
 
       // Verify add owner button is visible (owner was removed)
       await expect(page.getByTestId('add-owner')).toBeVisible();
@@ -270,9 +264,10 @@ test.describe('Domain Expert Management', () => {
       await expertItem.click();
 
       // Click update button and wait for patch (multiSelect is true by default)
-      const patchRes = page.waitForResponse('/api/v1/domains/*');
-      await page.getByTestId('selectable-list-update-btn').click();
-      await patchRes;
+      await Promise.all([
+        page.waitForResponse(isDomainPatch(domain)),
+        page.getByTestId('selectable-list-update-btn').click(),
+      ]);
 
       // Verify expert is displayed (UI shows displayName, not username)
       await expect(
@@ -297,13 +292,11 @@ test.describe('Domain Style Editing', () => {
       await sidebarClick(page, SidebarItem.DOMAIN);
       await selectDomain(page, domain.data);
 
-      // Click manage button to open dropdown
       await page.getByTestId('manage-button').click();
 
       // Click on Style option - it's rendered via ManageButtonItemLabel with id="edit-style-button"
       await page.getByTestId('edit-style-button').click();
 
-      // Wait for modal to appear
       await expect(
         page.getByRole('dialog').filter({ hasNot: page.getByRole('menu') })
       ).toBeVisible();
@@ -314,15 +307,10 @@ test.describe('Domain Style Editing', () => {
         'https://example.com/icon.png'
       );
 
-      const patchRes = page.waitForResponse(
-        (response) =>
-          response
-            .url()
-            .includes(`/api/v1/domains/${domain.responseData.id}`) &&
-          response.request().method() === 'PATCH'
-      );
-      await page.getByRole('button', { name: 'Save' }).click();
-      const patched = await patchRes;
+      const [patched] = await Promise.all([
+        page.waitForResponse(isDomainPatch(domain)),
+        page.getByRole('button', { name: 'Save' }).click(),
+      ]);
 
       expect(patched.status()).toBe(200);
       expect((await patched.json()).style?.iconURL).toBe(

@@ -221,7 +221,6 @@ test.describe('Domains', () => {
         await expect(deleteButton).toBeVisible();
         await deleteButton.click();
 
-        // Verify delete modal is visible
         await expect(page.getByTestId('delete-modal')).toBeVisible();
 
         const deleteRes = page.waitForResponse('/api/v1/domains/*');
@@ -415,7 +414,6 @@ test.describe('Domains', () => {
 
       await waitForAllLoadersToDisappear(page);
 
-      // Navigate to subdomain and verify
       const subDomainCard = page.getByTestId(subDomain.data.name);
       await expect(subDomainCard).toBeVisible();
 
@@ -453,15 +451,31 @@ test.describe('Domains', () => {
       );
 
       await sidebarClick(page, SidebarItem.DOMAIN);
-
       await selectDomain(page, domain.data);
+      await page.getByTestId('subdomains').getByText('Sub Domains').click();
+      await waitForAllLoadersToDisappear(page);
 
+      const subDomainPageRes = page.waitForResponse('/api/v1/domains/name/*');
+      await page.getByTestId(subDomain.data.name).click();
+      const subDomainFqn = (await (await subDomainPageRes).json())
+        .fullyQualifiedName;
+      await verifyDomain(page, subDomain.data, domain.data, false);
+
+      const nestedCreateRes = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/v1/domains') &&
+          response.request().method() === 'POST'
+      );
       const subDomainApiRes1 = page.waitForResponse(
         '/api/v1/search/query?q=&index=domain&from=0&size=15&deleted=false*'
       );
 
-      // Create new sub domain under the existing sub domain
       await createSubDomain(page, nestedSubDomain.data);
+
+      const nested = await (await nestedCreateRes).json();
+      expect(nested.fullyQualifiedName.startsWith(`${subDomainFqn}.`)).toBe(
+        true
+      );
 
       await subDomainApiRes1;
       await waitForAllLoadersToDisappear(page);
@@ -680,7 +694,6 @@ test.describe('Domains', () => {
       await waitForAllLoadersToDisappear(page);
       await selectDomain(page, domain.data);
 
-      // Verify tag is visible
       await expect(
         page.locator(
           `[data-testid="tag-${tag.responseData.fullyQualifiedName}"]`
@@ -993,11 +1006,9 @@ test.describe('Domain Rename Comprehensive Tests', () => {
       const subDomain2 = new SubDomain(subDomain1);
       await subDomain2.create(apiContext);
 
-      // Navigate to domain
       await sidebarClick(page, SidebarItem.DOMAIN);
       await selectDomain(page, domain.data);
 
-      // Navigate to subDomain1
       const subdomainSearchResponse1 = page.waitForResponse(
         (response) =>
           response.url().includes('/api/v1/search/query') &&
@@ -1042,14 +1053,11 @@ test.describe('Domain Rename Comprehensive Tests', () => {
       const subDomain2Card = page.getByTestId(subDomain2.data.name);
       await expect(subDomain2Card).toBeVisible();
 
-      // Navigate back to documentation tab for rename
       await page.getByTestId('documentation').click();
 
-      // Perform rename on subDomain1
       const newSubDomainName = `renamed-subdomain-${uuid()}`;
       await renameDomain(page, newSubDomainName);
 
-      // Verify subdomain name changed
       await expect(page.getByTestId('entity-header-name')).toContainText(
         newSubDomainName
       );
@@ -1086,7 +1094,6 @@ test.describe('Domain Rename Comprehensive Tests', () => {
         page.getByTestId('entity-header-display-name')
       ).toContainText(subDomain2.data.displayName);
 
-      // Navigate back to parent domain to verify it's unchanged
       await sidebarClick(page, SidebarItem.DOMAIN);
       await selectDomain(page, domain.data);
 
@@ -1132,15 +1139,12 @@ test.describe('Domain Rename Comprehensive Tests', () => {
       await domain.create(apiContext);
       currentDomainName = domain.responseData.name;
 
-      // Create subdomain
       subDomain = new SubDomain(domain);
       await subDomain.create(apiContext);
 
-      // Create data product
       dataProduct = new DataProduct([domain]);
       await dataProduct.create(apiContext);
 
-      // Add owner to domain
       await domain.patch({
         apiContext,
         patchData: [
@@ -1155,11 +1159,9 @@ test.describe('Domain Rename Comprehensive Tests', () => {
         ],
       });
 
-      // Navigate to domain and add assets
       await sidebarClick(page, SidebarItem.DOMAIN);
       await addAssetsToDomain(page, domain, assets);
 
-      // Navigate back to documentation to add tags
       await page.getByTestId('documentation').click();
 
       await addTagsAndGlossaryToDomain(page, {
@@ -1181,23 +1183,19 @@ test.describe('Domain Rename Comprehensive Tests', () => {
         page.getByTestId(ownerUser.responseData.displayName)
       ).toBeVisible();
 
-      // Verify subdomain count
       await expect(
         page.getByTestId('subdomains').getByTestId('count')
       ).toContainText('1');
 
-      // Verify data products count
       await expect(
         page.getByTestId('data_products').getByTestId('count')
       ).toContainText('1');
 
-      // Perform rename
       const newDomainName = `renamed-comprehensive-${uuid()}`;
       await renameDomain(page, newDomainName);
 
       currentDomainName = newDomainName;
 
-      // Verify domain name changed
       await expect(page.getByTestId('entity-header-name')).toContainText(
         newDomainName
       );
@@ -1332,12 +1330,10 @@ test.describe('Domains Rbac', () => {
       await setupAssetsForDomain(page);
 
     await test.step('Assign assets to domains', async () => {
-      // Add assets to domain 1
       await redirectToHomePage(page);
       await sidebarClick(page, SidebarItem.DOMAIN);
       await addAssetsToDomain(page, domain1, domainAssset1);
 
-      // Add assets to domain 2
       await redirectToHomePage(page);
       await sidebarClick(page, SidebarItem.DOMAIN);
       await addAssetsToDomain(page, domain2, domainAssset2);

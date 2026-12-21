@@ -89,39 +89,31 @@ test.describe('Data Product Rename', () => {
   }) => {
     test.slow();
 
-    // Navigate to data product
     await sidebarClick(page, SidebarItem.DATA_PRODUCT);
     await selectDataProduct(page, dataProduct.responseData);
 
-    // Add asset to data product
     await addAssetsToDataProduct(
       page,
       dataProduct.responseData.fullyQualifiedName ?? '',
       [table]
     );
 
-    // Verify asset is added
     await checkAssetsCount(page, 1);
 
-    // Store new name for rename
     const newName = `renamed-${uuid()}`;
 
-    // Click manage button to open rename modal
     await page.getByTestId('manage-button').click();
     await page
       .getByRole('menuitem', { name: /Rename.*Name/ })
       .getByTestId('rename-button')
       .click();
 
-    // Wait for modal to appear
     await expect(page.getByTestId('header')).toContainText('Edit Name');
 
-    // Clear and enter new name
     const nameInput = page.locator('input[id="name"]');
     await nameInput.clear();
     await nameInput.fill(newName);
 
-    // Save the rename
     const patchResponse = page.waitForResponse(
       (response) =>
         response.url().includes('/api/v1/dataProducts/') &&
@@ -136,15 +128,12 @@ test.describe('Data Product Rename', () => {
     });
 
     // Verify the data product header shows the new name (use first() as there may be multiple elements)
-    await expect(
-      page.getByTestId('entity-header-display-name').filter({ visible: true })
-    ).not.toHaveCount(0);
+    await expect(page.getByTestId('entity-header-name')).toContainText(newName);
 
     // Update the data product response data for cleanup
     dataProduct.responseData.name = newName;
     dataProduct.responseData.fullyQualifiedName = `"${newName}"`;
 
-    // Verify assets are still associated with the renamed data product
     await page.getByTestId('assets').click();
     await checkAssetsCount(page, 1);
 
@@ -160,13 +149,11 @@ test.describe('Data Product Rename', () => {
       fqn: tableFqn ?? '',
     });
 
-    // Navigate back to data product and verify assets tab still shows the asset
     await page.goBack({ waitUntil: 'domcontentloaded' });
 
     await page.getByTestId('assets').click();
     await checkAssetsCount(page, 1);
 
-    // Verify the asset card is still visible
     await expect(
       page.locator(`[data-testid="table-data-card_${tableFqn}"]`)
     ).toBeVisible();
@@ -184,20 +171,17 @@ test.describe('Data Product Rename', () => {
     try {
       await redirectToHomePage(page);
 
-      // Navigate to data product
       await sidebarClick(page, SidebarItem.DATA_PRODUCT);
       await selectDataProduct(page, testDataProduct.responseData);
 
       const newDisplayName = `Updated Display Name ${uuid()}`;
 
-      // Click manage button to open rename modal
       await page.getByTestId('manage-button').click();
       await page
         .getByRole('menuitem', { name: /Rename.*Name/ })
         .getByTestId('rename-button')
         .click();
 
-      // Wait for modal to appear
       await expect(page.getByTestId('header')).toContainText('Edit Name');
 
       // Only update display name, keep the actual name
@@ -220,7 +204,6 @@ test.describe('Data Product Rename', () => {
       // Verify the URL hasn't changed (name unchanged, only display name updated)
       await expect(page).toHaveURL(urlBeforeSave);
 
-      // Verify the display name is updated in the header
       await expect(
         page.getByTestId('entity-header-display-name')
       ).toContainText(newDisplayName);

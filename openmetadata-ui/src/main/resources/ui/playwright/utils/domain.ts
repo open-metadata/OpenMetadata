@@ -760,7 +760,6 @@ export const verifyDomain = async (
     domain.domainType
   );
 
-  // Check breadcrumbs
   if (!isDomain && parentDomain) {
     await expect(
       page.getByRole('link', { name: parentDomain.fullyQualifiedName })
@@ -1188,7 +1187,6 @@ export const addTagsAndGlossaryToDomain = async (
       .includes(`/api/v1/${isDomain ? 'domains' : 'dataProducts'}/`) &&
     response.request().method() === 'PATCH';
 
-  // Add classification tag via ClassificationTagPicker
   const tagsContainer = '[data-testid="tags-container"]';
   const trigger = page.locator(`${tagsContainer} [data-testid="add-tag"]`);
 

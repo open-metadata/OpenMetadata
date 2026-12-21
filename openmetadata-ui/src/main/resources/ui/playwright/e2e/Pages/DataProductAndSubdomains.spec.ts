@@ -57,7 +57,6 @@ test.describe('Data Product Comprehensive Tests', () => {
       await page.keyboard.press('Meta+A');
       await page.keyboard.type('Updated data product description');
 
-      // Save using the modal's Save button
       const patchRes = page.waitForResponse('/api/v1/dataProducts/*');
       await page.getByRole('button', { name: 'Save' }).click();
       await patchRes;
@@ -93,11 +92,9 @@ test.describe('Multiple Subdomains Tests', () => {
       const subDomain = new SubDomain(domain);
       await subDomain.create(apiContext);
 
-      // Create data product under subdomain
       const dp = new DataProduct([], undefined, [subDomain]);
       await dp.create(apiContext);
 
-      // Navigate to subdomain
       const subDomainFqn = subDomain.responseData.fullyQualifiedName;
       await page.goto(`/domain/${encodeURIComponent(subDomainFqn!)}`, {
         waitUntil: 'domcontentloaded',

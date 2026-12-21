@@ -18,7 +18,7 @@ import { SubDomain } from '../../support/domain/SubDomain';
 import { TableClass } from '../../support/entity/TableClass';
 import { UserClass } from '../../support/user/UserClass';
 import { performAdminLogin } from '../../utils/admin';
-import { getApiContext, redirectToExplorePage } from '../../utils/common';
+import { getApiContext, redirectToExplorePage, uuid } from '../../utils/common';
 import {
   assignDomainToEntity,
   clearPersistedDomain,
@@ -69,8 +69,19 @@ test.describe('Domain Filter - User Behavior Tests', () => {
   }) => {
     const { afterAction, apiContext } = await getApiContext(page);
 
-    const engineeringDomain = new Domain();
-    const engineering123Domain = new Domain();
+    // One name extends the other without a dot: a bare prefix match on the
+    // picked FQN would wrongly include the second domain's assets.
+    const prefix = `PW_Engineering_${uuid()}`;
+    const domainNamed = (name: string) =>
+      new Domain({
+        name,
+        displayName: name,
+        description: 'playwright domain description',
+        domainType: 'Aggregate',
+        fullyQualifiedName: name,
+      });
+    const engineeringDomain = domainNamed(prefix);
+    const engineering123Domain = domainNamed(`${prefix}123`);
 
     const engineeringTable = new TableClass();
     const engineering123Table = new TableClass();
