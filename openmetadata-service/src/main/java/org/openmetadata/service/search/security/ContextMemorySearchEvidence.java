@@ -47,19 +47,19 @@ public final class ContextMemorySearchEvidence {
   private final BiFunction<SecurityContext, List<EntityReference>, Set<UUID>> viewableIds;
 
   /** Search readers can outlive the authorizer installed at startup. */
-  public ContextMemorySearchEvidence(Supplier<Authorizer> authorizer) {
+  public ContextMemorySearchEvidence(final Supplier<Authorizer> authorizer) {
     this(
         (securityContext, references) ->
             new ViewPermissionFilter(authorizer.get()).viewableIds(securityContext, references));
   }
 
   ContextMemorySearchEvidence(
-      BiFunction<SecurityContext, List<EntityReference>, Set<UUID>> viewableIds) {
+      final BiFunction<SecurityContext, List<EntityReference>, Set<UUID>> viewableIds) {
     this.viewableIds = viewableIds;
   }
 
   /** Search hits arrive as JSON strings. Typed responses carry entity hierarchies. */
-  public Response redact(Response response, SubjectContext subject) {
+  public Response redact(final Response response, final SubjectContext subject) {
     Response result = response;
     if (subject != null
         && !subject.isAdmin()
@@ -76,7 +76,9 @@ public final class ContextMemorySearchEvidence {
   }
 
   public void redactVectorHits(
-      List<Map<String, Object>> hits, SubjectContext subject, boolean fileMemories) {
+      final List<Map<String, Object>> hits,
+      final SubjectContext subject,
+      final boolean fileMemories) {
     if (subject != null && !subject.isAdmin()) {
       final List<VectorReferences> groups = new ArrayList<>();
       for (final Map<String, Object> hit : hits) {
@@ -95,7 +97,7 @@ public final class ContextMemorySearchEvidence {
     }
   }
 
-  private static List<ArrayNode> groupsInResponse(JsonNode root) {
+  private static List<ArrayNode> groupsInResponse(final JsonNode root) {
     final List<ArrayNode> groups = new ArrayList<>();
     for (final JsonNode hit : root.findParents(SOURCE)) {
       final JsonNode source = hit.path(SOURCE);
@@ -109,7 +111,7 @@ public final class ContextMemorySearchEvidence {
     return groups;
   }
 
-  private static boolean removeNestedEvidenceDetails(JsonNode root) {
+  private static boolean removeNestedEvidenceDetails(final JsonNode root) {
     boolean changed = false;
     for (final JsonNode candidate : root.findParents(NESTED)) {
       if (candidate instanceof ObjectNode hit
@@ -126,16 +128,16 @@ public final class ContextMemorySearchEvidence {
     return changed;
   }
 
-  private static boolean isMemoryNestedHit(JsonNode hit) {
+  private static boolean isMemoryNestedHit(final JsonNode hit) {
     final String index = normalizedIndex(hit);
     return index.isEmpty() || ContextMemorySearchVisibility.isMemoryListingIndex(index);
   }
 
-  private static String normalizedIndex(JsonNode hit) {
+  private static String normalizedIndex(final JsonNode hit) {
     return SearchClusterFitnessAnalyzer.stripRebuildSuffix(hit.path(INDEX).asText());
   }
 
-  private boolean redact(List<ArrayNode> groups, SubjectContext subject) {
+  private boolean redact(final List<ArrayNode> groups, final SubjectContext subject) {
     boolean changed = false;
     if (!groups.isEmpty()) {
       final SecurityContext securityContext =

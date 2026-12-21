@@ -118,11 +118,10 @@ never stored one), the id stays too.
 ## Amendment — 2026-12-17: search results use the same evidence visibility
 
 A caller's memory search results, including vector results and top hits, apply item 7 to
-`relatedEntities` before returning them. Keyword and vector search check the first 500 distinct
-Query IDs on a page in one ViewBasic batch to bound authorization work. References beyond that
-limit and projections lacking the identity needed for the decision keep only their available id
-and type. Nested evidence hits also keep only their available id and type. They omit auxiliary
-field and highlight payloads.
+`relatedEntities` before returning them. Keyword and vector search authorize all distinct Query IDs
+on a page in bounded ViewBasic batches of 500 to bound each authorization call. Projections lacking
+the identity needed for the decision keep only their available id and type. Nested evidence hits
+also keep only their available id and type. They omit auxiliary field and highlight payloads.
 The check runs after cache lookup and applies to documents already indexed. It applies to
 user-scoped reads even when search access control is disabled, as the evidence can carry
 information from another asset.

@@ -108,18 +108,26 @@ class ContextMemoryEvidenceAccessTest {
     final ArrayNode second = (ArrayNode) JsonUtils.valueToTree(List.of(overflow, batch.getFirst()));
     final List<Integer> batchSizes = new ArrayList<>();
 
-    assertFalse(
+    assertTrue(
         ContextMemoryEvidenceAccess.redactSearchReferences(
             List.of(first, second),
             references -> {
               batchSizes.add(references.size());
-              return references.stream().map(EntityReference::getId).collect(Collectors.toSet());
+              return references.stream()
+                  .map(EntityReference::getId)
+                  .filter(id -> !overflow.getId().equals(id))
+                  .collect(Collectors.toSet());
             }));
 
     assertEquals(List.of(500, 1), batchSizes);
     assertEquals(JsonUtils.valueToTree(batch.getLast()), first.get(499));
     assertEquals(JsonUtils.valueToTree(batch.getFirst()), second.get(1));
-    assertEquals(JsonUtils.valueToTree(overflow), second.get(0));
+    assertEquals(
+        JsonUtils.getObjectMapper()
+            .createObjectNode()
+            .put("id", overflow.getId().toString())
+            .put("type", Entity.QUERY),
+        second.get(0));
   }
 
   /**
