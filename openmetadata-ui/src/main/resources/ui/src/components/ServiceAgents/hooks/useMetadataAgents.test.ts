@@ -16,6 +16,7 @@ import { ServiceCategory } from '../../../enums/service.enum';
 import {
   IngestionPipeline,
   PipelineState,
+  PipelineStatus,
   PipelineType,
 } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import {
@@ -275,12 +276,14 @@ describe('classification status reconciliation', () => {
   const pipeline = (
     runId = 'run-1',
     state = PipelineState.Running,
-    processed = 98
+    processed = 98,
+    times: Pick<PipelineStatus, 'timestamp' | 'endDate'> = {}
   ): IngestionPipeline => ({
     ...buildPipeline('classification'),
     pipelineType: PipelineType.AutoClassification,
     pipelineStatuses: [
       {
+        ...times,
         runId,
         pipelineState: state,
         status: [
@@ -513,6 +516,49 @@ describe('classification status reconciliation', () => {
     expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
   });
 
+  it('refreshes a finished generic agent while a classification Error read is pending', async () => {
+    const read = holdStatusRead();
+    const metadata = buildPipeline('metadata_agent');
+    mockGetIngestionPipelineByFqn.mockResolvedValueOnce({
+      ...metadata,
+      pipelineStatuses: [
+        {
+          runId: 'run-1',
+          pipelineState: PipelineState.Success,
+          status: [{ name: 'Source', records: 10, warnings: 3 }],
+        },
+      ],
+    });
+    const fqn = 'testSnowflake.metadata_agent';
+    const { result } = renderAgentsHook([pipeline(), metadata]);
+    await act(async () => {
+      capturedOnEvent(buildEvent(fqn));
+      emit(ProgressUpdateType.Error, 101);
+      capturedOnEvent(
+        buildEvent(
+          fqn,
+          {},
+          {
+            timestamp: 1751500000001,
+            updateType: ProgressUpdateType.PipelineComplete,
+          }
+        )
+      );
+    });
+
+    const [classification, finishedMetadata] = result.current.agents;
+    await act(async () => {
+      read.reject(new Error('unavailable'));
+    });
+
+    expect(classification.status).toBe('failed');
+    expect(finishedMetadata).toMatchObject({
+      status: 'success',
+      assets: 10,
+      warnings: 3,
+    });
+  });
+
   it('uses the matching terminal status from an older list entry and preserves refreshed settings', async () => {
     const read = holdStatusRead();
     const { result, rerender } = renderAgentsHook([pipeline()]);
@@ -567,13 +613,18 @@ describe('classification status reconciliation', () => {
     const read = holdStatusRead();
     const { result, rerender } = renderAgentsHook([pipeline()]);
     act(() => {
+      emit(ProgressUpdateType.Discovery, 95, 'run-1', 0);
       emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
     });
     rerender({
-      pipelines: [pipeline('run-1', PipelineState.PartialSuccess, 97)],
+      pipelines: [
+        pipeline('run-1', PipelineState.PartialSuccess, 97, { endDate: 100 }),
+      ],
     });
     await act(async () => {
-      read.resolve(pipeline('run-1', PipelineState.Success, 100));
+      read.resolve(
+        pipeline('run-1', PipelineState.Success, 100, { endDate: 100 })
+      );
     });
 
     expect(result.current.agents[0]).toMatchObject({
@@ -589,6 +640,124 @@ describe('classification status reconciliation', () => {
       assets: 12,
     });
   });
+
+  it('hands off to a newer parent head and rejects a late discovery from the confirmed run', async () => {
+    const terminal = pipeline('run-1', PipelineState.PartialSuccess, 97, {
+      timestamp: 90,
+      endDate: 100,
+    });
+    const read = holdStatusRead();
+    const { result, rerender } = renderAgentsHook([pipeline()]);
+    act(() => {
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+    });
+    await act(async () => {
+      read.resolve(terminal);
+    });
+
+    const later = pipeline('run-2', PipelineState.Running, 12, {
+      timestamp: 110,
+    });
+    rerender({
+      pipelines: [
+        {
+          ...later,
+          pipelineStatuses: [
+            ...(later.pipelineStatuses ?? []),
+            ...(terminal.pipelineStatuses ?? []),
+          ],
+        },
+      ],
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'running',
+      currentRunId: 'run-2',
+      assets: 12,
+    });
+
+    // The superseded run can no longer be identified from the latest list.
+    rerender({ pipelines: [later] });
+    act(() => {
+      emit(ProgressUpdateType.Discovery, 120, 'run-1', 0);
+    });
+
+    expect(result.current.agents[0].currentRunId).toBe('run-2');
+  });
+
+  it('keeps the confirmed run when a known prior run leads the parent list', async () => {
+    const previous = pipeline('run-0', PipelineState.Success, 30, {
+      timestamp: 120,
+    });
+    const terminal = pipeline('run-1', PipelineState.PartialSuccess, 97, {
+      timestamp: 90,
+      endDate: 100,
+    });
+    const read = holdStatusRead();
+    const { result, rerender } = renderAgentsHook([previous]);
+    act(() => {
+      emit(ProgressUpdateType.Discovery, 90, 'run-1');
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+    });
+    rerender({
+      pipelines: [
+        {
+          ...previous,
+          pipelineStatuses: [
+            ...(previous.pipelineStatuses ?? []),
+            ...(terminal.pipelineStatuses ?? []),
+          ],
+        },
+      ],
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'partial',
+      currentRunId: 'run-1',
+      assets: 97,
+    });
+
+    await act(async () => {
+      read.reject(new Error('unavailable'));
+    });
+  });
+
+  it.each([100, undefined])(
+    'keeps the current attempt read when an earlier terminal row has endDate %s',
+    async (endDate) => {
+      const previousAttempt = pipeline('run-1', PipelineState.Failed, 12, {
+        timestamp: 80,
+        endDate,
+      });
+      const read = holdStatusRead();
+      const { result, rerender } = renderAgentsHook([previousAttempt]);
+      act(() => {
+        emit(ProgressUpdateType.Discovery, 110, 'run-1', 0);
+        emit(ProgressUpdateType.PipelineComplete, 120, 'run-1', 100);
+      });
+      rerender({ pipelines: [{ ...previousAttempt }] });
+      const beforeRead = result.current.agents[0];
+      await act(async () => {
+        read.resolve(
+          pipeline('run-1', PipelineState.PartialSuccess, 97, {
+            timestamp: 80,
+            endDate: 120,
+          })
+        );
+      });
+
+      expect(beforeRead).toMatchObject({
+        status: 'none',
+        currentRunId: 'run-1',
+        assets: 100,
+      });
+      expect(result.current.agents[0]).toMatchObject({
+        status: 'partial',
+        currentRunId: 'run-1',
+        assets: 97,
+      });
+    }
+  );
 
   it.each(['unavailable', 'wrong run', 'running', 'queued'])(
     'keeps a terminal parent status when the targeted read returns %s',

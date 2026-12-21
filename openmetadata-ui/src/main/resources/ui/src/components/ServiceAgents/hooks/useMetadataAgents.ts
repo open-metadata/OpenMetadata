@@ -18,6 +18,7 @@ import { ServiceCategory } from '../../../enums/service.enum';
 import {
   IngestionPipeline,
   PipelineState,
+  PipelineStatus,
 } from '../../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import {
   ProgressUpdateType,
@@ -43,6 +44,7 @@ interface LastRunEvent {
   updateType: ProgressUpdateType;
   supersededRunIds: string[];
   pendingStatusRead: boolean;
+  sameRunDiscoveryAt?: number;
 }
 
 const SUPERSEDED_RUN_LIMIT = 100;
@@ -119,6 +121,35 @@ const updateSupersededRunIds = (
     : superseded;
 };
 
+const getSameRunDiscoveryAt = (
+  agent: Agent,
+  lastEvent: LastRunEvent | undefined,
+  event: ServiceProgressEvent
+): number | undefined => {
+  if (
+    agent.isDatabaseAutoClassification &&
+    agent.currentRunId === event.runId &&
+    event.event.updateType === ProgressUpdateType.Discovery
+  ) {
+    return event.event.timestamp;
+  }
+
+  return lastEvent?.runId === event.runId
+    ? lastEvent.sameRunDiscoveryAt
+    : undefined;
+};
+
+const shouldWaitForStatusRead = (
+  agent: Agent,
+  lastEvent: LastRunEvent | undefined,
+  updateType: ProgressUpdateType
+): boolean =>
+  Boolean(
+    agent.isDatabaseAutoClassification &&
+      updateType === ProgressUpdateType.PipelineComplete &&
+      (agent.status === 'running' || lastEvent?.pendingStatusRead)
+  );
+
 const applyAgentProgressEvent = (
   agent: Agent,
   lastEvent: LastRunEvent | undefined,
@@ -170,24 +201,36 @@ const overlayProgress = (
   return { ...base, ...progress, recentRuns };
 };
 
-const getTerminalRun = (
+const getTerminalStatus = (
   pipeline: IngestionPipeline,
   fqn: string,
   runId: string | undefined,
-  serviceCategory: ServiceCategory
-): LiveProgress | undefined => {
+  sameRunDiscoveryAt?: number
+): PipelineStatus | undefined => {
   if (!runId || (pipeline.fullyQualifiedName ?? pipeline.name) !== fqn) {
     return undefined;
   }
-  const status = pipeline.pipelineStatuses?.find(
-    (status) =>
+
+  // The persisted row keeps its original start timestamp when the run ID is reused.
+  return pipeline.pipelineStatuses?.find((status) => {
+    const isCurrentAttempt =
+      sameRunDiscoveryAt === undefined ||
+      (status.endDate ?? -Infinity) >= sameRunDiscoveryAt;
+
+    return (
       status.runId === runId &&
       status.pipelineState !== undefined &&
-      TERMINAL_PIPELINE_STATES.has(status.pipelineState)
-  );
-  if (!status) {
-    return undefined;
-  }
+      TERMINAL_PIPELINE_STATES.has(status.pipelineState) &&
+      isCurrentAttempt
+    );
+  });
+};
+
+const getTerminalProgress = (
+  pipeline: IngestionPipeline,
+  status: PipelineStatus,
+  serviceCategory: ServiceCategory
+): LiveProgress => {
   const terminal = mapPipelineToAgent(
     { ...pipeline, pipelineStatuses: [status] },
     serviceCategory
@@ -200,10 +243,29 @@ const getTerminalRun = (
   };
 };
 
+const isLaterParentRun = (
+  base: Agent,
+  terminal: PipelineStatus,
+  current: Agent,
+  lastEvent: LastRunEvent
+): boolean => {
+  const isLater =
+    (base.lastRunAt ?? -Infinity) > (terminal.timestamp ?? Infinity);
+
+  return Boolean(
+    base.currentRunId &&
+      base.currentRunId !== terminal.runId &&
+      isLater &&
+      !isSupersededRun(current, lastEvent, base.currentRunId)
+  );
+};
+
 const mergePipelineProgress = (
   pipeline: IngestionPipeline,
   serviceCategory: ServiceCategory,
-  liveOverrides: Map<string, LiveProgress>
+  liveOverrides: Map<string, LiveProgress>,
+  currentAgents: Map<string, Agent>,
+  lastRunEvents: Map<string, LastRunEvent>
 ): Agent => {
   const base = mapPipelineToAgent(pipeline, serviceCategory);
   const live = liveOverrides.get(base.fqn);
@@ -213,25 +275,43 @@ const mergePipelineProgress = (
   if (live.status === 'running') {
     return overlayProgress(base, live);
   }
-  if (
-    base.currentRunId === live.currentRunId &&
-    isTerminalAgentStatus(base.status)
-  ) {
+  const lastEvent = lastRunEvents.get(base.fqn);
+  const status = getTerminalStatus(
+    pipeline,
+    base.fqn,
+    live.currentRunId,
+    lastEvent?.sameRunDiscoveryAt
+  );
+  if (!status) {
+    return overlayProgress(base, live);
+  }
+  if (status === pipeline.pipelineStatuses?.[0]) {
     liveOverrides.delete(base.fqn);
 
     return base;
   }
-  const terminal = getTerminalRun(
-    pipeline,
-    base.fqn,
-    live.currentRunId,
-    serviceCategory
-  );
-  if (terminal) {
-    liveOverrides.set(base.fqn, terminal);
-  }
+  const current = currentAgents.get(base.fqn);
+  const nextRunId = base.currentRunId;
+  if (
+    current &&
+    lastEvent &&
+    nextRunId &&
+    isLaterParentRun(base, status, current, lastEvent)
+  ) {
+    lastEvent.supersededRunIds = updateSupersededRunIds(
+      current,
+      lastEvent,
+      nextRunId
+    );
+    lastEvent.pendingStatusRead = false;
+    liveOverrides.delete(base.fqn);
 
-  return overlayProgress(base, terminal ?? live);
+    return base;
+  }
+  const terminal = getTerminalProgress(pipeline, status, serviceCategory);
+  liveOverrides.set(base.fqn, terminal);
+
+  return overlayProgress(base, terminal);
 };
 
 /**
@@ -286,8 +366,17 @@ export const useMetadataAgents = (
       ...pipelines,
       ...Array.from(discoveredPipelinesRef.current.values()),
     ];
+    const currentAgents = new Map(
+      agentsRef.current.map((agent) => [agent.fqn, agent])
+    );
     const nextAgents = merged.map((pipeline) =>
-      mergePipelineProgress(pipeline, serviceCategory, liveOverridesRef.current)
+      mergePipelineProgress(
+        pipeline,
+        serviceCategory,
+        liveOverridesRef.current,
+        currentAgents,
+        lastRunEventRef.current
+      )
     );
     agentsRef.current = nextAgents;
     setAgents(nextAgents);
@@ -302,12 +391,15 @@ export const useMetadataAgents = (
           fields: TabSpecificField.PIPELINE_STATUSES,
         });
         if (terminalEvent) {
-          terminal = getTerminalRun(
+          const status = getTerminalStatus(
             fresh,
             fqn,
             terminalEvent.runId,
-            serviceCategory
+            terminalEvent.sameRunDiscoveryAt
           );
+          if (status) {
+            terminal = getTerminalProgress(fresh, status, serviceCategory);
+          }
         } else {
           updated = mapPipelineToAgent(fresh, serviceCategory);
         }
@@ -406,7 +498,16 @@ export const useMetadataAgents = (
           lastEvent,
           event.runId
         ),
-        pendingStatusRead: Boolean(isClassification && isTerminal),
+        pendingStatusRead: shouldWaitForStatusRead(
+          currentAgent,
+          lastEvent,
+          event.event.updateType
+        ),
+        sameRunDiscoveryAt: getSameRunDiscoveryAt(
+          currentAgent,
+          lastEvent,
+          event
+        ),
       };
       lastRunEventRef.current.set(event.pipelineFqn, nextRunEvent);
 
@@ -422,7 +523,7 @@ export const useMetadataAgents = (
       agentsRef.current = nextAgents;
       setAgents(nextAgents);
 
-      if (nextRunEvent.pendingStatusRead) {
+      if (isClassification && isTerminal) {
         void refetchAgent(event.pipelineFqn, nextRunEvent).then(() => {
           nextRunEvent.pendingStatusRead = false;
           syncCompletedAgents();
