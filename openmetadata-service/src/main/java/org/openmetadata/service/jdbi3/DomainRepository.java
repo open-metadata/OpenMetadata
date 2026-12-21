@@ -729,7 +729,7 @@ public class DomainRepository extends EntityRepository<Domain> {
     // 500 ms EntityCacheRepair fires.
     List<CollectionDAO.EntityRelationshipRecord> domainAssets =
         EntityRepository.invalidateCacheForReferencersOf(
-            domain.getId(), Entity.DOMAIN, Relationship.HAS);
+            daoCollection, domain.getId(), Entity.DOMAIN, Relationship.HAS);
     // Closes after the domain's edges are deleted (or the delete failed and will roll back), so
     // the assets captured in entitySpecificCleanup are reconciled against what they now inherit,
     // and the captured entry never outlives this delete.

@@ -548,7 +548,7 @@ public class UserRepository extends EntityRepository<User> {
         || !Objects.equals(original.getName(), updated.getName())
         || EntityRepository.hasDisplayNameOrNameChange(updated.getIncrementalChangeDescription())) {
       EntityRepository.invalidateCacheForReferencersOf(
-          updated.getId(), Entity.USER, Relationship.OWNS);
+          daoCollection, updated.getId(), Entity.USER, Relationship.OWNS);
     }
   }
 
@@ -1989,7 +1989,7 @@ public class UserRepository extends EntityRepository<User> {
     // to repopulate the cache from the still-visible row after the 500 ms EntityCacheRepair fires.
     List<EntityRelationshipRecord> ownedAssets =
         EntityRepository.invalidateCacheForReferencersOf(
-            entity.getId(), Entity.USER, Relationship.OWNS);
+            daoCollection, entity.getId(), Entity.USER, Relationship.OWNS);
     return () -> {
       try (parentLifecycle) {
         Credentials.changed(entity.getName());

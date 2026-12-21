@@ -4499,19 +4499,19 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * cached until the entity TTL; the rename/{@code postUpdate} path discards the return value
    * because its first eviction is already deferred to its {@code flushInOneTransaction} drain,
    * which runs post-commit.
+   *
+   * @param collectionDAO the caller-supplied {@link CollectionDAO} (the repository's own
+   *     {@code daoCollection}); avoids a static singleton lookup inside this method
    */
   public static List<CoreRelationshipDAOs.EntityRelationshipRecord> invalidateCacheForReferencersOf(
-      UUID fromId, String fromEntity, Relationship relationship) {
+      CollectionDAO collectionDAO, UUID fromId, String fromEntity, Relationship relationship) {
     List<CoreRelationshipDAOs.EntityRelationshipRecord> referencers = List.of();
-    if (fromId != null && fromEntity != null && relationship != null) {
-      CollectionDAO collectionDAO = Entity.getCollectionDAO();
-      if (collectionDAO != null) {
-        // Capture referencers while the relationship rows still exist, then route each one through
-        // {@link #invalidateCacheForEntity}. {@link #invalidateCacheForReferencedEntity} also
-        // schedules a delayed {@link EntityCacheRepair} pass that re-evicts any reader that
-        // re-populated the cache from the still-visible DB row during the delete window.
-        referencers = fanOutReferencerCaches(collectionDAO, fromId, fromEntity, relationship);
-      }
+    // Capture referencers while the relationship rows still exist, then route each one through
+    // {@link #invalidateCacheForEntity}. {@link #invalidateCacheForReferencedEntity} also
+    // schedules a delayed {@link EntityCacheRepair} pass that re-evicts any reader that
+    // re-populated the cache from the still-visible DB row during the delete window.
+    if (collectionDAO != null && fromId != null && fromEntity != null && relationship != null) {
+      referencers = fanOutReferencerCaches(collectionDAO, fromId, fromEntity, relationship);
     }
     return referencers;
   }
@@ -4531,7 +4531,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
             fromId,
             relationship);
       }
-    } catch (Exception e) {
+    } catch (RuntimeException e) {
       LOG.warn(
           "Failed to fan out cache invalidation for referencers of {} {} ({})",
           fromEntity,
@@ -4572,18 +4572,17 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    * change, so a guard that also checks it via this helper closes that window. Mirrors the {@code
    * wasRenamedInSession} consolidation-aware check on {@link EntityUpdater}.
    */
-  public static boolean hasDisplayNameOrNameChange(ChangeDescription changeDescription) {
-    if (changeDescription == null) {
-      return false;
-    }
-    return Stream.of(
-            listOrEmpty(changeDescription.getFieldsAdded()),
-            listOrEmpty(changeDescription.getFieldsUpdated()),
-            listOrEmpty(changeDescription.getFieldsDeleted()))
-        .flatMap(List::stream)
-        .anyMatch(
-            fc ->
-                FIELD_DISPLAY_NAME.equals(fc.getName()) || Entity.FIELD_NAME.equals(fc.getName()));
+  public static boolean hasDisplayNameOrNameChange(final ChangeDescription changeDescription) {
+    return changeDescription != null
+        && Stream.of(
+                listOrEmpty(changeDescription.getFieldsAdded()),
+                listOrEmpty(changeDescription.getFieldsUpdated()),
+                listOrEmpty(changeDescription.getFieldsDeleted()))
+            .flatMap(List::stream)
+            .anyMatch(
+                fc ->
+                    FIELD_DISPLAY_NAME.equals(fc.getName())
+                        || Entity.FIELD_NAME.equals(fc.getName()));
   }
 
   /**

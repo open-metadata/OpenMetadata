@@ -870,7 +870,7 @@ public class TeamRepository extends EntityRepository<Team> {
     // EntityCacheRepair fires, which matters on a recursive team delete that outlasts the repair.
     List<CollectionDAO.EntityRelationshipRecord> ownedAssets =
         EntityRepository.invalidateCacheForReferencersOf(
-            entity.getId(), Entity.TEAM, Relationship.OWNS);
+            daoCollection, entity.getId(), Entity.TEAM, Relationship.OWNS);
     return () -> {
       try (parentLifecycle) {
         // Team has no delete-lifecycle close work of its own; the parent closes first then the
@@ -903,7 +903,7 @@ public class TeamRepository extends EntityRepository<Team> {
         || !Objects.equals(original.getDisplayName(), updated.getDisplayName())
         || EntityRepository.hasDisplayNameOrNameChange(updated.getIncrementalChangeDescription())) {
       EntityRepository.invalidateCacheForReferencersOf(
-          updated.getId(), Entity.TEAM, Relationship.OWNS);
+          daoCollection, updated.getId(), Entity.TEAM, Relationship.OWNS);
     }
   }
 
