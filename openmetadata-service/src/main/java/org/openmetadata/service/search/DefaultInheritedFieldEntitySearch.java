@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.search;
 
+import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.service.search.SearchClient.GLOBAL_SEARCH_ALIAS;
 import static org.openmetadata.service.search.SearchConstants.DEFAULT_SORT_FIELD;
 import static org.openmetadata.service.search.SearchConstants.DEFAULT_SORT_ORDER;
@@ -125,12 +126,12 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
               .filter(ref -> ref != null && ref.getId() != null && ref.getType() != null)
               .toList();
       unmappableHits += hits.size() - assets.size();
-      if (!assets.isEmpty()) {
+      if (!nullOrEmpty(assets)) {
         visit.accept(assets);
       }
       // An unmappable reference still occupies a hit and may carry the page's cursor.
       cursor = hits.size() == pageSize ? nextCursor(hits.get(hits.size() - 1), cursor) : List.of();
-    } while (!cursor.isEmpty());
+    } while (!nullOrEmpty(cursor));
     if (unmappableHits > 0) {
       throw new IOException("Unmappable inherited asset references: " + unmappableHits);
     }
@@ -172,7 +173,7 @@ public class DefaultInheritedFieldEntitySearch implements InheritedFieldEntitySe
   private static List<Object> nextCursor(final JsonNode lastHit, final List<Object> previous)
       throws IOException {
     final JsonNode sort = lastHit.path("sort");
-    if (!sort.isArray() || sort.isEmpty()) {
+    if (!sort.isArray() || nullOrEmpty(sort)) {
       throw new IOException("Inherited asset search returned no pagination cursor");
     }
     final List<Object> next = ENTITY_REF_MAPPER.convertValue(sort, new TypeReference<>() {});
