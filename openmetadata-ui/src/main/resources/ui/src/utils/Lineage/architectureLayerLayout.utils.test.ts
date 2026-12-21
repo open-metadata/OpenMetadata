@@ -18,6 +18,8 @@ import {
   ARCHITECTURE_LAYER_BAND_PADDING,
   getArchitectureLayerBands,
   getArchitectureLayerPartitions,
+  getLayerIndexById,
+  hasAssetChangedLayer,
 } from './architectureLayerLayout.utils';
 
 const LAYERS: ArchitectureLayer[] = [
@@ -178,5 +180,51 @@ describe('getArchitectureLayerBands', () => {
     expect(
       getArchitectureLayerBands(nodes, new Map(), LAYERS, matchLayer)
     ).toEqual([]);
+  });
+});
+
+describe('getLayerIndexById and hasAssetChangedLayer', () => {
+  const TAG_LAYERS: ArchitectureLayer[] = [
+    { name: 'bronze', tags: ['Tier.Bronze'] },
+    { name: 'gold', tags: ['Tier.Gold'] },
+  ];
+  const matchByTag = createArchitectureLayerMatcher(TAG_LAYERS);
+  const asset = (id: string, tagFQN?: string) => ({
+    id,
+    fullyQualifiedName: `db.${id}`,
+    tags: tagFQN ? [{ tagFQN }] : [],
+  });
+
+  it('maps each asset to its layer position, -1 for none', () => {
+    const byId = getLayerIndexById(
+      [asset('a', 'Tier.Bronze'), asset('b', 'Tier.Gold'), asset('c')],
+      matchByTag
+    );
+
+    expect([...byId]).toEqual([
+      ['a', 0],
+      ['b', 1],
+      ['c', -1],
+    ]);
+  });
+
+  it('sees an asset whose edited tags move it to another layer', () => {
+    const before = getLayerIndexById([asset('a', 'Tier.Bronze')], matchByTag);
+    const after = getLayerIndexById([asset('a', 'Tier.Gold')], matchByTag);
+
+    expect(hasAssetChangedLayer(before, after)).toBe(true);
+  });
+
+  it('ignores assets that were added or removed', () => {
+    const before = getLayerIndexById(
+      [asset('a', 'Tier.Bronze'), asset('b')],
+      matchByTag
+    );
+    const after = getLayerIndexById(
+      [asset('a', 'Tier.Bronze'), asset('c', 'Tier.Gold')],
+      matchByTag
+    );
+
+    expect(hasAssetChangedLayer(before, after)).toBe(false);
   });
 });

@@ -119,6 +119,10 @@ import {
 import { updateNodeType } from '../../../utils/EntityPureUtils';
 import { getEntityReferenceFromEntity } from '../../../utils/EntityReferenceUtils';
 import {
+  getLayerIndexById,
+  hasAssetChangedLayer,
+} from '../../../utils/Lineage/architectureLayerLayout.utils';
+import {
   updateCanvasEdgesOfStoredEdge,
   updateLineageEdgesOfStoredEdge,
   withSavedEdgeDetails,
@@ -134,6 +138,7 @@ import {
   addBaseNodeDepthToNodes,
   getLineageDomainScope,
 } from '../../../utils/Lineage/LineageUtils';
+import { applyEntityUpdateToLineage } from '../../../utils/Lineage/nodeDetailsUpdate.utils';
 import tableClassBase from '../../../utils/TableClassBase';
 import { showErrorToast } from '../../../utils/ToastUtils';
 import { useEntityExportModalProvider } from '../../Entity/EntityExportModalProvider/EntityExportModalProvider.component';
@@ -171,6 +176,8 @@ const toDrawerEntity = (node: Node): SourceType => {
 
   return entityId ? ({ ...details, id: entityId } as SourceType) : details;
 };
+
+const NO_LAYER_INDEXES = new Map<string, number>();
 
 const parseEpochParam = (value: string | null): number | undefined => {
   if (!value) {
@@ -1683,9 +1690,19 @@ export const Lineage = ({
       // so the fallback is what actually fires in practice.
       const entityId = updatedEntity.id ?? activeNode?.id ?? '';
       updateNodeData(entityId, updatedEntity);
+      // Keep the stored lineage in step, so a redraw keeps the saved values.
+      setEntityLineage((prev) =>
+        applyEntityUpdateToLineage(prev, entityId, updatedEntity)
+      );
       setSelectedNode({ ...selectedNode, ...updatedEntity } as SourceType);
     },
-    [activeNode?.id, updateNodeData, setSelectedNode, selectedNode]
+    [
+      activeNode?.id,
+      updateNodeData,
+      setEntityLineage,
+      setSelectedNode,
+      selectedNode,
+    ]
   );
 
   const onNodeClick = useCallback(
@@ -2101,27 +2118,51 @@ export const Lineage = ({
   }, [isColumnLevelLineage]);
 
   // "Group by layer" changes the layout, so turning it on or off, turning the
-  // overlay off, or changing the layers while grouped lays the graph out again.
+  // overlay off, changing the layers, or an asset moving to another layer (its
+  // tags edited in the drawer) while grouped lays the graph out again.
   const isGroupedByArchitectureLayer = useLineageStore(
     (s) => s.isGroupedByArchitectureLayer
   );
-  const { isEnabled: isArchitectureLayerEnabled, layers: architectureLayers } =
-    useArchitectureLayers();
+  const {
+    isEnabled: isArchitectureLayerEnabled,
+    layers: architectureLayers,
+    matchLayer,
+  } = useArchitectureLayers();
   const isGroupedLayout =
     isGroupedByArchitectureLayer && isArchitectureLayerEnabled;
-  const drawnGroupingRef = useRef({ isGroupedLayout, architectureLayers });
+  const layerIndexById = useMemo(
+    () =>
+      isGroupedLayout
+        ? getLayerIndexById(
+            [...(entityLineage.nodes ?? []), entityLineage.entity],
+            matchLayer
+          )
+        : NO_LAYER_INDEXES,
+    [isGroupedLayout, entityLineage, matchLayer]
+  );
+  const drawnGroupingRef = useRef({
+    isGroupedLayout,
+    architectureLayers,
+    layerIndexById,
+  });
 
   useEffect(() => {
     const drawn = drawnGroupingRef.current;
+    drawnGroupingRef.current = {
+      isGroupedLayout,
+      architectureLayers,
+      layerIndexById,
+    };
     if (
       drawn.isGroupedLayout === isGroupedLayout &&
-      (!isGroupedLayout || drawn.architectureLayers === architectureLayers)
+      (!isGroupedLayout ||
+        (drawn.architectureLayers === architectureLayers &&
+          !hasAssetChangedLayer(drawn.layerIndexById, layerIndexById)))
     ) {
       return;
     }
-    drawnGroupingRef.current = { isGroupedLayout, architectureLayers };
     redrawRef.current();
-  }, [isGroupedLayout, architectureLayers]);
+  }, [isGroupedLayout, architectureLayers, layerIndexById]);
 
   const onPlatformViewUpdate = useCallback(() => {
     // The main Lineage page is drawn from the scene API by LineageMap; this

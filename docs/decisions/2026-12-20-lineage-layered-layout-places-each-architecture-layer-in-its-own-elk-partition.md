@@ -49,7 +49,9 @@ lays out with ELK's `layered` algorithm (`ELKUtil.ts`), with `elk.partitioning.a
   grouped with the default options, 1.3 s with these; 500 nodes 2.0 s, 13.9 s and 4.0 s. The plain
   layout keeps its options.
 - The graph is laid out again when the toggle changes, when the overlay is turned off while grouped,
-  and when the configured layers change while grouped.
+  when the configured layers change while grouped, and when an asset moves to another layer
+  while grouped, for example after its tags are edited in the drawer. The drawer's save also
+  updates the stored lineage, so a later redraw keeps it.
 
 ## Consequences
 Large graphs read as a flow from layer to layer, and backward lineage stands out by direction as

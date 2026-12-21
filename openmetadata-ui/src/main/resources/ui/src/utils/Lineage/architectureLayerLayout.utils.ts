@@ -13,7 +13,10 @@
 import type { Edge, Node } from 'reactflow';
 import { NODE_WIDTH } from '../../constants/Lineage.constants';
 import type { ArchitectureLayer } from '../../generated/configuration/lineageSettings';
-import type { ArchitectureLayerMatcher } from './architectureLayer.utils';
+import type {
+  ArchitectureLayerMatcher,
+  LayerSubject,
+} from './architectureLayer.utils';
 
 /**
  * "Group by layer": one column per architecture layer on the lineage canvas.
@@ -181,4 +184,38 @@ export const getArchitectureLayerBands = (
         2 * ARCHITECTURE_LAYER_BAND_PADDING +
         ARCHITECTURE_LAYER_BAND_HEADER,
     }));
+};
+
+/** Each asset's layer position, or -1 when it has no layer, keyed by asset id. */
+export const getLayerIndexById = (
+  assets: Array<LayerSubject & { id?: string }>,
+  matchLayer: ArchitectureLayerMatcher
+): Map<string, number> => {
+  const byId = new Map<string, number>();
+  assets.forEach((asset) => {
+    if (asset.id) {
+      byId.set(asset.id, matchLayer(asset)?.index ?? -1);
+    }
+  });
+
+  return byId;
+};
+
+/**
+ * Whether an asset in both maps now has another layer, for example after its
+ * tags were edited. Assets added or removed do not count: loading more nodes
+ * lays the graph out by itself.
+ */
+export const hasAssetChangedLayer = (
+  before: Map<string, number>,
+  after: Map<string, number>
+): boolean => {
+  for (const [id, index] of after) {
+    const previous = before.get(id);
+    if (previous !== undefined && previous !== index) {
+      return true;
+    }
+  }
+
+  return false;
 };
