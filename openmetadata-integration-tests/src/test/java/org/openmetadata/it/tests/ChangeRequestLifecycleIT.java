@@ -29,7 +29,6 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
@@ -53,15 +52,14 @@ import org.openmetadata.service.governance.approval.ChangeRequestService;
 @ExtendWith(TestNamespaceExtension.class)
 class ChangeRequestLifecycleIT extends BaseWorkflowDefinitionIT {
   private Glossary gated(TestNamespace ns) {
-    Glossary glossary =
-        gatedGlossaryOwnedBy(ns, "dn", SharedEntities.get().USER2.getEntityReference());
+    Glossary glossary = gatedGlossaryOwnedBy(ns, "dn", user2().ref(), user1().ref());
     deployHookWorkflow(ns, "\"description\"", "", filterScopedTo(glossary.getFullyQualifiedName()));
     return glossary;
   }
 
   private ChangeRequest stage(Glossary glossary) {
     patchAs(
-        SdkClients.user2Client(),
+        user2().client(),
         glossary.getId(),
         "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"staged\"}]");
     return onlyPendingRequest(glossary.getId());
@@ -119,7 +117,7 @@ class ChangeRequestLifecycleIT extends BaseWorkflowDefinitionIT {
                 .withRevisionNumber(1)
                 .withDigest(revision.getDigest())
                 .withDecision(DecisionType.APPROVE)
-                .withDecidedBy(SharedEntities.get().USER1.getName())
+                .withDecidedBy(user1().name())
                 .withDecidedAt(System.currentTimeMillis()));
     ChangeRequest approved =
         ChangeRequestService.get(request.getId()).withStatus(ChangeRequestStatus.APPROVED);
@@ -143,9 +141,9 @@ class ChangeRequestLifecycleIT extends BaseWorkflowDefinitionIT {
     override(SdkClients.adminClient(), overridden, 1, "published before review");
     String withdrawn =
         pendingRequestId(
-            patchEntityAs(SdkClients.user3Client(), glossary, descriptionPatch("gone")),
-            SharedEntities.get().USER3.getName());
-    SdkClients.user3Client()
+            patchEntityAs(user3().client(), glossary, descriptionPatch("gone")), user3().name());
+    user3()
+        .client()
         .getHttpClient()
         .executeForString(
             HttpMethod.POST,

@@ -40,7 +40,6 @@ import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
@@ -76,8 +75,7 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
   private static final String INCLUDE_DESCRIPTION = "\"description\"";
 
   private Glossary gated(TestNamespace ns) {
-    Glossary glossary =
-        gatedGlossaryOwnedBy(ns, "dn", SharedEntities.get().USER2.getEntityReference());
+    Glossary glossary = gatedGlossaryOwnedBy(ns, "dn", user2().ref(), user1().ref());
     deployHookWorkflow(
         ns, INCLUDE_DESCRIPTION, "", filterScopedTo(glossary.getFullyQualifiedName()));
     return glossary;
@@ -85,7 +83,7 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
 
   private void stageAsUser2(Glossary glossary, String value) {
     patchAs(
-        SdkClients.user2Client(),
+        user2().client(),
         glossary.getId(),
         "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"%s\"}]".formatted(value));
   }
@@ -105,17 +103,17 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
     stageAsUser2(glossary, "v1");
     Task task = awaitOpenApprovalTask(glossary.getFullyQualifiedName());
     ChangeRequest request = onlyPendingRequest(glossary.getId());
-    resolveAs(SdkClients.user1Client(), task, "reject", TaskResolutionType.Rejected, 1);
+    resolveAs(user1().client(), task, "reject", TaskResolutionType.Rejected, 1);
     List<ApprovalDecision> decisions =
         ApprovalDecisionService.decisions(request.getActiveRevisionId());
     assertEquals(1, decisions.size());
     assertEquals(DecisionType.REJECT, decisions.get(0).getDecision());
-    assertEquals(SharedEntities.get().USER1.getName(), decisions.get(0).getDecidedBy());
+    assertEquals(user1().name(), decisions.get(0).getDecidedBy());
   }
 
   @Test
   void anAdminWhoIsNotAssignedCannotApproveTheirOwnChangeRequest(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, user1().ref());
     deployHookWorkflow(
         ns, INCLUDE_DESCRIPTION, "", filterScopedTo(glossary.getFullyQualifiedName()));
     patchDescription(glossary.getId(), "admin's own change");
@@ -137,8 +135,7 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
     Task task = awaitOpenApprovalTask(glossary.getFullyQualifiedName());
     User botUser = createBotUser(ns, "rev");
     createBot(ns.prefix("rev_bot"), botUser, true);
-    var asReviewer =
-        impersonationClient(generateBotToken(botUser), SharedEntities.get().USER1.getName());
+    OpenMetadataClient asReviewer = impersonationClient(generateBotToken(botUser), user1().name());
     assertThrows(
         ForbiddenException.class,
         () -> resolveAs(asReviewer, task, "approve", TaskResolutionType.Approved, 1));
@@ -155,9 +152,7 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
     ConflictException error =
         assertThrows(
             ConflictException.class,
-            () ->
-                resolveAs(
-                    SdkClients.user1Client(), second, "approve", TaskResolutionType.Approved, 1));
+            () -> resolveAs(user1().client(), second, "approve", TaskResolutionType.Approved, 1));
     assertTrue(error.getMessage().contains("active revision is 2"));
     assertEquals(PUBLISHED, descriptionOf(glossary.getId()));
     assertNotEquals(
@@ -171,7 +166,7 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
     stageAsUser2(glossary, "v1");
     Task task = awaitOpenApprovalTask(glossary.getFullyQualifiedName());
     ChangeRequest request = onlyPendingRequest(glossary.getId());
-    resolveAs(SdkClients.user1Client(), task, "reject", TaskResolutionType.Rejected, null);
+    resolveAs(user1().client(), task, "reject", TaskResolutionType.Rejected, null);
     List<ApprovalDecision> decisions =
         ApprovalDecisionService.decisions(request.getActiveRevisionId());
     assertEquals(1, decisions.get(0).getRevisionNumber());
@@ -185,10 +180,8 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
     String requestId = submit(glossary, descriptionAndDisplayName("disputed text", "agreed name"));
     Task task = awaitRequestTask(requestId, glossary);
 
-    resolveChanges(
-        SdkClients.user1Client(), task, TaskResolutionType.Approved, approve("description"));
-    resolveChanges(
-        SdkClients.user3Client(), task, TaskResolutionType.Rejected, reject("description"));
+    resolveChanges(user1().client(), task, TaskResolutionType.Approved, approve("description"));
+    resolveChanges(user3().client(), task, TaskResolutionType.Rejected, reject("description"));
 
     await("description of " + requestId + " out of reach of agreement")
         .atMost(Duration.ofSeconds(60))
@@ -217,10 +210,8 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
                                     .getMessage()
                                     .contains("Reviewers could not agree on description"))));
 
-    resolveChanges(
-        SdkClients.user1Client(), task, TaskResolutionType.Approved, approve("displayName"));
-    resolveChanges(
-        SdkClients.user3Client(), task, TaskResolutionType.Approved, approve("displayName"));
+    resolveChanges(user1().client(), task, TaskResolutionType.Approved, approve("displayName"));
+    resolveChanges(user3().client(), task, TaskResolutionType.Approved, approve("displayName"));
 
     awaitRequestStatus(requestId, "Applied");
     Glossary after = glossaryById(glossary);
@@ -238,7 +229,7 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
     OpenMetadataException notAdmin =
         assertThrows(
             OpenMetadataException.class,
-            () -> override(SdkClients.user1Client(), requestId, 1, "reviewer is not an admin"));
+            () -> override(user1().client(), requestId, 1, "reviewer is not an admin"));
     assertEquals(403, notAdmin.getStatusCode());
     OpenMetadataException staleRevision =
         assertThrows(
@@ -313,7 +304,7 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
                 new CreateGlossary()
                     .withName(ns.prefix("adminFallback" + approvalMode))
                     .withDescription(PUBLISHED_DESCRIPTION)
-                    .withOwners(List.of(SharedEntities.get().USER2_REF)));
+                    .withOwners(List.of(user2().ref())));
     String workflowName = "adminFallback" + UUID.randomUUID().toString().substring(0, 8);
     ObjectNode workflow =
         (ObjectNode)
@@ -334,7 +325,8 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
       requestId = submitDescription(glossary, "reviewed by an admin");
       task = awaitRequestTask(requestId, glossary);
     } else {
-      SdkClients.user2Client()
+      user2()
+          .client()
           .glossaries()
           .patch(
               glossary.getId().toString(),
@@ -346,9 +338,7 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
     Set<String> assignees =
         task.getAssignees().stream().map(EntityReference::getName).collect(Collectors.toSet());
     assertTrue(assignees.contains("admin"), "admins review it: " + assignees);
-    assertFalse(
-        assignees.contains(SharedEntities.get().USER2.getName()),
-        "never its requester: " + assignees);
+    assertFalse(assignees.contains(user2().name()), "never its requester: " + assignees);
 
     if (enforce) {
       admin
@@ -501,10 +491,8 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
     String requestId = submitDescription(glossary, "disputed text");
     Task task = awaitRequestTask(requestId, glossary);
 
-    resolveChanges(
-        SdkClients.user1Client(), task, TaskResolutionType.Approved, approve("description"));
-    resolveChanges(
-        SdkClients.user3Client(), task, TaskResolutionType.Rejected, reject("description"));
+    resolveChanges(user1().client(), task, TaskResolutionType.Approved, approve("description"));
+    resolveChanges(user3().client(), task, TaskResolutionType.Rejected, reject("description"));
 
     awaitRequestStatus(requestId, "Rejected");
     assertEquals("NotAgreed", outcomeOf(requestId, "description"));
@@ -593,7 +581,7 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
   private RecordedRun approvedThenRejected(TestNamespace ns) throws Exception {
     Glossary glossary = createReviewedGlossary(ns, "outcomeVoted");
     deployDescriptionGate(glossary, 1, true);
-    String reviewer = SharedEntities.get().USER1.getName();
+    String reviewer = user1().name();
 
     approve(awaitRequestTask(submitDescription(glossary, "approved text"), glossary));
     // The next edit opens a new change request only once this one is applied.
@@ -603,7 +591,8 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
     assertNull(approved.get(0).getAutomaticReason());
 
     Task task = awaitRequestTask(submitDescription(glossary, "rejected text"), glossary);
-    SdkClients.user1Client()
+    user1()
+        .client()
         .tasks()
         .resolve(
             task.getId().toString(),
@@ -617,7 +606,6 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
   }
 
   private RecordedRun approvedByTwoVotes(TestNamespace ns) throws Exception {
-    SharedEntities shared = SharedEntities.get();
     Glossary glossary =
         SdkClients.adminClient()
             .glossaries()
@@ -625,12 +613,12 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
                 new CreateGlossary()
                     .withName(ns.prefix("outcomeTwoVotes"))
                     .withDescription(PUBLISHED_DESCRIPTION)
-                    .withOwners(List.of(shared.USER2_REF))
-                    .withReviewers(List.of(shared.USER1_REF, shared.USER3_REF)));
+                    .withOwners(List.of(user2().ref()))
+                    .withReviewers(List.of(user1().ref(), user3().ref())));
     deployDescriptionGate(glossary, 2, true);
     Task task = awaitRequestTask(submitDescription(glossary, "agreed text"), glossary);
 
-    for (OpenMetadataClient voter : List.of(SdkClients.user1Client(), SdkClients.user3Client())) {
+    for (OpenMetadataClient voter : List.of(user1().client(), user3().client())) {
       voter
           .tasks()
           .resolve(
@@ -644,7 +632,7 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
         List.of(
             new Recorded(
                 ApprovalOutcomeDecision.APPROVED,
-                Set.of(shared.USER1.getName(), shared.USER3.getName()),
+                Set.of(user1().name(), user3().name()),
                 false,
                 null)),
         true);
@@ -663,29 +651,23 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
         glossary,
         List.of(
             new Recorded(
-                ApprovalOutcomeDecision.PARTIALLY_APPROVED,
-                Set.of(SharedEntities.get().USER1.getName()),
-                false,
-                null)),
+                ApprovalOutcomeDecision.PARTIALLY_APPROVED, Set.of(user1().name()), false, null)),
         false);
   }
 
   private RecordedRun countedVotes(TestNamespace ns) throws Exception {
-    SharedEntities shared = SharedEntities.get();
     Glossary glossary =
         partialDecisionGlossary(ns, "outcomeCountedVotes", 2, List.of("description"));
     Task task = awaitRequestTask(submitDescription(glossary, "agreed text"), glossary);
 
-    resolveChanges(
-        SdkClients.user1Client(), task, TaskResolutionType.Approved, approve("description"));
-    resolveChanges(
-        SdkClients.user3Client(), task, TaskResolutionType.Approved, approve("description"));
+    resolveChanges(user1().client(), task, TaskResolutionType.Approved, approve("description"));
+    resolveChanges(user3().client(), task, TaskResolutionType.Approved, approve("description"));
     return new RecordedRun(
         glossary,
         List.of(
             new Recorded(
                 ApprovalOutcomeDecision.APPROVED,
-                Set.of(shared.USER1.getName(), shared.USER3.getName()),
+                Set.of(user1().name(), user3().name()),
                 false,
                 null)),
         false);
@@ -711,10 +693,10 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
                 new CreateGlossary()
                     .withName(ns.prefix("outcomeAutomatic"))
                     .withDescription(PUBLISHED_DESCRIPTION)
-                    .withOwners(List.of(SharedEntities.get().USER2_REF)));
+                    .withOwners(List.of(user2().ref())));
     deployDescriptionGate(glossary, 1, false);
 
-    patchEntityAs(SdkClients.user2Client(), glossary, descriptionPatch("unreviewed text"));
+    patchEntityAs(user2().client(), glossary, descriptionPatch("unreviewed text"));
     return new RecordedRun(
         glossary,
         List.of(
@@ -733,13 +715,11 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
     String requestId = submit(glossary, descriptionAndDisplayName("dropped text", "agreed name"));
     Task task = awaitRequestTask(requestId, glossary);
 
-    resolveChanges(
-        SdkClients.user1Client(), task, TaskResolutionType.Approved, approve("displayName"));
+    resolveChanges(user1().client(), task, TaskResolutionType.Approved, approve("displayName"));
     assertEquals("Pending", outcomeOf(requestId, "displayName"));
     assertEquals("published name", glossaryById(glossary).getDisplayName());
 
-    resolveChanges(
-        SdkClients.user3Client(), task, TaskResolutionType.Approved, approve("displayName"));
+    resolveChanges(user3().client(), task, TaskResolutionType.Approved, approve("displayName"));
     await("display name of " + requestId + " published")
         .atMost(Duration.ofSeconds(60))
         .pollInterval(Duration.ofSeconds(1))
@@ -747,11 +727,9 @@ class ChangeRequestDecisionIT extends BaseWorkflowDefinitionIT {
         .untilAsserted(() -> assertEquals("agreed name", glossaryById(glossary).getDisplayName()));
     assertEquals(task.getId(), awaitRequestTask(requestId, glossary).getId());
 
-    resolveChanges(
-        SdkClients.user1Client(), task, TaskResolutionType.Rejected, reject("description"));
+    resolveChanges(user1().client(), task, TaskResolutionType.Rejected, reject("description"));
     assertEquals("Pending", outcomeOf(requestId, "description"));
-    resolveChanges(
-        SdkClients.user3Client(), task, TaskResolutionType.Rejected, reject("description"));
+    resolveChanges(user3().client(), task, TaskResolutionType.Rejected, reject("description"));
 
     awaitRequestStatus(requestId, "Applied");
     assertEquals(PUBLISHED_DESCRIPTION, currentDescriptionOf(glossary));

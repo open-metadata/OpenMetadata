@@ -211,7 +211,7 @@ public class WorkflowSinkTaskIT extends BaseWorkflowDefinitionIT {
   @Test
   void test_sinkSecretCopyOrMovePatchNeedsEditAll(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    OpenMetadataClient nonAdmin = SdkClients.user3Client();
+    OpenMetadataClient nonAdmin = user3().client();
     String workflowName = ns.prefix("gitSinkPatchFrom");
     String token = "ghp_itPatchFromToken_%s".formatted(UUID.randomUUID());
     JsonNode created =

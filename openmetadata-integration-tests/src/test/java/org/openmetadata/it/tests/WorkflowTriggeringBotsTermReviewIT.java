@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
+import org.openmetadata.it.util.OwnedUser;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
@@ -67,9 +68,10 @@ class WorkflowTriggeringBotsTermReviewIT {
     WorkflowTriggeringBotsIT.TestBot bot = WorkflowTriggeringBotsIT.TestBot.create(ns, "term");
     WorkflowDefinition approval =
         SdkClients.adminClient().workflowDefinitions().getByName(GLOSSARY_TERM_APPROVAL);
+    OwnedUser reviewer = OwnedUser.createAllowAll(ns, "reviewer");
     listBots(approval, List.of(bot.name()));
     try {
-      Glossary glossary = gatedGlossary(ns);
+      Glossary glossary = gatedGlossary(ns, reviewer.ref());
       GlossaryTerm term =
           bot.client()
               .glossaryTerms()
@@ -91,7 +93,7 @@ class WorkflowTriggeringBotsTermReviewIT {
       assertTrue(tagsOf(table).stream().noneMatch(t -> isTerm(t, term)), "held until approved");
 
       Task task = awaitOpenApprovalTask(term.getFullyQualifiedName());
-      resolve(task.getId(), "approve", TaskResolutionType.Approved);
+      resolve(reviewer.client(), task.getId(), "approve", TaskResolutionType.Approved);
 
       awaitStatus(term, EntityStatus.APPROVED);
       Awaitility.await("the held tag shows once the term is approved")

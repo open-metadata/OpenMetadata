@@ -31,6 +31,7 @@ import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.tests.mcp.McpTestBase;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
+import org.openmetadata.it.util.OwnedUser;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
@@ -120,7 +121,8 @@ class McpImpersonationIT extends McpTestBase {
 
   @Test
   void aHeldPatchAnswersPendingApprovalWithItsChangeRequest(TestNamespace ns) throws Exception {
-    Glossary glossary = gatedGlossary(ns, ORIGINAL_DN);
+    Glossary glossary =
+        gatedGlossary(ns, ORIGINAL_DN, OwnedUser.createAllowAll(ns, "reviewer").ref());
     deployHookWorkflow(
         ns, INCLUDE_DESCRIPTION, NO_EXCLUDE, filterScopedTo(glossary.getFullyQualifiedName()));
 

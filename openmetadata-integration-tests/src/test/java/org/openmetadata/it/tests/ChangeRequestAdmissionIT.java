@@ -46,7 +46,6 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.ShortStackFactory;
 import org.openmetadata.it.util.ChangeEventLog;
 import org.openmetadata.it.util.ChangeEventLog.EventAuthor;
@@ -108,7 +107,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
   private static final String REGISTRY_WORKFLOW = "AIAssetApprovalWorkflow";
 
   private Glossary gated(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns, "original display name");
+    Glossary glossary = gatedGlossary(ns, "original display name", user1().ref());
     deployHookWorkflow(
         ns, INCLUDE_DESCRIPTION, NO_EXCLUDE, filterScopedTo(glossary.getFullyQualifiedName()));
     return glossary;
@@ -139,10 +138,9 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
     assertEquals(1, onlyPendingRequest(skill.getId()).getActiveRevisionNumber());
     final var assigned = awaitOpenApprovalTask(skill.getFullyQualifiedName());
     final var thread =
-        SdkClients.user1Client().tasks().get(assigned.getId().toString(), "comments,assignees");
+        user1().client().tasks().get(assigned.getId().toString(), "comments,assignees");
     assertTrue(
-        thread.getAssignees().stream()
-            .anyMatch(ref -> SharedEntities.get().USER1_REF.getId().equals(ref.getId())));
+        thread.getAssignees().stream().anyMatch(ref -> user1().ref().getId().equals(ref.getId())));
     assertEquals(1, thread.getComments().size());
     assertEquals("Hold for legal review", thread.getComments().getFirst().getMessage());
     assertEquals(
@@ -169,7 +167,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
             .withInstructions(ns.shortPrefix("instructions"))
             .withFiles(List.of(file))
             .withDataSources(List.of(hiddenTable.getEntityReference()))
-            .withReviewers(List.of(SharedEntities.get().USER1_REF));
+            .withReviewers(List.of(user1().ref()));
     final AISkill skill =
         ns.trackRoot(Entity.AI_SKILL, SdkClients.adminClient().aiSkills().create(definition));
     if (held) {
@@ -305,7 +303,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
     assertEquals(skill.getInstructions(), readSkill(published).getInstructions());
     final var request = onlyPendingRequest(skill.getId());
     resolveAs(
-        SdkClients.user1Client(),
+        user1().client(),
         awaitOpenApprovalTask(skill.getFullyQualifiedName()),
         "approve",
         TaskResolutionType.Approved,
@@ -336,7 +334,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
     final HttpResponse<String> changed =
         sendAsAdmin("PATCH", path, "application/json-patch+json", edit);
     assertEquals(200, changed.statusCode(), changed.body());
-    resolveAs(SdkClients.user1Client(), oldReview, "approve", TaskResolutionType.Approved, null);
+    resolveAs(user1().client(), oldReview, "approve", TaskResolutionType.Approved, null);
     assertEquals(EntityStatus.DRAFT, readSkill(path).getEntityStatus());
     assertEquals(404, sendAsAdmin("GET", path + "/published", "application/json", "").statusCode());
     assertEquals(200, submitRegistrySkill(skill).statusCode());
@@ -378,7 +376,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
   }
 
   private void approveRegistryTask(AISkill skill, Task review) {
-    resolveAs(SdkClients.user1Client(), review, "approve", TaskResolutionType.Approved, null);
+    resolveAs(user1().client(), review, "approve", TaskResolutionType.Approved, null);
     Awaitility.await("registry approval applied")
         .atMost(Duration.ofMinutes(1))
         .untilAsserted(
@@ -463,7 +461,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
                 new CreateAISkill()
                     .withName(ns.shortPrefix("registry"))
                     .withInstructions("Check the documentation.")
-                    .withReviewers(List.of(SharedEntities.get().USER1_REF))));
+                    .withReviewers(List.of(user1().ref()))));
   }
 
   private HttpResponse<String> submitRegistrySkill(AISkill skill) throws Exception {
@@ -516,7 +514,8 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
   @Test
   void heldPutAnswersAcceptedWithThePublishedEntity(TestNamespace ns) throws Exception {
     Glossary glossary = gated(ns);
-    HttpResponse<String> response = rawPutDescription(glossary, "proposed via raw put");
+    HttpResponse<String> response =
+        rawPutDescription(glossary, "proposed via raw put", user1().ref());
     assertHeldResponse(response, glossary);
   }
 
@@ -594,7 +593,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
     Glossary glossary = gated(ns);
     User botUser = createBotUser(ns, "cr");
     createBot(ns.prefix("cr_bot"), botUser, true);
-    User human = SharedEntities.get().USER2;
+    User human = user2().user();
     OpenMetadataClient asHuman = impersonationClient(generateBotToken(botUser), human.getName());
     patchAs(
         asHuman,
@@ -631,7 +630,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
     assertEquals(botUser.getName(), staged.getImpersonatedBy());
 
     resolveAs(
-        SdkClients.user1Client(),
+        user1().client(),
         awaitNewOpenApprovalTask(glossary.getFullyQualifiedName(), firstTaskId),
         "approve",
         TaskResolutionType.Approved,
@@ -653,7 +652,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
   @Test
   void entityOutsideTheFilterIsNotGated(TestNamespace ns) {
     Glossary gatedOne = gated(ns);
-    Glossary other = gatedGlossary(ns, "other");
+    Glossary other = gatedGlossary(ns, "other", user1().ref());
     patchDescription(other.getId(), "free edit");
     assertEquals("free edit", descriptionOf(other.getId()));
     assertTrue(requestsFor(other.getId()).isEmpty());
@@ -679,7 +678,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
 
   @Test
   void laterEditReviewedByAnotherWorkflowLeavesThePendingRequestAlone(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns, "original display name");
+    Glossary glossary = gatedGlossary(ns, "original display name", user1().ref());
     String scope = filterScopedTo(glossary.getFullyQualifiedName());
     WorkflowDefinition descriptionReview =
         deployWorkflow(ns, Entity.GLOSSARY, INCLUDE_DESCRIPTION, NO_EXCLUDE, scope);
@@ -735,7 +734,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
 
   @Test
   void newHookWorkflowGatesImmediatelyWithoutWaitingForCacheExpiry(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns, "dn");
+    Glossary glossary = gatedGlossary(ns, "dn", user1().ref());
     patchDescription(glossary.getId(), "free before workflow");
     assertEquals("free before workflow", descriptionOf(glossary.getId()));
     deployHookWorkflow(
@@ -747,8 +746,8 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
 
   @Test
   void patchClearingGatedOwnersIsHeld(TestNamespace ns) throws Exception {
-    EntityReference owner = SharedEntities.get().USER2.getEntityReference();
-    Glossary glossary = gatedGlossaryOwnedBy(ns, ORIGINAL_DN, owner);
+    EntityReference owner = user2().ref();
+    Glossary glossary = gatedGlossaryOwnedBy(ns, ORIGINAL_DN, owner, user1().ref());
     deployHookWorkflow(
         ns, "\"owners\"", NO_EXCLUDE, filterScopedTo(glossary.getFullyQualifiedName()));
 
@@ -764,7 +763,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
 
   @Test
   void patchClearingGatedTagsIsHeld(TestNamespace ns) throws Exception {
-    TagLabel tag = SharedEntities.get().PII_SENSITIVE_TAG_LABEL;
+    TagLabel tag = createTagLabels(ns).get(0);
     Glossary glossary = glossaryTagged(ns, tag);
     deployHookWorkflow(
         ns, "\"tags\"", NO_EXCLUDE, filterScopedTo(glossary.getFullyQualifiedName()));
@@ -779,8 +778,9 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
 
   @Test
   void approvedPutAddsTheTagItSendsAndKeepsTheStoredOnes(TestNamespace ns) throws Exception {
-    TagLabel stored = SharedEntities.get().PERSONAL_DATA_TAG_LABEL;
-    TagLabel sent = SharedEntities.get().PII_SENSITIVE_TAG_LABEL;
+    List<TagLabel> labels = createTagLabels(ns);
+    TagLabel stored = labels.get(1);
+    TagLabel sent = labels.get(0);
     Glossary glossary = glossaryTagged(ns, stored);
     deployHookWorkflow(
         ns, "\"tags\"", NO_EXCLUDE, filterScopedTo(glossary.getFullyQualifiedName()));
@@ -792,7 +792,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
     assertEquals(MutationOpType.ADD, op.getOp());
     assertEquals(sent.getTagFQN(), op.getKey());
     resolveAs(
-        SdkClients.user1Client(),
+        user1().client(),
         awaitOpenApprovalTask(glossary.getFullyQualifiedName()),
         "approve",
         TaskResolutionType.Approved,
@@ -823,8 +823,8 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
 
   @Test
   void putSendingNoOwnersKeepsThemWithoutHolding(TestNamespace ns) throws Exception {
-    EntityReference owner = SharedEntities.get().USER2.getEntityReference();
-    Glossary glossary = gatedGlossaryOwnedBy(ns, ORIGINAL_DN, owner);
+    EntityReference owner = user2().ref();
+    Glossary glossary = gatedGlossaryOwnedBy(ns, ORIGINAL_DN, owner, user1().ref());
     deployHookWorkflow(
         ns, "\"owners\"", NO_EXCLUDE, filterScopedTo(glossary.getFullyQualifiedName()));
 
@@ -841,27 +841,25 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
 
   @Test
   void putOmittingGatedReviewersIsHeld(TestNamespace ns) throws Exception {
-    Glossary ungoverned = gatedGlossary(ns, ORIGINAL_DN);
+    Glossary ungoverned = gatedGlossary(ns, ORIGINAL_DN, user1().ref());
     rawPut(putOf(ungoverned).withReviewers(null));
     assertTrue(
         withRelations(ungoverned.getId()).getReviewers().isEmpty(),
         "a PUT clears omitted reviewers");
 
-    Glossary glossary = gatedGlossary(ns, ORIGINAL_DN);
+    Glossary glossary = gatedGlossary(ns, ORIGINAL_DN, user1().ref());
     deployHookWorkflow(
         ns, "\"reviewers\"", NO_EXCLUDE, filterScopedTo(glossary.getFullyQualifiedName()));
 
     HttpResponse<String> response = rawPut(putOf(glossary).withReviewers(null));
 
     assertEquals(Response.Status.ACCEPTED.getStatusCode(), response.statusCode(), response.body());
-    assertEquals(
-        List.of(SharedEntities.get().USER1.getId()),
-        ids(withRelations(glossary.getId()).getReviewers()));
+    assertEquals(List.of(user1().id()), ids(withRelations(glossary.getId()).getReviewers()));
     assertEquals(MutationOpType.REMOVE, onlyOpOn(glossary.getId(), "reviewers").getOp());
   }
 
-  private static Glossary glossaryTagged(TestNamespace ns, TagLabel tag) {
-    Glossary glossary = gatedGlossary(ns, ORIGINAL_DN);
+  private Glossary glossaryTagged(TestNamespace ns, TagLabel tag) {
+    Glossary glossary = gatedGlossary(ns, ORIGINAL_DN, user1().ref());
     patch(
         glossary.getId(),
         "[{\"op\":\"add\",\"path\":\"/tags\",\"value\":[%s]}]"
@@ -874,12 +872,12 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
   }
 
   /** The glossary's create request as a PUT body, carrying its reviewer and published values. */
-  private static CreateGlossary putOf(Glossary glossary) {
+  private CreateGlossary putOf(Glossary glossary) {
     return new CreateGlossary()
         .withName(glossary.getName())
         .withDisplayName(glossary.getDisplayName())
         .withDescription(glossary.getDescription())
-        .withReviewers(List.of(SharedEntities.get().USER1.getEntityReference()));
+        .withReviewers(List.of(user1().ref()));
   }
 
   private static HttpResponse<String> rawPut(CreateGlossary create) throws Exception {
@@ -972,7 +970,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
                 new CreateGlossary()
                     .withName(ns.prefix("cpGate"))
                     .withDescription("glossary")
-                    .withReviewers(List.of(SharedEntities.get().USER1_REF)));
+                    .withReviewers(List.of(user1().ref())));
     deployEntityGate(
         client, "glossary", glossary.getFullyQualifiedName(), List.of("extension." + property));
 
@@ -984,8 +982,7 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
                 "[{\"op\":\"add\",\"path\":\"/extension\",\"value\":{\"%s\":\"proposed\"}}]"
                     .formatted(property)));
 
-    awaitOpenApprovalTaskAssignedTo(
-        client, glossary.getFullyQualifiedName(), SharedEntities.get().USER1.getId());
+    awaitOpenApprovalTaskAssignedTo(client, glossary.getFullyQualifiedName(), user1().id());
     assertNull(
         client.glossaries().get(glossary.getId().toString(), "extension").getExtension(),
         "The custom property change must be held, not published");
@@ -1100,9 +1097,8 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
     assertEquals(table.getId().toString(), op.get("key").asText());
 
     approveAs(
-        SdkClients.user1Client(),
-        awaitOpenApprovalTaskAssignedTo(
-            admin, product.getFullyQualifiedName(), SharedEntities.get().USER1.getId()));
+        user1().client(),
+        awaitOpenApprovalTaskAssignedTo(admin, product.getFullyQualifiedName(), user1().id()));
 
     awaitRequestStatus(request.get("id").asText(), "Applied");
     assertEquals(List.of(table.getId().toString()), inputPortIds(admin, product));

@@ -32,7 +32,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
@@ -252,8 +251,8 @@ class ChangeRequestSubmitIT extends BaseWorkflowDefinitionIT {
     String first = submitDescription(glossary, "from user2");
     String second =
         pendingRequestId(
-            patchEntityAs(SdkClients.user3Client(), glossary, descriptionPatch("from user3")),
-            SharedEntities.get().USER3.getName());
+            patchEntityAs(user3().client(), glossary, descriptionPatch("from user3")),
+            user3().name());
     assertNotEquals(first, second);
 
     Task secondTask = awaitRequestTask(second, glossary);
