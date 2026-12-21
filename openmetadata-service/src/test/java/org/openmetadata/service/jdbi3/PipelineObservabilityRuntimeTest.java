@@ -111,7 +111,7 @@ class PipelineObservabilityRuntimeTest {
                             .withPipeline(new EntityReference().withFullyQualifiedName(FQN))))
                 .build());
       }
-      when(extensionDAO.getExtensionsByPrefixBatch(EXTENSION)).thenReturn(records);
+      when(extensionDAO.getAllWithExtension(EXTENSION)).thenReturn(records);
       Iterator<Double> results = Arrays.asList(averages).iterator();
       when(timeSeriesDAO.averagePipelineRuntime(eq(pipelineId.toString()), anyLong(), anyLong()))
           .thenAnswer(
