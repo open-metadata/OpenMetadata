@@ -37,11 +37,8 @@ NODE_VERSION=26
 # The UI's engines floor; an older 26.x passes the major check but fails `yarn install`.
 NODE_MIN="$(sed 's/^v//' "$REPO_ROOT/openmetadata-ui/src/main/resources/ui/.nvmrc")"
 PYTHON_PREFERRED="3.11"
-PYTHON_MIN="3.10"
-# The package metadata intentionally has no Python ceiling, but the current dev
-# dependency set (spaCy 3.7 -> Thinc 8.2 -> Blis 0.7) has no Python 3.13/3.14
-# wheels and cannot build there. Keep the bootstrap on a wheel-supported minor.
-PYTHON_BOOTSTRAP_SUPPORTED="3.10 3.11 3.12"
+PYTHON_MIN="3.11"
+PYTHON_BOOTSTRAP_SUPPORTED="3.11 3.12 3.13 3.14"
 MAVEN_MIN="3.6"
 ANTLR_VERSION=4.9.2
 NVM_VERSION=v0.40.3
@@ -646,9 +643,7 @@ python_mm() {
 }
 
 pick_python() {
-  # Prefer the CI-adjacent interpreter and avoid minors on which the current
-  # native dev dependencies have no wheels.
-  local candidates="python$PYTHON_PREFERRED python3.12 python3.11 python3.10 python3"
+  local candidates="python$PYTHON_PREFERRED python3.12 python3.13 python3.14 python3"
   local c
   for c in $candidates; do
     have "$c" || continue
@@ -669,7 +664,7 @@ provision_python() {
     brew) pkg_install "python@$PYTHON_PREFERRED" || true ;;
     apt)
       local c
-      for c in $PYTHON_PREFERRED 3.12 3.10; do
+      for c in $PYTHON_PREFERRED 3.12 3.13 3.14; do
         if apt_has_package "python$c-venv"; then
           pkg_install "python$c" "python$c-venv" "python$c-dev" || true
           break

@@ -343,7 +343,7 @@ jobs:
       - uses: ./.github/actions/setup-python
         if: ${{ needs.plan.outputs.json-yaml == 'true' || needs.plan.outputs.ci-rules == 'true' }}
         with:
-          python-version: '3.12'
+          python-version: ${{ needs.plan.outputs.python-lowest }}
       - uses: ./.github/actions/validate-json-yaml
         if: ${{ needs.plan.outputs.json-yaml == 'true' }}
       - uses: ./.github/actions/validate-ci-rules

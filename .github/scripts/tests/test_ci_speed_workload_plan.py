@@ -504,6 +504,13 @@ def test_validation_actions_run_only_for_their_selected_workload():
         + " }}"
     )
     actions = {step.get("uses", "").rpartition("/")[2]: step for step in job["steps"]}
+    assert actions["setup-python"]["with"]["python-version"] == "${{ needs.plan.outputs.python-lowest }}"
+    planner_steps = yaml.safe_load((WORKFLOWS / "reusable-ci-plan.yml").read_text())["jobs"]["select"]["steps"]
+    versions_step = next(step for step in planner_steps if step.get("id") == "versions")
+    assert versions_step["if"] == (
+        "${{ steps.workloads.outputs.static == 'true' || steps.workloads.outputs.json-yaml == 'true' "
+        "|| steps.workloads.outputs.ci-rules == 'true' }}"
+    )
     for action, workload in workloads.items():
         condition = f"needs.plan.outputs.{workload} == 'true'"
         if action == "validate-json-yaml":

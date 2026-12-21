@@ -112,5 +112,5 @@ jobs:
         run: python3 scripts/ci_plan.py "$ENTRYPOINT"
       - name: Read Python versions
         id: versions
-        if: ${{ steps.workloads.outputs.static == 'true' }}
+        if: ${{ steps.workloads.outputs.static == 'true' || steps.workloads.outputs.json-yaml == 'true' || steps.workloads.outputs.ci-rules == 'true' }}
         run: python3 scripts/python_ci.py versions --output "$GITHUB_OUTPUT"
