@@ -397,3 +397,30 @@ def test_struct_child_names_keep_old_space_stripping():
 
     spaced = ColumnTypeParser._parse_datatype_string("struct<a : int, b : string>")
     assert [c["name"] for c in spaced["children"]] == ["a", "b"]
+
+
+def test_tab_in_quoted_struct_field_name_stays_distinct_from_space():
+    # Whitespace is normalized only in the type part, after each field name is
+    # split from its type. The old parser deleted spaces from names but kept
+    # tabs, so these two quoted fields stayed distinct; collapsing every
+    # whitespace run on the whole expression first would emit zipcode twice.
+    parsed = ColumnTypeParser._parse_datatype_string("struct<`zip\tcode`:int,`zip code`:double\tprecision>")
+    assert [(c["name"], c["dataType"]) for c in parsed["children"]] == [
+        ("zip\tcode", "INT"),
+        ("zipcode", "DOUBLE"),
+    ]
+    assert parsed["dataTypeDisplay"] == "struct<`zip\tcode`:int,`zip code`:double precision>"
+
+    array_parsed = ColumnTypeParser._parse_datatype_string("array<struct<`zip\tcode`:int,`zip code`:int>>")
+    assert [c["name"] for c in array_parsed["children"]] == ["zip\tcode", "zipcode"]
+    assert array_parsed["dataTypeDisplay"] == "array<struct<`zip\tcode`:int,`zip code`:int>>"
+
+    nested = ColumnTypeParser._parse_datatype_string("struct<outer:struct<`zip\tcode`:int,`zip code`:int>>")
+    assert [c["name"] for c in nested["children"][0]["children"]] == ["zip\tcode", "zipcode"]
+
+    assert ColumnTypeParser._parse_datatype_string("double\tprecision")["dataType"] == "DOUBLE"
+
+    # A trailing comma followed by whitespace was accepted when spaces were
+    # deleted up front, and stays accepted.
+    trailing = ColumnTypeParser._parse_datatype_string("struct<a:int, >")
+    assert [c["name"] for c in trailing["children"]] == ["a"]

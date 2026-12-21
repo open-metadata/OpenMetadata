@@ -325,6 +325,8 @@ class ColumnTypeParser:
 
     _COMPLEX_TYPE = re.compile("^(struct|map|array|uniontype)")
 
+    _COMPLEX_KEYWORD = re.compile(r"^(array|map|uniontype|union|struct)\s+<")
+
     _FIXED_DECIMAL = re.compile(r"(decimal|numeric)(\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?")
 
     @staticmethod
@@ -358,26 +360,28 @@ class ColumnTypeParser:
         data_type: str,
         **kwargs: Any,  # pylint: disable=unused-argument
     ) -> object | dict[str, object]:
-        data_type = re.sub(r"\s+", " ", data_type.lower().strip())
-        # Spaces inside multi-word type names (double precision, interval day to
-        # second) are significant for the type lookup, so only drop the spaces
-        # around structural punctuation here. Struct field names delete their
-        # spaces again below, as before, so child names and FQNs do not change;
-        # preserving spaced child names is a separate change. The display string
-        # keeps spaces inside names, so it can differ from the child names.
-        data_type = re.sub(r"\s*([<,:(\[{])\s*", r"\1", data_type)
-        data_type = re.sub(r"\s*([>)\]}])", r"\1", data_type)
+        data_type = data_type.lower().strip()
+        # Do not normalize whitespace on the whole expression: a quoted struct
+        # field name can contain a tab that the old parser kept, distinct from
+        # a space it deleted (`zip<TAB>code` vs `zip code`). Whitespace is
+        # normalized only in type parts, after each field name is split from
+        # its type below and in _parse_primitive_datatype_string, so spaces
+        # inside multi-word type names (double precision, interval day to
+        # second) survive to the lookup while child names and FQNs do not
+        # change. Preserving spaced child names is a separate change.
+        data_type = ColumnTypeParser._COMPLEX_KEYWORD.sub(r"\1<", data_type)
         if data_type.startswith("array<"):
             if data_type[-1] != ">":
                 raise ValueError(f"expected '>' found: {data_type}")
-            arr_data_type = ColumnTypeParser._parse_primitive_datatype_string(data_type[6:-1])["dataType"]
+            element_type = ColumnTypeParser._COMPLEX_KEYWORD.sub(r"\1<", data_type[6:-1].strip())
+            arr_data_type = ColumnTypeParser._parse_primitive_datatype_string(element_type)["dataType"]
             data_type_string = {
                 "dataType": "ARRAY",
                 "arrayDataType": arr_data_type,
-                "dataTypeDisplay": data_type,
+                "dataTypeDisplay": f"array<{ColumnTypeParser._type_display(element_type)}>",
             }
             if arr_data_type == DataType.STRUCT.value:
-                children = ColumnTypeParser._parse_struct_fields_string(data_type[6:-1][7:-1])["children"]
+                children = ColumnTypeParser._parse_struct_fields_string(element_type[7:-1])["children"]
                 data_type_string["children"] = children
             return data_type_string
         if data_type.startswith("map<"):
@@ -388,7 +392,8 @@ class ColumnTypeParser:
                 raise ValueError(
                     "The map type string format is: 'map<key_type,value_type>', " + f"but got: {data_type}"
                 )
-            return {"dataType": "MAP", "dataTypeDisplay": data_type}
+            display = ",".join(ColumnTypeParser._type_display(part) for part in parts)
+            return {"dataType": "MAP", "dataTypeDisplay": f"map<{display}>"}
         if data_type.startswith("uniontype<") or data_type.startswith("union<"):  # noqa: PIE810
             if data_type[-1] != ">":
                 raise ValueError(f"'>' should be the last char, but got: {data_type}")
@@ -406,9 +411,62 @@ class ColumnTypeParser:
         return ColumnTypeParser._parse_primitive_datatype_string(data_type)
 
     @staticmethod
+    def _type_display(data_type: str) -> str:
+        """Display form of a type string: whitespace normalized in type parts only.
+
+        Struct field names keep their source spacing (a tab stays a tab, a
+        space stays a space), so the display can differ from the child names,
+        which delete spaces as before.
+        """
+        data_type = data_type.lower().strip()
+        data_type = ColumnTypeParser._COMPLEX_KEYWORD.sub(r"\1<", data_type)
+        if data_type.startswith("array<") and data_type.endswith(">"):
+            return f"array<{ColumnTypeParser._type_display(data_type[6:-1])}>"
+        if data_type.startswith("map<") and data_type.endswith(">"):
+            parts = ColumnTypeParser._ignore_brackets_split(data_type[4:-1], ",")
+            return f"map<{','.join(ColumnTypeParser._type_display(part) for part in parts)}>"
+        if data_type.startswith(("uniontype<", "union<")) and data_type.endswith(">"):
+            keyword, _, inner = data_type.partition("<")
+            parts = ColumnTypeParser._ignore_brackets_split(inner[:-1], ",")
+            return f"{keyword}<{','.join(ColumnTypeParser._type_display(part) for part in parts)}>"
+        if data_type.startswith("struct<") and data_type.endswith(">"):
+            data_type = data_type[7:-1]
+            if not data_type.strip():
+                return "struct<>"
+        # Only a top-level ':' marks bare struct fields; a colon inside
+        # parentheses (geometry(point:4326)) belongs to a primitive type.
+        try:
+            has_top_level_colon = len(ColumnTypeParser._ignore_brackets_split(data_type, ":")) > 1
+        except ValueError:
+            has_top_level_colon = False
+        if has_top_level_colon:
+            fields = []
+            parts = ColumnTypeParser._ignore_brackets_split(data_type, ",", skip_no_child_validation=True)
+            while parts and not parts[-1].strip():
+                parts.pop()
+            for part in parts:
+                name_and_type = ColumnTypeParser._ignore_brackets_split(part, ":")
+                if len(name_and_type) < 2:
+                    fields.append(part.strip())
+                else:
+                    field_name = ":".join(name_and_type[:-1]).strip()
+                    fields.append(f"{field_name}:{ColumnTypeParser._type_display(name_and_type[-1])}")
+            return f"struct<{','.join(fields) or 'unknown'}>"
+        normalized = re.sub(r"\s+", " ", data_type)
+        normalized = re.sub(r"\s+([<,()\[\]{}>])", r"\1", normalized)
+        return re.sub(r"([<,(\[{])\s+", r"\1", normalized)
+
+    @staticmethod
     def _parse_struct_fields_string(stuct_type: str) -> dict[str, object]:
+        if not stuct_type.strip():
+            return {"children": [], "dataTypeDisplay": "struct<unknown>", "dataType": "STRUCT"}
         parts = ColumnTypeParser._ignore_brackets_split(stuct_type, ",", skip_no_child_validation=True)
+        # A trailing comma followed by whitespace was accepted before, when
+        # spaces were deleted up front; keep accepting it.
+        while parts and not parts[-1].strip():
+            parts.pop()
         columns = []
+        display_fields = []
         for part in parts:
             name_and_type = ColumnTypeParser._ignore_brackets_split(part, ":")
             if len(name_and_type) < 2:
@@ -418,21 +476,25 @@ class ColumnTypeParser:
             # the type and everything before it is the field name. Delta column-mapped
             # struct fields carry ':' in the name itself, so rejoin the leading segments.
             field_type_string = name_and_type[-1]
-            field_name = ":".join(name_and_type[:-1]).strip()
+            raw_field_name = ":".join(name_and_type[:-1]).strip()
+            field_name = raw_field_name
             if field_name.startswith("`"):
                 if field_name[-1] != "`":
                     raise ValueError(f"'`' should be the last char, but got: {stuct_type}")
                 field_name = field_name[1:-1]
             # Keep the historical child name: spaces deleted (zip code -> zipcode),
             # so nested child FQNs are unchanged by the multi-word type fix above.
+            # Other whitespace is not touched, as before: a tab in a quoted name
+            # stays, so `zip<TAB>code` and `zip code` remain distinct children.
             field_name = field_name.replace(" ", "")
             field_type = ColumnTypeParser._parse_datatype_string(field_type_string)
             field_type["name"] = field_name
             columns.append(field_type)
+            display_fields.append(f"{raw_field_name}:{ColumnTypeParser._type_display(field_type_string)}")
 
         return {
             "children": columns,
-            "dataTypeDisplay": f"struct<{stuct_type or 'unknown'}>",
+            "dataTypeDisplay": f"struct<{','.join(display_fields) or 'unknown'}>",
             "dataType": "STRUCT",
         }
 
@@ -440,6 +502,12 @@ class ColumnTypeParser:
     def _parse_primitive_datatype_string(  # pylint: disable=too-many-return-statements
         dtype: str,
     ) -> dict[str, object]:
+        # A primitive type has no field names, so whitespace can be normalized
+        # here: runs collapse to one space (double<TAB>precision -> double
+        # precision) and spaces around punctuation are dropped.
+        dtype = re.sub(r"\s+", " ", dtype.lower().strip())
+        dtype = re.sub(r"\s+([,()\[\]{}])", r"\1", dtype)
+        dtype = re.sub(r"([,(\[{])\s+", r"\1", dtype)
         if dtype.upper() in ColumnTypeParser._SOURCE_TYPE_TO_OM_TYPE:
             return {
                 "dataType": ColumnTypeParser._SOURCE_TYPE_TO_OM_TYPE[dtype.upper()],
