@@ -37,7 +37,7 @@ test = [
     "pytest-timeout~=2.4",
     "openmetadata-ingestion[airflow,pii-processor]",
     'filelock>=4.3.0; python_version >= "3.11"',  # GHSA-v4x8-3wr5-3wq8, GHSA-jcf5-mpj4-xfg8
-    'tornado>=6.6.1; python_version >= "3.11"',  # GHSA-pcg2-g6cj-q92c, GHSA-r4j5-9xpp-3985
+    'tornado>=6.6.2; python_version >= "3.11"',  # GHSA-pcg2-g6cj-q92c, GHSA-r4j5-9xpp-3985; GHSA-qg25-9j46-q7p4, GHSA-f7gj-7hhr-3588, GHSA-hgp3-38vh-pv72
 ]
 
 [tool.uv]
