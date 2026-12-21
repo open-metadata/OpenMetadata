@@ -46,8 +46,8 @@ import {
   TaskDetailRowValue,
 } from '../taskDetail.types';
 import ActivityChangePanel from './ActivityChangePanel';
-import { CALLOUT_TONE_ICON } from './TaskDetailSummary.constants';
 import TaskDetailListValue from './TaskDetailListValue';
+import { CALLOUT_TONE_ICON } from './TaskDetailSummary.constants';
 
 export interface TaskDetailSummaryProps {
   rows: TaskDetailRow[];
