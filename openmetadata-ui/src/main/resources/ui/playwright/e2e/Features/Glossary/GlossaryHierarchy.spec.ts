@@ -131,6 +131,23 @@ test.describe('Glossary Hierarchy', () => {
         true
       );
 
+      // The move is async — poll until the backend clears the term's parent.
+      await expect
+        .poll(
+          async () => {
+            const res = await apiContext.get(
+              `/api/v1/glossaryTerms/${childTerm.responseData.id}?fields=parent`
+            );
+            if (!res.ok()) {
+              return true; // keep retrying on transient errors
+            }
+
+            return (await res.json()).parent;
+          },
+          { timeout: 60_000, intervals: [1000, 2000, 5000] }
+        )
+        .toBeFalsy();
+
       const refreshed = await apiContext.get(
         `/api/v1/glossaryTerms/${childTerm.responseData.id}?fields=parent`
       );

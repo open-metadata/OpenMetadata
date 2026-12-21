@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import test, { expect } from '@playwright/test';
+import test, { expect, Page } from '@playwright/test';
 import { GLOSSARY_PATCH_PAYLOAD } from '../../constant/version';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
 import { Glossary } from '../../support/glossary/Glossary';
@@ -32,6 +32,35 @@ test.describe.configure({ mode: 'serial' });
 
 const user = new UserClass();
 const reviewer = new UserClass();
+
+// Edits are consolidated into a version or bump it depending on the session,
+// so the version to open is read from the save response, not hard-coded.
+const waitForSavedVersion = (page: Page, entityPath: string) => {
+  const saveResponse = page.waitForResponse(
+    (res) =>
+      res.url().includes(entityPath) && res.request().method() === 'PATCH'
+  );
+
+  return saveResponse.then(async (response) => {
+    expect(response.status()).toBe(200);
+
+    return (await response.json()).version as number;
+  });
+};
+
+const waitForVersionResponse = (
+  page: Page,
+  entityPath: string,
+  version: number
+) =>
+  page.waitForResponse((res) => {
+    const match = res.url().match(/\/versions\/([\d.]+)/);
+
+    return (
+      res.url().includes(`${entityPath}/versions/`) &&
+      Number(match?.[1]) === version
+    );
+  });
 
 test.beforeAll(async ({ browser }) => {
   const { afterAction, apiContext } = await createNewPage(browser);
@@ -80,6 +109,8 @@ test('Glossary', async ({ page }) => {
 
       await expect(page.getByTestId('version-button')).toHaveText(/0.2/);
 
+      const glossaryPath = `/api/v1/glossaries/${glossary.responseData.id}`;
+      const ownerVersion = waitForSavedVersion(page, glossaryPath);
       await addMultiOwner({
         page,
         ownerNames: [user.getUserDisplayName()],
@@ -91,8 +122,10 @@ test('Glossary', async ({ page }) => {
       });
 
       await page.reload({ waitUntil: 'domcontentloaded' });
-      const versionPageResponse = page.waitForResponse(
-        `/api/v1/glossaries/${glossary.responseData.id}/versions/0.2`
+      const versionPageResponse = waitForVersionResponse(
+        page,
+        glossaryPath,
+        await ownerVersion
       );
       await page.click('[data-testid="version-button"]');
       await versionPageResponse;
@@ -111,6 +144,7 @@ test('Glossary', async ({ page }) => {
       await glossaryRes;
       await waitForAllLoadersToDisappear(page);
 
+      const reviewerVersion = waitForSavedVersion(page, glossaryPath);
       await addMultiOwner({
         page,
         ownerNames: [reviewer.getUserDisplayName()],
@@ -121,8 +155,10 @@ test('Glossary', async ({ page }) => {
       });
 
       await page.reload({ waitUntil: 'domcontentloaded' });
-      const versionPageResponse2 = page.waitForResponse(
-        `/api/v1/glossaries/${glossary.responseData.id}/versions/0.2`
+      const versionPageResponse2 = waitForVersionResponse(
+        page,
+        glossaryPath,
+        await reviewerVersion
       );
       await page.click('[data-testid="version-button"]');
       await versionPageResponse2;
@@ -147,115 +183,128 @@ test('GlossaryTerm', async ({ page }) => {
 
   const { term1, term2, cleanup } = await setupGlossaryAndTerms(page);
 
-  await test.step('Version changes', async () => {
-    await term2.visitPage(page);
+  try {
+    await test.step('Version changes', async () => {
+      await term2.visitPage(page);
 
-    await page.click('[data-testid="version-button"]');
+      await page.click('[data-testid="version-button"]');
 
-    await expect(
-      page
-        .getByTestId('asset-description-container')
-        .getByTestId('markdown-parser')
-        .locator('span')
-        .filter({ hasText: 'Description' })
-    ).toBeVisible();
+      await expect(
+        page
+          .getByTestId('asset-description-container')
+          .getByTestId('markdown-parser')
+          .locator('span')
+          .filter({ hasText: 'Description' })
+      ).toBeVisible();
 
-    await expect(
-      page.locator('[data-testid="tag-PersonalData.SpecialCategory"]')
-    ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="tag-PersonalData.SpecialCategory"]')
+      ).toBeVisible();
 
-    await expect(
-      page.locator('[data-testid="tag-PII.Sensitive"]')
-    ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="tag-PII.Sensitive"]')
+      ).toBeVisible();
 
-    await expect(
-      page.locator('[data-testid="test-synonym"][data-diff="added"]')
-    ).toBeVisible();
+      await expect(
+        page.locator('[data-testid="test-synonym"][data-diff="added"]')
+      ).toBeVisible();
 
-    await expect(
-      page.locator(`[data-testid="${term1.data.displayName}"].diff-added`)
-    ).toBeVisible();
+      await expect(
+        page.locator(`[data-testid="${term1.data.displayName}"].diff-added`)
+      ).toBeVisible();
 
-    await expect(
-      page.locator(
-        '[data-testid="reference-link-reference1"][data-diff="added"]'
-      )
-    ).toBeVisible();
-  });
-
-  await test.step('Should display the owner & reviewer changes', async () => {
-    await term2.visitPage(page);
-
-    await expect(page.getByTestId('version-button')).toHaveText(/0.2/);
-
-    await addMultiOwner({
-      page,
-      ownerNames: [user.getUserDisplayName()],
-      activatorBtnDataTestId: 'add-owner',
-      resultTestId: 'glossary-right-panel-owner-link',
-      endpoint: EntityTypeEndpoint.Glossary,
-      isSelectableInsideForm: true,
-      type: 'Users',
+      await expect(
+        page.locator(
+          '[data-testid="reference-link-reference1"][data-diff="added"]'
+        )
+      ).toBeVisible();
     });
 
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    const versionPageResponse = page.waitForResponse(
-      `/api/v1/glossaryTerms/${term2.responseData.id}/versions/0.2`
-    );
-    await page.click('[data-testid="version-button"]');
-    await versionPageResponse;
+    await test.step('Should display the owner & reviewer changes', async () => {
+      await term2.visitPage(page);
 
-    await expect(
-      page.locator(
-        '[data-testid="glossary-right-panel-owner-link"] [data-testid="diff-added"]'
-      )
-    ).toBeVisible();
+      await expect(page.getByTestId('version-button')).toHaveText(/0.2/);
 
-    const glossaryTermsRes = page.waitForResponse(
-      '/api/v1/glossaryTerms/name/**'
-    );
-    await page
-      .getByTestId('versions-list-container')
-      .getByRole('button', { name: 'Close' })
-      .click();
-    await glossaryTermsRes;
+      const termPath = `/api/v1/glossaryTerms/${term2.responseData.id}`;
+      const ownerVersion = waitForSavedVersion(page, termPath);
+      await addMultiOwner({
+        page,
+        ownerNames: [user.getUserDisplayName()],
+        activatorBtnDataTestId: 'add-owner',
+        resultTestId: 'glossary-right-panel-owner-link',
+        endpoint: EntityTypeEndpoint.Glossary,
+        isSelectableInsideForm: true,
+        type: 'Users',
+      });
 
-    await waitForAllLoadersToDisappear(page);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      const versionPageResponse = waitForVersionResponse(
+        page,
+        termPath,
+        await ownerVersion
+      );
+      await page.click('[data-testid="version-button"]');
+      await versionPageResponse;
 
-    await addMultiOwner({
-      page,
-      ownerNames: [reviewer.getUserDisplayName()],
-      activatorBtnDataTestId: 'Add',
-      resultTestId: 'glossary-reviewer-name',
-      endpoint: EntityTypeEndpoint.GlossaryTerm,
-      type: 'Users',
+      await expect(
+        page.locator(
+          '[data-testid="glossary-right-panel-owner-link"] [data-testid="diff-added"]'
+        )
+      ).toBeVisible();
+
+      const glossaryTermsRes = page.waitForResponse(
+        '/api/v1/glossaryTerms/name/**'
+      );
+      await page
+        .getByTestId('versions-list-container')
+        .getByRole('button', { name: 'Close' })
+        .click();
+      await glossaryTermsRes;
+
+      await waitForAllLoadersToDisappear(page);
+
+      const reviewerVersion = waitForSavedVersion(page, termPath);
+      await addMultiOwner({
+        page,
+        ownerNames: [reviewer.getUserDisplayName()],
+        activatorBtnDataTestId: 'Add',
+        resultTestId: 'glossary-reviewer-name',
+        endpoint: EntityTypeEndpoint.GlossaryTerm,
+        type: 'Users',
+      });
+
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await waitForAllLoadersToDisappear(page);
+      // Verify the reviewer was actually added before checking version diff
+      await expect(
+        page
+          .locator('[data-testid="glossary-reviewer-name"]')
+          .getByTestId(reviewer.getUserDisplayName())
+      ).toBeVisible();
+
+      const reviewerVersionResponse = waitForVersionResponse(
+        page,
+        termPath,
+        await reviewerVersion
+      );
+      await page.click('[data-testid="version-button"]');
+      await reviewerVersionResponse;
+
+      // Wait for the version dialog to be fully loaded
+      await page.locator('[role="dialog"]').waitFor({ state: 'visible' });
+
+      await expect(
+        page.locator('[data-testid="glossary-reviewer"]')
+      ).toBeVisible();
+
+      // Verify the reviewer is present in the version view
+      await expect(
+        page.getByTestId('glossary-reviewer-name').getByTestId('owner-link')
+      ).toBeVisible();
     });
-
-    await page.reload({ waitUntil: 'domcontentloaded' });
-    await waitForAllLoadersToDisappear(page);
-    // Verify the reviewer was actually added before checking version diff
-    await expect(
-      page
-        .locator('[data-testid="glossary-reviewer-name"]')
-        .getByTestId(reviewer.getUserDisplayName())
-    ).toBeVisible();
-
-    await page.click('[data-testid="version-button"]');
-
-    // Wait for the version dialog to be fully loaded
-    await page.locator('[role="dialog"]').waitFor({ state: 'visible' });
-
-    await expect(
-      page.locator('[data-testid="glossary-reviewer"]')
-    ).toBeVisible();
-
-    // Verify the reviewer is present in the version view
-    await expect(
-      page.getByTestId('glossary-reviewer-name').getByTestId('owner-link')
-    ).toBeVisible();
-  });
-
-  await cleanup();
+  } finally {
+    await cleanup();
+  }
 });
 
 test.afterAll(async ({ browser }) => {

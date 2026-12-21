@@ -16,8 +16,8 @@ import { Domain } from '../../../support/domain/Domain';
 import { EntityTypeEndpoint } from '../../../support/entity/Entity.interface';
 import { Glossary } from '../../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../../support/glossary/GlossaryTerm';
-import { TeamClass } from '../../../support/team/TeamClass';
 import { UserClass } from '../../../support/user/UserClass';
+import { okJson } from '../../../utils/apiResponse';
 import { getApiContext, redirectToHomePage } from '../../../utils/common';
 import { setDomain } from '../../../utils/domainPicker';
 import {
@@ -91,20 +91,19 @@ test.describe('Glossary Advanced Operations', () => {
     }
   });
 
-  // G-C12: Create glossary with multiple owners (users + teams)
+  // G-C12: Create glossary with multiple owners. An owner list holds either
+  // users or a single team, never both, so this covers two user owners.
   test('should create glossary with multiple owners (users + teams)', async ({
     page,
   }) => {
     const { apiContext, afterAction } = await getApiContext(page);
     const user1 = new UserClass();
     const user2 = new UserClass();
-    const team = new TeamClass();
     const glossary = new Glossary();
 
     try {
       await user1.create(apiContext);
       await user2.create(apiContext);
-      await team.create(apiContext);
 
       await redirectToHomePage(page);
       await sidebarClick(page, SidebarItem.GLOSSARY);
@@ -122,7 +121,6 @@ test.describe('Glossary Advanced Operations', () => {
         ownerSection.getByTestId(user1.getUserDisplayName())
       ).toBeVisible();
 
-      // Add second user owner
       await addMultiOwner({
         page,
         ownerNames: [user2.getUserDisplayName()],
@@ -131,7 +129,15 @@ test.describe('Glossary Advanced Operations', () => {
         endpoint: EntityTypeEndpoint.Glossary,
         isSelectableInsideForm: false,
         type: 'Users',
+        clearAll: false,
       });
+
+      await expect(
+        ownerSection.getByTestId(user1.getUserDisplayName())
+      ).toBeVisible();
+      await expect(
+        ownerSection.getByTestId(user2.getUserDisplayName())
+      ).toBeVisible();
 
       await page.reload();
 
@@ -145,7 +151,6 @@ test.describe('Glossary Advanced Operations', () => {
       await glossary.delete(apiContext);
       await user1.delete(apiContext);
       await user2.delete(apiContext);
-      await team.delete(apiContext);
       await afterAction();
     }
   });
@@ -320,6 +325,47 @@ test.describe('Glossary Advanced Operations', () => {
     }
   });
 
+  // T-C16b: Create term with a built-in icon picked from the grid
+  test('should create term with an icon picked from the picker grid', async ({
+    page,
+  }) => {
+    const { apiContext, afterAction } = await getApiContext(page);
+    const glossary = new Glossary();
+
+    try {
+      await glossary.create(apiContext);
+      await redirectToHomePage(page);
+      await sidebarClick(page, SidebarItem.GLOSSARY);
+      await selectActiveGlossary(page, glossary.data.displayName);
+
+      const termName = `GridIconTerm${Date.now()}`;
+      // The grid stores the icon's name, not a URL — the UI resolves it back
+      // to the component when rendering.
+      const iconName = 'Folder';
+
+      const response = await createGlossaryTermFromForm(page, {
+        name: termName,
+        description: 'Term with a built-in icon',
+        icon: { name: iconName },
+      });
+      const responseData = await response.json();
+
+      expect(responseData.style?.iconURL).toBe(iconName);
+
+      await expect(page.getByTestId(termName)).toBeVisible();
+
+      const stored = await okJson<{ style?: { iconURL?: string } }>(
+        await apiContext.get(`/api/v1/glossaryTerms/${responseData.id}`),
+        'Term created with a grid icon'
+      );
+
+      expect(stored.style?.iconURL).toBe(iconName);
+    } finally {
+      await glossary.delete(apiContext);
+      await afterAction();
+    }
+  });
+
   // T-U22: Update term style - set color
   test('should update term style to set color', async ({ page }) => {
     const { apiContext, afterAction } = await getApiContext(page);
@@ -345,6 +391,121 @@ test.describe('Glossary Advanced Operations', () => {
 
       // Verify color was updated
       expect(responseData.style?.color).toBe(customColor);
+    } finally {
+      await glossaryTerm.delete(apiContext);
+      await glossary.delete(apiContext);
+      await afterAction();
+    }
+  });
+
+  // T-U23: Update term style - set icon URL
+  test('should update term style to set icon URL', async ({ page }) => {
+    const { apiContext, afterAction } = await getApiContext(page);
+    const glossary = new Glossary();
+    const glossaryTerm = new GlossaryTerm(glossary);
+
+    try {
+      await glossary.create(apiContext);
+      await glossaryTerm.create(apiContext);
+      await redirectToHomePage(page);
+      await sidebarClick(page, SidebarItem.GLOSSARY);
+      await selectActiveGlossary(page, glossary.data.displayName);
+
+      const iconUrl = 'https://example.com/new-icon.png';
+
+      const response = await editGlossaryTermFromForm(
+        page,
+        glossaryTerm.responseData.fullyQualifiedName,
+        { icon: { url: iconUrl } }
+      );
+
+      expect(response.status()).toBe(200);
+      expect((await response.json()).style?.iconURL).toBe(iconUrl);
+
+      const stored = await okJson<{ style?: { iconURL?: string } }>(
+        await apiContext.get(
+          `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}`
+        ),
+        'Term after its icon URL was edited'
+      );
+
+      expect(stored.style?.iconURL).toBe(iconUrl);
+    } finally {
+      await glossaryTerm.delete(apiContext);
+      await glossary.delete(apiContext);
+      await afterAction();
+    }
+  });
+
+  // T-U08: Clear all synonyms
+  test('should clear all synonyms from term', async ({ page }) => {
+    const { apiContext, afterAction } = await getApiContext(page);
+    const glossary = new Glossary();
+    const glossaryTerm = new GlossaryTerm(glossary);
+    const synonyms = ['Synonym1', 'Synonym2', 'Synonym3'];
+
+    try {
+      await glossary.create(apiContext);
+      await glossaryTerm.create(apiContext);
+      await glossaryTerm.patch(apiContext, [
+        {
+          op: 'add',
+          path: '/synonyms',
+          value: synonyms,
+        },
+      ]);
+      await redirectToHomePage(page);
+      await sidebarClick(page, SidebarItem.GLOSSARY);
+      await selectActiveGlossary(page, glossary.data.displayName);
+      await selectActiveGlossaryTerm(
+        page,
+        glossaryTerm.responseData.displayName
+      );
+
+      const synonymsContainer = page.getByTestId('synonyms-container');
+
+      for (const synonym of synonyms) {
+        await expect(synonymsContainer.getByTestId(synonym)).toBeVisible();
+      }
+
+      await synonymsContainer.getByTestId('edit-button').click();
+
+      for (const synonym of synonyms) {
+        await page.getByTestId(`remove-synonym-${synonym}`).click();
+      }
+
+      await expect(
+        page.getByTestId('synonyms-select').getByRole('button')
+      ).toHaveCount(0);
+
+      const saveRes = page.waitForResponse(
+        (response) =>
+          response
+            .url()
+            .includes(
+              `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}`
+            ) && response.request().method() === 'PATCH'
+      );
+      await page.getByTestId('save-synonym-btn').click();
+
+      expect((await saveRes).status()).toBe(200);
+
+      await page.reload();
+
+      await expect(synonymsContainer).toBeVisible();
+
+      for (const synonym of synonyms) {
+        await expect(synonymsContainer.getByTestId(synonym)).toHaveCount(0);
+      }
+
+      const stored = await okJson<{ synonyms?: string[] }>(
+        await apiContext.get(
+          `/api/v1/glossaryTerms/${glossaryTerm.responseData.id}`
+        ),
+        'Term after its synonyms were cleared'
+      );
+
+      expect(stored.synonyms ?? []).toEqual([]);
     } finally {
       await glossaryTerm.delete(apiContext);
       await glossary.delete(apiContext);

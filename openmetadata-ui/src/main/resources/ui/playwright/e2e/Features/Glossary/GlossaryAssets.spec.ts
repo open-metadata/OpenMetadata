@@ -40,21 +40,24 @@ const tagTopicWithTerm = async (
   topic: TopicClass,
   glossaryTerm: GlossaryTerm
 ) =>
-  apiContext.patch(`/api/v1/topics/${topic.entityResponseData.id}`, {
-    data: [
-      {
-        op: 'add',
-        path: '/tags/0',
-        value: {
-          tagFQN: glossaryTerm.responseData.fullyQualifiedName,
-          source: 'Glossary',
+  okJson(
+    await apiContext.patch(`/api/v1/topics/${topic.entityResponseData.id}`, {
+      data: [
+        {
+          op: 'add',
+          path: '/tags/0',
+          value: {
+            tagFQN: glossaryTerm.responseData.fullyQualifiedName,
+            source: 'Glossary',
+          },
         },
+      ],
+      headers: {
+        'Content-Type': 'application/json-patch+json',
       },
-    ],
-    headers: {
-      'Content-Type': 'application/json-patch+json',
-    },
-  });
+    }),
+    'Tag topic with the glossary term'
+  );
 
 const getStoredTagFqns = async (
   apiContext: APIRequestContext,
@@ -131,7 +134,7 @@ test.describe('Glossary Asset Operations', () => {
 
       await expect(
         page.getByTestId('assets').getByTestId('filter-count')
-      ).toContainText('1');
+      ).toHaveText('1');
       await expect(assetCard(keptTopic)).toBeVisible();
       await expect(assetCard(removedTopic)).not.toBeVisible();
 
@@ -197,7 +200,7 @@ test.describe('Glossary Asset Operations', () => {
 
       await expect(
         page.getByTestId('assets').getByTestId('filter-count')
-      ).toContainText('0');
+      ).toHaveText('0');
 
       for (const topic of topics) {
         expect(await getStoredTagFqns(apiContext, topic)).not.toContain(
