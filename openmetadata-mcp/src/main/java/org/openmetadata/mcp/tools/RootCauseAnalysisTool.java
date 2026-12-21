@@ -318,8 +318,10 @@ public class RootCauseAnalysisTool implements McpTool {
       SearchLineageResult downstreamResult =
           Entity.getSearchRepository()
               .searchLineageWithDirection(downstreamRequest, request.subject());
-      SearchLineagePermissionFilter.forWholeLineage(request.authorizer())
-          .filter(request.securityContext(), request.subject(), downstreamResult, request.fqn());
+      downstreamResult =
+          SearchLineagePermissionFilter.forWholeLineage(request.authorizer())
+              .filter(
+                  request.securityContext(), request.subject(), downstreamResult, request.fqn());
       addDownstreamNodes(downstreamAnalysis, downstreamResult);
       addDownstreamEdges(downstreamAnalysis, downstreamResult, request.includeColumns());
     } catch (Exception e) {

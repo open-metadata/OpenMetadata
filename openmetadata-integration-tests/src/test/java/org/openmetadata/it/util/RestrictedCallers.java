@@ -11,6 +11,7 @@ import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.auth.JWTTokenExpiry;
+import org.openmetadata.schema.entity.Bot;
 import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.policies.Policy;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
@@ -92,17 +93,19 @@ public final class RestrictedCallers {
   public static User userDenied(
       TestNamespace ns, String prefix, String resource, String denyCondition) {
     return DenyPolicyPrincipals.userDeniedWhen(
-        ns.shortPrefix(prefix), resource, MetadataOperation.VIEW_BASIC, denyCondition);
+        ns.shortPrefix(prefix), resource, MetadataOperation.VIEW_BASIC, denyCondition, ns);
   }
 
   public static Domain domain(TestNamespace ns, String name) {
-    return SdkClients.adminClient()
-        .domains()
-        .create(
-            new CreateDomain()
-                .withName(ns.prefix(name))
-                .withDomainType(DomainType.AGGREGATE)
-                .withDescription("Domain scope for a restricted caller"));
+    Domain domain =
+        SdkClients.adminClient()
+            .domains()
+            .create(
+                new CreateDomain()
+                    .withName(ns.prefix(name))
+                    .withDomainType(DomainType.AGGREGATE)
+                    .withDescription("Domain scope for a restricted caller"));
+    return ns.trackRoot(Entity.DOMAIN, domain);
   }
 
   /** A user with only the domain-only role, in {@code domain}. */
@@ -156,7 +159,12 @@ public final class RestrictedCallers {
                     .withPolicies(List.of(policy.getFullyQualifiedName())));
     ns.trackRoot(Entity.ROLE, role.getId());
     User botUser = botUser(admin, botName, List.of(role.getId()));
-    admin.bots().create(new CreateBot().withName(botName + "_bot").withBotUser(botUser.getName()));
+    ns.trackRoot(Entity.USER, botUser.getId());
+    Bot bot =
+        admin
+            .bots()
+            .create(new CreateBot().withName(botName + "_bot").withBotUser(botUser.getName()));
+    ns.trackRoot(Entity.BOT, bot.getId());
     return new Caller(botName, botToken(admin, botUser), null);
   }
 
@@ -165,13 +173,16 @@ public final class RestrictedCallers {
     OpenMetadataClient admin = SdkClients.adminClient();
     String botName = "rcimp" + ns.shortPrefix();
     User botUser = botUser(admin, botName, List.of());
-    admin
-        .bots()
-        .create(
-            new CreateBot()
-                .withName(botName + "_bot")
-                .withBotUser(botUser.getName())
-                .withAllowImpersonation(true));
+    ns.trackRoot(Entity.USER, botUser.getId());
+    Bot bot =
+        admin
+            .bots()
+            .create(
+                new CreateBot()
+                    .withName(botName + "_bot")
+                    .withBotUser(botUser.getName())
+                    .withAllowImpersonation(true));
+    ns.trackRoot(Entity.BOT, bot.getId());
     return new Caller(
         botName + " as " + target.getName(), botToken(admin, botUser), target.getName());
   }
