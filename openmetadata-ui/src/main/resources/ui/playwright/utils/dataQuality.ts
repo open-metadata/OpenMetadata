@@ -265,20 +265,6 @@ export const navigateToDataQualityTestCases = async (page: Page) => {
   await page.locator('[data-testid="test-case-container"]').waitFor();
 };
 
-export const selectTestCasesByCheckbox = async (
-  page: Page,
-  count: number = 1
-) => {
-  const rows = page.locator(
-    '[data-testid="test-case-table"] tbody tr[data-key]'
-  );
-  await expect(rows.filter({ visible: true })).not.toHaveCount(0);
-
-  for (const row of (await rows.all()).slice(0, count)) {
-    await row.locator('label[slot="selection"]').click();
-  }
-};
-
 /**
  * A test case the calling spec created, together with a term that finds it --
  * and only it -- in the Test Cases list search.
@@ -353,9 +339,9 @@ export async function waitForTestCasesToBeIndexed(
 /**
  * Filters the Test Cases list down to `testCase` and ticks its checkbox.
  *
- * Always prefer this over `selectTestCasesByCheckbox` when the test goes on to
- * act on the selection (adding to a Bundle Suite, asserting a suite's contents,
- * ...). The unfiltered list is sorted by most-recent result descending and is
+ * Select by name, not by row position, when the test goes on to act on the
+ * selection (adding to a Bundle Suite, asserting a suite's contents, ...). The
+ * unfiltered list is sorted by most-recent result descending and is
  * shared with every other spec running against the same server, so row 1 is
  * whichever test case some other worker created seconds ago -- and is liable to
  * be hard-deleted by that worker's cleanup while this test is still using it.
