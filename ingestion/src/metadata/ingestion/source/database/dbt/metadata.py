@@ -84,6 +84,7 @@ from metadata.generated.schema.type.entityReferenceList import EntityReferenceLi
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.lineage.models import ConnectionTypeDialectMapper
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn, get_lineage_by_query
+from metadata.ingestion.models.custom_basemodel_validation import revert_separators
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.ometa_lineage import LineageRequest, OMetaLineageRequest
 from metadata.ingestion.models.patch_request import PatchedEntity, PatchRequest
@@ -2315,7 +2316,7 @@ class DbtSource(DbtServiceSource):
         if not column_name:
             return None
         table = self.metadata.get_by_name(entity=Table, fqn=table_fqn)
-        if table and table.columns and resolve_column_path(table, column_name)[0] is None:
+        if table and table.columns and resolve_column_path(table, revert_separators(column_name))[0] is None:
             return column_name
         return None
 
