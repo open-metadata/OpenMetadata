@@ -4981,6 +4981,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
         });
 
     refreshCountingParentsMovedInBatch(previousParents, updatedEntities);
+    // Approval reconstructs the full CSV edit from the version stored without field changes.
+    recordImportedDataProductChangesForEvents(changedOriginals, updatedEntities);
     return updatedEntities;
   }
 
@@ -5033,6 +5035,34 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     return new ChangeDescription()
         .withPreviousVersion(original.getVersion())
         .withChangeSummary(changeSummary);
+  }
+
+  private void recordImportedDataProductChangesForEvents(List<T> originals, List<T> updates) {
+    if (supportsDataProducts) {
+      for (int i = 0; i < updates.size(); i++) {
+        T updated = updates.get(i);
+        recordImportedDataProductChanges(
+            updated.getChangeDescription(),
+            EntityUpdater.getEntityReferences(originals.get(i).getDataProducts()),
+            EntityUpdater.getEntityReferences(updated.getDataProducts()));
+      }
+    }
+  }
+
+  private static void recordImportedDataProductChanges(
+      ChangeDescription change, List<EntityReference> before, List<EntityReference> after) {
+    List<EntityReference> added =
+        diffLists(
+            after, before, EntityReference::getId, EntityReference::getId, Function.identity());
+    List<EntityReference> removed =
+        diffLists(
+            before, after, EntityReference::getId, EntityReference::getId, Function.identity());
+    if (!added.isEmpty()) {
+      fieldAdded(change, FIELD_DATA_PRODUCTS, JsonUtils.pojoToJson(added));
+    }
+    if (!removed.isEmpty()) {
+      fieldDeleted(change, FIELD_DATA_PRODUCTS, JsonUtils.pojoToJson(removed));
+    }
   }
 
   /**

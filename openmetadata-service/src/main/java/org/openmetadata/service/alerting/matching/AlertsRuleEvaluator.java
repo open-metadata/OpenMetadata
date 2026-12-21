@@ -482,6 +482,27 @@ public class AlertsRuleEvaluator {
   }
 
   @Function(
+      name = "matchDataProductMembershipChange",
+      input = "None",
+      description = "Matches an asset joining or leaving any data product",
+      examples = {"matchDataProductMembershipChange()"},
+      paramInputType = NOT_REQUIRED)
+  public boolean matchDataProductMembershipChange() {
+    return DataProductMembershipChanges.matches(changeEvent, ids -> !ids.isEmpty());
+  }
+
+  @Function(
+      name = "matchDataProductMembershipChangeFor",
+      input = "Data product IDs",
+      description = "Matches an asset joining or leaving one of the selected data products",
+      examples = {"matchDataProductMembershipChangeFor({'product-id'})"},
+      paramInputType = SPECIFIC_INDEX_ELASTIC_SEARCH)
+  public boolean matchDataProductMembershipChangeFor(List<String> productIds) {
+    return DataProductMembershipChanges.matches(
+        changeEvent, ids -> listOrEmpty(productIds).stream().anyMatch(ids::contains));
+  }
+
+  @Function(
       name = "matchAnyDomain",
       input = "List of comma separated Domains",
       description = "Returns true if the change event entity belongs to a domain from the list",
