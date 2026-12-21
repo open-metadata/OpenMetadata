@@ -2502,52 +2502,50 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
    * Tables store one observability record per pipeline under the exact key {@code
    * table.pipelineObservability.<pipelineFqn>}. An equality match uses the extension index on both
    * engines; a LIKE prefix match cannot use it on PostgreSQL with a non-C collation and scans the
-   * whole entity_extension table, and also matches pipelines whose FQN extends this one.
+   * whole entity_extension table. The column may carry a case-insensitive collation on MySQL, so
+   * the key is compared again here to drop a pipeline whose FQN differs only in case.
    */
   private List<CollectionDAO.ExtensionWithIdAndSchemaObject> getObservabilityRecords(
       String pipelineFqn) {
-    return daoCollection
-        .entityExtensionDAO()
-        .getAllWithExtension(
-            TableRepository.TABLE_PIPELINE_OBSERVABILITY_EXTENSION + "." + pipelineFqn);
+    String extension = TableRepository.TABLE_PIPELINE_OBSERVABILITY_EXTENSION + "." + pipelineFqn;
+    return daoCollection.entityExtensionDAO().getAllWithExtension(extension).stream()
+        .filter(record -> extension.equals(record.getExtension()))
+        .toList();
   }
 
   private List<String> getImpactedAssetsFqns(String pipelineFqn) {
-    if (nullOrEmpty(pipelineFqn)) {
-      return Collections.emptyList();
-    }
-
-    try {
-      List<CollectionDAO.ExtensionWithIdAndSchemaObject> records =
-          getObservabilityRecords(pipelineFqn);
-
-      // Get unique table IDs
-      Set<String> uniqueTableIds = new HashSet<>();
-      for (CollectionDAO.ExtensionWithIdAndSchemaObject record : records) {
-        uniqueTableIds.add(record.getId());
+    List<String> tableFqns = Collections.emptyList();
+    if (!nullOrEmpty(pipelineFqn)) {
+      try {
+        tableFqns = resolveTableFqns(getObservabilityRecords(pipelineFqn), pipelineFqn);
+      } catch (Exception e) {
+        LOG.error(
+            "Failed to get impacted assets FQNs for pipeline '{}': {}",
+            pipelineFqn,
+            e.getMessage());
       }
+    }
+    return tableFqns;
+  }
 
-      // Convert table IDs to FQNs
-      List<String> tableFqns = new ArrayList<>();
-      for (String tableId : uniqueTableIds) {
-        try {
-          EntityReference tableRef =
-              Entity.getEntityReferenceById(Entity.TABLE, UUID.fromString(tableId), NON_DELETED);
-          if (tableRef != null && tableRef.getFullyQualifiedName() != null) {
-            tableFqns.add(tableRef.getFullyQualifiedName());
-          }
-        } catch (Exception e) {
-          LOG.debug(
-              "Skipping table {} for pipeline '{}': {}", tableId, pipelineFqn, e.getMessage());
+  private List<String> resolveTableFqns(
+      List<CollectionDAO.ExtensionWithIdAndSchemaObject> records, String pipelineFqn) {
+    Set<String> uniqueTableIds = new HashSet<>();
+    for (CollectionDAO.ExtensionWithIdAndSchemaObject record : records) {
+      uniqueTableIds.add(record.getId());
+    }
+    List<String> tableFqns = new ArrayList<>();
+    for (String tableId : uniqueTableIds) {
+      try {
+        EntityReference tableRef =
+            Entity.getEntityReferenceById(Entity.TABLE, UUID.fromString(tableId), NON_DELETED);
+        if (tableRef != null && tableRef.getFullyQualifiedName() != null) {
+          tableFqns.add(tableRef.getFullyQualifiedName());
         }
+      } catch (Exception e) {
+        LOG.debug("Skipping table {} for pipeline '{}': {}", tableId, pipelineFqn, e.getMessage());
       }
-
-      return tableFqns;
-
-    } catch (Exception e) {
-      LOG.error(
-          "Failed to get impacted assets FQNs for pipeline '{}': {}", pipelineFqn, e.getMessage());
-      return Collections.emptyList();
     }
+    return tableFqns;
   }
 }

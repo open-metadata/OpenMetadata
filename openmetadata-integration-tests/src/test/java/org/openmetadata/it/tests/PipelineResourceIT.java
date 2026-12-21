@@ -63,10 +63,12 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.PipelineExecutionTrendList;
 import org.openmetadata.schema.type.PipelineMetrics;
 import org.openmetadata.schema.type.PipelineObservability;
+import org.openmetadata.schema.type.PipelineObservabilityResponse;
 import org.openmetadata.schema.type.PipelineRuntimeTrendList;
 import org.openmetadata.schema.type.PipelineSummary;
 import org.openmetadata.schema.type.Status;
 import org.openmetadata.schema.type.StatusType;
+import org.openmetadata.schema.type.TableObservabilityData;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.Task;
 import org.openmetadata.schema.type.api.BulkOperationResult;
@@ -2284,14 +2286,18 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     assertEquals(pipelineStatus.getTimestamp(), updatedPipeline.getPipelineStatus().getTimestamp());
   }
 
-  /** A table observed by pipeline {@code x_10} is not an impacted asset of pipeline {@code x_1}. */
+  /**
+   * A table observed by pipeline {@code dag_10} belongs to it alone: not to {@code dag_1}, whose FQN
+   * prefixes it, nor to {@code DAG_10}, which differs only in case.
+   */
   @Test
-  void get_pipelineSummaries_impactedAssetsMatchTheExactPipeline_200_OK(TestNamespace ns) {
+  void get_pipelineObservability_matchesTheExactPipeline_200_OK(TestNamespace ns) {
     final OpenMetadataClient client = SdkClients.adminClient();
     final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
     final String baseName = ns.prefix("observed");
-    final Pipeline observedPipeline = createPipelineNamed(service, baseName + "_10");
-    final Pipeline namesakePrefix = createPipelineNamed(service, baseName + "_1");
+    final Pipeline observed = createPipelineNamed(service, baseName + "_dag_10");
+    final Pipeline prefixNamesake = createPipelineNamed(service, baseName + "_dag_1");
+    final Pipeline caseVariant = createPipelineNamed(service, baseName + "_DAG_10");
     final DatabaseSchema schema =
         DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
     final Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
@@ -2299,19 +2305,40 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
         .tables()
         .addPipelineObservability(
             table.getId(),
-            List.of(
-                new PipelineObservability().withPipeline(observedPipeline.getEntityReference())));
+            List.of(new PipelineObservability().withPipeline(observed.getEntityReference())));
 
     final Map<String, Integer> impactedAssetsByPipeline =
-        listPipelineSummaries(client, service.getName(), baseName + "_1", 10, null)
-            .getData()
-            .stream()
+        listPipelineSummaries(client, service.getName(), baseName, 10, null).getData().stream()
             .collect(
                 toMap(PipelineSummary::getPipelineName, PipelineSummary::getImpactedAssetsCount));
 
-    assertEquals(
-        Map.of(observedPipeline.getName(), 1, namesakePrefix.getName(), 0),
-        impactedAssetsByPipeline);
+    assertAll(
+        () ->
+            assertEquals(
+                Map.of(
+                    observed.getName(), 1, prefixNamesake.getName(), 0, caseVariant.getName(), 0),
+                impactedAssetsByPipeline),
+        () -> assertEquals(List.of(table.getId()), observedTableIds(client, observed)),
+        () -> assertEquals(List.of(), observedTableIds(client, prefixNamesake)),
+        () -> assertEquals(List.of(), observedTableIds(client, caseVariant)));
+  }
+
+  private static List<UUID> observedTableIds(
+      final OpenMetadataClient client, final Pipeline pipeline) {
+    final String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/pipelines/name/"
+                    + URLEncoder.encode(pipeline.getFullyQualifiedName(), StandardCharsets.UTF_8)
+                    + "/observability",
+                null);
+    return JsonUtils.readValue(response, PipelineObservabilityResponse.class)
+        .getTableObservabilityData()
+        .stream()
+        .map(TableObservabilityData::getTableId)
+        .toList();
   }
 
   // ===================================================================
