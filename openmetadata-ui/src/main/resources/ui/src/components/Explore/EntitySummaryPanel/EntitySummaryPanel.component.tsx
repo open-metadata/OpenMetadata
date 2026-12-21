@@ -229,11 +229,6 @@ export default function EntitySummaryPanel({
   sideDrawerOverviewOnly = false,
   containerClassName,
 }: Readonly<EntitySummaryPanelProps>) {
-  // Fallback when tests mock EntityUtils and omit DRAWER_NAVIGATION_OPTIONS
-  const NAV_OPTIONS = DRAWER_NAVIGATION_OPTIONS || {
-    explore: 'Explore',
-    lineage: 'Lineage',
-  };
   const { tab } = useRequiredParams<{ tab: string }>();
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -941,7 +936,11 @@ export default function EntitySummaryPanel({
 
     return (
       <SummaryPanelComponent
-        componentType={tab === NAV_OPTIONS.lineage ? tab : NAV_OPTIONS.explore}
+        componentType={
+          panelPath === 'lineage' || tab === EntityTabs.LINEAGE
+            ? DRAWER_NAVIGATION_OPTIONS.lineage
+            : DRAWER_NAVIGATION_OPTIONS.explore
+        }
         dataAsset={
           entity as SearchedDataProps['data'][number]['_source'] & {
             dataProducts: DataProduct[];
@@ -964,6 +963,7 @@ export default function EntitySummaryPanel({
     );
   }, [
     tab,
+    panelPath,
     entityDetails,
     entityData,
     viewPermission,
