@@ -966,8 +966,8 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
     assertNotNull(metric);
 
     Awaitility.await("Wait for metric to appear in search index")
-        .pollDelay(Duration.ofMillis(500))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollDelay(Duration.ZERO)
+        .pollInterval(Duration.ofMillis(250))
         .atMost(Duration.ofSeconds(90))
         .ignoreExceptions()
         .untilAsserted(
@@ -2298,7 +2298,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
       Awaitility.await("Reviewer approval should synchronize Metric status")
           .atMost(Duration.ofMinutes(2))
-          .pollInterval(Duration.ofSeconds(2))
+          .pollInterval(Duration.ofMillis(250))
           .untilAsserted(
               () ->
                   assertEquals(
@@ -2306,7 +2306,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
                       getEntity(metric.getId().toString()).getEntityStatus()));
       Awaitility.await("Approval task update should be delivered to its notification subscription")
           .atMost(Duration.ofMinutes(1))
-          .pollInterval(Duration.ofSeconds(2))
+          .pollInterval(Duration.ofMillis(250))
           .untilAsserted(
               () -> assertTrue(processedNotificationEvents(notification) > processedBefore));
 
@@ -2325,7 +2325,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
       Awaitility.await("Reviewer-authored changes should auto-approve")
           .atMost(Duration.ofMinutes(2))
-          .pollInterval(Duration.ofSeconds(2))
+          .pollInterval(Duration.ofMillis(250))
           .untilAsserted(
               () -> {
                 Metric current = getEntity(metric.getId().toString());
@@ -2371,7 +2371,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
       try {
         Awaitility.await("A metric created by its reviewer should auto-approve")
             .atMost(Duration.ofMinutes(2))
-            .pollInterval(Duration.ofSeconds(2))
+            .pollInterval(Duration.ofMillis(250))
             .untilAsserted(
                 () -> {
                   assertEquals(
@@ -2430,7 +2430,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
       Awaitility.await("New Metric rejection should synchronize status and notification")
           .atMost(Duration.ofMinutes(2))
-          .pollInterval(Duration.ofSeconds(2))
+          .pollInterval(Duration.ofMillis(250))
           .untilAsserted(
               () -> {
                 assertEquals(
@@ -2473,7 +2473,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
     Awaitility.await("Metric approval should complete before the update")
         .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () ->
                 assertEquals(
@@ -2500,7 +2500,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
 
     Awaitility.await("Rejected Metric update should roll back")
         .atMost(Duration.ofMinutes(2))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
               Metric rolledBack = getEntity(metric.getId().toString());
@@ -2545,7 +2545,7 @@ public class MetricResourceIT extends BaseEntityIT<Metric, CreateMetric> {
   private Task awaitApprovalTask(Metric metric) {
     Awaitility.await("Metric approval workflow should create an open task")
         .atMost(Duration.ofMinutes(5))
-        .pollInterval(Duration.ofSeconds(2))
+        .pollInterval(Duration.ofMillis(250))
         .untilAsserted(
             () -> {
               Metric current = getEntity(metric.getId().toString());

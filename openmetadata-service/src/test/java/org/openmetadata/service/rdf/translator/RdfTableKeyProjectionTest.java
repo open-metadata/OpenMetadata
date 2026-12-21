@@ -28,6 +28,7 @@ import org.openmetadata.schema.type.ColumnConstraint;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.TableConstraint;
 import org.openmetadata.schema.type.TableConstraint.ConstraintType;
+import org.openmetadata.schema.type.TableConstraint.RelationshipType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfUtils;
@@ -201,6 +202,152 @@ class RdfTableKeyProjectionTest {
             new Member(2, columnNode("customer_id"), null)),
         members(model, key));
     assertFalse(model.contains(null, property("references"), (RDFNode) null));
+  }
+
+  @Test
+  void declaredForeignKeyRelationshipTypeIsPreservedWithoutInferredCardinality() {
+    final Table table =
+        table(column("customer_id").withConstraint(ColumnConstraint.PRIMARY_KEY))
+            .withTableConstraints(
+                List.of(
+                    new TableConstraint()
+                        .withConstraintType(ConstraintType.FOREIGN_KEY)
+                        .withRelationshipType(RelationshipType.ONE_TO_MANY)
+                        .withColumns(List.of("customer_id"))
+                        .withReferredColumns(List.of(CUSTOMERS + ".id"))));
+
+    final Model model = translator.toRdf(table);
+    final Resource fk = onlyConstraint(model, "FOREIGN_KEY");
+
+    assertTrue(model.contains(fk, property("relationshipType"), "ONE_TO_MANY"));
+    assertFalse(model.contains(fk, property("inferredCardinality")));
+  }
+
+  @ParameterizedTest
+  @EnumSource(KeySource.class)
+  void undeclaredForeignKeyMatchingPrimaryKeyInfersOneToOne(final KeySource source) {
+    final Table table =
+        source == KeySource.TABLE_CONSTRAINT
+            ? table(column("customer_id"))
+                .withTableConstraints(
+                    List.of(
+                        key(ConstraintType.PRIMARY_KEY, "customer_id"),
+                        new TableConstraint()
+                            .withConstraintType(ConstraintType.FOREIGN_KEY)
+                            .withColumns(List.of("customer_id"))
+                            .withReferredColumns(List.of(CUSTOMERS + ".id"))))
+            : table(column("customer_id").withConstraint(ColumnConstraint.PRIMARY_KEY))
+                .withTableConstraints(
+                    List.of(
+                        new TableConstraint()
+                            .withConstraintType(ConstraintType.FOREIGN_KEY)
+                            .withColumns(List.of("customer_id"))
+                            .withReferredColumns(List.of(CUSTOMERS + ".id"))));
+
+    final Model model = translator.toRdf(table);
+    final Resource fk = onlyConstraint(model, "FOREIGN_KEY");
+
+    assertFalse(model.contains(fk, property("relationshipType")));
+    assertTrue(model.contains(fk, property("inferredCardinality"), "ONE_TO_ONE"));
+  }
+
+  @Test
+  void undeclaredForeignKeyOnUniqueColumnInfersOneToOne() {
+    final Table table =
+        table(
+                column("line_id").withConstraint(ColumnConstraint.PRIMARY_KEY),
+                column("customer_id").withConstraint(ColumnConstraint.UNIQUE))
+            .withTableConstraints(
+                List.of(
+                    new TableConstraint()
+                        .withConstraintType(ConstraintType.FOREIGN_KEY)
+                        .withColumns(List.of("customer_id"))
+                        .withReferredColumns(List.of(CUSTOMERS + ".id"))));
+
+    final Model model = translator.toRdf(table);
+    final Resource fk = onlyConstraint(model, "FOREIGN_KEY");
+
+    assertTrue(model.contains(fk, property("inferredCardinality"), "ONE_TO_ONE"));
+  }
+
+  @Test
+  void undeclaredForeignKeyOnPartialCompositePrimaryKeyInfersManyToOne() {
+    final Table table =
+        table(column("tenant_id"), column("line_no"))
+            .withTableConstraints(
+                List.of(
+                    key(ConstraintType.PRIMARY_KEY, "tenant_id", "line_no"),
+                    new TableConstraint()
+                        .withConstraintType(ConstraintType.FOREIGN_KEY)
+                        .withColumns(List.of("tenant_id"))
+                        .withReferredColumns(List.of(CUSTOMERS + ".tenant_id"))));
+
+    final Model model = translator.toRdf(table);
+    final Resource fk = onlyConstraint(model, "FOREIGN_KEY");
+
+    assertFalse(model.contains(fk, property("relationshipType")));
+    assertTrue(model.contains(fk, property("inferredCardinality"), "MANY_TO_ONE"));
+  }
+
+  @Test
+  void undeclaredCompositeForeignKeyCoveringFullCompositePrimaryKeyInfersOneToOne() {
+    final Table table =
+        table(column("tenant_id"), column("customer_id"))
+            .withTableConstraints(
+                List.of(
+                    key(ConstraintType.PRIMARY_KEY, "tenant_id", "customer_id"),
+                    new TableConstraint()
+                        .withConstraintType(ConstraintType.FOREIGN_KEY)
+                        .withColumns(List.of("tenant_id", "customer_id"))
+                        .withReferredColumns(
+                            List.of(CUSTOMERS + ".tenant_id", CUSTOMERS + ".id"))));
+
+    final Model model = translator.toRdf(table);
+    final Resource fk = onlyConstraint(model, "FOREIGN_KEY");
+
+    assertTrue(model.contains(fk, property("inferredCardinality"), "ONE_TO_ONE"));
+  }
+
+  @Test
+  void undeclaredForeignKeyOnNotNullUniqueColumnInfersOneToOne() {
+    final Table table =
+        table(
+                column("line_id").withConstraint(ColumnConstraint.PRIMARY_KEY),
+                column("customer_id").withConstraint(ColumnConstraint.NOT_NULL_UNIQUE))
+            .withTableConstraints(
+                List.of(
+                    new TableConstraint()
+                        .withConstraintType(ConstraintType.FOREIGN_KEY)
+                        .withColumns(List.of("customer_id"))
+                        .withReferredColumns(List.of(CUSTOMERS + ".id"))));
+
+    final Model model = translator.toRdf(table);
+    final Resource fk = onlyConstraint(model, "FOREIGN_KEY");
+
+    assertTrue(model.contains(columnNode("customer_id"), property("isUnique"), literal(true)));
+    assertTrue(model.contains(fk, property("inferredCardinality"), "ONE_TO_ONE"));
+  }
+
+  @Test
+  void compositePrimaryKeyMemberWithNotNullUniqueRetainsUniquenessAndInfersOneToOne() {
+    final Table table =
+        table(
+                column("tenant_id"),
+                column("customer_id").withConstraint(ColumnConstraint.NOT_NULL_UNIQUE))
+            .withTableConstraints(
+                List.of(
+                    key(ConstraintType.PRIMARY_KEY, "tenant_id", "customer_id"),
+                    new TableConstraint()
+                        .withConstraintType(ConstraintType.FOREIGN_KEY)
+                        .withColumns(List.of("customer_id"))
+                        .withReferredColumns(List.of(CUSTOMERS + ".id"))));
+
+    final Model model = translator.toRdf(table);
+    final Resource fk = onlyConstraint(model, "FOREIGN_KEY");
+
+    assertFalse(model.contains(columnNode("tenant_id"), property("isUnique")));
+    assertTrue(model.contains(columnNode("customer_id"), property("isUnique"), literal(true)));
+    assertTrue(model.contains(fk, property("inferredCardinality"), "ONE_TO_ONE"));
   }
 
   private static List<Member> members(final Model model, final Resource constraint) {

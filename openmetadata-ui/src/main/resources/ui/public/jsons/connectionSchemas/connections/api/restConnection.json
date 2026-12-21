@@ -25,7 +25,7 @@
     },
     "openAPISchemaConnection": {
       "title": "OpenAPI Schema Connection",
-      "description": "OpenAPI Schema source config. Either a URL or a file path must be provided.",
+      "description": "OpenAPI Schema source config. Provide exactly one of: a schema URL (openAPISchemaURL), a local file path (openAPISchemaFilePath), or an S3 file (openAPISchemaS3URL with awsCredentials).",
       "oneOf": [
         {
           "title": "OpenAPISchemaURL",

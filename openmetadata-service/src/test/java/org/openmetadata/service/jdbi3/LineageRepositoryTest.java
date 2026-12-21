@@ -54,6 +54,7 @@ import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.*;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -63,6 +64,10 @@ import org.openmetadata.service.csv.CsvAsyncJobArgs.ColumnImpactExportArgs;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.search.lineage.AbstractLineageGraphBuilder;
+import org.openmetadata.service.search.lineage.LineageVisibility;
+import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.slf4j.LoggerFactory;
 
 /**
@@ -210,6 +215,28 @@ class LineageRepositoryTest {
         () -> new LineageRepository().exportColumnImpactCsvAsync(args, rootId, null));
     assertEquals(Entity.TABLE, request.getValue().getEntityType());
     assertEquals(rootId, request.getValue().getRootId());
+    assertEquals(AbstractLineageGraphBuilder.MAX_SEARCH_HITS, request.getValue().getLayerSize());
+    assertEquals(1, request.getValue().getDownstreamDepth());
+    assertEquals(0, request.getValue().getUpstreamDepth());
+  }
+
+  @Test
+  void graphExportsAskForEveryNodeOfALayerThatOneSearchCanReturn() throws Exception {
+    ArgumentCaptor<SearchLineageRequest> request =
+        ArgumentCaptor.forClass(SearchLineageRequest.class);
+    when(searchRepository.searchLineage(request.capture(), any()))
+        .thenReturn(pipelineEdgeWithFormulas());
+    LineageRepository repository = new LineageRepository();
+
+    repository.exportCsvAsync("db.schema.from", 1, 2, null, Entity.TABLE, false);
+    repository.exportCsv("db.schema.from", 1, 2, null, false, Entity.TABLE, null, null);
+
+    assertEquals(2, request.getAllValues().size());
+    request
+        .getAllValues()
+        .forEach(
+            exported ->
+                assertEquals(AbstractLineageGraphBuilder.MAX_SEARCH_HITS, exported.getLayerSize()));
   }
 
   private static SearchClient lineageSearchClient() {
@@ -1754,6 +1781,108 @@ class LineageRepositoryTest {
                 "*");
 
     assertEntityDisplayNames(csv);
+  }
+
+  /**
+   * An entity-count export of a page is cut from what the caller may view, as the entity-count page
+   * is: from the visibility decided for the caller, not cut from every asset and filtered after.
+   */
+  @Test
+  void testExportByEntityCountCsvAsync_CutsItsPageFromWhatTheCallerMayView() throws Exception {
+    UUID rootId = UUID.randomUUID();
+    UUID hiddenId = UUID.randomUUID();
+    UUID visibleId = UUID.randomUUID();
+    String rootFqn = "msg.topic.export_vis_root";
+    String hiddenFqn = "msg.topic.a_hidden";
+    String visibleFqn = "msg.topic.b_visible";
+    // A page of one cut from every asset holds the hidden one, which sorts first; cut from what the
+    // caller may view, it holds the visible one.
+    SearchLineageResult pageOfEverything = entityCountPage(rootId, rootFqn, hiddenId, hiddenFqn);
+    SearchLineageResult visibleOnlyPage = entityCountPage(rootId, rootFqn, visibleId, visibleFqn);
+    LineageVisibility visibility =
+        LineageVisibility.EVERYTHING.with(
+            LineageDirection.UPSTREAM, Set.of(rootFqn, visibleFqn), true);
+    when(searchRepository.searchLineageByEntityCount(any(), any(), eq(visibility)))
+        .thenReturn(visibleOnlyPage);
+    when(searchRepository.searchLineageByEntityCount(any(), any())).thenReturn(pageOfEverything);
+    SubjectContext caller =
+        new SubjectContext(new User().withId(UUID.randomUUID()).withName("restricted"), null);
+
+    String csv;
+    try (MockedStatic<SearchLineagePermissionFilter> permissions =
+        mockStatic(SearchLineagePermissionFilter.class)) {
+      permissions
+          .when(() -> SearchLineagePermissionFilter.visibilityFor(eq(caller), any()))
+          .thenReturn(visibility);
+      permissions
+          .when(
+              () ->
+                  SearchLineagePermissionFilter.filterPageFor(
+                      eq(caller), any(), any(), eq(visibility)))
+          .thenAnswer(call -> call.getArgument(1));
+      csv =
+          new LineageRepository()
+              .exportByEntityCountCsvAsync(
+                  rootFqn,
+                  LineageDirection.UPSTREAM,
+                  0,
+                  1,
+                  1,
+                  1,
+                  null,
+                  false,
+                  Entity.TOPIC,
+                  rootId,
+                  "*",
+                  null,
+                  null,
+                  caller);
+    }
+
+    assertTrue(csv.contains(visibleFqn), "the viewable edge is on the first page: " + csv);
+    assertFalse(csv.contains(hiddenFqn), csv);
+  }
+
+  private static SearchLineageResult entityCountPage(
+      UUID rootId, String rootFqn, UUID neighbourId, String neighbourFqn) {
+    Map<String, NodeInformation> nodes = new HashMap<>();
+    nodes.put(rootFqn, nodeInfo(rootId, rootFqn));
+    nodes.put(neighbourFqn, nodeInfo(neighbourId, neighbourFqn));
+    Map<String, EsLineageData> edges = new HashMap<>();
+    edges.put("e1", lineageEdge(neighbourId, neighbourFqn, rootId, rootFqn));
+    return new SearchLineageResult()
+        .withNodes(nodes)
+        .withUpstreamEdges(edges)
+        .withDownstreamEdges(new HashMap<>());
+  }
+
+  private static NodeInformation nodeInfo(UUID id, String fqn) {
+    return new NodeInformation()
+        .withEntity(
+            new HashMap<>(
+                Map.of(
+                    "id",
+                    id.toString(),
+                    "entityType",
+                    Entity.TOPIC,
+                    "fullyQualifiedName",
+                    fqn,
+                    "name",
+                    fqn)));
+  }
+
+  private static EsLineageData lineageEdge(UUID fromId, String fromFqn, UUID toId, String toFqn) {
+    return new EsLineageData()
+        .withFromEntity(
+            new RelationshipRef()
+                .withId(fromId)
+                .withType(Entity.TOPIC)
+                .withFullyQualifiedName(fromFqn))
+        .withToEntity(
+            new RelationshipRef()
+                .withId(toId)
+                .withType(Entity.TOPIC)
+                .withFullyQualifiedName(toFqn));
   }
 
   /** Guards ADR:2026-12-09-lineage-csv-export-columns-are-append-only. */

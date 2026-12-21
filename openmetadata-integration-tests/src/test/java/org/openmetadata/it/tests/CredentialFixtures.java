@@ -30,6 +30,7 @@ import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestRequestScope;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.auth.GenerateTokenRequest;
 import org.openmetadata.schema.auth.JWTAuthMechanism;
@@ -167,9 +168,10 @@ public final class CredentialFixtures {
   /** The same call against another server, for example a {@code ForkedServerNode}. */
   public static HttpResponse<String> get(String baseUrl, String path, String bearerToken) {
     HttpRequest request =
-        HttpRequest.newBuilder(URI.create(baseUrl + path))
-            .header("Authorization", "Bearer " + bearerToken)
-            .timeout(Duration.ofSeconds(20))
+        TestRequestScope.applyHeader(
+                HttpRequest.newBuilder(URI.create(baseUrl + path))
+                    .header("Authorization", "Bearer " + bearerToken)
+                    .timeout(Duration.ofSeconds(20)))
             .GET()
             .build();
     return send(request, path);
@@ -178,10 +180,11 @@ public final class CredentialFixtures {
   /** A JSON {@code PUT} to the suite's server; {@code path} may carry a query string. */
   public static HttpResponse<String> put(String path, String bearerToken, String body) {
     HttpRequest request =
-        HttpRequest.newBuilder(URI.create(TestSuiteBootstrap.getBaseUrl() + path))
-            .header("Authorization", "Bearer " + bearerToken)
-            .header("Content-Type", "application/json")
-            .timeout(Duration.ofSeconds(60))
+        TestRequestScope.applyHeader(
+                HttpRequest.newBuilder(URI.create(TestSuiteBootstrap.getBaseUrl() + path))
+                    .header("Authorization", "Bearer " + bearerToken)
+                    .header("Content-Type", "application/json")
+                    .timeout(Duration.ofSeconds(60)))
             .PUT(HttpRequest.BodyPublishers.ofString(body))
             .build();
     return send(request, path);
@@ -190,11 +193,12 @@ public final class CredentialFixtures {
   /** An MCP {@code initialize}; the transport checks the bearer token before it reads the body. */
   public static HttpResponse<String> mcpInitialize(String bearerToken) {
     HttpRequest request =
-        HttpRequest.newBuilder(URI.create(TestSuiteBootstrap.getBaseUrl() + MCP))
-            .header("Authorization", "Bearer " + bearerToken)
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json, text/event-stream")
-            .timeout(Duration.ofSeconds(20))
+        TestRequestScope.applyHeader(
+                HttpRequest.newBuilder(URI.create(TestSuiteBootstrap.getBaseUrl() + MCP))
+                    .header("Authorization", "Bearer " + bearerToken)
+                    .header("Content-Type", "application/json")
+                    .header("Accept", "application/json, text/event-stream")
+                    .timeout(Duration.ofSeconds(20)))
             .POST(
                 HttpRequest.BodyPublishers.ofString(
                     JsonUtils.pojoToJson(McpTestUtils.createInitializeRequest())))
