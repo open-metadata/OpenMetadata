@@ -97,7 +97,7 @@ public class TestCaseResultResource
 
   public TestCaseResultResource(Authorizer authorizer) {
     super(Entity.TEST_CASE_RESULT, authorizer);
-    ResourceContextInterface noResource = TestCaseResourceContext.builder().build();
+    final ResourceContextInterface noResource = TestCaseResourceContext.builder().build();
     this.resultRows =
         new TestCaseRowAuthorization(
             authorizer,
@@ -198,14 +198,14 @@ public class TestCaseResultResource
   }
 
   /** The requests a test case's results are read with: on the test case or the tested entity. */
-  private static List<AuthRequest> resultViewRequests(String testCaseFQN) {
-    TestCaseRowAuthorization.TestCaseContexts contexts =
+  private static List<AuthRequest> resultViewRequests(final String testCaseFQN) {
+    final TestCaseRowAuthorization.TestCaseContexts contexts =
         TestCaseRowAuthorization.TestCaseContexts.of(testCaseFQN);
     return resultViewRequests(contexts.testCase(), contexts.testedEntity());
   }
 
   private static List<AuthRequest> resultViewRequests(
-      ResourceContextInterface testCase, ResourceContextInterface testedEntity) {
+      final ResourceContextInterface testCase, final ResourceContextInterface testedEntity) {
     return List.of(
         new AuthRequest(new OperationContext(TEST_CASE, MetadataOperation.VIEW_ALL), testCase),
         new AuthRequest(
@@ -471,7 +471,7 @@ public class TestCaseResultResource
 
     List<AuthRequest> authRequests = getAuthRequestsForListOps(testCaseFQN, testSuiteId);
 
-    TestCaseResult latest =
+    final TestCaseResult latest =
         super.latestInternalFromSearch(
             securityContext, fields, searchListFilter, q, authRequests, AuthorizationLogic.ANY);
     return PIIMasker.getTestCaseResult(

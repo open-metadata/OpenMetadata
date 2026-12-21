@@ -584,8 +584,8 @@ public class TestCaseResolutionStatusResource
   }
 
   /** The requests an incident is read with: a view grant on its test case or the tested entity. */
-  private static List<AuthRequest> incidentViewRequests(String testCaseFQN) {
-    TestCaseRowAuthorization.TestCaseContexts contexts =
+  private static List<AuthRequest> incidentViewRequests(final String testCaseFQN) {
+    final TestCaseRowAuthorization.TestCaseContexts contexts =
         TestCaseRowAuthorization.TestCaseContexts.of(testCaseFQN);
     return buildViewAuthRequests(contexts.testCase(), contexts.testedEntity());
   }

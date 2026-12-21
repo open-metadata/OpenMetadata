@@ -219,7 +219,7 @@ public class ViewPermissionFilter {
    * is denied too. Never throws; anything but a clear allow denies.
    */
   public boolean isPermittedAny(
-      SecurityContext securityContext, Supplier<List<AuthRequest>> requests) {
+      final SecurityContext securityContext, final Supplier<List<AuthRequest>> requests) {
     boolean permitted = false;
     try {
       authorizer.authorizeRequests(securityContext, requests.get(), AuthorizationLogic.ANY);
