@@ -19,8 +19,6 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.util.ScratchDatabase;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.v220.DisplayNameSortKeys;
@@ -31,7 +29,6 @@ import org.openmetadata.service.migration.utils.v220.DisplayNameSortKeys;
  * second run. The key is the label lower-cased, falling back to the name when the display name is
  * blank. ADR:2026-12-10-name-sorted-entity-lists-page-on-a-database-sort-key
  */
-@Execution(ExecutionMode.SAME_THREAD)
 class DisplayNameSortKeysIT {
   private static final String PROBE_TABLE = "table_entity";
 
