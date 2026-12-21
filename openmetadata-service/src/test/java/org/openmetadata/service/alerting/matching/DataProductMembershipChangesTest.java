@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.alerting.matching;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -139,11 +140,35 @@ class DataProductMembershipChangesTest {
     assertThrows(BadRequestException.class, () -> compile(SELECTED_FILTER, List.of()));
   }
 
+  @Test
+  void selectedFilterRejectsAnArgumentWithoutInput() {
+    var error =
+        assertThrows(
+            BadRequestException.class,
+            () -> compileArguments(SELECTED_FILTER, List.of(productIdsArgument(null))));
+    assertEquals("Input for argument dataProductIdList is missing", error.getMessage());
+  }
+
+  @Test
+  void selectedFilterRejectsDuplicateArgumentNames() {
+    var arguments =
+        List.of(productIdsArgument(List.of(PRODUCT_A)), productIdsArgument(List.of(PRODUCT_B)));
+    var error =
+        assertThrows(BadRequestException.class, () -> compileArguments(SELECTED_FILTER, arguments));
+    assertEquals("Duplicate filter argument dataProductIdList", error.getMessage());
+  }
+
   private static FilteringRules compile(String name, List<String> ids) {
-    var filter = new ArgumentsInput().withName(name).withEffect(Effect.INCLUDE);
-    if (!ids.isEmpty()) {
-      filter.withArguments(List.of(new Argument().withName("dataProductIdList").withInput(ids)));
-    }
+    return compileArguments(name, ids.isEmpty() ? null : List.of(productIdsArgument(ids)));
+  }
+
+  private static Argument productIdsArgument(List<String> ids) {
+    return new Argument().withName("dataProductIdList").withInput(ids);
+  }
+
+  private static FilteringRules compileArguments(String name, List<Argument> arguments) {
+    var filter =
+        new ArgumentsInput().withName(name).withEffect(Effect.INCLUDE).withArguments(arguments);
     return AlertConditions.validateAndBuildFilteringConditions(
         List.of("all"),
         AlertType.NOTIFICATION,
