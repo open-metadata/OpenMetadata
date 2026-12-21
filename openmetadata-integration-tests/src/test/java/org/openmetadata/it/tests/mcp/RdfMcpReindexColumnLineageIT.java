@@ -139,8 +139,7 @@ public class RdfMcpReindexColumnLineageIT extends McpTestBase {
   }
 
   /** Reads the child columns the live projection holds for one parent column, through MCP. */
-  private List<String> childColumnsProjectedFor(final String parentColumnFqn)
-      throws Exception {
+  private List<String> childColumnsProjectedFor(final String parentColumnFqn) throws Exception {
     final String query =
         "PREFIX om: <"
             + BASE_URI
