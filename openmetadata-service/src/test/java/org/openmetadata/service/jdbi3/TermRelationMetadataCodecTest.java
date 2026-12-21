@@ -96,7 +96,11 @@ class TermRelationMetadataCodecTest {
             .withCreatedAt(42L);
 
     TermRelationMetadata metadata =
-        codec.create(requested, relationshipType, "narrower", sourceTermId, "editor", 100L);
+        codec.create(
+            requested,
+            relationshipType,
+            new TermRelationMetadataCodec.AuthoredRelation(
+                "narrower", sourceTermId, "editor", 100L));
 
     assertEquals(relationshipId, metadata.getId());
     assertEquals(relationshipTypeId, metadata.getRelationshipTypeId());

@@ -1010,10 +1010,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         termRelationMetadataCodec.create(
             metadata(termRelation, relationTypeName),
             relationshipType,
-            relationTypeName,
-            sourceTermId,
-            updatedBy,
-            System.currentTimeMillis());
+            new TermRelationMetadataCodec.AuthoredRelation(
+                relationTypeName, sourceTermId, updatedBy, System.currentTimeMillis()));
     applyMetadata(termRelation, term, relationshipType, metadata);
   }
 
@@ -1639,7 +1637,26 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     if (metadata == null) {
       storeTermRelation(term.getId(), relation, updatedBy);
     } else {
-      restoreStoredRelation(term.getId(), relation.getTerm().getId(), metadata);
+      // The stored row keeps its original id and audit fields, so the relation handed back to
+      // the caller must carry them too; an id-less edit otherwise returns the id prepare()
+      // generated, which was never stored and 404s on the next update or delete. A legacy row
+      // without them adopts the prepared values so storage and response agree.
+      final TermRelationMetadata restoredMetadata =
+          metadata
+              .withId(
+                  Objects.requireNonNullElseGet(
+                      metadata.getId(),
+                      () -> Objects.requireNonNullElseGet(relation.getId(), UUID::randomUUID)))
+              .withCreatedBy(
+                  Objects.requireNonNullElse(metadata.getCreatedBy(), relation.getCreatedBy()))
+              .withCreatedAt(
+                  Objects.requireNonNullElse(metadata.getCreatedAt(), relation.getCreatedAt()));
+      restoreStoredRelation(term.getId(), relation.getTerm().getId(), restoredMetadata);
+      relation.setId(restoredMetadata.getId());
+      relation.setCreatedBy(restoredMetadata.getCreatedBy());
+      relation.setCreatedAt(restoredMetadata.getCreatedAt());
+      relation.setProvenance(restoredMetadata.getProvenance());
+      relation.setStatus(restoredMetadata.getStatus());
     }
   }
 
@@ -1763,10 +1780,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     return termRelationMetadataCodec.create(
         requested,
         relationshipType,
-        authoredType,
-        sourceTermId,
-        updatedBy,
-        System.currentTimeMillis());
+        new TermRelationMetadataCodec.AuthoredRelation(
+            authoredType, sourceTermId, updatedBy, System.currentTimeMillis()));
   }
 
   private static OntologyRelationshipRow relationshipRow(

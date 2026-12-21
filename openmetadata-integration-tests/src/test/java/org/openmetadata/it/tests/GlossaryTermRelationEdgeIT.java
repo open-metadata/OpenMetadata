@@ -331,8 +331,19 @@ public class GlossaryTermRelationEdgeIT {
                     .withRelationType(directed.getName())
                     .withProvenance(RelationProvenance.MANUAL)
                     .withStatus(EntityStatus.APPROVED)));
-        client.glossaryTerms().update(target.getId().toString(), fetched);
+        GlossaryTerm updated = client.glossaryTerms().update(target.getId().toString(), fetched);
         assertOntologyEdge(source, target, directed.getName(), "after id-less target edit");
+        // The response must carry the restored row's id and audit fields, not the id generated
+        // for the id-less edit, or a client using it for the next update gets a 404.
+        TermRelation returned =
+            updated.getRelatedTerms().stream()
+                .filter(relation -> relation.getTerm().getId().equals(source.getId()))
+                .findFirst()
+                .orElse(null);
+        assertNotNull(returned);
+        assertEquals(incoming.getId(), returned.getId());
+        assertEquals(incoming.getCreatedBy(), returned.getCreatedBy());
+        assertEquals(incoming.getCreatedAt(), returned.getCreatedAt());
         TermRelation approved = findEdge(target, source.getId(), directed.getName());
         assertEquals(incoming.getId(), approved.getId());
         assertEquals(EntityStatus.APPROVED, approved.getStatus());
