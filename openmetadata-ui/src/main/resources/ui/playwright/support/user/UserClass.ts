@@ -26,6 +26,7 @@ import { signInViaApi } from '../../utils/apiSignIn';
 import {
   disableEtagConditionalReads,
   generateRandomUsername,
+  suppressAiModeIntroVideo,
   suppressWelcomeScreen,
   uuid,
 } from '../../utils/common';
@@ -283,6 +284,7 @@ export class UserClass {
     if (shouldSuppressWelcomeScreen) {
       await suppressWelcomeScreen(page, this.responseData?.name ?? userName);
     }
+    await suppressAiModeIntroVideo(page, this.responseData?.name ?? userName);
 
     await page.goto('/signin', { waitUntil: 'domcontentloaded' });
     try {

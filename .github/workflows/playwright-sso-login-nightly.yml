@@ -364,7 +364,7 @@ jobs:
         if: env.SKIP_LEG != 'true'
         working-directory: openmetadata-ui/src/main/resources/ui/
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           # Retry transient registry failures (5xx on tarball fetches) —
           # Yarn retries each request, but not a sustained outage.
           for attempt in 1 2 3; do
@@ -396,7 +396,7 @@ jobs:
       - name: Cache Playwright system deps
         id: apt-deps-cache
         if: env.SKIP_LEG != 'true'
-        uses: awalsh128/cache-apt-pkgs-action@v2.0.1
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.4
         continue-on-error: true
         timeout-minutes: 10
         with:

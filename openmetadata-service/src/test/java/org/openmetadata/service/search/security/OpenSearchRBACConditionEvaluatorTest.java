@@ -17,6 +17,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -57,6 +58,7 @@ class OpenSearchRBACConditionEvaluatorTest {
     Entity.registerEntity(Team.class, Entity.TEAM, teamRepository);
     Entity.registerEntity(Role.class, Entity.ROLE, roleRepository);
     TeamGraphFixture.install();
+    TeamGraphFixture.registerNoTeamPolicies();
     TeamGraphFixture.stubReferences(teamRepository, Entity.TEAM);
     TeamGraphFixture.stubReferences(roleRepository, Entity.ROLE);
   }
@@ -81,6 +83,11 @@ class OpenSearchRBACConditionEvaluatorTest {
   @AfterEach
   public void tearDown() {
     Entity.setSearchRepository(null);
+  }
+
+  @AfterAll
+  static void tearDownTeamGraph() {
+    TeamGraphFixture.uninstall();
   }
 
   private void setupMockPolicies(String expression, String effect) {

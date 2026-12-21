@@ -12,7 +12,6 @@
  */
 import { APIRequestContext, expect, Locator, Page } from '@playwright/test';
 import { DateTime } from 'luxon';
-import { migratedTo } from '../../../constant/migration';
 import {
   descriptionBox,
   getApiContext,
@@ -129,216 +128,130 @@ test.describe('System announcements in Settings → Notifications', () => {
     await afterAction();
   });
 
-  test(
-    'an admin reaches the list from the Notifications card',
-    migratedTo.browser(
-      'src/test/browser/announcements/SystemAnnouncements.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      await page.goto('/settings/notifications');
+  test('an admin creates an announcement and sees it scheduled in the list', async ({
+    page,
+  }) => {
+    const title = `Release notes ${RUN}`;
+    const start = DateTime.now().plus({ days: 2 });
 
-      const card = page.getByTestId('notifications.announcements');
+    await openList(page);
+    await page.getByTestId('add-announcement').click();
 
-      await expect(card).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`${LIST_PATH}/add$`));
 
-      const listed = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/announcements?') &&
-          response.url().includes('system=true')
-      );
-      await card.click();
-      await listed;
+    await page.getByTestId(`announcement-type-${'Deprecation'}`).click();
+    await page.locator('#title').fill(title);
+    await pickDateInCorePicker(
+      page,
+      page.getByTestId('startTime').getByRole('button'),
+      start.toISODate() ?? ''
+    );
+    await pickDateInCorePicker(
+      page,
+      page.getByTestId('endTime').getByRole('button'),
+      start.plus({ days: 3 }).toISODate() ?? ''
+    );
+    await page.locator(descriptionBox).fill('Glossary API v1 is retired.');
 
-      await expect(page).toHaveURL(new RegExp(`${LIST_PATH}$`));
-    }
-  );
+    // The live preview follows the form before anything is saved.
+    await expect(page.getByTestId('announcement-preview')).toContainText(title);
+    await expect(page.getByTestId('announcement-preview-status')).toContainText(
+      'Scheduled'
+    );
 
-  test(
-    'an admin creates an announcement and sees it scheduled in the list',
-    migratedTo.browser(
-      'src/test/browser/announcements/SystemAnnouncements.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      const title = `Release notes ${RUN}`;
-      const start = DateTime.now().plus({ days: 2 });
+    const created = await clickAndWaitForWrite(
+      page,
+      page.getByTestId('announcement-submit'),
+      'POST',
+      201
+    );
+    const body = (await created.json()) as { entityLink?: string };
 
-      await openList(page);
-      await page.getByTestId('add-announcement').click();
+    expect(body.entityLink).toBeUndefined();
+    await expect(page).toHaveURL(new RegExp(`${LIST_PATH}$`));
 
-      await expect(page).toHaveURL(new RegExp(`${LIST_PATH}/add$`));
+    await searchList(page, title);
 
-      await page.getByTestId(`announcement-type-${'Deprecation'}`).click();
-      await page.locator('#title').fill(title);
-      await pickDateInCorePicker(
-        page,
-        page.getByTestId('startTime').getByRole('button'),
-        start.toISODate() ?? ''
-      );
-      await pickDateInCorePicker(
-        page,
-        page.getByTestId('endTime').getByRole('button'),
-        start.plus({ days: 3 }).toISODate() ?? ''
-      );
-      await page.locator(descriptionBox).fill('Glossary API v1 is retired.');
+    const row = getRowByName(page, title);
 
-      // The live preview follows the form before anything is saved.
-      await expect(page.getByTestId('announcement-preview')).toContainText(
-        title
-      );
-      await expect(
-        page.getByTestId('announcement-preview-status')
-      ).toContainText('Scheduled');
+    await expect(row).toContainText('Deprecation');
+    await expect(row).toContainText('Scheduled');
+  });
 
-      const created = await clickAndWaitForWrite(
-        page,
-        page.getByTestId('announcement-submit'),
-        'POST',
-        201
-      );
-      const body = (await created.json()) as { entityLink?: string };
+  test('an admin edits, duplicates and deletes from the row menu', async ({
+    page,
+  }) => {
+    await redirectToHomePage(page);
+    const { apiContext, afterAction } = await getApiContext(page);
+    const seeded = await seedAnnouncement(apiContext, 'Town hall', live());
+    await afterAction();
 
-      expect(body.entityLink).toBeUndefined();
-      await expect(page).toHaveURL(new RegExp(`${LIST_PATH}$`));
+    await openList(page);
+    await searchList(page, seeded.displayName);
 
-      await searchList(page, title);
+    // Edit
+    await rowActions(page, seeded.name, 'Edit');
 
-      const row = getRowByName(page, title);
+    await expect(page).toHaveURL(new RegExp(`/edit/${seeded.id}$`));
 
-      await expect(row).toContainText('Deprecation');
-      await expect(row).toContainText('Scheduled');
-    }
-  );
+    const editedTitle = `Town hall moved ${RUN}`;
+    await page.locator('#title').fill(editedTitle);
+    const patched = await clickAndWaitForWrite(
+      page,
+      page.getByTestId('announcement-submit'),
+      'PATCH'
+    );
+    // The row test ids key on the stored name, so follow what the server returned.
+    const { name } = (await patched.json()) as SeededAnnouncement;
+    await searchList(page, editedTitle);
 
-  test(
-    'search narrows by title; status filters on the server',
-    migratedTo.browser(
-      'src/test/browser/announcements/SystemAnnouncements.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      await redirectToHomePage(page);
-      const { apiContext, afterAction } = await getApiContext(page);
-      const critical = await seedAnnouncement(
-        apiContext,
-        'Search outage',
-        live(),
-        'Critical'
-      );
-      const expired = await seedAnnouncement(apiContext, 'Old release', {
-        startTime: Date.now() - 3 * DAY,
-        endTime: Date.now() - 2 * DAY,
-      });
-      await afterAction();
+    await expect(getRowByName(page, editedTitle)).toBeVisible();
 
-      await openList(page);
-      await searchList(page, RUN);
+    // Duplicate: the form opens pre-filled, and saving makes a second row.
+    await rowActions(page, name, 'Duplicate');
 
-      await expect(getRowByName(page, critical.displayName)).toBeVisible();
-      await expect(getRowByName(page, expired.displayName)).toBeVisible();
+    await expect(page.locator('#title')).toHaveValue(`${editedTitle} (copy)`);
 
-      const filtered = page.waitForResponse(
-        (response) =>
-          response.url().includes('/api/v1/announcements?') &&
-          response.url().includes('status=Expired')
-      );
-      await page.getByTestId('announcement-status-filter').click();
-      await page.getByRole('menuitemradio', { name: 'Expired' }).click();
-      await filtered;
+    await clickAndWaitForWrite(
+      page,
+      page.getByTestId('announcement-submit'),
+      'POST',
+      201
+    );
+    await searchList(page, editedTitle);
 
-      await expect(getRowByName(page, expired.displayName)).toBeVisible();
-      await expect(getRowByName(page, critical.displayName)).toHaveCount(0);
+    await expect(getRowByName(page, `${editedTitle} (copy)`)).toBeVisible();
 
-      await page.getByTestId('announcement-clear-filters').click();
+    // Delete, behind a confirmation.
+    const row = page.getByTestId(`announcement-row-${name}`);
 
-      await expect(
-        page.getByTestId('announcement-search').locator('input')
-      ).toHaveValue('');
-    }
-  );
+    await expect(row).toBeVisible();
 
-  test(
-    'an admin edits, duplicates and deletes from the row menu',
-    migratedTo.browser(
-      'src/test/browser/announcements/SystemAnnouncements.browser.test.tsx'
-    ),
-    async ({ page }) => {
-      await redirectToHomePage(page);
-      const { apiContext, afterAction } = await getApiContext(page);
-      const seeded = await seedAnnouncement(apiContext, 'Town hall', live());
-      await afterAction();
+    await rowActions(page, name, 'Delete');
 
-      await openList(page);
-      await searchList(page, seeded.displayName);
+    await expect(page.getByTestId('announcement-delete-confirm')).toBeVisible();
 
-      // Edit
-      await rowActions(page, seeded.name, 'Edit');
+    await clickAndWaitForWrite(page, page.getByTestId('save-button'), 'DELETE');
 
-      await expect(page).toHaveURL(new RegExp(`/edit/${seeded.id}$`));
+    await expect(row).toHaveCount(0);
+  });
 
-      const editedTitle = `Town hall moved ${RUN}`;
-      await page.locator('#title').fill(editedTitle);
-      await clickAndWaitForWrite(
-        page,
-        page.getByTestId('announcement-submit'),
-        'PATCH'
-      );
-      await searchList(page, editedTitle);
+  test('a non-admin sees no Announcements card and cannot open the page', async ({
+    dataConsumerPage,
+  }) => {
+    await dataConsumerPage.goto('/settings/notifications');
 
-      await expect(getRowByName(page, editedTitle)).toBeVisible();
+    await expect(
+      dataConsumerPage.getByTestId('notifications.announcements')
+    ).toHaveCount(0);
 
-      // Duplicate: the form opens pre-filled, and saving makes a second row.
-      await rowActions(page, seeded.name, 'Duplicate');
+    await dataConsumerPage.goto(LIST_PATH);
 
-      await expect(page.locator('#title')).toHaveValue(`${editedTitle} (copy)`);
-
-      await clickAndWaitForWrite(
-        page,
-        page.getByTestId('announcement-submit'),
-        'POST',
-        201
-      );
-      await searchList(page, editedTitle);
-
-      await expect(getRowByName(page, `${editedTitle} (copy)`)).toBeVisible();
-
-      // Delete, behind a confirmation.
-      await rowActions(page, seeded.name, 'Delete');
-
-      await expect(
-        page.getByTestId('announcement-delete-confirm')
-      ).toBeVisible();
-
-      await clickAndWaitForWrite(
-        page,
-        page.getByTestId('save-button'),
-        'DELETE'
-      );
-
-      await expect(
-        page.getByTestId(`announcement-row-${seeded.name}`)
-      ).toHaveCount(0);
-    }
-  );
-
-  test(
-    'a non-admin sees no Announcements card and cannot open the page',
-    migratedTo.browser(
-      'src/test/browser/announcements/SystemAnnouncements.browser.test.tsx'
-    ),
-    async ({ dataConsumerPage }) => {
-      await dataConsumerPage.goto('/settings/notifications');
-
-      await expect(
-        dataConsumerPage.getByTestId('notifications.announcements')
-      ).toHaveCount(0);
-
-      await dataConsumerPage.goto(LIST_PATH);
-
-      await expect(
-        dataConsumerPage.getByTestId('system-announcements-page')
-      ).toHaveCount(0);
-      await expect(
-        dataConsumerPage.getByTestId('permission-error-placeholder')
-      ).toBeVisible();
-    }
-  );
+    await expect(
+      dataConsumerPage.getByTestId('system-announcements-page')
+    ).toHaveCount(0);
+    await expect(
+      dataConsumerPage.getByTestId('permission-error-placeholder')
+    ).toBeVisible();
+  });
 });

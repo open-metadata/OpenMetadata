@@ -167,10 +167,7 @@ export const TableProfilerProvider = ({
           entity: t('label.row'),
         }),
         key: 'row-count',
-        value:
-          profile?.rowCount == null
-            ? NO_DATA_PLACEHOLDER
-            : formatNumberWithComma(profile.rowCount),
+        value: formatNumberWithComma(profile?.rowCount),
         icon: RowCount,
       },
       {
@@ -192,7 +189,7 @@ export const TableProfilerProvider = ({
       {
         title: t('label.size'),
         key: 'size',
-        value: bytesToSize(profile?.sizeInByte ?? 0),
+        value: bytesToSize(profile?.sizeInByte),
         icon: Size,
       },
       {
@@ -202,7 +199,7 @@ export const TableProfilerProvider = ({
           ? DateTime.fromJSDate(new Date(profile?.createDateTime))
               .toUTC()
               .toLocaleString(DateTime.DATE_MED)
-          : '--',
+          : NO_DATA_PLACEHOLDER,
         extra: profile?.timestamp
           ? `${t('label.last-updated')}: ${DateTime.fromJSDate(
               new Date(profile?.timestamp)

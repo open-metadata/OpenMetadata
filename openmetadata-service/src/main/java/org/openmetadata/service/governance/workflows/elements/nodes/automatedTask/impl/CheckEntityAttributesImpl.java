@@ -2,7 +2,10 @@ package org.openmetadata.service.governance.workflows.elements.nodes.automatedTa
 
 import static org.openmetadata.service.Entity.DATA_PRODUCT;
 import static org.openmetadata.service.governance.workflows.Workflow.EXCEPTION_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.GLOBAL_NAMESPACE;
+import static org.openmetadata.service.governance.workflows.Workflow.INHERITED_CHANGE_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.RELATED_ENTITY_VARIABLE;
+import static org.openmetadata.service.governance.workflows.Workflow.UPDATED_BY_VARIABLE;
 import static org.openmetadata.service.governance.workflows.Workflow.WORKFLOW_RUNTIME_EXCEPTION;
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
@@ -19,6 +22,7 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
 import org.openmetadata.service.resources.feeds.MessageParser;
@@ -28,6 +32,7 @@ import org.openmetadata.service.rules.RuleEngine;
 public class CheckEntityAttributesImpl implements JavaDelegate {
   static final String OUTPUT_PORTS_COUNT = "outputPortsCount";
   static final String ASSETS_COUNT = "assetsCount";
+  private static final String UPDATED_BY_FIELD = "updatedBy";
 
   private Expression rulesExpr;
   private Expression inputNamespaceMapExpr;
@@ -45,7 +50,7 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
               batchExecutionExpr, execution, varHandler, inputNamespaces),
           batchContinuingOutcomeExpr,
           entityLink -> checkEntity(entityLink, rules),
-          () -> checkRelatedEntity(varHandler, inputNamespaces, rules));
+          () -> checkRelatedEntity(execution, varHandler, inputNamespaces, rules));
     } catch (Exception exc) {
       LOG.error(
           "[{}] Failure: ", getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()), exc);
@@ -55,7 +60,10 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
   }
 
   private boolean checkRelatedEntity(
-      WorkflowVariableHandler varHandler, InputNamespaces inputNamespaces, String rules) {
+      DelegateExecution execution,
+      WorkflowVariableHandler varHandler,
+      InputNamespaces inputNamespaces,
+      String rules) {
     MessageParser.EntityLink entityLink =
         MessageParser.EntityLink.parse(
             (String)
@@ -63,17 +71,36 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
                     inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE),
                     RELATED_ENTITY_VARIABLE));
     EntityInterface<?> entity = varHandler.getRelatedEntity(entityLink, "*", Include.ALL);
-    return checkAttributes(entityLink, entity, rules);
+    return !AIAssetApprovalWorkflow.bypassesSkillReview(execution, entityLink.getEntityType())
+        && checkAttributes(entityLink, entity, rules, inheritedRunAuthor(varHandler));
+  }
+
+  /**
+   * Who a run a parent's change started is judged as edited by: the run's own author, the
+   * governance bot, since nobody edited the entity. Its stored {@code updatedBy} names its own last
+   * editor, who had no part in the parent's change, so rules such as "updated by a reviewer" would
+   * otherwise judge that person. Null for any other run.
+   */
+  private static String inheritedRunAuthor(WorkflowVariableHandler varHandler) {
+    return varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, INHERITED_CHANGE_VARIABLE) != null
+        ? (String) varHandler.getNamespacedVariable(GLOBAL_NAMESPACE, UPDATED_BY_VARIABLE)
+        : null;
   }
 
   private boolean checkEntity(String entityLinkValue, String rules) {
     MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(entityLinkValue);
-    return checkAttributes(entityLink, Entity.getEntity(entityLink, "*", Include.ALL), rules);
+    return checkAttributes(entityLink, Entity.getEntity(entityLink, "*", Include.ALL), rules, null);
   }
 
   private Boolean checkAttributes(
-      MessageParser.EntityLink entityLink, EntityInterface<?> entity, String rules) {
+      MessageParser.EntityLink entityLink,
+      EntityInterface<?> entity,
+      String rules,
+      String inheritedRunAuthor) {
     Map<String, Object> entityMap = attributesOf(entityLink.getEntityType(), entity);
+    if (inheritedRunAuthor != null) {
+      entityMap.put(UPDATED_BY_FIELD, inheritedRunAuthor);
+    }
 
     boolean result;
     try {
@@ -82,6 +109,15 @@ public class CheckEntityAttributesImpl implements JavaDelegate {
       throw new RuntimeException(e);
     }
     return result;
+  }
+
+  /**
+   * Whether the entity meets a JSON Logic rule as a Check Entity Attributes step judges it, so a
+   * check made outside a workflow run agrees with the run's own.
+   */
+  public static boolean meetsRules(String entityType, EntityInterface<?> entity, String rules) {
+    return Boolean.TRUE.equals(
+        RuleEngine.getInstance().apply(rules, attributesOf(entityType, entity)));
   }
 
   /** The entity as the rules see it, including the counts a data product does not store. */

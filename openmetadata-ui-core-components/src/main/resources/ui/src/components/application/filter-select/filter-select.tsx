@@ -125,7 +125,15 @@ export const TriggerButton = ({
         iconTrailing={isOpen ? ChevronUp : ChevronDown}
         isDisabled={isDisabled}
         size={bordered ? 'md' : 'sm'}>
-        <span data-testid={`search-dropdown-${label}`} id={textId}>
+        <span
+          className={cx(
+            // A hidden bold copy reserves the open width, so bolding the label doesn't shift the row.
+            'tw:inline-flex tw:flex-col tw:after:invisible tw:after:h-0 tw:after:overflow-hidden tw:after:font-bold tw:after:content-[attr(data-label)]',
+            isOpen && 'tw:font-bold'
+          )}
+          data-label={text}
+          data-testid={`search-dropdown-${label}`}
+          id={textId}>
           {text}
         </span>
         {countBadge}
@@ -510,10 +518,14 @@ const FilterSelect = ({
   // Placement measures that element. MenuTrigger's button sits in a
   // `display: contents` wrapper with no box of its own, so take the button.
   const placementRef = useRef<HTMLElement | null>(null);
+  const openAnchorRectRef = useRef<DOMRect>();
   useLayoutEffect(() => {
     placementRef.current =
       anchorRef?.current ??
       (triggerWrapRef.current?.firstElementChild as HTMLElement | null);
+    openAnchorRectRef.current = isOpen
+      ? placementRef.current?.getBoundingClientRect()
+      : undefined;
   }, [isOpen, anchorRef]);
   // Left-aligned to the trigger, right-aligned when it would overflow the
   // viewport — the same rule as TreeSelect.
@@ -654,6 +666,46 @@ const FilterSelect = ({
     setInternalOpen(open);
     onOpenChange?.(open);
     setQuery('');
+  };
+
+  // React Aria closes a non-modal popover on any scroll of an ancestor of its
+  // trigger, so the popover never floats away from a trigger that moved. The
+  // scroll event is dispatched a frame late, though: a scroll that settled
+  // just before the open (a dialog body bringing the field into view) closes
+  // the popover the moment it appears. Honour that close only when the anchor
+  // actually moved. Other close requests (focus leaving the popover) pass.
+  //
+  // This listener marks the task a scroll event is dispatched in. A layout
+  // effect registers before React Aria's passive-effect listener, so it runs
+  // first and the mark is set when the close request arrives.
+  const isScrollDispatchRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!isOpen) {
+      return;
+    }
+    const markScroll = () => {
+      isScrollDispatchRef.current = true;
+      setTimeout(() => {
+        isScrollDispatchRef.current = false;
+      });
+    };
+    window.addEventListener('scroll', markScroll, true);
+
+    return () => window.removeEventListener('scroll', markScroll, true);
+  }, [isOpen]);
+
+  const handleMenuTriggerOpenChange = (open: boolean) => {
+    const openRect = openAnchorRectRef.current;
+    const rect = placementRef.current?.getBoundingClientRect();
+    const isScrollClose = !open && isScrollDispatchRef.current;
+    const anchorStayed =
+      openRect !== undefined &&
+      rect !== undefined &&
+      rect.top === openRect.top &&
+      rect.left === openRect.left;
+    if (!(isScrollClose && anchorStayed)) {
+      handleOpenChange(open);
+    }
   };
 
   // A closing popover's subtree survives until its exit transition ends, so
@@ -1101,7 +1153,7 @@ const FilterSelect = ({
   return hasCustomTrigger ? (
     content
   ) : (
-    <Dropdown.Root isOpen={isOpen} onOpenChange={handleOpenChange}>
+    <Dropdown.Root isOpen={isOpen} onOpenChange={handleMenuTriggerOpenChange}>
       {content}
     </Dropdown.Root>
   );

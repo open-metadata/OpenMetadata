@@ -31,6 +31,7 @@ import { Include } from '../generated/type/include';
 import { Paging } from '../generated/type/paging';
 import { ListParams } from '../interface/API.interface';
 import { QueryVote } from '../interface/entity/vote.interface';
+import type { NameSortParams } from '../utils/EntitySortUtils';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
@@ -44,7 +45,7 @@ export type TableListParams = {
   includeRelations?: string;
   limit?: number;
   includeEmptyTestSuite?: boolean;
-};
+} & NameSortParams;
 
 const BASE_URL = '/tables';
 
@@ -280,12 +281,22 @@ export const importTableInCSVFormat = async (
   return res.data;
 };
 
+export type TableColumnSortBy =
+  | 'name'
+  | 'displayName'
+  | 'ordinalPosition'
+  | 'dataType'
+  | 'nullProportion'
+  | 'uniqueProportion'
+  | 'distinctProportion'
+  | 'valuesCount';
+
 export type GetTableColumnsParams = {
   limit?: number;
   offset?: number;
   fields?: string;
   include?: Include;
-  sortBy?: 'name' | 'ordinalPosition';
+  sortBy?: TableColumnSortBy;
   sortOrder?: 'asc' | 'desc';
 };
 
@@ -323,6 +334,7 @@ export interface SearchTableColumnsParams extends GetTableColumnsParams {
   q?: string; // Search query
   tags?: string; // Comma-separated classification tag FQNs to filter columns by
   glossaryTerms?: string; // Comma-separated glossary term FQNs to filter columns by
+  hasDescription?: boolean; // true: described columns; false: columns with an empty description
 }
 
 export const searchTableColumnsById = async (

@@ -1866,6 +1866,14 @@ Badge's own default neutral border/background instead of the tint. */
   text-decoration: none;
 }
 
+/* A linked chip is a Tab stop, so keyboard focus must show over the rules
+above, which drop the outline for the border tint. */
+.tag-tinted:focus-visible,
+.tag-accent:focus-visible {
+  outline: 2px solid var(--tw-color-focus-ring);
+  outline-offset: 2px;
+}
+
 /* Typography wraps its content in a `.prose` div, which sets its own
 unconditional `color` — that intermediate declaration silences inherited
 `var(--tag-color)` from the badge span above it. Applied directly to the

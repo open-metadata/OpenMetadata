@@ -38,6 +38,15 @@ public interface EntityManagementClient {
   void createEntities(String indexName, List<Map<String, String>> docsAndIds) throws IOException;
 
   /**
+   * Writes documents to a staged index. Returns only when every bulk item was acknowledged.
+   * Refresh and promotion are the caller's responsibility.
+   */
+  default void writeRebuildBatch(String indexName, Map<String, Map<String, Object>> documents)
+      throws IOException {
+    throw new UnsupportedOperationException("Staged bulk writes are not supported");
+  }
+
+  /**
    * Creates or updates a time series entity in the specified index.
    *
    * @param indexName the name of the index
@@ -174,6 +183,22 @@ public interface EntityManagementClient {
 
     public boolean failed() {
       return finished && failure != null;
+    }
+
+    /**
+     * Why a finished task is incomplete when it proceeded past version conflicts: each conflict is
+     * a document a concurrent write changed after the task read it, which the task left as it was.
+     */
+    public static String skippedOnVersionConflicts(long versionConflicts) {
+      return "%d version conflict(s)".formatted(versionConflicts);
+    }
+
+    /**
+     * Why a finished task is incomplete when it was cancelled, by an operator or because its node
+     * shut down: it stopped part of the way through, and the engine still reports it completed.
+     */
+    public static String cancelled(String reason) {
+      return "cancelled: %s".formatted(reason);
     }
   }
 

@@ -15,18 +15,28 @@ import { AxiosError } from 'axios';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { showErrorToast } from '../../../../../../utils/ToastUtils';
 
-/** Loads a settings payload on mount, toasting on failure; `reload` re-fetches. */
+/**
+ * Loads a settings payload on mount; `reload` re-fetches. A failure is toasted
+ * and sets `isFetchFailed`: render an error instead of the form then, because
+ * saving its defaults would replace the stored setting. `data` alone cannot
+ * tell the two apart, as a setting with nothing stored also loads `undefined`.
+ */
 export const useSettingsFetch = <T>(fetcher: () => Promise<T>) => {
   const [data, setData] = useState<T>();
   const [isLoading, setIsLoading] = useState(true);
+  const [isFetchFailed, setIsFetchFailed] = useState(false);
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
 
   const reload = useCallback(async () => {
     setIsLoading(true);
+    setIsFetchFailed(false);
     try {
       setData(await fetcherRef.current());
     } catch (error) {
+      // What was loaded before may be out of date, e.g. after a delete.
+      setData(undefined);
+      setIsFetchFailed(true);
       showErrorToast(error as AxiosError);
     } finally {
       setIsLoading(false);
@@ -45,5 +55,5 @@ export const useSettingsFetch = <T>(fetcher: () => Promise<T>) => {
     void reload();
   }, [reload]);
 
-  return { data, isLoading, reload };
+  return { data, isLoading, isFetchFailed, reload };
 };

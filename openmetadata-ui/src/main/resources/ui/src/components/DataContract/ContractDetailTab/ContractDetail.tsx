@@ -62,7 +62,10 @@ import {
 } from '../../../utils/DataContract/DataContractUtils';
 import { formatDateTime } from '../../../utils/date-time/DateTimeUtils';
 import { getEntityName } from '../../../utils/EntityNameUtils';
-import { getEntityStatusBadgeConfig } from '../../../utils/EntityStatusUtils';
+import {
+  getEntityStatusBadgeConfig,
+  isApprovedStatus,
+} from '../../../utils/EntityStatusUtils';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import withSuspenseFallback from '../../AppRouter/withSuspenseFallback';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
@@ -297,6 +300,23 @@ const ContractDetail: React.FC<{
     [isRunning, t]
   );
 
+  const approvedStamp = useMemo(
+    () =>
+      isApprovedStatus(contract?.entityStatus) ? (
+        <img
+          alt={t('label.approved-entity', {
+            entity: t('label.contract'),
+          })}
+          className="contract-status-img"
+          data-testid="contract-approved-stamp"
+          height={90}
+          src={approvedIcon}
+          width={90}
+        />
+      ) : null,
+    [contract?.entityStatus, t]
+  );
+
   const renderDataContractHeader = useMemo(() => {
     if (!contract) {
       return null;
@@ -308,15 +328,7 @@ const ContractDetail: React.FC<{
         className="tw:w-full tw:px-6 tw:py-4"
         data-testid="contract-header-container"
         gap={4}>
-        <img
-          alt={t('label.approved-entity', {
-            entity: t('label.contract'),
-          })}
-          className="contract-status-img"
-          height={90}
-          src={approvedIcon}
-          width={90}
-        />
+        {approvedStamp}
         <Box className="tw:w-full" direction="col" gap={1}>
           <Box align="center" className="tw:w-full" gap={1} justify="between">
             <Box align="center" gap={1}>
@@ -567,6 +579,7 @@ const ContractDetail: React.FC<{
     hasEditPermission,
     isInheritedContract,
     handleContractAction,
+    approvedStamp,
     statusBadge,
     runningBadge,
     versionHistoryPath,

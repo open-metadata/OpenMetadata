@@ -143,6 +143,26 @@ class CheckEntityAttributesImplTest {
     assertFalse(result(), "A reviewer reference with no FQN must not satisfy the rule");
   }
 
+  /**
+   * A run a parent's change started judges the term as edited by the run's own author, not by the
+   * term's last editor: "updated by a reviewer" must not pass because a reviewer once edited it.
+   */
+  @Test
+  void anInheritedRunJudgesUpdatedByAsTheRunsAuthor() {
+    when(rulesExpr.getValue(execution))
+        .thenReturn("{\"==\":[{\"var\":\"updatedBy\"},\"governance-bot\"]}");
+    givenRelatedEntity(termWithReviewers(List.of(reviewer("manoj"))).withUpdatedBy("manoj"));
+
+    delegate.execute(execution);
+    assertFalse(result(), "An own-change run reads the term's stored editor");
+
+    when(execution.getVariable("global_inheritedChange"))
+        .thenReturn("{\"parentType\":\"glossary\"}");
+    when(execution.getVariable("global_updatedBy")).thenReturn("governance-bot");
+    delegate.execute(execution);
+    assertTrue(result(), "An inherited run reads the run's own author");
+  }
+
   private void givenRelatedEntity(GlossaryTerm term) {
     mockedEntity
         .when(

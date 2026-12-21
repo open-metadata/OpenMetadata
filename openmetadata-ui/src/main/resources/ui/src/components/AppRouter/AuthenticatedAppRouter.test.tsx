@@ -47,6 +47,10 @@ jest.mock('../../pages/TestCaseVersionPage/TestCaseVersionPage', () => () => (
   <div>TestCaseVersionPage</div>
 ));
 
+jest.mock('../../pages/UserPage/UserPage.component', () => () => (
+  <div>UserPage</div>
+));
+
 const renderAt = (path: string) =>
   render(
     <MemoryRouter initialEntries={[path]}>
@@ -72,5 +76,15 @@ describe('AuthenticatedAppRouter', () => {
     expect(
       screen.queryByTestId('permission-error-placeholder')
     ).not.toBeInTheDocument();
+  });
+
+  it.each([
+    '/users/admin',
+    '/users/admin/task',
+    '/users/admin/activity_feed/tasks',
+  ])('keeps the classic user page at %s', async (path) => {
+    renderAt(path);
+
+    expect(await screen.findByText('UserPage')).toBeInTheDocument();
   });
 });

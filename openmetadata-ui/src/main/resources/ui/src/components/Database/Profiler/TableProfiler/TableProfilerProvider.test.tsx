@@ -21,10 +21,10 @@ import { useContext } from 'react';
 import { useParams } from 'react-router-dom';
 import { OperationPermission } from '../../../../context/PermissionProvider/PermissionProvider.interface';
 import { Table, TableType } from '../../../../generated/entity/data/table';
+import { useFqn } from '../../../../hooks/useFqn';
 import { MOCK_TABLE } from '../../../../mocks/TableData.mock';
 import { getLatestTableProfileByFqn } from '../../../../rest/tableAPI';
 import { getListTestCaseBySearch } from '../../../../rest/testAPI';
-import { ProfilerTabPath } from '../ProfilerDashboard/profilerDashboard.interface';
 import {
   TableProfilerContext,
   TableProfilerProvider,
@@ -76,7 +76,7 @@ jest.mock('../../../../utils/TablePureUtils', () => ({
   generateEntityLink: jest.fn().mockReturnValue('entityLink'),
 }));
 jest.mock('../../../../hooks/useFqn', () => ({
-  useFqn: jest.fn().mockReturnValue({ fqn: 'table1' }),
+  useFqn: jest.fn().mockReturnValue('table1'),
 }));
 jest.mock('../../../../constants/profiler.constant', () => ({
   DEFAULT_RANGE_DATA: {
@@ -323,87 +323,6 @@ describe('TableProfilerProvider', () => {
     });
   });
 
-  describe('Overall summary', () => {
-    const Summary = () => {
-      const { overallSummary, isProfilerDataLoading } =
-        useContext(TableProfilerContext);
-
-      return (
-        <>
-          <span data-testid="profile-loading">
-            {String(isProfilerDataLoading)}
-          </span>
-          {overallSummary.map(({ key, value }) => (
-            <span data-testid={key} key={key}>
-              {value}
-            </span>
-          ))}
-        </>
-      );
-    };
-
-    beforeEach(() => {
-      jest.mocked(useParams).mockReturnValue({
-        subTab: ProfilerTabPath.TABLE_PROFILE,
-      });
-    });
-
-    afterEach(() => {
-      jest.mocked(useParams).mockReturnValue({ subTab: 'data-quality' });
-    });
-
-    it.each([
-      {
-        description: 'an unavailable semantic-view row count',
-        tableType: TableType.SemanticView,
-        rowCount: undefined,
-        expected: '--',
-      },
-      {
-        description: 'a genuine zero row count',
-        tableType: TableType.Regular,
-        rowCount: 0,
-        expected: '0',
-      },
-      {
-        description: 'a formatted positive regular-view row count',
-        tableType: TableType.View,
-        rowCount: 1234,
-        expected: '1,234',
-      },
-    ])(
-      'displays $description and the persisted column count',
-      async ({ tableType, rowCount, expected }) => {
-        const profiledTable: Table = {
-          ...MOCK_TABLE,
-          tableType,
-          columns: MOCK_TABLE.columns.slice(0, 2),
-          profile: { timestamp: 1710825218, columnCount: 3, rowCount },
-        };
-        jest
-          .mocked(getLatestTableProfileByFqn)
-          .mockResolvedValueOnce(profiledTable);
-
-        render(
-          <TableProfilerProvider
-            permissions={mockPermissions}
-            table={profiledTable}>
-            <Summary />
-          </TableProfilerProvider>
-        );
-
-        await waitFor(() =>
-          expect(screen.getByTestId('profile-loading')).toHaveTextContent(
-            'false'
-          )
-        );
-
-        expect(screen.getByTestId('row-count').textContent).toBe(expected);
-        expect(screen.getByTestId('column-count').textContent).toBe('3');
-      }
-    );
-  });
-
   describe('Custom metric drawer', () => {
     const DrawerOpener = () => {
       const { onCustomMetricDrawerOpen } = useContext(TableProfilerContext);
@@ -483,6 +402,98 @@ describe('TableProfilerProvider', () => {
       expect(
         screen.queryByTestId('custom-metric-drawer')
       ).not.toBeInTheDocument();
+    });
+  });
+
+  describe('Overall summary', () => {
+    const SummaryValues = () => {
+      const { overallSummary } = useContext(TableProfilerContext);
+
+      return (
+        <>
+          {overallSummary?.map((item) => (
+            <span data-testid={item.key} key={item.key}>
+              {item.value}
+            </span>
+          ))}
+        </>
+      );
+    };
+
+    const renderSummary = async (
+      profile?: Table['profile'],
+      table = MOCK_TABLE
+    ) => {
+      (useParams as jest.Mock).mockReturnValue({ subTab: 'table-profile' });
+      (useFqn as jest.Mock).mockReturnValue({ fqn: 'sample.db.schema.table' });
+      jest.mocked(getLatestTableProfileByFqn).mockResolvedValueOnce({
+        ...table,
+        profile,
+      });
+
+      await act(async () => {
+        render(
+          <TableProfilerProvider permissions={mockPermissions} table={table}>
+            <SummaryValues />
+          </TableProfilerProvider>
+        );
+      });
+    };
+
+    afterEach(() => {
+      (useParams as jest.Mock).mockReturnValue({ subTab: 'data-quality' });
+      (useFqn as jest.Mock).mockReturnValue('table1');
+    });
+
+    it('shows the no-data placeholder for row count, size and created date of a never-profiled table', async () => {
+      await renderSummary();
+
+      await waitFor(() =>
+        expect(getLatestTableProfileByFqn).toHaveBeenCalled()
+      );
+
+      expect(screen.getByTestId('row-count')).toHaveTextContent('--');
+      expect(screen.getByTestId('size')).toHaveTextContent('--');
+      expect(screen.getByTestId('created-date')).toHaveTextContent('--');
+    });
+
+    it('shows the persisted column count for a semantic view without a row count', async () => {
+      await renderSummary(
+        { timestamp: 1711084418157, columnCount: 3 },
+        {
+          ...MOCK_TABLE,
+          tableType: TableType.SemanticView,
+          columns: MOCK_TABLE.columns.slice(0, 2),
+          profile: undefined,
+        }
+      );
+
+      expect(screen.getByTestId('column-count')).toHaveTextContent(/^3$/);
+      expect(screen.getByTestId('row-count')).toHaveTextContent('--');
+    });
+
+    it('shows the profiled values, keeping a real zero row count', async () => {
+      await renderSummary({
+        timestamp: 1711084418157,
+        rowCount: 0,
+        sizeInByte: 2048,
+      });
+
+      await waitFor(() =>
+        expect(screen.getByTestId('size')).toHaveTextContent('2.00 KB')
+      );
+
+      expect(screen.getByTestId('row-count')).toHaveTextContent(/^0$/);
+    });
+
+    it('shows the placeholder for size when the profile has no sizeInByte', async () => {
+      await renderSummary({ timestamp: 1711084418157, rowCount: 1500 });
+
+      await waitFor(() =>
+        expect(screen.getByTestId('row-count')).toHaveTextContent('1,500')
+      );
+
+      expect(screen.getByTestId('size')).toHaveTextContent('--');
     });
   });
 });

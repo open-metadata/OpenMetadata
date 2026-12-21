@@ -33,6 +33,8 @@ describePaginatedList({
   itemLabel: (item) => item.displayName,
   search: { index: 'apiEndpoint', urlParam: 'endpoint', term: 'pw' },
   deletedToggleTestId: 'show-deleted',
+  sortColumn: 'Name',
+  sortsOnServer: true,
   setup: () => {
     serveEntities([
       ['/api/v1/apiCollections', API_COLLECTION],

@@ -29,6 +29,7 @@ import es.co.elastic.clients.transport.rest5_client.low_level.Rest5ClientBuilder
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.security.KeyStoreException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -38,6 +39,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import javax.net.ssl.SSLContext;
@@ -72,6 +74,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.bundles.searchIndex.BulkConnectionBudget;
 import org.openmetadata.service.jdbi3.KnowledgePageRepository;
 import org.openmetadata.service.search.EntityManagementClient.ChildUpdateStatus;
+import org.openmetadata.service.search.IoThreadWatcher;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchEngine;
 import org.openmetadata.service.search.SearchHealthStatus;
@@ -80,9 +83,12 @@ import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryDsl;
+import org.openmetadata.service.search.lineage.LineageVisibility;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.queries.QueryBuilderFactory;
 import org.openmetadata.service.search.queries.SearchQueryDsl;
+import org.openmetadata.service.search.security.NonNestedOwnerIndexes;
 import org.openmetadata.service.search.security.RBACConditionEvaluator;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -96,6 +102,7 @@ public class ElasticSearchClient implements SearchClient {
   // New Java API client support for migration
   @Getter protected final ElasticsearchClient newClient;
   private final Rest5Client lowLevelClient;
+  private final IoThreadWatcher ioThreadWatcher = new IoThreadWatcher("elasticsearch-io");
 
   /** Caps bulk requests in flight on this client's connection pool, across all bulk sinks. */
   @Getter private final BulkConnectionBudget bulkConnectionBudget;
@@ -190,6 +197,16 @@ public class ElasticSearchClient implements SearchClient {
     return rbacConditionEvaluator;
   }
 
+  @Override
+  public NonNestedOwnerIndexes.Found nonNestedOwnerIndexes(String indexExpression)
+      throws IOException {
+    // The typed response drops the per-index failures, which decide whether the answer is usable.
+    RawSearchResponse response =
+        rawSearchRequest("GET", NonNestedOwnerIndexes.fieldCapsEndpoint(indexExpression), null);
+    return NonNestedOwnerIndexes.fromFieldCapsResponse(
+        indexExpression, response.statusCode(), response.body());
+  }
+
   private ElasticsearchClient createElasticSearchNewClient(Rest5Client lowLevelClient) {
     try {
       if (lowLevelClient == null) {
@@ -237,6 +254,11 @@ public class ElasticSearchClient implements SearchClient {
   @Override
   public boolean isNewClientAvailable() {
     return isNewClientAvailable;
+  }
+
+  @Override
+  public boolean hasDeadIoThread() {
+    return ioThreadWatcher.hasDeadThread();
   }
 
   @Override
@@ -289,6 +311,11 @@ public class ElasticSearchClient implements SearchClient {
       }
     }
     return new RawSearchResponse(response.getStatusCode(), body);
+  }
+
+  @Override
+  public void refreshIndex(final String indexName) throws IOException {
+    indexManager.refreshIndex(indexName);
   }
 
   @Override
@@ -353,6 +380,11 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
+  public Optional<String> waitForPrimaryShards(String indexName, Duration timeout) {
+    return indexManager.waitForPrimaryShards(indexName, timeout);
+  }
+
+  @Override
   public void forceMerge(String indexName, int maxNumSegments) {
     indexManager.forceMerge(indexName, maxNumSegments);
   }
@@ -399,6 +431,14 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
+  public LineageVisibility.Graph searchScopedLineageGraph(
+      SearchLineageRequest request,
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility)
+      throws IOException {
+    return ensureLineageBuilder().searchScopedLineageGraph(request, resolveVisibility);
+  }
+
+  @Override
   public Response searchWithNLQ(SearchRequest request, AccessScope scope) {
     return searchManager.searchWithNLQ(request, scope);
   }
@@ -416,6 +456,12 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
+  public SearchLineageResult walkLineage(SearchLineageRequest request, int nodeLimit)
+      throws IOException {
+    return ensureLineageBuilder().walkLineage(request, nodeLimit);
+  }
+
+  @Override
   public Optional<EntityReference> getLineageRoot(String fqn) throws IOException {
     return ensureLineageBuilder().getLineageRoot(fqn);
   }
@@ -429,7 +475,8 @@ public class ElasticSearchClient implements SearchClient {
       boolean includeDeleted,
       String entityType,
       Long startTime,
-      Long endTime)
+      Long endTime,
+      UUID rootId)
       throws IOException {
     return ensureLineageBuilder()
         .getLineagePaginationInfo(
@@ -440,13 +487,26 @@ public class ElasticSearchClient implements SearchClient {
             includeDeleted,
             entityType,
             startTime,
-            endTime);
+            endTime,
+            rootId);
+  }
+
+  @Override
+  public LineagePaginationInfo getLineagePaginationInfo(
+      SearchLineageRequest counted, LineageVisibility visibility) throws IOException {
+    return ensureLineageBuilder().getLineagePaginationInfo(counted, visibility);
   }
 
   @Override
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
       throws IOException {
     return ensureLineageBuilder().searchLineageByEntityCount(request);
+  }
+
+  @Override
+  public SearchLineageResult searchLineageByEntityCount(
+      EntityCountLineageRequest request, LineageVisibility visibility) throws IOException {
+    return ensureLineageBuilder().searchLineageByEntityCount(request, visibility);
   }
 
   @Override
@@ -477,10 +537,12 @@ public class ElasticSearchClient implements SearchClient {
 
   @Override
   public void invalidateLineageCache(String fqn) {
-    if (lineageGraphBuilder == null) {
-      return;
+    ESLineageGraphBuilder builder = lineageGraphBuilder;
+    if (builder != null) {
+      builder.invalidateLineageCacheForFqn(fqn);
+    } else {
+      RedisLineageGraphCache.invalidator().invalidate(null, null, fqn);
     }
-    lineageGraphBuilder.invalidateLineageCacheForFqn(fqn);
   }
 
   @Override
@@ -493,9 +555,15 @@ public class ElasticSearchClient implements SearchClient {
 
   @Override
   public Response searchDataQualityLineage(
-      String fqn, int upstreamDepth, String queryFilter, boolean deleted, AccessScope scope)
+      String fqn,
+      UUID rootId,
+      int upstreamDepth,
+      String queryFilter,
+      boolean deleted,
+      AccessScope scope)
       throws IOException {
-    return searchManager.searchDataQualityLineage(fqn, upstreamDepth, queryFilter, deleted, scope);
+    return searchManager.searchDataQualityLineage(
+        fqn, rootId, upstreamDepth, queryFilter, deleted, scope);
   }
 
   @Override
@@ -580,34 +648,33 @@ public class ElasticSearchClient implements SearchClient {
 
   public void reindexAcrossIndices(String matchingKey, EntityReference sourceRef) {
     if (isClientAvailable) {
-      getAsyncExecutor()
-          .submit(
-              () -> {
-                try {
-                  int from = 0;
-                  boolean hasMoreResults = true;
+      submitAsync(
+          () -> {
+            try {
+              int from = 0;
+              boolean hasMoreResults = true;
 
-                  while (hasMoreResults) {
-                    List<EntityReference> entities =
-                        ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
-                            matchingKey,
-                            ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
-                            from);
+              while (hasMoreResults) {
+                List<EntityReference> entities =
+                    ReindexingUtil.findReferenceInElasticSearchAcrossAllIndexes(
+                        matchingKey,
+                        ReindexingUtil.escapeDoubleQuotes(sourceRef.getFullyQualifiedName()),
+                        from);
 
-                    reindexEntities(entities);
+                reindexEntities(entities);
 
-                    from += entities.size();
-                    hasMoreResults = !entities.isEmpty();
-                  }
-                } catch (Exception ex) {
-                  LOG.error("Reindexing Across Entities Failed", ex);
-                  SearchIndexRetryQueue.enqueue(
-                      sourceRef.getId() != null ? sourceRef.getId().toString() : null,
-                      sourceRef.getFullyQualifiedName(),
-                      sourceRef.getType(),
-                      SearchIndexRetryQueue.failureReason("reindexAcrossIndices", ex));
-                }
-              });
+                from += entities.size();
+                hasMoreResults = !entities.isEmpty();
+              }
+            } catch (Exception ex) {
+              LOG.error("Reindexing Across Entities Failed", ex);
+              SearchIndexRetryQueue.enqueue(
+                  sourceRef.getId() != null ? sourceRef.getId().toString() : null,
+                  sourceRef.getFullyQualifiedName(),
+                  sourceRef.getType(),
+                  SearchIndexRetryQueue.failureReason("reindexAcrossIndices", ex));
+            }
+          });
     }
   }
 
@@ -742,6 +809,29 @@ public class ElasticSearchClient implements SearchClient {
   }
 
   @Override
+  public void writeRebuildBatch(String indexName, Map<String, Map<String, Object>> documents)
+      throws IOException {
+    final List<BulkOperation> operations =
+        documents.entrySet().stream()
+            .map(
+                doc ->
+                    BulkOperation.of(
+                        op ->
+                            op.index(
+                                i -> i.index(indexName).id(doc.getKey()).document(doc.getValue()))))
+            .toList();
+    final BulkResponse response = newClient.bulk(b -> b.operations(operations));
+    if (response.items().size() != operations.size()) {
+      throw new IOException("Incomplete bulk acknowledgement for " + indexName);
+    }
+    for (final var item : response.items()) {
+      if (item.error() != null) {
+        throw new IOException("Could not index " + item.id() + ": " + item.error().reason());
+      }
+    }
+  }
+
+  @Override
   public Response listDataInsightChartResult(
       Long startTs,
       Long endTs,
@@ -818,6 +908,8 @@ public class ElasticSearchClient implements SearchClient {
               httpAsyncClientBuilder.evictExpiredConnections();
               httpAsyncClientBuilder.evictIdleConnections(
                   org.apache.hc.core5.util.TimeValue.ofSeconds(30));
+              // Replaces Rest5Client's own thread factory, which it sets before this callback runs.
+              httpAsyncClientBuilder.setThreadFactory(ioThreadWatcher.threadFactory());
 
               httpAsyncClientBuilder.useSystemProperties();
 

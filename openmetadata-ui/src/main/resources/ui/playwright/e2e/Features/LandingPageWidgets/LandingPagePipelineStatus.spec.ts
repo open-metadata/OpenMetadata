@@ -12,6 +12,7 @@
  */
 import { Page, Response } from '@playwright/test';
 import { PLAYWRIGHT_BASIC_TEST_TAG_OBJ } from '../../../constant/config';
+import { migratedTo } from '../../../constant/migration';
 import { PipelineClass } from '../../../support/entity/PipelineClass';
 import {
   expect,
@@ -114,69 +115,80 @@ test.describe(
   'Landing page pipeline status',
   PLAYWRIGHT_BASIC_TEST_TAG_OBJ,
   () => {
-    test('counts each status chip from the server', async ({
-      page,
-      failedPipeline,
-    }) => {
-      // Depended on so at least one failure exists to count.
-      void failedPipeline;
-      const { totals, widget } = await openPipelineStatus(page);
+    test(
+      'counts each status chip from the server',
+      migratedTo.split(
+        'src/test/browser/landing-page/LandingPagePipelineStatus.browser.test.tsx',
+        'PipelineResourceIT#get_pipelineSummariesFilterByLatestRunStatusAndRunsKeepTheirError_200_OK'
+      ),
+      async ({ page, failedPipeline }) => {
+        // Depended on so at least one failure exists to count.
+        void failedPipeline;
+        const { totals, widget } = await openPipelineStatus(page);
 
-      expect(totals.Failed).toBeGreaterThan(0);
+        expect(totals.Failed).toBeGreaterThan(0);
 
-      for (const bucket of [ALL, ...STATUS_BUCKETS]) {
+        for (const bucket of [ALL, ...STATUS_BUCKETS]) {
+          await expect(
+            widget.getByTestId(`pipeline-status-filter-${bucket}-count`)
+          ).toHaveText(String(totals[bucket]));
+        }
+
         await expect(
-          widget.getByTestId(`pipeline-status-filter-${bucket}-count`)
-        ).toHaveText(String(totals[bucket]));
+          widget.getByTestId('topic-status-pipelineStatus')
+        ).toContainText(String(totals.Failed));
       }
+    );
 
-      await expect(
-        widget.getByTestId('topic-status-pipelineStatus')
-      ).toContainText(String(totals.Failed));
-    });
+    test(
+      'lists a failed pipeline with why its last run failed',
+      migratedTo.split(
+        'src/test/browser/landing-page/LandingPagePipelineStatus.browser.test.tsx',
+        'PipelineResourceIT#get_pipelineSummariesFilterByLatestRunStatusAndRunsKeepTheirError_200_OK'
+      ),
+      async ({ page, failedPipeline }) => {
+        const { widget } = await openPipelineStatus(page);
 
-    test('lists a failed pipeline with why its last run failed', async ({
-      page,
-      failedPipeline,
-    }) => {
-      const { widget } = await openPipelineStatus(page);
+        await widget.getByTestId('pipeline-status-filter-Failed').click();
 
-      await widget.getByTestId('pipeline-status-filter-Failed').click();
+        const row = widget.getByTestId(
+          `pipeline-status-row-${failedPipeline.entityResponseData.id}`
+        );
 
-      const row = widget.getByTestId(
-        `pipeline-status-row-${failedPipeline.entityResponseData.id}`
-      );
+        await expect(row).toBeVisible();
+        await expect(row.getByTestId('pipeline-status-label')).toHaveText(
+          'Failed'
+        );
+        await expect(row.getByTestId('pipeline-status-error')).toHaveText(
+          FAILURE_MESSAGE
+        );
+        // The strip reads the run history, which holds the one failed run.
+        await expect(
+          row
+            .getByTestId('pipeline-run-history')
+            .locator('[data-status="failed"]')
+        ).toHaveCount(1);
+      }
+    );
 
-      await expect(row).toBeVisible();
-      await expect(row.getByTestId('pipeline-status-label')).toHaveText(
-        'Failed'
-      );
-      await expect(row.getByTestId('pipeline-status-error')).toHaveText(
-        FAILURE_MESSAGE
-      );
-      // The strip reads the run history, which holds the one failed run.
-      await expect(
-        row
-          .getByTestId('pipeline-run-history')
-          .locator('[data-status="failed"]')
-      ).toHaveCount(1);
-    });
+    test(
+      'opens the pipelines view from the footer',
+      migratedTo.browser(
+        'src/test/browser/landing-page/LandingPagePipelineStatus.browser.test.tsx'
+      ),
+      async ({ page, failedPipeline }) => {
+        // Depended on so the card is not empty: an empty card shows no footer.
+        void failedPipeline;
+        const { widget } = await openPipelineStatus(page);
 
-    test('opens the pipelines view from the footer', async ({
-      page,
-      failedPipeline,
-    }) => {
-      // Depended on so the card is not empty: an empty card shows no footer.
-      void failedPipeline;
-      const { widget } = await openPipelineStatus(page);
+        await widget.getByTestId('topic-action-pipelineStatus').click();
 
-      await widget.getByTestId('topic-action-pipelineStatus').click();
-
-      // OSS opens Explore on the pipelines tab; Collate overrides the target
-      // with its pipeline observability page.
-      await expect
-        .poll(() => new URL(page.url()).pathname)
-        .toMatch(/\/(explore\/pipelines|observability\/pipeline)$/);
-    });
+        // OSS opens Explore on the pipelines tab; Collate overrides the target
+        // with its pipeline observability page.
+        await expect
+          .poll(() => new URL(page.url()).pathname)
+          .toMatch(/\/(explore\/pipelines|observability\/pipeline)$/);
+      }
+    );
   }
 );

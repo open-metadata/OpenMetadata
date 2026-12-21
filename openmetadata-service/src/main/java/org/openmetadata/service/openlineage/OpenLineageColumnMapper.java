@@ -44,6 +44,7 @@ final class OpenLineageColumnMapper {
   private static final Pattern TYPE_SIZE = Pattern.compile("\\(\\s*(\\d+)");
   private static final Pattern ARRAY_ELEMENT = Pattern.compile("^array\\s*<\\s*([a-z0-9_ ]+)");
   private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+  private static final Pattern CONTROL_CHARACTER = Pattern.compile("[\\x00-\\x1f]");
 
   private static final String RESERVED_COLON_KEYWORD = "__reserved__colon__";
   private static final String RESERVED_ARROW_KEYWORD = "__reserved__arrow__";
@@ -109,19 +110,29 @@ final class OpenLineageColumnMapper {
   }
 
   /**
-   * The table schema refuses these sequences in a column name, so ingestion stores keywords in their
-   * place. Must stay in step with {@code replace_separators} in {@code
-   * custom_basemodel_validation.py}, which writes the names this has to match:
-   * ADR:2026-11-01-openlineage-fields-resolve-against-stored-columns.
+   * The table schema refuses these sequences and every control character in a column name, so
+   * ingestion stores keywords in their place: a control character without a named keyword becomes
+   * {@code __reserved__x<hh>__}, its code in two lower-case hex digits. Must stay in step with
+   * {@code replace_separators} in {@code custom_basemodel_validation.py}, which writes the names
+   * this has to match: ADR:2026-11-01-openlineage-fields-resolve-against-stored-columns.
    */
   static String toStoredName(String fieldName) {
-    return fieldName
-        .replace("::", RESERVED_COLON_KEYWORD)
-        .replace(">", RESERVED_ARROW_KEYWORD)
-        .replace("\"", RESERVED_QUOTE_KEYWORD)
-        .replace("\n", RESERVED_NEWLINE_KEYWORD)
-        .replace("\r", RESERVED_CARRIAGE_RETURN_KEYWORD)
-        .replace("\t", RESERVED_TAB_KEYWORD);
+    String named =
+        fieldName
+            .replace("::", RESERVED_COLON_KEYWORD)
+            .replace(">", RESERVED_ARROW_KEYWORD)
+            .replace("\"", RESERVED_QUOTE_KEYWORD)
+            .replace("\n", RESERVED_NEWLINE_KEYWORD)
+            .replace("\r", RESERVED_CARRIAGE_RETURN_KEYWORD)
+            .replace("\t", RESERVED_TAB_KEYWORD);
+    Matcher control = CONTROL_CHARACTER.matcher(named);
+    StringBuilder stored = new StringBuilder();
+    while (control.find()) {
+      control.appendReplacement(
+          stored,
+          String.format(Locale.ROOT, "__reserved__x%02x__", (int) control.group().charAt(0)));
+    }
+    return control.appendTail(stored).toString();
   }
 
   /**

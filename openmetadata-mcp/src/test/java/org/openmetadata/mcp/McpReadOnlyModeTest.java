@@ -16,11 +16,13 @@ package org.openmetadata.mcp;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -28,12 +30,15 @@ import io.modelcontextprotocol.common.McpTransportContext;
 import io.modelcontextprotocol.server.McpStatelessServerHandler;
 import io.modelcontextprotocol.server.McpStatelessSyncServer;
 import io.modelcontextprotocol.server.McpSyncListFilter;
+import io.modelcontextprotocol.spec.McpError;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpStatelessServerTransport;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import org.apache.commons.codec.digest.DigestUtils;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.MockedStatic;
@@ -114,6 +119,50 @@ class McpReadOnlyModeTest {
   }
 
   @Test
+  void aCallOverTheUsersToolCallLimitIsRefusedWithARetryHint() {
+    DefaultToolContext toolContext = succeedingToolContext();
+    McpServer server = new McpServer(toolContext, new DefaultPromptsContext());
+    MCPConfiguration oneCallAMinute = new MCPConfiguration().withToolCallsPerMinute(1);
+
+    McpSchema.CallToolResult first = call(server, SEARCH_METADATA, oneCallAMinute);
+    McpSchema.CallToolResult second = call(server, SEARCH_METADATA, oneCallAMinute);
+
+    assertSame(SUCCESS, first);
+    assertTrue(second.isError(), "the second call in the minute is over the limit");
+    assertEquals(429, ((Map<?, ?>) second.structuredContent()).get("statusCode"));
+    assertTrue(second.content().toString().contains("Try again in a minute"));
+    verify(toolContext, times(1)).callToolWithMetadata(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void aTextBlockADistributionWritesItselfLosesItsHiddenCharacters() {
+    DefaultToolContext toolContext = mock(DefaultToolContext.class);
+    McpSchema.CallToolResult written =
+        McpSchema.CallToolResult.builder()
+            .content(
+                List.of(McpSchema.TextContent.builder("Orders\u202E\uDB40\uDC48 table").build()))
+            .isError(false)
+            .build();
+    when(toolContext.callToolWithMetadata(any(), any(), any(), any(), any()))
+        .thenReturn(new DefaultToolContext.CallToolOutcome(written, 1L, null));
+
+    McpSchema.CallToolResult result =
+        call(new McpServer(toolContext, new DefaultPromptsContext()), SEARCH_METADATA, null);
+
+    assertEquals("Orders table", ((McpSchema.TextContent) result.content().getFirst()).text());
+  }
+
+  @Test
+  void aZeroToolCallLimitNeverRefuses() {
+    McpServer server = new McpServer(succeedingToolContext(), new DefaultPromptsContext());
+    MCPConfiguration unlimited = new MCPConfiguration().withToolCallsPerMinute(0);
+
+    for (int call = 0; call < 3; call++) {
+      assertSame(SUCCESS, call(server, SEARCH_METADATA, unlimited));
+    }
+  }
+
+  @Test
   void aDisabledToolIsWithheldAndAnUnknownNameIsIgnored() {
     List<McpSchema.Tool> tools = new McpServer().getTools();
     MCPConfiguration config =
@@ -135,6 +184,71 @@ class McpReadOnlyModeTest {
     assertTrue(result.isError(), "a disabled tool must not run");
     assertEquals(403, ((Map<?, ?>) result.structuredContent()).get("statusCode"));
     verify(toolContext, never()).callToolWithMetadata(any(), any(), any(), any(), any());
+  }
+
+  @Test
+  void disablingEntityDetailsAlsoClosesAnAlreadyDiscoveredSkillResource() {
+    String toolName = "get_entity_details";
+    String revision = UUID.randomUUID() + "-0.2";
+    String manifestUri = AiSkillResource.RELEASE_MANIFEST.uriFor("review", revision, 0);
+    String instructions = "# Review";
+    var toolContext = mock(DefaultToolContext.class);
+    var success =
+        McpSchema.CallToolResult.builder()
+            .content(List.of())
+            .structuredContent(
+                Map.of(
+                    "path",
+                    AiSkillResource.INSTRUCTIONS_PATH,
+                    "text",
+                    instructions,
+                    "revision",
+                    revision,
+                    "manifestUri",
+                    manifestUri,
+                    "digest",
+                    "sha256:" + DigestUtils.sha256Hex(instructions),
+                    "sizeBytes",
+                    instructions.length()))
+            .isError(false)
+            .build();
+    when(toolContext.callToolWithMetadata(any(), any(), any(), any(), any()))
+        .thenReturn(new DefaultToolContext.CallToolOutcome(success, 0L, null));
+    McpServer server = new McpServer(toolContext, new DefaultPromptsContext());
+    server.jwtFilter = jwtFilterFor("alice");
+    var read =
+        AiSkillResource.INSTRUCTIONS.template(server.getTool(toolNamed(toolName))).readHandler();
+    var request = new McpSchema.ReadResourceRequest(AiSkillResource.INSTRUCTIONS.uriFor("review"));
+    try (var config = mockStatic(SecurityConfigurationManager.class);
+        var usage = mockStatic(McpUsageRecorder.class)) {
+      config.when(SecurityConfigurationManager::getCurrentMcpConfig).thenReturn(READ_ONLY);
+      assertEquals(
+          instructions,
+          ((McpSchema.TextResourceContents)
+                  read.apply(callerContext(), request).contents().getFirst())
+              .text());
+
+      config
+          .when(SecurityConfigurationManager::getCurrentMcpConfig)
+          .thenReturn(new MCPConfiguration().withDisabledTools(Set.of(toolName)));
+      var uris =
+          Map.of(
+              AiSkillResource.INSTRUCTIONS, request.uri(),
+              AiSkillResource.MANIFEST, AiSkillResource.MANIFEST.uriFor("review", 0),
+              AiSkillResource.FILE, AiSkillResource.FILE.uriFor("review", "refs/check.md"),
+              AiSkillResource.RELEASE_MANIFEST, manifestUri,
+              AiSkillResource.RELEASE_FILE,
+                  AiSkillResource.RELEASE_FILE.uriFor("review", revision, "refs/check.md", 0));
+      uris.forEach(
+          (resource, uri) -> {
+            var handler = resource.template(server.getTool(toolNamed(toolName))).readHandler();
+            var refused =
+                assertThrows(
+                    McpError.class,
+                    () -> handler.apply(callerContext(), new McpSchema.ReadResourceRequest(uri)));
+            assertEquals(-32002, refused.getJsonRpcError().code());
+          });
+    }
   }
 
   @Test

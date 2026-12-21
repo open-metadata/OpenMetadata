@@ -21,7 +21,7 @@ const mockUpdateActivityReaction = jest.fn();
 const mockShowActivityDrawer = jest.fn();
 
 jest.mock('../../ActivityFeedProvider/ActivityFeedProvider', () => ({
-  useActivityFeedProvider: () => ({
+  useActivityFeedActions: () => ({
     showActivityDrawer: mockShowActivityDrawer,
   }),
 }));

@@ -8,14 +8,18 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doCallRealMethod;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -55,9 +59,12 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServic
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
+import org.openmetadata.schema.metadataIngestion.DatabaseServiceAutoClassificationPipeline;
 import org.openmetadata.schema.metadataIngestion.DatabaseServiceMetadataPipeline;
 import org.openmetadata.schema.metadataIngestion.LogLevels;
+import org.openmetadata.schema.metadataIngestion.MessagingServiceAutoClassificationPipeline;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
+import org.openmetadata.schema.metadataIngestion.StorageServiceAutoClassificationPipeline;
 import org.openmetadata.schema.metadataIngestion.TestSuitePipeline;
 import org.openmetadata.schema.security.client.OpenMetadataJWTClientConfig;
 import org.openmetadata.schema.security.secrets.SecretsManagerConfiguration;
@@ -65,7 +72,9 @@ import org.openmetadata.schema.security.secrets.SecretsManagerProvider;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
 import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.ClassificationLanguage;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
@@ -80,6 +89,7 @@ import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
+import org.openmetadata.service.util.RestUtil;
 import org.slf4j.LoggerFactory;
 
 class IngestionPipelineRepositoryTest {
@@ -192,36 +202,134 @@ class IngestionPipelineRepositoryTest {
   }
 
   /**
-   * A runner that is down is the observable channel for whether the teardown was attempted at all:
-   * with {@code allowUnavailableRunner=false} — the mode every delete but {@code forceDelete} uses
-   * — {@code deleteDeployedPipeline} propagates {@link IngestionRunnerUnavailableException}, so the
-   * exception surfaces exactly when {@code postDelete} reaches the orchestrator and stays silent
-   * when it does not. The two tests below therefore pin both halves of the {@code hardDelete} guard
-   * through {@code postDelete} itself rather than through {@code deleteDeployedPipeline}, which the
-   * other tests in this class call directly and which would keep passing if the guard were dropped.
+   * {@code postDelete} reaches the runner only for a cascade's descendants: a direct hard delete
+   * already went to the runner in {@code preDelete}, and a soft delete never does.
    */
   @Test
   void postDeleteLeavesTheDeployedPipelineAloneOnSoftDelete() {
     IngestionPipeline pipeline = createBasicPipeline();
-    IngestionPipelineRepository cleanupRepository =
-        repositoryWithClient(unavailableRunnerClient(pipeline));
+    PipelineServiceClientInterface pipelineServiceClient = unavailableRunnerClient(pipeline);
+    IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
 
-    assertDoesNotThrow(
-        () -> cleanupRepository.postDelete(pipeline, false),
-        "A soft delete is reversible and restore cannot redeploy, so it must not touch the "
-            + "orchestrator — nor fail when the orchestrator is unreachable");
+    try (MockedStatic<EntityRepository> cascade = insideHardDeleteCascade()) {
+      assertDoesNotThrow(() -> cleanupRepository.postDelete(pipeline, false));
+    }
+
+    verify(pipelineServiceClient, never()).deletePipeline(pipeline);
   }
 
   @Test
-  void postDeleteTearsDownTheDeployedPipelineOnHardDelete() {
+  void postDeleteTearsDownACascadeDescendantAndToleratesTheRunnerBeingDown() {
     IngestionPipeline pipeline = createBasicPipeline();
+    PipelineServiceClientInterface pipelineServiceClient = unavailableRunnerClient(pipeline);
+    IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
+
+    try (MockedStatic<EntityRepository> cascade = insideHardDeleteCascade()) {
+      assertDoesNotThrow(
+          () -> cleanupRepository.postDelete(pipeline, true),
+          "A down runner must not abort the service or test suite delete that reached this pipeline");
+    }
+
+    verify(pipelineServiceClient, times(1)).deletePipeline(pipeline);
+  }
+
+  @Test
+  void postDeleteOfADirectHardDeleteLeavesTheRunnerToPreDelete() {
+    IngestionPipeline pipeline = createBasicPipeline();
+    PipelineServiceClientInterface pipelineServiceClient =
+        mock(PipelineServiceClientInterface.class);
+    IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
+
+    cleanupRepository.postDelete(pipeline, true);
+
+    verify(pipelineServiceClient, never()).deletePipeline(pipeline);
+  }
+
+  @Test
+  void preDeleteLeavesTheRunnerAloneOnSoftDeleteAndInsideACascade() {
+    IngestionPipeline pipeline = createBasicPipeline();
+    PipelineServiceClientInterface pipelineServiceClient = unavailableRunnerClient(pipeline);
+    IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
+
+    cleanupRepository.preDelete(pipeline, "admin", false);
+    try (MockedStatic<EntityRepository> cascade = insideHardDeleteCascade()) {
+      cleanupRepository.preDelete(pipeline, "admin", true);
+    }
+
+    verify(pipelineServiceClient, never()).deletePipeline(pipeline);
+  }
+
+  private static MockedStatic<EntityRepository> insideHardDeleteCascade() {
+    MockedStatic<EntityRepository> cascade =
+        Mockito.mockStatic(EntityRepository.class, Mockito.CALLS_REAL_METHODS);
+    cascade.when(EntityRepository::isInHardDeleteCascade).thenReturn(true);
+    return cascade;
+  }
+
+  @Test
+  void aDirectHardDeleteWithTheRunnerDownFailsBeforeThePipelineIsRemoved() {
+    IngestionPipeline pipeline = createBasicPipeline().withId(UUID.randomUUID());
     IngestionPipelineRepository cleanupRepository =
         repositoryWithClient(unavailableRunnerClient(pipeline));
 
     assertThrows(
         IngestionRunnerUnavailableException.class,
-        () -> cleanupRepository.postDelete(pipeline, true),
-        "A hard delete must still remove the DAG from the orchestrator");
+        () -> cleanupRepository.preDelete(pipeline, "admin", true),
+        "The runner goes first so that a failure keeps the pipeline and its delete can be retried");
+  }
+
+  @Test
+  void aDirectHardDeleteReachesTheRunnerOnce() {
+    IngestionPipeline pipeline = createBasicPipeline().withId(UUID.randomUUID());
+    PipelineServiceClientInterface pipelineServiceClient =
+        mock(PipelineServiceClientInterface.class);
+    IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
+
+    cleanupRepository.preDelete(pipeline, "admin", true);
+    cleanupRepository.postDelete(pipeline, true);
+
+    verify(pipelineServiceClient, times(1)).deletePipeline(pipeline);
+  }
+
+  @Test
+  void aForceDeleteWithTheRunnerDownStillDeletesAndReportsTheSkippedCleanup() {
+    IngestionPipeline pipeline = createBasicPipeline().withId(UUID.randomUUID());
+    PipelineServiceClientInterface pipelineServiceClient = unavailableRunnerClient(pipeline);
+    IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
+    doAnswer(
+            invocation -> {
+              cleanupRepository.preDelete(pipeline, "admin", true);
+              return new RestUtil.DeleteResponse<>(pipeline, EventType.ENTITY_DELETED);
+            })
+        .when(cleanupRepository)
+        .deleteInternal(anyString(), any(UUID.class), anyBoolean(), anyBoolean());
+    doNothing().when(cleanupRepository).deleteFromSearch(pipeline, true);
+
+    IngestionPipelineRepository.ForcedDeleteResult result =
+        cleanupRepository.forceDelete("admin", pipeline.getId());
+
+    assertTrue(result.wasRunnerCleanupSkipped());
+    verify(pipelineServiceClient, times(1)).deletePipeline(pipeline);
+  }
+
+  @Test
+  void aForceDeleteToleratesTheRunnerOnlyForThePipelineItTargets() {
+    IngestionPipeline target = createBasicPipeline().withId(UUID.randomUUID());
+    IngestionPipeline other = createBasicPipeline().withId(UUID.randomUUID());
+    PipelineServiceClientInterface pipelineServiceClient = unavailableRunnerClient(other);
+    IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
+    doAnswer(
+            invocation -> {
+              assertThrows(
+                  IngestionRunnerUnavailableException.class,
+                  () -> cleanupRepository.preDelete(other, "admin", true));
+              return new RestUtil.DeleteResponse<>(target, EventType.ENTITY_DELETED);
+            })
+        .when(cleanupRepository)
+        .deleteInternal(anyString(), any(UUID.class), anyBoolean(), anyBoolean());
+    doNothing().when(cleanupRepository).deleteFromSearch(target, true);
+
+    assertFalse(cleanupRepository.forceDelete("admin", target.getId()).wasRunnerCleanupSkipped());
   }
 
   private PipelineServiceClientInterface unavailableRunnerClient(IngestionPipeline pipeline) {
@@ -327,8 +435,14 @@ class IngestionPipelineRepositoryTest {
         .findByNameOrNull(DEPLOYED_PIPELINE_FQN, Include.NON_DELETED);
     doNothing().when(namesakeRepository).deployPipelineBeforeUpdate(survivor);
 
-    namesakeRepository.deleteDeployedPipeline(
-        namesakeOfTheDeployedPipeline().withDeployed(true), false);
+    IngestionPipeline deleted =
+        namesakeOfTheDeployedPipeline()
+            .withDeployed(true)
+            .withService(new EntityReference().withName("shop"));
+
+    namesakeRepository.preDelete(deleted, "admin", true);
+    verify(namesakeRepository, never()).deployPipelineBeforeUpdate(survivor);
+    namesakeRepository.postDelete(deleted, true);
 
     verify(namesakeRepository).deployPipelineBeforeUpdate(survivor);
     verify(airflow, never()).deletePipeline(any());
@@ -347,10 +461,23 @@ class IngestionPipelineRepositoryTest {
         .when(namesakeRepository)
         .deployPipelineBeforeUpdate(survivor);
 
-    assertDoesNotThrow(
-        () ->
-            namesakeRepository.deleteDeployedPipeline(
-                namesakeOfTheDeployedPipeline().withDeployed(true), false));
+    IngestionPipeline deleted = namesakeOfTheDeployedPipeline().withDeployed(true);
+
+    assertDoesNotThrow(() -> namesakeRepository.postDelete(deleted, true));
+  }
+
+  @Test
+  void aDirectHardDeleteGivesTheRunnerThePipelineWithItsService() {
+    IngestionPipeline pipeline = createBasicPipeline().withId(UUID.randomUUID()).withService(null);
+    EntityReference service = new EntityReference().withId(UUID.randomUUID()).withName("svc");
+    PipelineServiceClientInterface pipelineServiceClient =
+        mock(PipelineServiceClientInterface.class);
+    IngestionPipelineRepository cleanupRepository = repositoryWithClient(pipelineServiceClient);
+    doReturn(service).when(cleanupRepository).getContainer(pipeline.getId());
+
+    cleanupRepository.preDelete(pipeline, "admin", true);
+
+    verify(pipelineServiceClient).deletePipeline(argThat(p -> service.equals(p.getService())));
   }
 
   @Test
@@ -1365,6 +1492,169 @@ class IngestionPipelineRepositoryTest {
     IngestionPipeline pipeline = pipelineWithConfig(new DatabaseServiceMetadataPipeline());
 
     assertDoesNotThrow(() -> IngestionPipelineRepository.validateSourceConfigHasType(pipeline));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("invalidAutoClassificationSpacyModels")
+  void validateAutoClassificationConfigRejectsInvalidSpacyModel(
+      String testCase, Object spacyModel) {
+    Map<String, Object> config = new HashMap<>();
+    config.put("type", "AutoClassification");
+    config.put("spacyModel", spacyModel);
+    IngestionPipeline pipeline =
+        pipelineWithConfig(config).withPipelineType(PipelineType.AUTO_CLASSIFICATION);
+
+    BadRequestException exception =
+        assertThrows(
+            BadRequestException.class,
+            () -> IngestionPipelineRepository.validateAutoClassificationConfig(pipeline));
+
+    assertTrue(exception.getMessage().contains("sourceConfig.config.spacyModel"));
+  }
+
+  @Test
+  void validateAutoClassificationConfigAcceptsValidAndNormalizesNullSpacyModel() {
+    Map<String, Object> nullSpacyModel = new HashMap<>();
+    nullSpacyModel.put("type", "AutoClassification");
+    nullSpacyModel.put("spacyModel", null);
+    IngestionPipeline nullPipeline =
+        pipelineWithConfig(Collections.unmodifiableMap(nullSpacyModel))
+            .withPipelineType(PipelineType.AUTO_CLASSIFICATION);
+
+    assertDoesNotThrow(
+        () ->
+            IngestionPipelineRepository.validateAutoClassificationConfig(
+                pipelineWithConfig(Map.of("type", "AutoClassification"))
+                    .withPipelineType(PipelineType.AUTO_CLASSIFICATION)));
+    assertDoesNotThrow(
+        () -> IngestionPipelineRepository.validateAutoClassificationConfig(nullPipeline));
+    Map<?, ?> normalizedConfig = (Map<?, ?>) nullPipeline.getSourceConfig().getConfig();
+    assertFalse(normalizedConfig.containsKey("spacyModel"));
+    assertEquals("AutoClassification", normalizedConfig.get("type"));
+    assertDoesNotThrow(
+        () ->
+            IngestionPipelineRepository.validateAutoClassificationConfig(
+                pipelineWithConfig(
+                        Map.of("type", "AutoClassification", "spacyModel", "a".repeat(128)))
+                    .withPipelineType(PipelineType.AUTO_CLASSIFICATION)));
+    assertDoesNotThrow(
+        () ->
+            IngestionPipelineRepository.validateAutoClassificationConfig(
+                pipelineWithConfig(
+                        new DatabaseServiceAutoClassificationPipeline()
+                            .withSpacyModel("en_core_web_trf"))
+                    .withPipelineType(PipelineType.AUTO_CLASSIFICATION)));
+    assertDoesNotThrow(
+        () ->
+            IngestionPipelineRepository.validateAutoClassificationConfig(
+                pipelineWithConfig(
+                        new StorageServiceAutoClassificationPipeline()
+                            .withSpacyModel("en_core_web_trf"))
+                    .withPipelineType(PipelineType.AUTO_CLASSIFICATION)));
+    assertDoesNotThrow(
+        () ->
+            IngestionPipelineRepository.validateAutoClassificationConfig(
+                pipelineWithConfig(
+                        new MessagingServiceAutoClassificationPipeline()
+                            .withSpacyModel("en_core_web_trf"))
+                    .withPipelineType(PipelineType.AUTO_CLASSIFICATION)));
+    assertDoesNotThrow(
+        () ->
+            IngestionPipelineRepository.validateAutoClassificationConfig(
+                pipelineWithConfig(Map.of("type", "DatabaseMetadata", "spacyModel", "../ignored"))
+                    .withPipelineType(PipelineType.METADATA)));
+  }
+
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("spacyModelWithAnyLanguageConfigs")
+  void validateAutoClassificationConfigRejectsSpacyModelWhenClassificationLanguageIsAny(
+      String testCase, Object config) {
+    IngestionPipeline pipeline =
+        pipelineWithConfig(config).withPipelineType(PipelineType.AUTO_CLASSIFICATION);
+
+    BadRequestException exception =
+        assertThrows(
+            BadRequestException.class,
+            () -> IngestionPipelineRepository.validateAutoClassificationConfig(pipeline));
+
+    assertTrue(exception.getMessage().contains("sourceConfig.config.spacyModel"));
+    assertTrue(exception.getMessage().contains("classificationLanguage"));
+    assertTrue(exception.getMessage().contains("'any'"));
+  }
+
+  @Test
+  void validateAutoClassificationConfigAllowsAnyLanguageWithoutSpacyModelOrWithNull() {
+    Map<String, Object> rawNullWithAny = new HashMap<>();
+    rawNullWithAny.put("type", "AutoClassification");
+    rawNullWithAny.put("classificationLanguage", "any");
+    rawNullWithAny.put("spacyModel", null);
+    IngestionPipeline rawNullPipeline =
+        pipelineWithConfig(Collections.unmodifiableMap(rawNullWithAny))
+            .withPipelineType(PipelineType.AUTO_CLASSIFICATION);
+
+    assertDoesNotThrow(
+        () ->
+            IngestionPipelineRepository.validateAutoClassificationConfig(
+                pipelineWithConfig(
+                        new DatabaseServiceAutoClassificationPipeline()
+                            .withClassificationLanguage(ClassificationLanguage.ANY))
+                    .withPipelineType(PipelineType.AUTO_CLASSIFICATION)));
+    assertDoesNotThrow(
+        () ->
+            IngestionPipelineRepository.validateAutoClassificationConfig(
+                pipelineWithConfig(
+                        Map.of("type", "AutoClassification", "classificationLanguage", "ANY"))
+                    .withPipelineType(PipelineType.AUTO_CLASSIFICATION)));
+    assertDoesNotThrow(
+        () -> IngestionPipelineRepository.validateAutoClassificationConfig(rawNullPipeline));
+    Map<?, ?> normalizedConfig = (Map<?, ?>) rawNullPipeline.getSourceConfig().getConfig();
+    assertFalse(normalizedConfig.containsKey("spacyModel"));
+    assertEquals("any", normalizedConfig.get("classificationLanguage"));
+  }
+
+  private static Stream<Arguments> spacyModelWithAnyLanguageConfigs() {
+    return Stream.of(
+        Arguments.of(
+            "database typed ANY",
+            new DatabaseServiceAutoClassificationPipeline()
+                .withClassificationLanguage(ClassificationLanguage.ANY)
+                .withSpacyModel("en_core_web_trf")),
+        Arguments.of(
+            "storage typed ANY",
+            new StorageServiceAutoClassificationPipeline()
+                .withClassificationLanguage(ClassificationLanguage.ANY)
+                .withSpacyModel("en_core_web_trf")),
+        Arguments.of(
+            "messaging typed ANY",
+            new MessagingServiceAutoClassificationPipeline()
+                .withClassificationLanguage(ClassificationLanguage.ANY)
+                .withSpacyModel("en_core_web_trf")),
+        Arguments.of(
+            "raw map ANY case-insensitive with override",
+            Map.of(
+                "type",
+                "AutoClassification",
+                "classificationLanguage",
+                " ANY ",
+                "spacyModel",
+                "en_core_web_trf")),
+        Arguments.of(
+            "raw map any with empty spacyModel string",
+            Map.of(
+                "type", "AutoClassification", "classificationLanguage", "any", "spacyModel", "")));
+  }
+
+  private static Stream<Arguments> invalidAutoClassificationSpacyModels() {
+    return Stream.of(
+        Arguments.of("empty string", ""),
+        Arguments.of("blank whitespace", "   "),
+        Arguments.of("leading whitespace", " en_core_web_trf"),
+        Arguments.of("relative path", "../etc/passwd"),
+        Arguments.of("absolute path", "/opt/models/custom"),
+        Arguments.of("blank shortcut", "blank:en"),
+        Arguments.of("embedded space", "en core web trf"),
+        Arguments.of("exceeds max length", "a".repeat(129)),
+        Arguments.of("non-string", 42));
   }
 
   private static Stream<Arguments> invalidSourceConfigs() {

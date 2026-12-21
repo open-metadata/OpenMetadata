@@ -188,6 +188,42 @@ public class SearchSourceBuilderFactoryTest {
         SearchSourceBuilderFactory.assetTypeConfiguration("dataAsset", searchSettings));
   }
 
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void registryRequestsScopeEachRankedClauseAndHonorRequestOptions(boolean explain) {
+    final List<String> types = List.of(Entity.AI_SKILL, Entity.PROMPT_TEMPLATE);
+    searchSettings
+        .getGlobalSettings()
+        .setAggregations(List.of(createAggregation("entityType", "entityType")));
+    final var request =
+        new SearchSourceBuilderFactory.RegistrySearchRequest(
+            types, "catalog", new SearchSourceBuilderFactory.SearchPage(4, 2), explain, !explain);
+    final var elastic =
+        new ElasticSearchSourceBuilderFactory(searchSettings).buildRegistrySearchBuilder(request);
+    final var open =
+        new OpenSearchSourceBuilderFactory(searchSettings).buildRegistrySearchBuilder(request);
+
+    assertEquals(
+        types,
+        elastic.query().bool().should().stream()
+            .map(q -> q.bool().filter().getFirst().term().value().stringValue())
+            .toList());
+    assertEquals(
+        types,
+        open.query().bool().should().stream()
+            .map(q -> q.bool().filter().getFirst().term().value().stringValue())
+            .toList());
+    assertEquals("1", elastic.query().bool().minimumShouldMatch());
+    assertEquals("1", open.query().bool().minimumShouldMatch());
+    assertEquals(List.of(4, 2), List.of(elastic.from(), elastic.size()));
+    assertEquals(List.of(4, 2), List.of(open.from(), open.size()));
+    assertEquals(explain, elastic.explain());
+    assertEquals(explain, open.explain());
+    final Set<String> expectedAggregations = explain ? Set.of() : Set.of("entityType");
+    assertEquals(expectedAggregations, elastic.aggregations().keySet());
+    assertEquals(expectedAggregations, open.aggregations().keySet());
+  }
+
   @Test
   public void testConsistentSearchBuilderSelection() {
     // Test that both OpenSearch and ElasticSearch factories use the same logic
