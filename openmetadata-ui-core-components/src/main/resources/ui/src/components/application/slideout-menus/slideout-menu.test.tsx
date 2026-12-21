@@ -62,7 +62,7 @@ describe('SlideoutMenu', () => {
         </SlideoutMenu>
       );
 
-    it('sets the guide sizes, 14px title and 12px subtitle, and names the dialog from the title', () => {
+    it('sets the drawer sizes, 16px title and 14px subtitle, and names the dialog from the title', () => {
       renderHeader();
       const title = screen.getByRole('heading', {
         level: 2,
@@ -72,13 +72,13 @@ describe('SlideoutMenu', () => {
       expect(title).toHaveAttribute('data-testid', 'form-heading');
       expect(title).toHaveClass(
         'tw:m-0',
-        'tw:text-sm',
-        'tw:font-semibold',
+        'tw:text-md',
+        'tw:font-medium',
         'tw:truncate'
       );
       expect(
         screen.getByText('Picked items are always in context.')
-      ).toHaveClass('tw:text-xs', 'tw:truncate');
+      ).toHaveClass('tw:text-sm', 'tw:truncate');
       expect(
         screen.getByRole('dialog', { name: 'Manage glossary terms' })
       ).toBeInTheDocument();

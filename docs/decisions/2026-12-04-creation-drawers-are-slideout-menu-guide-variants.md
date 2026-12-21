@@ -1,7 +1,7 @@
 # Creation drawers are SlideoutMenu's guide variants and ignore backdrop clicks
 
 - **Status:** Accepted; amended for conversations by ADR:2026-12-16-the-conversation-drawer-is-the-floating-slideout
-- **Revisions:** v1 2026-12-04 (initial) · 2026-12-16 in AI mode the conversation drawer is `floating`, not `default`; `default` stays for previews, filters and classic-mode feeds · 2026-12-21 `SlideoutMenu.Header` owns the header type: a 14/600 title and a 12/400 subtitle
+- **Revisions:** v1 2026-12-04 (initial) · 2026-12-16 in AI mode the conversation drawer is `floating`, not `default`; `default` stays for previews, filters and classic-mode feeds · 2026-12-21 `SlideoutMenu.Header` owns the header type: a 16/500 title and a 14/400 subtitle
 - **Deciders:** karanh37
 - **Guard:** `slideout-menu.test.tsx` (`guide variants`); `useDrawer.test.tsx`
   (`stays open on a backdrop click by default`); `reviewer` for the one-drawer rule
@@ -47,10 +47,12 @@ the widths if the forms are redesigned to fit 560px.
 
 ## Amendment
 
-2026-12-21: drawer headers set their title at 16px and subtitle at 14px, each caller composing its
-own, so a title and subtitle overflowed the guide's 72px header and drawers drifted apart. The
-design team set the drawer header to a 14px title and a 12px subtitle. `SlideoutMenu.Header` now
-takes `title`, `subtitle` and `icon` and renders that type (title 600, subtitle 400 secondary on
-one line); the title names the dialog. `useDrawerHeader`, and so every `useFormDrawer` drawer,
-passes its header through them. A drawer that composes its own header moves onto the props rather
-than restating the sizes. Guard: `slideout-menu.test.tsx` (`header title and subtitle`).
+2026-12-21: each drawer composed its own header type, so the sizes drifted: `useDrawerHeader` set
+16/500, the Ask Collate chat drawer 16/600, the dashboard provenance panel 16/700 over a 12px
+subtitle. `useDrawerHeader`'s title, an `h4`, also took the app's legacy heading margin (0.5em), which
+grew its header to about 84px. `SlideoutMenu.Header` now takes `title`, `subtitle` and `icon` and
+renders the business process drawer's type: a 16/500 title and a 14/400 secondary subtitle, each on
+one line, with the heading margin cleared, so a header with a subtitle is 76px. The title names the
+dialog. `useDrawerHeader`, and so every `useFormDrawer` drawer, passes its header through them. A
+drawer that composes its own header moves onto the props rather than restating the sizes. Guard:
+`slideout-menu.test.tsx` (`header title and subtitle`).

@@ -270,9 +270,9 @@ Content.displayName = 'SlideoutContent';
 
 interface SlideoutHeaderProps
   extends Omit<ComponentPropsWithRef<'header'>, 'title'> {
-  /** 14/600 on one line, and it names the dialog when the menu has no `aria-label`. */
+  /** 16/500 on one line, and it names the dialog when the menu has no `aria-label`. */
   title?: ReactNode;
-  /** One 12/400 line under the title, cut with an ellipsis. */
+  /** One 14/400 line under the title, cut with an ellipsis. */
   subtitle?: ReactNode;
   /** Shown before the title, such as a `FeaturedIcon`. */
   icon?: ReactNode;
@@ -285,7 +285,7 @@ interface SlideoutHeaderProps
   closeButtonTestId?: string;
 }
 
-// The guide's header type: the 72px floating header fits a title and subtitle at these sizes.
+// One header type for every drawer: a 16/500 title over a 14/400 subtitle.
 const SlideoutHeading = ({
   title,
   subtitle,
@@ -301,7 +301,7 @@ const SlideoutHeading = ({
       {title && (
         <AriaHeading
           // `m-0`: the app's legacy base CSS gives every heading a 0.5em bottom margin.
-          className="tw:m-0 tw:truncate tw:text-sm tw:font-semibold tw:text-primary"
+          className="tw:m-0 tw:truncate tw:text-md tw:font-medium tw:text-primary"
           data-testid={titleTestId}
           level={2}
           slot="title">
@@ -310,7 +310,7 @@ const SlideoutHeading = ({
       )}
       {subtitle && (
         // A div, so a rich subtitle (a path, inline badges) stays valid markup.
-        <div className="tw:truncate tw:text-xs tw:text-secondary">
+        <div className="tw:truncate tw:text-sm tw:text-secondary">
           {subtitle}
         </div>
       )}
@@ -407,7 +407,7 @@ Footer.displayName = 'SlideoutFooter';
  * through `useFormDrawer`); `default` for detail and history.
  *
  * **Header:** pass `title`, `subtitle` and `icon` to `SlideoutMenu.Header` rather than composing your
- * own: it sets the guide's 14/600 title and 12/400 secondary subtitle, and the title names the
+ * own: it sets the drawer's 16/500 title and 14/400 secondary subtitle, and the title names the
  * dialog. Children follow as header actions.
  *
  * **In AI mode:** `width` 520–640.

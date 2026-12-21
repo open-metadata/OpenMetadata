@@ -235,7 +235,7 @@ Default text is 14px Regular. Sizes are `Typography size` values (same name as t
 | Page title — `PageHeader` renders it, one per page | `text-xl` 20 | 600 |
 | Section heading (`as="h2"`) | `text-lg` 18 | 600 |
 | Subsection and modal title — `Dialog title` renders it | `text-md` 16 | 600 |
-| Drawer title / subtitle — `SlideoutMenu.Header` `title` / `subtitle` render them | `text-sm` 14 / `text-xs` 12 | 600 / 400 |
+| Drawer title / subtitle — `SlideoutMenu.Header` `title` / `subtitle` render them | `text-md` 16 / `text-sm` 14 | 500 / 400 |
 | Card / widget title — `Card.Header` renders it | `text-sm` 14 | 600 |
 | Body, description, table cell | `text-sm` 14 | 400 |
 | Button, tab, form label — the component renders it | `text-sm` 14 | 500 |
