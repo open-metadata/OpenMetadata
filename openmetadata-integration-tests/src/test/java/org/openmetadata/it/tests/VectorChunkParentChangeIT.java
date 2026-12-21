@@ -1,6 +1,7 @@
 package org.openmetadata.it.tests;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -58,9 +59,12 @@ import org.openmetadata.service.search.vector.client.EmbeddingClient;
  * that {@code /v1/search/vector/query} applies on the chunks agrees with the per-entity permission
  * check after the parent changes: children that become viewable are returned, children that stop
  * being viewable are neither returned nor counted, and a child with a value of its own keeps it.
- * The parents are a schema (its tables), a domain (its sub-domains) and a data product moved to
- * another domain (its assets and the tables of a schema among them). Every child has several
- * chunks, and every chunk must carry what its header records.
+ * The parents are a schema (its tables), a domain (its sub-domains at every level and their data
+ * products), a data product moved to another domain (its assets and the tables of a schema among
+ * them), a table column (the test cases on it) and a test suite (its test cases). Renames count as
+ * changes too: a domain, tag, classification or glossary-term rename reaches the chunks of the
+ * assets that carry the old name. Every child has several chunks, and every chunk must carry what
+ * its header records.
  *
  * <p>The server has no embedding provider here, so each test builds the vector service over the
  * server's cluster with a provider that hashes words into a small vector, puts it and its handler
@@ -77,6 +81,17 @@ class VectorChunkParentChangeIT {
   private static final String LONG_TEXT = " orders ledger entry".repeat(400);
   private static final int PAGE = 50;
   private static final int DIMENSION = 32;
+  private static final String DOMAINS_PATH = "/v1/domains/";
+  private static final String TABLES = "tables";
+  private static final String TEST_SUITES = "dataQuality/testSuites";
+  private static final String REVIEWERS = "reviewers";
+  private static final String HARD_DELETE = "?hardDelete=true&recursive=true";
+  private static final String DELETED_TOP = "del_top";
+  private static final String DELETED_SUB = "del_sub";
+  private static final String DELETED_SUB_SUB = "del_subsub";
+  private static final String DELETED_TERM = "del_term";
+  private static final List<String> CHUNK_ACCESS_NAME_FIELDS =
+      List.of("domains", "tags", "policyTags", "tier", "certification");
   private static final RequestOptions JSON_PATCH =
       RequestOptions.builder().header("Content-Type", "application/json-patch+json").build();
 
@@ -244,6 +259,23 @@ class VectorChunkParentChangeIT {
   }
 
   /**
+   * A caller whose domain is a parent with an upper-case name sees the chunks of its sub-domains in
+   * vector search, as the permission check does: chunks store the name as written.
+   */
+  @Test
+  void aMixedCaseParentDomainMatchesItsSubDomainsChunks(final TestNamespace ns) throws Exception {
+    final String parent = domain(ns, "Parent", null, null);
+    final String subDomain = domain(ns, "sub", fqnOf("/v1/domains/", parent), null);
+    final String caller =
+        user(ns, "mixed_case_caller", "!hasDomain()", List.of(fqnOf("/v1/domains/", parent)));
+    awaitChunks(List.of(subDomain));
+    final Audience audience =
+        new Audience(client(caller), "domains", Entity.DOMAIN, List.of(subDomain));
+
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(subDomain));
+  }
+
+  /**
    * A data product moved to another domain takes its assets with it: a table it holds, and a
    * schema whose table inherits the schema's domain. The caller of the old domain loses both
    * tables in vector search, and the caller of the new one gains them.
@@ -280,6 +312,396 @@ class VectorChunkParentChangeIT {
   }
 
   /**
+   * A domain rename rewrites the domain names its assets carry, and the policy conditions that name
+   * the domain or a sub-domain follow it. The chunks of an asset in the domain and of one in a
+   * sub-domain must follow too: a caller denied the renamed domain must not find its asset, and a
+   * caller allowed only the renamed sub-domain must still find its asset, and the sub-domain
+   * itself, whose own name changes with its parent's.
+   */
+  @Test
+  void aDomainRenameReachesTheChunksOfItsAssetsAndThoseOfItsSubDomains(TestNamespace ns)
+      throws Exception {
+    String top = domain(ns, "rn_top");
+    String sub = domain(ns, "rn_sub", fqnOf("/v1/domains/", top), null);
+    String denied =
+        user(
+            ns, "rn_dom_denied", "matchAnyDomain('" + fqnOf("/v1/domains/", top) + "')", List.of());
+    String onlySub =
+        user(
+            ns,
+            "rn_dom_only_sub",
+            "!matchAnyDomain('" + fqnOf("/v1/domains/", sub) + "')",
+            List.of());
+    String schemaFqn = schema(ns, null, null);
+    String inTop = table(ns, schemaFqn, "rn_in_top", Inherited.DOMAINS, refs(top, Entity.DOMAIN));
+    String inSub = table(ns, schemaFqn, "rn_in_sub", Inherited.DOMAINS, refs(sub, Entity.DOMAIN));
+    List<String> tables = List.of(inTop, inSub);
+    awaitChunks(tables);
+    List<Audience> audiences =
+        List.of(
+            new Audience(client(denied), "tables", Entity.TABLE, tables),
+            new Audience(client(onlySub), "tables", Entity.TABLE, tables),
+            new Audience(SdkClients.adminClient(), "tables", Entity.TABLE, tables),
+            new Audience(client(onlySub), "domains", Entity.DOMAIN, List.of(sub)));
+    List<Set<String>> expected =
+        List.of(Set.of(inSub), Set.of(inSub), Set.copyOf(tables), Set.of(sub));
+    awaitChunks(List.of(sub));
+    awaitEach(audiences, expected);
+
+    rename("domains", top, ns.shortPrefix("rn_top_renamed"));
+
+    awaitEach(audiences, expected);
+  }
+
+  /** What a rename renames: a tag, a classification (every tag under it), or a glossary term. */
+  enum Renamed {
+    TAG,
+    CLASSIFICATION,
+    GLOSSARY_TERM
+  }
+
+  /**
+   * A tag, classification or glossary-term rename rewrites the labels on the assets that carry it,
+   * and the policy conditions that name it follow. The chunks of a tagged asset must follow too: a
+   * caller denied the label must not find the asset after the rename, and a caller allowed only by
+   * the label must still find it.
+   */
+  @ParameterizedTest
+  @EnumSource(Renamed.class)
+  void aLabelRenameReachesTheChunksOfTheAssetsThatCarryIt(Renamed renamed, TestNamespace ns)
+      throws Exception {
+    String label;
+    JsonNode labels;
+    String renamedCollection;
+    String renamedId;
+    if (renamed == Renamed.GLOSSARY_TERM) {
+      String glossary = glossary(ns);
+      String term = glossaryTerm(ns, glossary, "rn_term");
+      label = fqnOf("/v1/glossaryTerms/", term);
+      labels = labels(label, "Glossary");
+      renamedCollection = "glossaryTerms";
+      renamedId = term;
+    } else {
+      String classification = classification(ns);
+      label = classification + ".allow";
+      labels = tags(label);
+      renamedCollection = renamed == Renamed.TAG ? "tags" : "classifications";
+      renamedId =
+          renamed == Renamed.TAG
+              ? idOf("/v1/tags/name/" + label)
+              : idOf("/v1/classifications/name/" + classification);
+    }
+    String denied = user(ns, "rn_lbl_denied", "matchAnyTag('" + label + "')", List.of());
+    String onlyLabel = user(ns, "rn_lbl_only", "!matchAnyTag('" + label + "')", List.of());
+    String schemaFqn = schema(ns, null, null);
+    String tagged = table(ns, schemaFqn, "rn_tagged", Inherited.TAGS, labels);
+    String plain = table(ns, schemaFqn, "rn_plain", null, null);
+    List<String> tables = List.of(tagged, plain);
+    awaitChunks(tables);
+    List<Audience> audiences =
+        List.of(
+            new Audience(client(denied), "tables", Entity.TABLE, tables),
+            new Audience(client(onlyLabel), "tables", Entity.TABLE, tables),
+            new Audience(SdkClients.adminClient(), "tables", Entity.TABLE, tables));
+    List<Set<String>> expected = List.of(Set.of(plain), Set.of(tagged), Set.copyOf(tables));
+    awaitEach(audiences, expected);
+
+    rename(renamedCollection, renamedId, ns.shortPrefix("rn_renamed"));
+
+    awaitEach(audiences, expected);
+  }
+
+  /**
+   * A test case on a column inherits the column's tags. A tag added to that column must reach the
+   * test case's chunks: the caller allowed only by the tag finds it, and the caller denied by the
+   * other tag no longer does.
+   */
+  @Test
+  void aColumnTagChangeReachesTheChunksOfTheTestCasesOnTheColumn(TestNamespace ns)
+      throws Exception {
+    String classification = classification(ns);
+    String onlyAllow =
+        user(ns, "tc_col_only", "!matchAnyTag('" + classification + ".allow')", List.of());
+    String denied =
+        user(ns, "tc_col_denied", "matchAnyTag('" + classification + ".other')", List.of());
+    String schemaFqn = schema(ns, null, null);
+    String table = table(ns, schemaFqn, "tc_col_table", null, null);
+    String testCase = testCase(ns, fqnOf("/v1/tables/", table), "id");
+    awaitChunks(List.of(testCase));
+    Audience gaining = testCases(client(onlyAllow), testCase);
+    Audience losing = testCases(client(denied), testCase);
+    Audience admin = testCases(SdkClients.adminClient(), testCase);
+    awaitVectorSearchAgreesWithThePermissionCheck(gaining, Set.of());
+    awaitVectorSearchAgreesWithThePermissionCheck(losing, Set.of(testCase));
+
+    ArrayNode labels = (ArrayNode) tags(classification + ".allow");
+    labels.addAll((ArrayNode) tags(classification + ".other"));
+    patchPath("tables", table, "/columns/0/tags", labels);
+
+    awaitVectorSearchAgreesWithThePermissionCheck(gaining, Set.of(testCase));
+    awaitVectorSearchAgreesWithThePermissionCheck(losing, Set.of());
+    awaitVectorSearchAgreesWithThePermissionCheck(admin, Set.of(testCase));
+  }
+
+  /**
+   * A column whose type changes is recorded as deleted and added again, not as a change of its
+   * tags. When the same update gives it other tags, the tags its test case inherits change, and the
+   * test case's chunks must follow.
+   */
+  @Test
+  void aColumnWhoseTypeAndTagsChangeTogetherReachesTheChunksOfItsTestCases(TestNamespace ns)
+      throws Exception {
+    String classification = classification(ns);
+    String onlyAllow =
+        user(ns, "tc_type_only", "!matchAnyTag('" + classification + ".allow')", List.of());
+    String denied =
+        user(ns, "tc_type_denied", "matchAnyTag('" + classification + ".other')", List.of());
+    String schemaFqn = schema(ns, null, null);
+    String table = table(ns, schemaFqn, "tc_type_table", null, null);
+    String testCase = testCase(ns, fqnOf("/v1/tables/", table), "id");
+    awaitChunks(List.of(testCase));
+    patchPath("tables", table, "/columns/0/tags", tags(classification + ".other"));
+    Audience gaining = testCases(client(onlyAllow), testCase);
+    Audience losing = testCases(client(denied), testCase);
+    awaitVectorSearchAgreesWithThePermissionCheck(gaining, Set.of());
+    awaitVectorSearchAgreesWithThePermissionCheck(losing, Set.of());
+
+    ArrayNode operations = MAPPER.createArrayNode();
+    operations
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/columns/0/dataType")
+        .put("value", "INT");
+    operations
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/columns/0/tags")
+        .set("value", tags(classification + ".allow"));
+    applyPatch("tables", table, operations);
+
+    awaitVectorSearchAgreesWithThePermissionCheck(gaining, Set.of(testCase));
+    awaitVectorSearchAgreesWithThePermissionCheck(losing, Set.of(testCase));
+  }
+
+  /**
+   * A test case inherits the reviewers of its test suites, and vector search checks each test-case
+   * hit against the test case. Adding the caller as a reviewer of the suite must let a caller
+   * allowed only as a reviewer find the test case, and removing them must hide it again, total
+   * included.
+   */
+  @Test
+  void aTestSuiteReviewerChangeReachesTheChunksOfItsTestCases(TestNamespace ns) throws Exception {
+    String reviewer = user(ns, "tc_reviewer", "!isReviewer()", List.of());
+    String schemaFqn = schema(ns, null, null);
+    String table = table(ns, schemaFqn, "tc_rev_table", null, null);
+    String testCase = testCase(ns, fqnOf("/v1/tables/", table), null);
+    awaitChunks(List.of(testCase));
+    String suite =
+        get("/v1/tables/" + table + "?fields=testSuite").path("testSuite").path("id").asText();
+    Audience audience = testCases(client(reviewer), testCase);
+    Audience admin = testCases(SdkClients.adminClient(), testCase);
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of());
+
+    patchPath("dataQuality/testSuites", suite, "/reviewers", refs(idOfUser(reviewer), Entity.USER));
+
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(testCase));
+
+    patchPath("dataQuality/testSuites", suite, "/reviewers", MAPPER.createArrayNode());
+
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of());
+    awaitVectorSearchAgreesWithThePermissionCheck(admin, Set.of(testCase));
+  }
+
+  /**
+   * A domain's owners reach every level of its sub-domains that has none of its own, and the data
+   * products of those sub-domains. An owner change on the top domain must reach the chunks of a
+   * sub-domain two levels down and of a data product in it, in both directions.
+   */
+  @Test
+  void aDomainOwnerChangeReachesEveryLevelOfSubDomainsAndTheirDataProducts(TestNamespace ns)
+      throws Exception {
+    String caller = user(ns, "nested_caller", "!isOwner()", List.of());
+    String other = user(ns, "nested_other", null, List.of());
+    String top = domain(ns, "nested_top", null, refs(idOfUser(other), Entity.USER));
+    String sub = domain(ns, "nested_sub", fqnOf("/v1/domains/", top), null);
+    String subSub = domain(ns, "nested_subsub", fqnOf("/v1/domains/", sub), null);
+    String dataProduct = dataProduct(ns, subSub);
+    awaitChunks(List.of(sub, subSub, dataProduct));
+    Audience domains = new Audience(client(caller), "domains", Entity.DOMAIN, List.of(sub, subSub));
+    Audience products =
+        new Audience(client(caller), "dataProducts", Entity.DATA_PRODUCT, List.of(dataProduct));
+    awaitVectorSearchAgreesWithThePermissionCheck(domains, Set.of());
+    awaitVectorSearchAgreesWithThePermissionCheck(products, Set.of());
+
+    patch("domains", top, Inherited.OWNERS, refs(idOfUser(caller), Entity.USER));
+
+    awaitVectorSearchAgreesWithThePermissionCheck(domains, Set.of(sub, subSub));
+    awaitVectorSearchAgreesWithThePermissionCheck(products, Set.of(dataProduct));
+
+    patch("domains", top, Inherited.OWNERS, refs(idOfUser(other), Entity.USER));
+
+    awaitVectorSearchAgreesWithThePermissionCheck(domains, Set.of());
+    awaitVectorSearchAgreesWithThePermissionCheck(products, Set.of());
+    awaitVectorSearchAgreesWithThePermissionCheck(
+        new Audience(SdkClients.adminClient(), "domains", Entity.DOMAIN, List.of(sub, subSub)),
+        Set.of(sub, subSub));
+  }
+
+  /**
+   * Deleting a domain removes it from the assets that carry it, and deletes its sub-domains with
+   * it. The chunks of an asset in a deleted nested domain lose that domain while an asset of the
+   * surviving parent keeps the parent; deleting the parent then clears its asset too. Domains
+   * created again under the same names hold none of those assets, so a caller denied the
+   * recreated names finds both assets.
+   */
+  @Test
+  void aDeletedDomainLeavesNoNameInTheChunksAndOneCreatedAgainHoldsNothing(TestNamespace ns)
+      throws Exception {
+    String top = domain(ns, DELETED_TOP);
+    String topFqn = fqnOf(DOMAINS_PATH, top);
+    String sub = domain(ns, DELETED_SUB, topFqn, null);
+    String subFqn = fqnOf(DOMAINS_PATH, sub);
+    String subSub = domain(ns, DELETED_SUB_SUB, subFqn, null);
+    String subSubFqn = fqnOf(DOMAINS_PATH, subSub);
+    String schemaFqn = schema(ns, null, null);
+    String inTop = table(ns, schemaFqn, "del_in_top", Inherited.DOMAINS, refs(top, Entity.DOMAIN));
+    String inSubSub =
+        table(ns, schemaFqn, "del_in_subsub", Inherited.DOMAINS, refs(subSub, Entity.DOMAIN));
+    awaitChunks(List.of(inTop, inSubSub));
+
+    delete(DOMAINS_PATH + sub);
+
+    awaitNoChunkHolds(inSubSub, subSubFqn);
+    assertTrue(heldNames(inTop).contains(topFqn), "the surviving parent keeps its asset");
+
+    delete(DOMAINS_PATH + top);
+
+    awaitNoChunkHolds(inTop, topFqn);
+    String recreatedTop = domain(ns, DELETED_TOP);
+    String recreatedSub = domain(ns, DELETED_SUB, fqnOf(DOMAINS_PATH, recreatedTop), null);
+    domain(ns, DELETED_SUB_SUB, fqnOf(DOMAINS_PATH, recreatedSub), null);
+    String denied =
+        user(
+            ns,
+            "del_dom_denied",
+            "matchAnyDomain('" + topFqn + "', '" + subSubFqn + "')",
+            List.of());
+    List<String> tables = List.of(inTop, inSubSub);
+    awaitVectorSearchAgreesWithThePermissionCheck(
+        new Audience(client(denied), TABLES, Entity.TABLE, tables), Set.copyOf(tables));
+  }
+
+  /** What a delete removes from the assets: a tag, the same soft-deleted, or a glossary term. */
+  enum Deleted {
+    TAG,
+    SOFT_DELETED_TAG,
+    GLOSSARY_TERM
+  }
+
+  /**
+   * Deleting a tag or a glossary term removes its label from the assets that carry it, on the asset
+   * and on its columns. No chunk of a tagged asset may keep the label; after a hard delete, a label
+   * created again under the same name is on no asset, so a caller denied it finds the asset.
+   */
+  @ParameterizedTest
+  @EnumSource(Deleted.class)
+  void aDeletedLabelLeavesNoNameInTheChunksAndOneCreatedAgainHoldsNothing(
+      Deleted deleted, TestNamespace ns) throws Exception {
+    String label;
+    String deletePath;
+    Runnable recreate;
+    JsonNode labels;
+    if (deleted == Deleted.GLOSSARY_TERM) {
+      String glossary = glossary(ns);
+      String term = glossaryTerm(ns, glossary, DELETED_TERM);
+      label = fqnOf("/v1/glossaryTerms/", term);
+      labels = labels(label, "Glossary");
+      deletePath = "/v1/glossaryTerms/" + term + HARD_DELETE;
+      recreate = () -> createOrFail(() -> glossaryTerm(ns, glossary, DELETED_TERM));
+    } else {
+      String classification = classification(ns);
+      label = classification + ".allow";
+      labels = tags(label);
+      String tag = idOf("/v1/tags/name/" + label);
+      deletePath = "/v1/tags/" + tag + (deleted == Deleted.TAG ? HARD_DELETE : "");
+      recreate = () -> createOrFail(() -> tag(classification, "allow"));
+    }
+    String schemaFqn = schema(ns, null, null);
+    String tagged = table(ns, schemaFqn, "del_tagged", Inherited.TAGS, labels);
+    patchPath(TABLES, tagged, "/columns/0/tags", labels);
+    awaitChunks(List.of(tagged));
+    Awaitility.await("the chunks hold the label")
+        .atMost(WAIT)
+        .until(() -> heldNames(tagged).contains(label));
+
+    delete(deletePath);
+
+    awaitNoChunkHolds(tagged, label);
+    if (deleted != Deleted.SOFT_DELETED_TAG) {
+      recreate.run();
+      String denied = user(ns, "del_lbl_denied", "matchAnyTag('" + label + "')", List.of());
+      awaitVectorSearchAgreesWithThePermissionCheck(
+          new Audience(client(denied), TABLES, Entity.TABLE, List.of(tagged)), Set.of(tagged));
+    }
+  }
+
+  /**
+   * A test case inherits the reviewers of every test suite it belongs to, logical ones included.
+   * Adding it to a logical suite with a reviewer, removing it, and deleting the suite must each
+   * reach its chunks: a caller allowed only as a reviewer finds it exactly while it is in the
+   * suite.
+   */
+  @Test
+  void aLogicalSuiteMembershipChangeReachesTheChunksOfTheTestCase(TestNamespace ns)
+      throws Exception {
+    String reviewer = user(ns, "ls_reviewer", "!isReviewer()", List.of());
+    String schemaFqn = schema(ns, null, null);
+    String table = table(ns, schemaFqn, "ls_table", null, null);
+    String testCase = testCase(ns, fqnOf("/v1/tables/", table), null);
+    awaitChunks(List.of(testCase));
+    String suite = logicalSuite(ns);
+    patchPath(TEST_SUITES, suite, "/reviewers", refs(idOfUser(reviewer), Entity.USER));
+    Audience audience = testCases(client(reviewer), testCase);
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of());
+
+    final String reviewerId = idOfUser(reviewer);
+    addToLogicalSuite(suite, testCase);
+
+    awaitChunksHoldReviewer(testCase, reviewerId, true);
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(testCase));
+
+    delete("/v1/dataQuality/testCases/logicalTestCases/" + suite + "/" + testCase);
+
+    awaitChunksHoldReviewer(testCase, reviewerId, false);
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of());
+
+    addToLogicalSuite(suite, testCase);
+    awaitChunksHoldReviewer(testCase, reviewerId, true);
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(testCase));
+    delete("/v1/" + TEST_SUITES + "/" + suite + HARD_DELETE);
+
+    awaitChunksHoldReviewer(testCase, reviewerId, false);
+    awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of());
+    awaitVectorSearchAgreesWithThePermissionCheck(
+        testCases(SdkClients.adminClient(), testCase), Set.of(testCase));
+  }
+
+  private void awaitEach(List<Audience> audiences, List<Set<String>> expected) {
+    for (int i = 0; i < audiences.size(); i++) {
+      awaitVectorSearchAgreesWithThePermissionCheck(audiences.get(i), expected.get(i));
+    }
+  }
+
+  /**
+   * A test case's item endpoint checks ViewTests on its table, while vector search checks each hit
+   * against the test case, with what it inherits from its column and suites; the audience is asked
+   * about the test case itself.
+   */
+  private static Audience testCases(OpenMetadataClient caller, String testCase) {
+    return new Audience(caller, null, Entity.TEST_CASE, List.of(testCase));
+  }
+
+  /**
    * The entities the caller may view by the permission check are {@code expected}, and vector
    * search returns exactly those, with a total that counts only their chunks, also on a page of
    * one. Every chunk of every entity carries the access fields its header records, so no chunk of a
@@ -291,6 +713,14 @@ class VectorChunkParentChangeIT {
         .atMost(WAIT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(() -> assertEquals(expected, viewable(audience)));
+    awaitVectorSearchReturns(audience, expected);
+  }
+
+  /**
+   * Vector search returns exactly {@code expected}, with a total that counts only their chunks, and
+   * every chunk carries its header's access fields.
+   */
+  private void awaitVectorSearchReturns(Audience audience, Set<String> expected) {
     Awaitility.await("vector search agrees with the permission check")
         .atMost(WAIT)
         .pollInterval(Duration.ofSeconds(1))
@@ -326,10 +756,38 @@ class VectorChunkParentChangeIT {
     return new VectorPage(returned, response.path("totalHits").asLong());
   }
 
+  /**
+   * By the entity's item endpoint, or, for an audience without a collection, by the caller's
+   * ViewBasic permission on the entity itself, which is what vector search checks per hit.
+   */
   private static Set<String> viewable(Audience audience) {
     return audience.ids().stream()
-        .filter(id -> canView(audience.caller(), "/v1/" + audience.collection() + "/" + id))
+        .filter(
+            id ->
+                audience.collection() == null
+                    ? mayViewBasic(audience.caller(), audience.entityType(), id)
+                    : canView(audience.caller(), "/v1/" + audience.collection() + "/" + id))
         .collect(Collectors.toSet());
+  }
+
+  private static boolean mayViewBasic(OpenMetadataClient caller, String entityType, String id) {
+    boolean allowed = false;
+    try {
+      JsonNode permission =
+          MAPPER.readTree(
+              caller
+                  .getHttpClient()
+                  .executeForString(
+                      HttpMethod.GET, "/v1/permissions/" + entityType + "/" + id, null));
+      for (JsonNode operation : permission.path("permissions")) {
+        if ("ViewBasic".equals(operation.path("operation").asText())) {
+          allowed = "allow".equalsIgnoreCase(operation.path("access").asText());
+        }
+      }
+    } catch (Exception refused) {
+      allowed = false;
+    }
+    return allowed;
   }
 
   private static boolean canView(OpenMetadataClient caller, String path) {
@@ -357,6 +815,60 @@ class VectorChunkParentChangeIT {
         assertEquals(
             valueOf(header, field), valueOf(other, field), parentId + "_" + i + " " + field);
       }
+    }
+  }
+
+  /** Every chunk of the entity is there and none holds {@code name} in an access field. */
+  private void awaitNoChunkHolds(String parentId, String name) {
+    Awaitility.await(parentId + " has no chunk that holds " + name)
+        .atMost(WAIT)
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              int count = chunk(parentId, 0).path("chunkCount").asInt();
+              assertTrue(count >= 3, parentId + " has several chunks");
+              for (int i = 0; i < count; i++) {
+                assertFalse(
+                    namesIn(chunk(parentId, i)).contains(name), parentId + "_" + i + " " + name);
+              }
+            });
+  }
+
+  /** Every chunk of the entity holds, or none holds, the reviewer among its reviewers. */
+  private void awaitChunksHoldReviewer(String parentId, String reviewerId, boolean held) {
+    Awaitility.await(parentId + (held ? " holds reviewer " : " holds no reviewer ") + reviewerId)
+        .atMost(WAIT)
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(
+            () -> {
+              final int count = chunk(parentId, 0).path("chunkCount").asInt();
+              assertTrue(count >= 1, parentId + " has chunks");
+              for (int i = 0; i < count; i++) {
+                final Set<String> reviewers = new LinkedHashSet<>();
+                chunk(parentId, i)
+                    .path(REVIEWERS)
+                    .forEach(r -> reviewers.add(r.path("id").asText()));
+                assertEquals(held, reviewers.contains(reviewerId), parentId + "_" + i);
+              }
+            });
+  }
+
+  /** The names the access fields of the entity's header hold. */
+  private Set<String> heldNames(String parentId) {
+    return namesIn(chunk(parentId, 0));
+  }
+
+  private static Set<String> namesIn(JsonNode chunk) {
+    Set<String> names = new LinkedHashSet<>();
+    CHUNK_ACCESS_NAME_FIELDS.forEach(field -> collectText(chunk.path(field), names));
+    return names;
+  }
+
+  private static void collectText(JsonNode node, Set<String> names) {
+    if (node.isTextual()) {
+      names.add(node.asText());
+    } else {
+      node.forEach(child -> collectText(child, names));
     }
   }
 
@@ -434,12 +946,18 @@ class VectorChunkParentChangeIT {
   }
 
   private static String schema(TestNamespace ns, Inherited field, JsonNode value) throws Exception {
-    DatabaseService databaseService = DatabaseServiceTestFactory.createPostgres(ns);
-    Database database = DatabaseTestFactory.create(ns, databaseService.getFullyQualifiedName());
+    // Short names: a table's test suite is named after the table's full name, which must fit.
+    DatabaseService databaseService =
+        DatabaseServiceTestFactory.createPostgresWithName(ns.shortPrefix("svc"), ns);
+    Database database =
+        DatabaseTestFactory.createWithName(
+            databaseService.getFullyQualifiedName(), ns.shortPrefix("db"));
     ObjectNode body = MAPPER.createObjectNode();
     body.put("name", ns.shortPrefix("schema"));
     body.put("database", database.getFullyQualifiedName());
-    body.set(fieldName(field), createValue(field, value));
+    if (field != null) {
+      body.set(fieldName(field), createValue(field, value));
+    }
     return post("/v1/databaseSchemas", body).path("fullyQualifiedName").asText();
   }
 
@@ -476,12 +994,79 @@ class VectorChunkParentChangeIT {
 
   private static void patch(String collection, String id, Inherited field, JsonNode value)
       throws Exception {
+    patchPath(collection, id, "/" + fieldName(field), value);
+  }
+
+  private static void patchPath(String collection, String id, String path, JsonNode value)
+      throws Exception {
     ArrayNode operations = MAPPER.createArrayNode();
-    operations.addObject().put("op", "add").put("path", "/" + fieldName(field)).set("value", value);
+    operations.addObject().put("op", "add").put("path", path).set("value", value);
+    applyPatch(collection, id, operations);
+  }
+
+  private static void applyPatch(String collection, String id, ArrayNode operations)
+      throws Exception {
     SdkClients.adminClient()
         .getHttpClient()
         .executeForString(
             HttpMethod.PATCH, "/v1/" + collection + "/" + id, operations.toString(), JSON_PATCH);
+  }
+
+  private static void rename(String collection, String id, String name) throws Exception {
+    ArrayNode operations = MAPPER.createArrayNode();
+    operations.addObject().put("op", "replace").put("path", "/name").put("value", name);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PATCH, "/v1/" + collection + "/" + id, operations.toString(), JSON_PATCH);
+  }
+
+  /** A glossary, by its fully qualified name. */
+  private static String glossary(TestNamespace ns) throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("name", ns.shortPrefix("glossary"));
+    body.put("description", "vector chunk parent change");
+    return post("/v1/glossaries", body).path("fullyQualifiedName").asText();
+  }
+
+  /** A glossary term, by its id. */
+  private static String glossaryTerm(TestNamespace ns, String glossaryFqn, String name)
+      throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("name", ns.shortPrefix(name));
+    body.put("glossary", glossaryFqn);
+    body.put("description", "vector chunk parent change");
+    return post("/v1/glossaryTerms", body).path("id").asText();
+  }
+
+  /**
+   * A test case with a long description, on a column of the table when {@code column} is given, on
+   * the table otherwise; by its id. Creating it puts it in the table's test suite.
+   */
+  private static String testCase(TestNamespace ns, String tableFqn, String column)
+      throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("name", ns.shortPrefix(column == null ? "table_test" : "column_test"));
+    body.put("description", "orders ledger test" + LONG_TEXT);
+    ArrayNode parameters = body.putArray("parameterValues");
+    if (column == null) {
+      body.put("entityLink", "<#E::table::" + tableFqn + ">");
+      body.put("testDefinition", "tableRowCountToEqual");
+      parameters.addObject().put("name", "value").put("value", "100");
+    } else {
+      body.put("entityLink", "<#E::table::" + tableFqn + "::columns::" + column + ">");
+      body.put("testDefinition", "columnValuesToBeNotNull");
+    }
+    return post("/v1/dataQuality/testCases", body).path("id").asText();
+  }
+
+  /** A data product of the domain with a long description, by its id. */
+  private static String dataProduct(TestNamespace ns, String domainId) throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("name", ns.shortPrefix("nested_dp"));
+    body.put("description", "orders ledger data product" + LONG_TEXT);
+    body.putArray("domains").add(fqnOf("/v1/domains/", domainId));
+    return post("/v1/dataProducts", body).path("id").asText();
   }
 
   private static String user(
@@ -568,13 +1153,53 @@ class VectorChunkParentChangeIT {
     classification.put("description", "vector chunk parent change");
     post("/v1/classifications", classification);
     for (String tag : List.of("allow", "other")) {
-      ObjectNode body = MAPPER.createObjectNode();
-      body.put("name", tag);
-      body.put("classification", name);
-      body.put("description", "vector chunk parent change");
-      post("/v1/tags", body);
+      tag(name, tag);
     }
     return name;
+  }
+
+  private static String tag(String classification, String name) throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("name", name);
+    body.put("classification", classification);
+    body.put("description", "vector chunk parent change");
+    return post("/v1/tags", body).path("id").asText();
+  }
+
+  /** A logical test suite, by its id. */
+  private static String logicalSuite(TestNamespace ns) throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("name", ns.shortPrefix("logical_suite"));
+    body.put("description", "vector chunk parent change");
+    return post("/v1/" + TEST_SUITES, body).path("id").asText();
+  }
+
+  private static void addToLogicalSuite(String suite, String testCase) throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("testSuiteId", suite);
+    body.putArray("testCaseIds").add(testCase);
+    SdkClients.adminClient()
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.PUT, "/v1/dataQuality/testCases/logicalTestCases", body.toString());
+  }
+
+  private static void delete(String path) throws Exception {
+    SdkClients.adminClient().getHttpClient().executeForString(HttpMethod.DELETE, path, null);
+  }
+
+  /** A creation the test cannot go on without; a refused one fails the test. */
+  @FunctionalInterface
+  private interface Creation {
+    String create() throws Exception;
+  }
+
+  private static void createOrFail(Creation creation) {
+    try {
+      creation.create();
+    } catch (Exception e) {
+      throw new IllegalStateException("Could not create the entity again", e);
+    }
   }
 
   private static JsonNode refs(String id, String type) {
@@ -584,10 +1209,14 @@ class VectorChunkParentChangeIT {
   }
 
   private static JsonNode tags(String tagFqn) {
+    return labels(tagFqn, "Classification");
+  }
+
+  private static JsonNode labels(String tagFqn, String source) {
     ArrayNode tags = MAPPER.createArrayNode();
     tags.addObject()
         .put("tagFQN", tagFqn)
-        .put("source", "Classification")
+        .put("source", source)
         .put("labelType", "Manual")
         .put("state", "Confirmed");
     return tags;

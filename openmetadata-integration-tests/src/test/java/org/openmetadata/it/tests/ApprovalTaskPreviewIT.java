@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.generateBotToken;
+import static org.openmetadata.service.Entity.FIELD_DATA_PRODUCTS;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -55,6 +56,8 @@ import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.CreateMetric;
 import org.openmetadata.schema.api.data.CreateTable;
+import org.openmetadata.schema.api.domains.CreateDataProduct;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.governance.CreateWorkflowDefinition;
 import org.openmetadata.schema.api.tasks.ResolveTask;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -64,17 +67,21 @@ import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.DataProduct;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.entity.teams.AuthenticationMechanism;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.TaskCategory;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.type.TaskResolutionType;
+import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.config.OpenMetadataConfig;
@@ -144,6 +151,94 @@ public class ApprovalTaskPreviewIT {
     awaitPreview(
         metric.getFullyQualifiedName(),
         Map.of(DESCRIPTION, replaced(edited, "Revenue booked in the month")));
+  }
+
+  @Test
+  void rejectingAMetricCsvImportRestoresItsDescriptionAndDataProduct(TestNamespace ns) {
+    Domain domain = createMetricImportDomain(ns);
+    DataProduct original = metricImportProduct(ns, domain, "original");
+    DataProduct replacement = metricImportProduct(ns, domain, "replacement");
+    Metric metric = approvedMetricInProduct(ns, domain, original);
+    String description = "Imported revenue definition";
+    importMetricChanges(metric, original, replacement, description);
+    Task task = awaitMetricImportApproval(metric);
+    var preview = proposedChanges(task);
+    reject(task);
+
+    Metric restored = awaitRestoredMetric(metric);
+    assertEquals(metric.getDescription(), restored.getDescription());
+    assertEquals(
+        List.of(original.getId()),
+        restored.getDataProducts().stream().map(EntityReference::getId).toList());
+    assertEquals(replaced(description, metric.getDescription()), preview.get(DESCRIPTION));
+    assertTrue(preview.containsKey(FIELD_DATA_PRODUCTS));
+  }
+
+  private static Domain createMetricImportDomain(TestNamespace ns) {
+    var request =
+        new CreateDomain()
+            .withName(ns.prefix("metric_import"))
+            .withDescription("Domain for the CSV approval test")
+            .withDomainType(CreateDomain.DomainType.AGGREGATE);
+    return ns.trackRoot(Entity.DOMAIN, SdkClients.adminClient().domains().create(request));
+  }
+
+  private static DataProduct metricImportProduct(TestNamespace ns, Domain domain, String name) {
+    var request =
+        new CreateDataProduct()
+            .withName(ns.prefix(name))
+            .withDescription("Data product for the CSV approval test")
+            .withDomains(List.of(domain.getFullyQualifiedName()));
+    return ns.trackRoot(
+        Entity.DATA_PRODUCT, SdkClients.adminClient().dataProducts().create(request));
+  }
+
+  private static Metric approvedMetricInProduct(
+      TestNamespace ns, Domain domain, DataProduct product) {
+    var request =
+        new CreateMetric()
+            .withName(ns.prefix("csv_preview_metric"))
+            .withDescription("Original revenue definition")
+            .withReviewers(List.of(SharedEntities.get().USER1_REF))
+            .withDomains(List.of(domain.getFullyQualifiedName()))
+            .withDataProducts(List.of(product.getFullyQualifiedName()));
+    return approveCreatedMetric(
+        ns.trackRoot(Entity.METRIC, SdkClients.adminClient().metrics().create(request)));
+  }
+
+  private static void importMetricChanges(
+      Metric metric, DataProduct original, DataProduct replacement, String description) {
+    var metrics = SdkClients.adminClient().metrics();
+    String csv =
+        metrics
+            .exportCsv(metric.getFullyQualifiedName())
+            .replace(metric.getDescription(), description)
+            .replace(original.getFullyQualifiedName(), replacement.getFullyQualifiedName());
+    CsvImportResult result =
+        JsonUtils.readValue(metrics.importCsv("*", csv, false), CsvImportResult.class);
+    assertEquals(1, result.getNumberOfRowsPassed(), result.getImportResultsCsv());
+  }
+
+  private static Task awaitMetricImportApproval(Metric metric) {
+    return await("approval of the imported metric " + metric.getFullyQualifiedName())
+        .atMost(TIMEOUT)
+        .pollInterval(POLL_INTERVAL)
+        .until(() -> openApprovals(metric.getFullyQualifiedName()), tasks -> tasks.size() == 1)
+        .getFirst();
+  }
+
+  private static Metric awaitRestoredMetric(Metric metric) {
+    return await("rejection of the imported metric " + metric.getFullyQualifiedName())
+        .atMost(TIMEOUT)
+        .pollInterval(POLL_INTERVAL)
+        .until(
+            () ->
+                SdkClients.adminClient()
+                    .metrics()
+                    .get(metric.getId().toString(), FIELD_DATA_PRODUCTS),
+            restored ->
+                restored.getEntityStatus() == EntityStatus.APPROVED
+                    && openApprovals(metric.getFullyQualifiedName()).isEmpty());
   }
 
   @Test
@@ -638,6 +733,10 @@ public class ApprovalTaskPreviewIT {
                     .withName(ns.prefix("preview_metric"))
                     .withDescription(description)
                     .withReviewers(List.of(SharedEntities.get().USER1_REF)));
+    return approveCreatedMetric(metric);
+  }
+
+  private static Metric approveCreatedMetric(Metric metric) {
     Task created = awaitPreview(metric.getFullyQualifiedName(), Map.of());
     approve(
         created,
