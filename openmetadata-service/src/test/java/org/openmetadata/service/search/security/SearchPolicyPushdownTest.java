@@ -49,8 +49,15 @@ class SearchPolicyPushdownTest {
   private static final UUID RISK_SUBTEAM_ID =
       UUID.fromString("00000000-0000-0000-0000-000000000021");
 
-  private static final String FQN_PREFIX_LOWER = "\"fullyQualifiedName\":{\"value\":\"finance.\"";
-  private static final String FQN_PREFIX_STORED = "\"fullyQualifiedName\":{\"value\":\"Finance.\"";
+  private static final String MUST_NOT = "must_not";
+  private static final String SHOULD = "should";
+  private static final String PREFIX = "prefix";
+  private static final String FULLY_QUALIFIED_NAME = "fullyQualifiedName";
+  private static final String VALUE = "value";
+  private static final String STORED_DOMAIN_PREFIX = "Finance.";
+  private static final String LOWERCASED_DOMAIN_PREFIX = "finance.";
+  private static final String FQN_PREFIX_LOWER = fqnPrefixClause(LOWERCASED_DOMAIN_PREFIX);
+  private static final String FQN_PREFIX_STORED = fqnPrefixClause(STORED_DOMAIN_PREFIX);
 
   @AfterEach
   void clearImpersonation() {
@@ -260,37 +267,44 @@ class SearchPolicyPushdownTest {
 
   @Test
   void vectorTargetMatchesSubdomainChunksByStoredAndLowercasedPrefix() {
-    String json = domainPrefixJson("Finance", true);
+    final String json = domainPrefixJson("Finance", true);
 
     assertEquals(1, countOccurrences(json, FQN_PREFIX_STORED), json);
     assertEquals(1, countOccurrences(json, FQN_PREFIX_LOWER), json);
     assertTrue(
         prefixSiblingGroups(json).stream()
             .anyMatch(
-                g -> !g.insideMustNot() && g.values().containsAll(List.of("Finance.", "finance."))),
+                g ->
+                    !g.insideMustNot()
+                        && g.values()
+                            .containsAll(List.of(STORED_DOMAIN_PREFIX, LOWERCASED_DOMAIN_PREFIX))),
         "Stored and lowercased prefixes must be alternatives of one OR: " + json);
   }
 
   @Test
   void vectorTargetDenyOnDomainExcludesSubdomainChunksByStoredAndLowercasedPrefix() {
-    String json = domainPrefixJson("Finance", true, Rule.Effect.DENY);
+    final String json = domainPrefixJson("Finance", true, Rule.Effect.DENY);
 
     assertEquals(1, countOccurrences(json, FQN_PREFIX_STORED), json);
     assertEquals(1, countOccurrences(json, FQN_PREFIX_LOWER), json);
-    List<PrefixGroup> groups = prefixSiblingGroups(json);
+    final List<PrefixGroup> groups = prefixSiblingGroups(json);
     assertTrue(
         groups.stream()
             .anyMatch(
-                g -> g.insideMustNot() && g.values().containsAll(List.of("Finance.", "finance."))),
+                g ->
+                    g.insideMustNot()
+                        && g.values()
+                            .containsAll(List.of(STORED_DOMAIN_PREFIX, LOWERCASED_DOMAIN_PREFIX))),
         "Both prefixes must sit in the OR inside the negated clause: " + json);
     assertTrue(
-        groups.stream().noneMatch(g -> !g.insideMustNot() && g.values().contains("Finance.")),
+        groups.stream()
+            .noneMatch(g -> !g.insideMustNot() && g.values().contains(STORED_DOMAIN_PREFIX)),
         "The stored prefix must not be outside the negated clause: " + json);
   }
 
   @Test
   void entityTargetKeepsOnlyLowercasedDomainEntityPrefix() {
-    String json = domainPrefixJson("Finance", false);
+    final String json = domainPrefixJson("Finance", false);
 
     assertEquals(1, countOccurrences(json, FQN_PREFIX_LOWER), json);
     assertEquals(0, countOccurrences(json, FQN_PREFIX_STORED), json);
@@ -298,41 +312,36 @@ class SearchPolicyPushdownTest {
 
   @Test
   void vectorTargetAddsNoDuplicatePrefixForLowercaseParentDomain() {
-    String json = domainPrefixJson("finance", true);
+    final String json = domainPrefixJson("finance", true);
 
     assertEquals(1, countOccurrences(json, FQN_PREFIX_LOWER), json);
   }
 
-  private static String domainPrefixJson(String domainName, boolean vector) {
+  private static String fqnPrefixClause(final String prefix) {
+    return "\"" + FULLY_QUALIFIED_NAME + "\":{\"" + VALUE + "\":\"" + prefix + "\"";
+  }
+
+  private static String domainPrefixJson(final String domainName, final boolean vector) {
     return domainPrefixJson(domainName, vector, Rule.Effect.ALLOW);
   }
 
   private record PrefixGroup(boolean insideMustNot, List<String> values) {}
 
-  private static List<PrefixGroup> prefixSiblingGroups(String json) {
-    List<PrefixGroup> groups = new ArrayList<>();
+  private static List<PrefixGroup> prefixSiblingGroups(final String json) {
+    final List<PrefixGroup> groups = new ArrayList<>();
     collectPrefixGroups(JsonUtils.readTree(json), false, groups);
     return groups;
   }
 
   private static void collectPrefixGroups(
-      JsonNode node, boolean insideMustNot, List<PrefixGroup> out) {
+      final JsonNode node, final boolean insideMustNot, final List<PrefixGroup> out) {
     if (node.isObject()) {
       node.fields()
           .forEachRemaining(
               e -> {
-                boolean inside = insideMustNot || "must_not".equals(e.getKey());
-                if ("should".equals(e.getKey()) && e.getValue().isArray()) {
-                  List<String> values = new ArrayList<>();
-                  e.getValue()
-                      .forEach(
-                          c -> {
-                            JsonNode v = c.path("prefix").path("fullyQualifiedName").path("value");
-                            if (v.isTextual()) {
-                              values.add(v.asText());
-                            }
-                          });
-                  out.add(new PrefixGroup(inside, values));
+                final boolean inside = insideMustNot || MUST_NOT.equals(e.getKey());
+                if (SHOULD.equals(e.getKey()) && e.getValue().isArray()) {
+                  out.add(new PrefixGroup(inside, prefixValues(e.getValue())));
                 }
                 collectPrefixGroups(e.getValue(), inside, out);
               });
@@ -341,20 +350,33 @@ class SearchPolicyPushdownTest {
     }
   }
 
-  private static String domainPrefixJson(String domainName, boolean vector, Rule.Effect effect) {
-    EntityReference domain =
+  private static List<String> prefixValues(final JsonNode shouldArray) {
+    final List<String> values = new ArrayList<>();
+    shouldArray.forEach(
+        c -> {
+          final JsonNode v = c.path(PREFIX).path(FULLY_QUALIFIED_NAME).path(VALUE);
+          if (v.isTextual()) {
+            values.add(v.asText());
+          }
+        });
+    return values;
+  }
+
+  private static String domainPrefixJson(
+      final String domainName, final boolean vector, final Rule.Effect effect) {
+    final EntityReference domain =
         new EntityReference()
             .withId(UUID.randomUUID())
             .withType(Entity.DOMAIN)
             .withName(domainName)
             .withFullyQualifiedName(domainName);
-    SubjectContext subject =
+    final SubjectContext subject =
         subjectWithDomainAndRules(domain, List.of(rule(effect, "hasDomain()")));
-    SearchPolicyPushdown.Target target =
+    final SearchPolicyPushdown.Target target =
         vector
             ? SearchPolicyPushdown.Target.VECTOR_INDEX
             : SearchPolicyPushdown.Target.ENTITY_INDEX;
-    RBACConditionEvaluator evaluator =
+    final RBACConditionEvaluator evaluator =
         new RBACConditionEvaluator(
             new OpenSearchQueryBuilderFactory(),
             target,
@@ -364,7 +386,7 @@ class SearchPolicyPushdownTest {
     return osJson(evaluator.evaluateConditions(subject));
   }
 
-  private static int countOccurrences(String haystack, String needle) {
+  private static int countOccurrences(final String haystack, final String needle) {
     return haystack.split(Pattern.quote(needle), -1).length - 1;
   }
 

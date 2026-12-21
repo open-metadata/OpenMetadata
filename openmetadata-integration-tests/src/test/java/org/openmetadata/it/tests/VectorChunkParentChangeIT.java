@@ -247,13 +247,14 @@ class VectorChunkParentChangeIT {
    * vector search, as the permission check does: chunks store the name as written.
    */
   @Test
-  void aMixedCaseParentDomainMatchesItsSubDomainsChunks(TestNamespace ns) throws Exception {
-    String parent = domain(ns, "Parent", null, null);
-    String subDomain = domain(ns, "sub", fqnOf("/v1/domains/", parent), null);
-    String caller =
+  void aMixedCaseParentDomainMatchesItsSubDomainsChunks(final TestNamespace ns) throws Exception {
+    final String parent = domain(ns, "Parent", null, null);
+    final String subDomain = domain(ns, "sub", fqnOf("/v1/domains/", parent), null);
+    final String caller =
         user(ns, "mixed_case_caller", "!hasDomain()", List.of(fqnOf("/v1/domains/", parent)));
     awaitChunks(List.of(subDomain));
-    Audience audience = new Audience(client(caller), "domains", Entity.DOMAIN, List.of(subDomain));
+    final Audience audience =
+        new Audience(client(caller), "domains", Entity.DOMAIN, List.of(subDomain));
 
     awaitVectorSearchAgreesWithThePermissionCheck(audience, Set.of(subDomain));
   }
