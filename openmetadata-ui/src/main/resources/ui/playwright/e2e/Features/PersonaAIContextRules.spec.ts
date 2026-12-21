@@ -210,24 +210,14 @@ test.describe.serial('Persona AI Context — Rule Builder', () => {
         .getByTestId('context-rule-name')
         .fill('filter-regression-31564');
 
-      await test.step('add a condition row', async () => {
-        await page.getByTestId('add-context-condition').click();
-        // Wait for the condition row's field selector to appear instead of a fixed delay
-        await expect(
-          comboboxField(page, 'advanced-search-field-select').filter({
-            visible: true,
-          })
-        ).not.toHaveCount(0);
-      });
+      // The drawer opens with one starter condition row; completing it keeps the
+      // filter free of any other, unfinished row.
+      const conditionRow = page.getByTestId('query-builder-rule-0');
 
       await test.step('select the Description field (text type, no async fetch)', async () => {
-        // Scope to the container that actually holds a combobox — the default
-        // "owners" rule leaves an empty hidden .rule--field first in the DOM.
         await selectOption(
           page,
-          comboboxField(page, 'advanced-search-field-select').filter({
-            visible: true,
-          }),
+          comboboxField(conditionRow, 'advanced-search-field-select'),
           'Description',
           true
         );
@@ -237,19 +227,17 @@ test.describe.serial('Persona AI Context — Rule Builder', () => {
         // Description field uses match_phrase operators; text widget only renders
         // after an operator is chosen — select "Contains" (match_phrase)
         const operatorLocator = comboboxField(
-          page,
+          conditionRow,
           'advanced-search-operator-select'
-        ).filter({ visible: true });
+        );
         await expect(operatorLocator).toBeVisible({ timeout: 5000 });
         await selectOption(page, operatorLocator, 'Contains', false);
       });
 
       await test.step('type a value in the text widget', async () => {
-        const textInput = page
-          .locator(
-            '[data-testid=advanced-search-value] input[type="text"]:not([role="combobox"])'
-          )
-          .filter({ visible: true });
+        const textInput = conditionRow.locator(
+          '[data-testid=advanced-search-value] input[type="text"]:not([role="combobox"])'
+        );
         await textInput.waitFor({ state: 'visible' });
         await textInput.fill('important data asset');
       });
