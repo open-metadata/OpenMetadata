@@ -32,7 +32,9 @@ describe('useElementInView', () => {
     })) as unknown as typeof IntersectionObserver;
 
     const { result } = renderHook(() => useElementInView({}));
-    const [notify] = jest.mocked(window.IntersectionObserver).mock.calls[0];
+    act(() => result.current[0](document.createElement('div')));
+    const calls = jest.mocked(window.IntersectionObserver).mock.calls;
+    const [notify] = calls[calls.length - 1];
 
     act(() =>
       notify(
@@ -98,5 +100,43 @@ describe('useElementInView', () => {
     expect(secondNode).not.toBe(firstNode);
     // The previous observer is torn down rather than left dangling.
     expect(disconnect).toHaveBeenCalled();
+  });
+
+  it('resets isInView when a visible sentinel is unmounted', () => {
+    window.IntersectionObserver = jest.fn(() => ({
+      observe: jest.fn(),
+      unobserve: jest.fn(),
+      disconnect: jest.fn(),
+    })) as unknown as typeof IntersectionObserver;
+
+    const Test = () => {
+      const [show, setShow] = useState(true);
+      const [ref, isInView] = useElementInView({});
+
+      return (
+        <div>
+          <button onClick={() => setShow((s) => !s)}>toggle</button>
+          <span data-testid="in-view">{String(isInView)}</span>
+          {show ? <div ref={ref} /> : null}
+        </div>
+      );
+    };
+
+    const { getByTestId, getByText } = render(<Test />);
+    const calls = jest.mocked(window.IntersectionObserver).mock.calls;
+    const [notify] = calls[calls.length - 1];
+
+    act(() =>
+      notify(
+        [{ isIntersecting: true }] as IntersectionObserverEntry[],
+        {} as IntersectionObserver
+      )
+    );
+
+    expect(getByTestId('in-view')).toHaveTextContent('true');
+
+    fireEvent.click(getByText('toggle'));
+
+    expect(getByTestId('in-view')).toHaveTextContent('false');
   });
 });
