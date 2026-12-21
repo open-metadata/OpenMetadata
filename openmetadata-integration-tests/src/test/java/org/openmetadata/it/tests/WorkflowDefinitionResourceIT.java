@@ -9153,7 +9153,8 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
 
     // The first step's task id stays in the run; the second step must still approve under "none"
     // instead of opening a task for the asset's owners.
-    JsonNode instance = awaitOnlyInstanceEnded(admin, workflowName);
+    JsonNode instance =
+        awaitInstanceEndedFor(admin, workflowName, contract.getFullyQualifiedName());
     assertEquals(
         WorkflowInstance.WorkflowStatus.FINISHED.value(),
         instance.path("status").asText(),

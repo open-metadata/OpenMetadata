@@ -494,6 +494,39 @@ abstract class BaseWorkflowDefinitionIT {
         .path("data");
   }
 
+  /**
+   * Waits for the one instance the workflow started for {@code entityFqn} to leave RUNNING and
+   * returns it. A trigger filter fails open when its evaluation errors, so another test's entity
+   * can start an extra instance of the same workflow; this ignores those.
+   */
+  JsonNode awaitInstanceEndedFor(OpenMetadataClient client, String workflowName, String entityFqn) {
+    String ownEntity = "::" + entityFqn + ">";
+    return await("the instance of %s for %s to end".formatted(workflowName, entityFqn))
+        .atMost(Duration.ofMinutes(3))
+        .pollInterval(Duration.ofSeconds(1))
+        .ignoreExceptions()
+        .until(
+            () -> {
+              List<JsonNode> own = new ArrayList<>();
+              workflowInstances(client, workflowName)
+                  .forEach(
+                      instance -> {
+                        String related =
+                            instance.path("variables").path("global_relatedEntity").asText();
+                        if (related.endsWith(ownEntity)) {
+                          own.add(instance);
+                        }
+                      });
+              return own;
+            },
+            own ->
+                own.size() == 1
+                    && !WorkflowInstance.WorkflowStatus.RUNNING
+                        .value()
+                        .equals(own.get(0).path("status").asText()))
+        .get(0);
+  }
+
   /** Waits for the workflow's one instance to leave RUNNING and returns it. */
   JsonNode awaitOnlyInstanceEnded(OpenMetadataClient client, String workflowName) {
     return await("the only instance of %s to end".formatted(workflowName))
