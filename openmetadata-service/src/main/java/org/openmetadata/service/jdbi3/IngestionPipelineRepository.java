@@ -89,6 +89,7 @@ import org.openmetadata.sdk.exception.PipelineServiceClientException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.cache.ListCountCache;
+import org.openmetadata.service.clients.pipeline.MeteredPipelineServiceClient;
 import org.openmetadata.service.clients.pipeline.noop.NoopClient;
 import org.openmetadata.service.events.lifecycle.EntityLifecycleEventDispatcher;
 import org.openmetadata.service.exception.BadRequestException;
@@ -1156,16 +1157,24 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
 
   /**
    * Loads the pipeline after the commit, so a restore that also disables it sees the committed
-   * flag, and with its service, which runners like Argo name the schedule after. A load that fails
-   * is logged and never fails the delete or the restore.
+   * flag, and with its service, which runners like Argo name the schedule after. A pause that
+   * lands after a later restore, or a resume after a later delete, finds the other state and does
+   * nothing. A load that fails is logged and never fails the delete or the restore.
    */
   void syncSchedule(UUID id, boolean running) {
     if (hasRunner()) {
       try {
-        setScheduleRunning(
-            get(null, id, new Fields(Set.of(Entity.FIELD_SERVICE)), Include.ALL, false), running);
+        IngestionPipeline pipeline =
+            get(null, id, new Fields(Set.of(Entity.FIELD_SERVICE)), Include.ALL, false);
+        if (running != Boolean.TRUE.equals(pipeline.getDeleted())) {
+          setScheduleRunning(pipeline, running);
+        }
       } catch (RuntimeException e) {
-        LOG.warn("Could not {} the schedule of ingestion pipeline {}: {}", verb(running), id, e);
+        LOG.warn(
+            "Could not {} the schedule of ingestion pipeline {}: {}",
+            verb(running),
+            id,
+            e.toString());
       }
     }
   }
@@ -1191,7 +1200,12 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   }
 
   private boolean hasRunner() {
-    return pipelineServiceClient != null && !(pipelineServiceClient instanceof NoopClient);
+    // The factory wraps every client, the no-op one included, in a metered client.
+    PipelineServiceClientInterface client =
+        pipelineServiceClient instanceof MeteredPipelineServiceClient metered
+            ? metered.getDecoratedClient()
+            : pipelineServiceClient;
+    return client != null && !(client instanceof NoopClient);
   }
 
   private boolean isPausable(IngestionPipeline pipeline) {

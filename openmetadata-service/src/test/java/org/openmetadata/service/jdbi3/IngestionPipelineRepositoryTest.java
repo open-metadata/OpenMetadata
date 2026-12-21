@@ -81,6 +81,7 @@ import org.openmetadata.sdk.RunOptions;
 import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
 import org.openmetadata.sdk.exception.PipelineServiceClientException;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.clients.pipeline.MeteredPipelineServiceClient;
 import org.openmetadata.service.clients.pipeline.noop.NoopClient;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.logstorage.LogStorageInterface;
@@ -254,7 +255,11 @@ class IngestionPipelineRepositoryTest {
     PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
     IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
     IngestionPipeline pipeline =
-        createBasicPipeline().withId(UUID.randomUUID()).withEnabled(true).withDeployed(true);
+        createBasicPipeline()
+            .withId(UUID.randomUUID())
+            .withEnabled(true)
+            .withDeployed(true)
+            .withDeleted(true);
     doReturn(pipeline)
         .when(scheduleRepository)
         .get(
@@ -310,6 +315,37 @@ class IngestionPipelineRepositoryTest {
         .when(runner)
         .toggleIngestion(any());
     assertDoesNotThrow(() -> scheduleRepository.setScheduleRunning(deployed, false));
+  }
+
+  @Test
+  void aPauseThatLandsAfterARestoreLeavesTheScheduleRunning() {
+    PipelineServiceClientInterface runner = mock(PipelineServiceClientInterface.class);
+    IngestionPipelineRepository scheduleRepository = repositoryWithClient(runner);
+    IngestionPipeline restored =
+        createBasicPipeline()
+            .withId(UUID.randomUUID())
+            .withEnabled(true)
+            .withDeployed(true)
+            .withDeleted(false);
+    doReturn(restored)
+        .when(scheduleRepository)
+        .get(isNull(), eq(restored.getId()), any(Fields.class), any(Include.class), anyBoolean());
+
+    scheduleRepository.syncSchedule(restored.getId(), false);
+
+    verify(runner, never()).toggleIngestion(any());
+  }
+
+  @Test
+  void aNoopRunnerBehindTheMeteredClientIsNeverCalled() {
+    NoopClient noRunner = mock(NoopClient.class);
+    IngestionPipelineRepository scheduleRepository =
+        repositoryWithClient(new MeteredPipelineServiceClient(noRunner));
+
+    scheduleRepository.setScheduleRunning(
+        createBasicPipeline().withEnabled(true).withDeployed(true), false);
+
+    verify(noRunner, never()).toggleIngestion(any());
   }
 
   @Test
