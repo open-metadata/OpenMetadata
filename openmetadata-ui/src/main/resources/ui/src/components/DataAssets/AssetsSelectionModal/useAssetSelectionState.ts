@@ -13,7 +13,13 @@
 import { AxiosError } from 'axios';
 import { isUndefined } from 'lodash';
 import { EntityDetailUnion } from 'Models';
-import { UIEventHandler, useCallback, useEffect, useState } from 'react';
+import {
+  UIEventHandler,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+} from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ES_UPDATE_DELAY,
@@ -137,6 +143,12 @@ export const useAssetSelectionState = ({
   const [filters, setFilters] = useState<ExploreQuickFilterField[]>([]);
 
   const { socket } = useWebSocketConnector();
+
+  // The quick filters count options against this too, so they offer only types the list can show.
+  const assetsFilter = useMemo(
+    () => getCombinedQueryFilterObject(queryFilter, assetsFilterFor(type)),
+    [queryFilter, type]
+  );
 
   const fetchEntities = useCallback(
     async ({
@@ -583,7 +595,8 @@ export const useAssetSelectionState = ({
   }, [socket]);
 
   return {
-    assetsFilter: assetsFilterFor(type),
+    assetsFilter,
+    activeFilter,
     search,
     setSearch,
     items,

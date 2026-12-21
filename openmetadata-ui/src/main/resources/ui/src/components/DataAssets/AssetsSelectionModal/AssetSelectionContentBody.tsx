@@ -21,7 +21,6 @@ import classNames from 'classnames';
 import { isUndefined } from 'lodash';
 import VirtualList from 'rc-virtual-list';
 import { useTranslation } from 'react-i18next';
-import { SearchIndex } from '../../../enums/search.enum';
 import Banner from '../../common/Banner/Banner';
 import ErrorPlaceHolder from '../../common/ErrorWithPlaceholder/ErrorPlaceHolder';
 import Loader from '../../common/Loader/Loader';
@@ -36,6 +35,7 @@ export interface AssetSelectionContentBodyProps
   extends Pick<
     UseAssetSelectionStateReturn,
     | 'assetsFilter'
+    | 'activeFilter'
     | 'search'
     | 'setSearch'
     | 'items'
@@ -89,6 +89,7 @@ const AssetSelectionContentBody = ({
   handleQuickFiltersValueSelect,
   clearFilters,
   assetsFilter,
+  activeFilter,
 }: AssetSelectionContentBodyProps) => {
   const { t } = useTranslation();
 
@@ -126,15 +127,16 @@ const AssetSelectionContentBody = ({
         </div>
 
         <div className="asset-filters-wrapper">
+          {/* Option counts follow the list. POST, since a caller's filter can grow large. */}
           <ExploreQuickFilters
+            independent
             untitledDropdown
             aggregations={aggregations}
-            // The option counts of each filter follow the list: a port picker offers no columns.
             defaultQueryFilter={
               assetsFilter as Record<string, unknown> | undefined
             }
             fields={filters}
-            index={SearchIndex.ALL}
+            index={activeFilter}
             showDeleted={false}
             onFieldValueSelect={handleQuickFiltersValueSelect}
           />
