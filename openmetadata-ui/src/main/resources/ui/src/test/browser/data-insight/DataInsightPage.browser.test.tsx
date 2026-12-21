@@ -31,7 +31,7 @@ import {
 } from '../fixtures/dataInsight';
 import { uid } from '../fixtures/entities';
 import { serveSearch } from '../fixtures/search';
-import { serveTiers } from '../fixtures/tags';
+import { serveTiers, TIERS } from '../fixtures/tags';
 import { DAY_MS, windowDays } from '../landing-page/landingPage';
 import { worker } from '../msw';
 import { currentUrl } from '../renderWithApp';
@@ -166,6 +166,29 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
           )
       )
       .toBe(true);
+  });
+
+  test('Tier search lists every tier again when the text is shortened', async () => {
+    serveDataInsight();
+    await openDataInsight();
+    await userEvent.click(page.getByTestId('search-dropdown-Tier'));
+    const search = menu().getByTestId('search-input');
+    await userEvent.fill(search, 'tier1');
+
+    await expect
+      .element(menu().getByTestId('Tier.Tier2'))
+      .not.toBeInTheDocument();
+    await expect.element(menu().getByTestId('Tier.Tier1')).toBeVisible();
+
+    await userEvent.keyboard('{Backspace}');
+
+    await expect.element(search).toHaveValue('tier');
+
+    for (const tier of TIERS) {
+      await expect
+        .element(menu().getByTestId(tier.fullyQualifiedName ?? tier.name))
+        .toBeVisible();
+    }
   });
 
   test.each([
