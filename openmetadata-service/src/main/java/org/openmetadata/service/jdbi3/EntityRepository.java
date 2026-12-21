@@ -11321,7 +11321,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
       final JsonPatchUtils.StoredLabels stored) {
     final List<TagLabel> changed =
         checksTagsWrittenBy(actor)
-            ? JsonPatchUtils.changedLabels(original, updated, stored)
+            ? JsonPatchUtils.changedLabels(original, keptByUpdater(original, updated), stored)
             : List.of();
     if (!changed.isEmpty()) {
       final MetadataOperation[] operations =
@@ -11338,7 +11338,12 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   private boolean checksTagsWrittenBy(final ChangeActor actor) {
-    return supportsTags && !actor.system();
+    return supportsTags && answersForWrite(actor);
+  }
+
+  /** The written entity with the fields its updater keeps when the write leaves them out. */
+  protected T keptByUpdater(final T original, final T updated) {
+    return updated;
   }
 
   // What each kind of write does to the stored labels it does not send, as EntityUpdater does it.

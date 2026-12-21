@@ -104,6 +104,21 @@ public class TagEditAuthorizationIT {
   }
 
   @Test
+  void test_patchCannotAddAGuardedTagSpelledWithNeedlessQuotes(TestNamespace ns) {
+    Guard guard = guard(ns);
+    Table table = table(ns, guard, "quotedTag");
+    TagLabel quoted =
+        label(guard.confidential())
+            .withTagFQN("\"" + guard.guarded().getName() + "\"." + guard.confidential().getName());
+
+    assertThrows(
+        ForbiddenException.class,
+        () -> guard.client().tables().patch(table.getId(), add("/tags/-", quoted)));
+
+    assertEquals(List.of(), tagsOf(table));
+  }
+
+  @Test
   void test_patchCanAddAnotherTagToAnAssetCarryingAGuardedTag(TestNamespace ns) {
     Guard guard = guard(ns);
     Table table = table(ns, guard, "classified", guard.confidential());
@@ -457,6 +472,26 @@ public class TagEditAuthorizationIT {
                             List.of(column("b", ColumnDataType.INT, guard.confidential())))));
 
     assertEquals(List.of(), columnTagsByName(table).get("b"));
+  }
+
+  /** A PUT that sends no data model keeps the stored one, so its guarded tags are not removed. */
+  @Test
+  void test_putWithoutTheDataModelKeepsItsGuardedTags(TestNamespace ns) {
+    Guard guard = guard(ns);
+    Table table = twoColumnTable(ns, guard, "keepsModel");
+    SdkClients.adminClient()
+        .tables()
+        .updateDataModel(
+            table.getId(),
+            new DataModel()
+                .withModelType(DataModel.ModelType.DBT)
+                .withColumns(List.of(column("b", ColumnDataType.INT, guard.confidential()))));
+
+    put(guard, table, guard.free());
+
+    assertTrue(tagsOf(table).contains(guard.free().getFullyQualifiedName()));
+    assertEquals(
+        List.of(guard.confidential().getFullyQualifiedName()), columnTagsByName(table).get("b"));
   }
 
   /**

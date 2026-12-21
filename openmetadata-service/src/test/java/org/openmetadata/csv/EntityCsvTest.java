@@ -1567,7 +1567,7 @@ public class EntityCsvTest {
     }
   }
 
-  /** A dry run of a gated row that is not staged runs the checks the batched write makes. */
+  /** A dry run of a gated row that is not staged fails it where the batched write would. */
   @Test
   void test_dryRunOfAnUnstagedGatedRowMakesTheBatchChecks() throws Exception {
     TestCsv testCsv = new TestCsv();
@@ -1595,11 +1595,14 @@ public class EntityCsvTest {
       Mockito.<EntityInterface<?>>when(repository.findMatchForImport(updated)).thenReturn(original);
       Mockito.when(repository.admit(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any()))
           .thenReturn(Optional.empty());
+      Mockito.doThrow(new AuthorizationException("refused"))
+          .when(repository)
+          .authorizeImportedRow(Mockito.eq(original), Mockito.eq(updated), Mockito.any());
 
       testCsv.queueEntity(record, updated);
 
-      Mockito.verify(repository)
-          .authorizeImportedRow(Mockito.eq(original), Mockito.eq(updated), Mockito.any());
+      assertEquals(0, testCsv.importResult.getNumberOfRowsPassed());
+      assertEquals(1, testCsv.importResult.getNumberOfRowsFailed());
     }
   }
 

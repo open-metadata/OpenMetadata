@@ -619,6 +619,12 @@ class RuleEvaluatorTest {
   }
 
   @Test
+  void test_matchAnyClassification_matchesANeedlesslyQuotedSpellingOnEitherSide() {
+    assertTrue(matchAnyClassification("'PII'", classificationLabel("\"PII\".Sensitive")));
+    assertTrue(matchAnyClassification("'\"PII\"'", classificationLabel("PII.Sensitive")));
+  }
+
+  @Test
   void test_matchAnyClassification_ignoresLabelsOutsideTheClassification() {
     assertFalse(matchAnyClassification("'PII'", classificationLabel("PersonalData.Personal")));
     assertFalse(matchAnyClassification("'PII'", classificationLabel("PIIX.Sensitive")));

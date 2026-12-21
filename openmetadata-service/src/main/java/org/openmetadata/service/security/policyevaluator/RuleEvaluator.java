@@ -26,6 +26,7 @@ import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.resources.tags.TagLabelUtil;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext.PolicyContext;
+import org.openmetadata.service.util.FullyQualifiedName;
 
 /**
  * Note that the methods in the class become available for SpEL expressions for authoring expressions such as
@@ -583,12 +584,19 @@ public class RuleEvaluator {
   }
 
   // A DERIVED label is never stored: it comes from a parent or a glossary term, not the write.
+  // Names compare as FQN parts, so a needlessly quoted spelling (e.g. "PII".Sensitive) still
+  // matches.
   private static boolean isAppliedTagOfAny(TagLabel label, List<String> classificationFQNs) {
+    String classification =
+        label.getTagFQN() == null ? null : FullyQualifiedName.getRoot(label.getTagFQN());
     return label.getSource() == TagLabel.TagSource.CLASSIFICATION
         && !TagLabelUtil.isSystemGenerated(label)
-        && label.getTagFQN() != null
+        && classification != null
         && classificationFQNs.stream()
-            .anyMatch(classificationFqn -> label.getTagFQN().startsWith(classificationFqn + "."));
+            .anyMatch(
+                classificationFqn ->
+                    FullyQualifiedName.quoteName(classificationFqn)
+                        .equals(FullyQualifiedName.quoteName(classification)));
   }
 
   @Function(

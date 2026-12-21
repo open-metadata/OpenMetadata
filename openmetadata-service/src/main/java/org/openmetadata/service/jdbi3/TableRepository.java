@@ -1607,6 +1607,15 @@ public class TableRepository extends EntityRepository<Table> {
         JsonPatchUtils.StoredLabels.REPLACED);
   }
 
+  // TableUpdater.entitySpecificUpdate keeps the stored data model when a write sends none.
+  @Override
+  protected Table keptByUpdater(Table original, Table updated) {
+    boolean keepsModel = updated.getDataModel() == null && original.getDataModel() != null;
+    return keepsModel
+        ? JsonUtils.deepCopy(updated, Table.class).withDataModel(original.getDataModel())
+        : updated;
+  }
+
   @Override
   public void prepare(Table table, boolean update) {
     DatabaseUtil.validateTableSharding(table);

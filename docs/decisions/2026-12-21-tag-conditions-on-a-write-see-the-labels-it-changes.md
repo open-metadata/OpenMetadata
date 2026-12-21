@@ -19,7 +19,7 @@ a deny on `EditTags` never matches, so they were not checked for labels at all.
 ## Decision
 - `matchAnyClassification('<classification>', ...)` is true when the write adds or removes a label of a
   named classification, at any depth (`C.Tag`, `C.Tag.Child`), including tags created after the
-  policy. It reads `ResourceContextInterface.getChangedTags()`, empty for a read and for a write
+  policy. Classification names compare as FQN parts, so a needlessly quoted spelling matches. It reads `ResourceContextInterface.getChangedTags()`, empty for a read and for a write
   authorized before its entity is built, so it is false there. It is named like its siblings
   (`matchAnyTag`, `matchAnyCertification`), as #33192 asks, but unlike them it reads the labels
   the write changes, not the labels the entity carries.
@@ -31,13 +31,15 @@ a deny on `EditTags` never matches, so they were not checked for labels at all.
   queued with it; a row whose entity was deleted meanwhile is refused the same way. A dry run makes
   the batch's check too, a gated row's included. `PUT /tables/{id}/dataModel` writes
   labels outside the pipeline and makes the same check on the labels it merges. System writes are
-  not checked.
+  not checked, except a write recorded for the account named `admin` when that account has no
+  admin rights (`answersForWrite`, as for other repository checks).
 - Changed labels are matched by tag and source at the object that carries them, as the updater
   stores them (`JsonPatchUtils.changedLabels`). A column or field is that object by its exact
   name, so reordering columns changes no label, while moving a label to another column (or a
   case-only rename) does. One whose type changes is dropped and re-added: with the labels the write
   sends it, or, for a column or search index field sent with none, its old ones, which those
-  updaters carry forward (a topic or API schema field's are dropped). DERIVED labels (inherited
+  updaters carry forward (a topic or API schema field's are dropped). A field the updater keeps
+  when a write leaves it out is compared as kept (`keptByUpdater`; a table's data model). DERIVED labels (inherited
   from a parent, implied by a glossary term) are never stored and are not counted. A PUT keeps
   stored labels it does not send, so it is checked for the labels it adds; an override PUT also for
   those it replaces within the classifications it sends; a CSV row imported as a PUT for those it
