@@ -1962,8 +1962,9 @@ public class UserRepository extends EntityRepository<User> {
    * grants end and their push-feed sockets close here.
    */
   @Override
-  protected DeleteLifecycle beginDeleteLifecycle(User entity, String deletedBy) {
-    DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(entity, deletedBy);
+  protected DeleteLifecycle beginDeleteLifecycle(
+      User entity, String deletedBy, boolean hardDelete) {
+    DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(entity, deletedBy, hardDelete);
     return () -> {
       try (parentLifecycle) {
         Credentials.changed(entity.getName());

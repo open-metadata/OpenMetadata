@@ -16,8 +16,13 @@ import {
   TestCaseIncidentGroup,
 } from '../../../../generated/tests/testCaseIncidentGroup';
 import { TestCaseResolutionStatusTypes } from '../../../../generated/tests/testCaseResolutionStatus';
-import { getIncidentGroupIncidentsQuery } from './IncidentGroupIncidents.utils';
-import { IncidentGroupFilters } from './IncidentGroups.types';
+import {
+  getAdjacentIncidentPage,
+  getIncidentGroupIncidentsQuery,
+  getIncidentPageCount,
+  getNextIncidentPage,
+} from './IncidentGroupIncidents.utils';
+import { IncidentGroupFilters, IncidentPage } from './IncidentGroups.types';
 
 const NOW = 1_790_000_000_000;
 const NO_FILTERS: IncidentGroupFilters = {
@@ -35,6 +40,39 @@ const group = (
   fullyQualifiedName: 'tableRowCountToEqual',
   incidentCount: 4,
   ...overrides,
+});
+
+describe('incident page continuations', () => {
+  const first: IncidentPage = { number: 1 };
+  const second: IncidentPage = {
+    number: 2,
+    offset: 'cursor-2',
+    previous: first,
+  };
+
+  it('should offer the next page even when the current total is zero', () => {
+    const paging = { total: 0, after: 'cursor-2' };
+    const next = getNextIncidentPage(first, paging);
+
+    expect(next).toEqual(second);
+    expect(getIncidentPageCount(first, 10, next, paging)).toBe(2);
+  });
+
+  it('should only accept requests for adjacent pages', () => {
+    const third = getNextIncidentPage(second, { total: 0, after: 'cursor-3' });
+
+    expect(getAdjacentIncidentPage(second, 1, third)).toEqual(first);
+    expect(getAdjacentIncidentPage(second, 3, third)).toEqual(third);
+    expect(getAdjacentIncidentPage(second, 4, third)).toBeUndefined();
+  });
+
+  it('should stop at the current page when there is no new cursor', () => {
+    const paging = { total: 50, after: second.offset };
+    const next = getNextIncidentPage(second, paging);
+
+    expect(next).toBeUndefined();
+    expect(getIncidentPageCount(second, 10, next, paging)).toBe(2);
+  });
 });
 
 describe('getIncidentGroupIncidentsQuery', () => {

@@ -371,6 +371,24 @@ describe('Knowledge Card', () => {
     expect(screen.getByTestId('delete-quick-link-btn')).toBeInTheDocument();
   });
 
+  it('keeps the owner and quick link actions outside the card link', async () => {
+    render(
+      <KnowledgeCard {...mockProps} knowledgeItem={QUICK_LINK_MOCK_DATA} />,
+      { wrapper: MemoryRouter }
+    );
+
+    const link = screen.getByTestId('knowledge-link');
+
+    expect(link).not.toContainElement(
+      await screen.findByTestId('edit-quick-link-btn')
+    );
+    expect(link).not.toContainElement(
+      screen.getByTestId('delete-quick-link-btn')
+    );
+    expect(link).not.toContainElement(screen.getByTestId('owner-name'));
+    expect(link).toHaveTextContent(QUICK_LINK_MOCK_DATA.displayName ?? '');
+  });
+
   it('should open the quick link form modal on edit click', async () => {
     render(
       <KnowledgeCard {...mockProps} knowledgeItem={QUICK_LINK_MOCK_DATA} />,
