@@ -81,7 +81,23 @@ final class ForkedServerConfig {
     ObjectNode verification = (ObjectNode) JSON.valueToTree(suite.getCredentialVerification());
     credentialVerification.forEach(verification::put);
     root.set("credentialVerification", verification);
+    logToConsoleOnly(root);
     return YAML.writeValueAsString(root);
+  }
+
+  /**
+   * ForkedJvm sends a forked process's console to its own log file, so the node logs everything
+   * there and leaves the suite server's log files to the suite server.
+   */
+  private static void logToConsoleOnly(ObjectNode root) {
+    ArrayNode consoles = YAML.createArrayNode();
+    for (JsonNode appender : root.path("logging").path("appenders")) {
+      if ("console".equals(appender.path("type").asText())) {
+        consoles.add(((ObjectNode) appender).without("threshold"));
+      }
+    }
+    ((ObjectNode) root.path("logging")).set("appenders", consoles);
+    ((ObjectNode) root.path("server")).remove("requestLog");
   }
 
   private static void setPorts(ObjectNode root, Ports ports) {

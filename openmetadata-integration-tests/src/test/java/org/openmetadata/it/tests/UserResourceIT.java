@@ -26,6 +26,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
+import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -44,6 +45,8 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -51,6 +54,7 @@ import org.openmetadata.it.tests.mcp.McpTestUtils;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SearchDocs;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.ai.CreateAIGovernancePolicy;
@@ -116,6 +120,8 @@ import org.openmetadata.sdk.models.ListResponse;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.CustomExceptionMessage;
+import org.openmetadata.service.security.auth.BasicAuthenticator;
 import org.openmetadata.service.security.credentials.CredentialSourceTestSupport;
 import org.openmetadata.service.security.credentials.TokenDigest;
 import org.openmetadata.service.security.jwt.JWTTokenGenerator;
@@ -3435,7 +3441,9 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
 
   /**
    * A person changing their own password must prove the current one: a wrong old password is
-   * refused and the stored password still signs them in.
+   * refused and the stored password still signs them in. The suite's server does not use basic
+   * authentication, so its change-password endpoint answers 501; the authenticator runs here
+   * in-process against the server's own stores, as in PasswordChangeIT.
    */
   @Test
   void test_changePassword_wrongOldPassword_rejected(final TestNamespace ns) throws Exception {
@@ -3443,29 +3451,30 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
     final String newPassword = "NewUser@OMD456";
     final User user = createPasswordUser(ns, "wrongold", password);
 
-    final OpenMetadataException refused =
+    final CustomExceptionMessage refused =
         assertThrows(
-            OpenMetadataException.class,
+            CustomExceptionMessage.class,
             () -> changeOwnPassword(user, "Wrong@OMD123", newPassword));
 
-    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    assertEquals(400, refused.getResponse().getStatus(), refused.getMessage());
     assertTrue(refused.getMessage().contains(INCORRECT_OLD_PASSWORD), refused.getMessage());
     assertEquals(200, basicLogin(user.getEmail(), password).statusCode());
     assertEquals(401, basicLogin(user.getEmail(), newPassword).statusCode());
   }
 
-  private void changeOwnPassword(
-      final User user, final String oldPassword, final String newPassword) {
-    final ChangePasswordRequest request =
+  private static void changeOwnPassword(
+      final User user, final String oldPassword, final String newPassword) throws IOException {
+    final BasicAuthenticator authenticator = new BasicAuthenticator();
+    authenticator.init(null);
+    authenticator.changeUserPwdWithOldPwd(
+        null,
+        user.getName(),
         new ChangePasswordRequest()
             .withUsername(user.getName())
             .withRequestType(ChangePasswordRequest.RequestType.SELF)
             .withOldPassword(oldPassword)
             .withNewPassword(newPassword)
-            .withConfirmPassword(newPassword);
-    clientFor(user)
-        .getHttpClient()
-        .executeForString(HttpMethod.PUT, "/v1/users/changePassword", request);
+            .withConfirmPassword(newPassword));
   }
 
   /** A user created by an admin with a password, so its stored record carries the hash. */
@@ -4715,6 +4724,7 @@ public class UserResourceIT extends BaseEntityIT<User, CreateUser> {
   }
 
   @Test
+  @ResourceLock(value = SharedResourceLocks.MCP_AVAILABILITY, mode = ResourceAccessMode.READ)
   void test_unrecognizedOmToken_rejected(TestNamespace ns) throws Exception {
     User user = createRegularUser(ns, "unrecognized");
     String loginToken = CredentialFixtures.loginToken(user);
