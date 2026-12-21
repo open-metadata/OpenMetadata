@@ -102,7 +102,11 @@ const AddKPIPage = () => {
     const formData: CreateKpiRequest = {
       dataInsightChart: dataInsightChart,
       description: values.description,
-      name: kebabCase(`${values.displayName ?? ''} ${metricType}`),
+      // A chart takes one KPI, so naming it after the chart keeps the name
+      // unique when the display name is left blank or reused on another chart.
+      name: kebabCase(
+        `${values.displayName} ${values.chartType} ${metricType}`
+      ),
       displayName: values.displayName,
       startDate,
       endDate,
