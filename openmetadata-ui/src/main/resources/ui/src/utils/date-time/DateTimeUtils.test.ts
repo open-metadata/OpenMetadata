@@ -30,6 +30,7 @@ import {
   formatTimeDurationFromSeconds,
   getActiveTimeFormat,
   getCronDescription,
+  getDaysRemaining,
   getElapsedTime,
   getMappedTimeFormat,
   getRelativeCalendar,
@@ -951,5 +952,19 @@ describe('DateTimeUtils', () => {
         expect(getActiveTimeFormat()).toBe(expected as '12h' | '24h');
       });
     });
+  });
+});
+
+describe('getDaysRemaining', () => {
+  const HOUR_MS = 60 * 60 * 1000;
+  const DAY_MS = 24 * HOUR_MS;
+
+  it('counts the whole days left before a future end date', () => {
+    expect(getDaysRemaining(Date.now() + 2.5 * DAY_MS)).toBe(2);
+  });
+
+  it('is negative as soon as the end date has passed', () => {
+    expect(getDaysRemaining(Date.now() - HOUR_MS)).toBe(-1);
+    expect(getDaysRemaining(Date.now() - 2.5 * DAY_MS)).toBe(-3);
   });
 });

@@ -19,8 +19,11 @@ import {
 import type { SystemChartType } from '../enums/DataInsight.enum';
 import type { DataInsightChartResult } from '../generated/dataInsight/dataInsightChartResult';
 import { DataInsightChartType } from '../generated/dataInsight/dataInsightChartResult';
+import type { UIKpiResult } from '../interface/data-insight.interface';
 import { DataInsightCustomChartResult } from '../rest/DataInsightAPI';
+import { formatDate } from './date-time/DateTimeUtils';
 import { t, translateWithNestedKeys } from './i18next/LocalUtil';
+import { KPIChartType } from './KPI/KPIUtils';
 import { pluralize } from './StringUtils';
 
 export const getEntitiesChartSummary = (
@@ -88,12 +91,21 @@ export const getWebChartSummary = (
   return updatedSummary;
 };
 
-export const getKpiResultFeedback = (day: number, isTargetMet: boolean) => {
+export const getKpiResultFeedback = (
+  day: number,
+  isTargetMet: boolean,
+  { chartType, endDate }: Pick<UIKpiResult, 'chartType' | 'endDate'>
+) => {
   if (day > 0 && isTargetMet) {
     return t('message.kpi-target-achieved-before-time');
-  } else if (day <= 0 && !isTargetMet) {
+  } else if (day < 0 && !isTargetMet) {
     return t('message.kpi-target-overdue', {
-      count: day,
+      kpi: t(
+        chartType === KPIChartType.Owner
+          ? 'label.owner-kpi'
+          : 'label.description-kpi'
+      ),
+      date: formatDate(endDate),
     });
   } else if (isTargetMet) {
     return t('message.kpi-target-achieved');

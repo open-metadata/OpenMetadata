@@ -12,6 +12,7 @@
  */
 import { findByTestId, render, screen } from '@testing-library/react';
 import { UIKpiResult } from '../../interface/data-insight.interface';
+import { KPIChartType } from '../../utils/KPI/KPIUtils';
 import KPILatestResultsV1 from './KPILatestResultsV1';
 
 const mockProps = {
@@ -30,6 +31,7 @@ const mockProps = {
     startDate: 1682578800000,
     endDate: 1701417599999,
     displayName: 'Description coverage',
+    chartType: KPIChartType.Description,
   },
   'ownership-coverage-has-owner-fraction': {
     timestamp: 1701657483456,
@@ -46,6 +48,7 @@ const mockProps = {
     startDate: 1696876200000,
     endDate: 1706725799999,
     displayName: 'Ownership Coverage',
+    chartType: KPIChartType.Owner,
   },
 } as Record<string, UIKpiResult>;
 

@@ -229,6 +229,34 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
       .toBeVisible();
   });
 
+  test('an overdue KPI says when it ended and names its own chart', async () => {
+    const end = Date.now() - 3 * DAY_MS;
+    const overdue = {
+      ...makeKpi(3, 'owner', 'Owner coverage overdue'),
+      endDate: end,
+    };
+    serveDataInsight([overdue]);
+    await openDataInsight();
+    const row = page.getByTestId('kpi-card').getByTestId(overdue.name);
+
+    await expect
+      .element(row.getByTestId('kpi-days-remaining'))
+      .toHaveTextContent('0');
+
+    // react-aria opens a tooltip on hover only once a pointer has been used on
+    // the page; a press on the KPI's name stands in for that.
+    await userEvent.click(row.getByText(overdue.displayName));
+    await userEvent.hover(row.getByTestId('kpi-result-info'));
+
+    await expect.element(page.getByRole('tooltip')).toHaveTextContent(
+      `The Owner KPI ended on ${new Date(end).toLocaleDateString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+      })} without meeting its target.`
+    );
+  });
+
   test('KPIs tab lists one row per KPI', async () => {
     serveDataInsight();
     await openDataInsight();

@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { capitalize, isNaN, isNil, toInteger, toNumber } from 'lodash';
+import { capitalize, isNaN, isNil, toNumber } from 'lodash';
 import { DateTime, Duration, ToRelativeCalendarOptions } from 'luxon';
 import {
   DAY_SECONDS,
@@ -369,10 +369,9 @@ export const getEpochMillisForFutureDays = (days: number) =>
   DateTime.now().plus({ days }).toMillis();
 export const getUnixSecondsForPastDays = (days: number) =>
   DateTime.now().minus({ days }).toUnixInteger();
+// Floored, so an end date that passed less than a day ago is already -1, not 0.
 export const getDaysRemaining = (timestamp: number) =>
-  toInteger(
-    -DateTime.now().diff(DateTime.fromMillis(timestamp), ['days']).days
-  );
+  Math.floor(DateTime.fromMillis(timestamp).diff(DateTime.now(), 'days').days);
 
 export const isValidDateFormat = (format: string) => {
   try {
