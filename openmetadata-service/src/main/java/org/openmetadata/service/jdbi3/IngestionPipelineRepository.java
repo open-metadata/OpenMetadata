@@ -1160,6 +1160,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * flag, and with its service, which runners like Argo name the schedule after. A pause that
    * lands after a later restore, or a resume after a later delete, finds the other state and does
    * nothing. A load that fails is logged and never fails the delete or the restore.
+   * ADR:2026-12-18-a-soft-deleted-pipeline-pauses-its-schedule
    */
   void syncSchedule(UUID id, boolean running) {
     if (hasRunner()) {

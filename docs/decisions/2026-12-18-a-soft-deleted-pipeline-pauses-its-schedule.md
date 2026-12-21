@@ -25,16 +25,17 @@ and never fails the delete or the restore.
 
 A cascade runs the hooks again for pipelines already deleted or restored, so every runner must set
 the schedule from the flag it is given. Airflow and Argo already did; the Kubernetes client flipped
-the CronJob's current state, so it now sets `suspend` from the flag too. The pipeline is loaded after the
-commit, so a restore that also disables it keeps it paused. A pause only applies to a pipeline that is still
-deleted when it is loaded, and a resume to one that is not, so a late call from an earlier request
-cannot undo a later one.
+the CronJob's current state, so it now sets `suspend` from the flag too. The pipeline is loaded
+after the commit, so a restore that also disables it keeps it paused. A pause only applies to a
+pipeline that is still deleted when it is loaded, and a resume to one that is not, so a late call
+from an earlier request cannot undo a later one.
 
 ## Consequences
 
 A soft-deleted pipeline stops running and stops recording failed statuses. A pipeline whose pause
 failed (runner down) keeps running as before, and its restore resumes a schedule that was never
 paused, which changes nothing. On Kubernetes, a toggle whose CronJob had drifted from the stored
-flag now follows the flag instead of flipping the CronJob. Deleting a service makes one runner call per
-pipeline on the request, as a hard delete already does; running them in the background would let a
-quick restore race the pause. A hybrid runner older than this change may still flip the schedule on a repeated call. A hard delete still removes the DAG.
+flag now follows the flag instead of flipping the CronJob. Deleting a service makes one runner call
+per pipeline on the request, as a hard delete already does; running them in the background would let
+a quick restore race the pause. A hybrid runner older than this change may still flip the schedule
+on a repeated call. A hard delete still removes the DAG.
