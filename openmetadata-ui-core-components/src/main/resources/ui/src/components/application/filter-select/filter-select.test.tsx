@@ -951,6 +951,115 @@ describe('FilterSelect', () => {
     }
   );
 
+  // Issue 41045: removing a chip skipped Apply, and the parent echoing that
+  // commit back reset the staged set to it.
+  describe('staged chips', () => {
+    const chipLabels = () =>
+      screen.queryAllByTestId('filter-chip').map((chip) => chip.textContent);
+
+    const removeChip = (label: string) => {
+      const chip = screen
+        .getAllByTestId('filter-chip')
+        .find((element) => element.textContent === label) as HTMLElement;
+      fireEvent.click(
+        within(chip).getByRole('button', { name: 'Remove filter' })
+      );
+    };
+
+    const openFilter = () =>
+      fireEvent.click(screen.getByTestId('chips-trigger'));
+
+    const renderStagedChips = (
+      initialProps: Partial<FilterSelectProps> = {}
+    ) => {
+      const onChange = vi.fn();
+      const EchoingParent = (props: Partial<FilterSelectProps>) => {
+        const [selected, setSelected] = useState(['snowflake', 'bigquery']);
+
+        return (
+          <FilterSelect
+            commitMode="staged"
+            data-testid="chips-trigger"
+            label="Service"
+            options={OPTIONS}
+            selectedValues={selected}
+            triggerDisplay="chips"
+            triggerVariant="input"
+            onChange={(values) => {
+              onChange(values);
+              setSelected(values);
+            }}
+            {...props}
+          />
+        );
+      };
+      const { rerender } = render(<EchoingParent {...initialProps} />);
+
+      return {
+        onChange,
+        rerender: (props: Partial<FilterSelectProps>) =>
+          rerender(<EchoingParent {...initialProps} {...props} />),
+      };
+    };
+
+    it('removing a chip waits for Apply and keeps the other staged picks', () => {
+      const { onChange } = renderStagedChips();
+      openFilter();
+
+      fireEvent.click(screen.getByTestId('redshift'));
+      removeChip('Snowflake');
+
+      expect(onChange).not.toHaveBeenCalled();
+      expect(chipLabels()).toEqual(['BigQuery', 'Redshift']);
+
+      fireEvent.click(screen.getByTestId('update-btn'));
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith(['bigquery', 'redshift']);
+      expect(chipLabels()).toEqual(['BigQuery', 'Redshift']);
+    });
+
+    it('cancelling brings a removed chip back', () => {
+      const { onChange } = renderStagedChips();
+      openFilter();
+      removeChip('Snowflake');
+
+      expect(chipLabels()).toEqual(['BigQuery']);
+
+      fireEvent.click(screen.getByTestId('close-btn'));
+
+      expect(chipLabels()).toEqual(['Snowflake', 'BigQuery']);
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it('a staged pick keeps its label after a search drops it from the options', () => {
+      const { rerender } = renderStagedChips({
+        resolveMissingLabel: (value) => `Resolved ${value}`,
+        onSearch: vi.fn(),
+      });
+      openFilter();
+      fireEvent.click(screen.getByTestId('redshift'));
+
+      rerender({ options: [OPTIONS[0], OPTIONS[1]] });
+
+      expect(chipLabels()).toEqual([
+        'Snowflake',
+        'BigQuery',
+        'Resolved redshift',
+      ]);
+    });
+
+    it('removing a chip while closed commits at once, as there is no Apply', () => {
+      const { onChange } = renderStagedChips();
+
+      removeChip('Snowflake');
+
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(onChange).toHaveBeenCalledWith(['bigquery']);
+      expect(chipLabels()).toEqual(['BigQuery']);
+    });
+  });
+
   it('closes an open chips filter when a scroll moves its field', () => {
     const onOpenChange = vi.fn();
     renderFilter({

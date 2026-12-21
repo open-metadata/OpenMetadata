@@ -1,0 +1,30 @@
+# Removing a chip in an open staged filter waits for Apply
+
+- **Status:** Accepted
+- **Revisions:** v1 2026-12-21 (initial)
+- **Deciders:** Vamsi-klu
+- **Guard:** the staged chips cases in `filter-select.test.tsx`, the chip case in
+  `filter-select.focus.test.tsx`, `CreateMemoryModal.browser.test.tsx`
+- **Related:** #41045, #33011, #33034, core `FilterSelect`
+
+## Context
+A `FilterSelect` with `triggerDisplay="chips"` shows its values as chips the user can remove. Its
+types said two things: a staged filter commits on Apply, and removing a chip commits immediately.
+In a staged filter the second rule broke the first. Removing a chip called `onChange` with the
+committed values, the parent passed them back, and the open filter took that as an outside change
+and reset the staged set, so every tick made before the removal was lost.
+
+## Decision
+- While a staged filter is open, its chips show the staged set. Removing one edits that set, Apply
+  commits it, and Cancel, Escape or a press outside discards it.
+- While it is closed there is no Apply, so removing a chip commits at once. An immediate filter
+  always does.
+- Pressing a chip's remove button leaves focus where it is. React Aria closes the popover when
+  focus leaves it, which would discard the staged set before the click lands.
+- A change to `selectedValues` from outside still resets the staged set of an open filter. Nothing
+  tells the filter's own commits apart from outside ones, because an open staged filter makes none.
+
+## Consequences
+Every edit in an open staged filter follows one rule, the one `TreeSelect` already has. A form that
+hosts one drops a removal that was not applied, as it already drops a tick that was not applied. A
+form whose own Save should be the only commit uses the `immediate` mode.

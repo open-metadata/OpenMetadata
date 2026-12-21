@@ -21,6 +21,12 @@ import {
   MemoryType,
   ShareVisibility,
 } from '../../../generated/entity/context/contextMemory';
+import {
+  LabelType,
+  State,
+  TagLabel,
+  TagSource,
+} from '../../../generated/type/tagLabel';
 import { queryClient } from '../../../queryClient';
 import {
   openPicker,
@@ -38,6 +44,11 @@ import { serveEntity } from '../../../test/browser/fixtures/entityPage';
 import { ADMIN } from '../../../test/browser/fixtures/personas';
 import { serveSearch } from '../../../test/browser/fixtures/search';
 import { makeTable } from '../../../test/browser/fixtures/table';
+import {
+  CLASSIFICATION_TAGS,
+  PERSONAL_DATA_PERSONAL,
+  PII_NONE,
+} from '../../../test/browser/fixtures/tags';
 import { worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
 import { renderApp } from '../../../test/browser/renderWithApp';
@@ -61,6 +72,15 @@ const TABLE_REF: EntityReference = {
 // A search hit carries its entity type, which the picker reads.
 const TABLE_HIT = { ...TABLE, entityType: EntityType.TABLE };
 
+const PERSONAL_LABEL: TagLabel = {
+  tagFQN: PERSONAL_DATA_PERSONAL.fullyQualifiedName ?? '',
+  name: PERSONAL_DATA_PERSONAL.name,
+  displayName: PERSONAL_DATA_PERSONAL.displayName,
+  source: TagSource.Classification,
+  labelType: LabelType.Manual,
+  state: State.Confirmed,
+};
+
 const memory = (i: number, overrides: Partial<ContextMemory> = {}) =>
   memoryOf(`memory_${i}`, OWNER, memoryId(i), overrides);
 
@@ -73,6 +93,9 @@ const contentInput = () =>
 const button = (name: string) =>
   dialog().getByRole('button', { name, exact: true });
 const picker = () => page.getByTestId('picker-popover');
+const tagMenu = () => page.getByTestId('drop-down-menu');
+const tagChip = (label: string) =>
+  dialog().getByTestId('filter-chip').filter({ hasText: label });
 const assetCard = () =>
   dialog().getByTestId('linked-asset-card').filter({
     hasText: TABLE.displayName,
@@ -364,6 +387,41 @@ describe(
       await expect
         .element(dialog().getByText('Private', { exact: true }))
         .toBeVisible();
+    });
+
+    // Issue 41045: pressing the chip closed the picker and lost the ticked tag.
+    test('ticking a tag and removing another before Apply saves both changes', async () => {
+      const edited = memory(9, {
+        shareConfig: { visibility: ShareVisibility.Shared },
+        tags: [PERSONAL_LABEL],
+      });
+      serveSearch({ tag: CLASSIFICATION_TAGS });
+      const server = serveEntity('contextCenter/memories', edited);
+      await openMemoriesPage([edited]);
+      await openEditModal(edited);
+
+      const picked = tagMenu().getByTestId(PII_NONE.fullyQualifiedName ?? '');
+      await openPicker(button('Add Tag'), picked);
+      await setSelected(picked, true);
+      await userEvent.click(
+        tagChip('Personal').getByRole('button', { name: 'Remove filter' })
+      );
+
+      await expect.element(tagMenu()).toBeVisible();
+      await expect.element(tagChip('None')).toBeVisible();
+      await expect.element(tagChip('Personal')).not.toBeInTheDocument();
+
+      await userEvent.click(tagMenu().getByTestId('update-btn'));
+
+      await expect.element(tagMenu()).not.toBeInTheDocument();
+
+      await userEvent.click(button('Save Changes'));
+
+      await expect.poll(() => server.patches.length).toBe(1);
+
+      expect(server.current().tags?.map((tag) => tag.tagFQN)).toEqual([
+        PII_NONE.fullyQualifiedName,
+      ]);
     });
 
     test('linking an asset while editing saves it and the row shows the asset', async () => {
