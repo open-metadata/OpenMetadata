@@ -1199,6 +1199,112 @@ public class TeamDefaultPersonaIT {
     assertEquals(persona.getId(), stored.getDefaultPersona().getId());
   }
 
+  // ===================================================================
+  // UNASSIGNING A PERSONA THAT IS THE USER'S OWN DEFAULT
+  // ADR:2026-12-21-unassigning-a-persona-drops-it-as-the-users-default
+  // ===================================================================
+
+  @Test
+  void test_unassigningTheOwnDefaultPersonaFallsBackToTheTeam(TestNamespace ns) {
+    Persona teamPersona = createPersona(ns, "unassignTeamPersona");
+    Persona ownPersona = createPersona(ns, "unassignOwnPersona");
+    Team team = createGroupTeam(ns, "unassignTeam", teamPersona.getId());
+    User user = createUserHoldingDefault(ns, "unassignUser", team, ownPersona);
+
+    User response = patchUser(user, "[{\"op\":\"remove\",\"path\":\"/personas/0\"}]");
+    EntityReference afterRead = defaultPersonaOf(user);
+
+    assertEquals(teamPersona.getId(), response.getDefaultPersona().getId());
+    assertEquals(Boolean.TRUE, response.getDefaultPersona().getInherited());
+    assertEquals(teamPersona.getId(), afterRead.getId());
+    assertEquals(Boolean.TRUE, afterRead.getInherited());
+  }
+
+  @Test
+  void test_unassigningTheOwnDefaultPersonaStaysDroppedAcrossSessionEdits(TestNamespace ns) {
+    Persona teamPersona = createPersona(ns, "unassignSessionTeamPersona");
+    Persona ownPersona = createPersona(ns, "unassignSessionOwnPersona");
+    Team team = createGroupTeam(ns, "unassignSessionTeam", teamPersona.getId());
+    User user = createUserHoldingDefault(ns, "unassignSessionUser", team, ownPersona);
+
+    patchUser(user, "[{\"op\":\"replace\",\"path\":\"/personas\",\"value\":[]}]");
+    patchUser(user, "[{\"op\":\"add\",\"path\":\"/displayName\",\"value\":\"Unassigned\"}]");
+
+    assertEquals(teamPersona.getId(), defaultPersonaOf(user).getId());
+  }
+
+  @Test
+  void test_unassigningAPersonaTheTeamStillGivesKeepsTheDefault(TestNamespace ns) {
+    Persona sharedPersona = createPersona(ns, "unassignSharedPersona");
+    Team team = createGroupTeam(ns, "unassignSharedTeam", sharedPersona.getId());
+    User user = createUserHoldingDefault(ns, "unassignSharedUser", team, sharedPersona);
+
+    patchUser(user, "[{\"op\":\"replace\",\"path\":\"/personas\",\"value\":[]}]");
+
+    assertEquals(sharedPersona.getId(), defaultPersonaOf(user).getId());
+  }
+
+  @Test
+  void test_unassigningAnotherPersonaKeepsTheOwnDefault(TestNamespace ns) {
+    Persona ownPersona = createPersona(ns, "keepOwnPersona");
+    Persona otherPersona = createPersona(ns, "keepOtherPersona");
+    Team team = createGroupTeam(ns, "keepTeam");
+    User user = createUserHoldingDefault(ns, "keepUser", team, ownPersona, otherPersona);
+
+    patchUser(
+        user,
+        "[{\"op\":\"replace\",\"path\":\"/personas\",\"value\":["
+            + personaRefJson(ownPersona)
+            + "]}]");
+    EntityReference afterRead = defaultPersonaOf(user);
+
+    assertEquals(ownPersona.getId(), afterRead.getId());
+    assertNotEquals(Boolean.TRUE, afterRead.getInherited());
+  }
+
+  @Test
+  void test_unassigningTheDefaultWhileChoosingANewOneKeepsTheChoice(TestNamespace ns) {
+    Persona oldPersona = createPersona(ns, "swapOldPersona");
+    Persona newPersona = createPersona(ns, "swapNewPersona");
+    Team team = createGroupTeam(ns, "swapTeam");
+    User user = createUserHoldingDefault(ns, "swapUser", team, oldPersona, newPersona);
+
+    patchUser(
+        user,
+        "[{\"op\":\"replace\",\"path\":\"/personas\",\"value\":["
+            + personaRefJson(newPersona)
+            + "]},{\"op\":\"replace\",\"path\":\"/defaultPersona\",\"value\":"
+            + personaRefJson(newPersona)
+            + "}]");
+
+    assertEquals(newPersona.getId(), defaultPersonaOf(user).getId());
+  }
+
+  /** A team member assigned {@code personas}, the first of which is set as their own default. */
+  private User createUserHoldingDefault(
+      TestNamespace ns, String suffix, Team team, Persona... personas) {
+    String name = ns.prefix(suffix);
+    return SdkClients.adminClient()
+        .users()
+        .create(
+            new CreateUser()
+                .withName(name)
+                .withEmail(toEmail(name))
+                .withTeams(List.of(team.getId()))
+                .withPersonas(Arrays.stream(personas).map(Persona::getEntityReference).toList())
+                .withDefaultPersona(personas[0].getEntityReference()));
+  }
+
+  private static User patchUser(User user, String jsonPatch) {
+    return JsonUtils.readValue(
+        patchAndReturn(SdkClients.adminClient(), "/v1/users/" + user.getId(), jsonPatch),
+        User.class);
+  }
+
+  private static String personaRefJson(Persona persona) {
+    return JsonUtils.pojoToJson(persona.getEntityReference());
+  }
+
   // JwtFilter resolves the caller by the email local part, so the name must equal it.
   private User createLoginUser(TestNamespace ns, String base) {
     String localPart = base + ns.shortPrefix();
