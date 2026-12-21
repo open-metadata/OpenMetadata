@@ -36,6 +36,10 @@ export const useElementInView = (
     const observer = new IntersectionObserver(handleObserve, options);
     if (node) {
       observer.observe(node);
+    } else {
+      // No observer reports on a removed sentinel, so without this a sentinel
+      // unmounted while visible would keep callers loading pages.
+      setIsInView(false);
     }
 
     return () => {
