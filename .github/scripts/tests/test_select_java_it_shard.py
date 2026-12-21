@@ -17,6 +17,7 @@ import fnmatch
 import importlib.util
 import json
 import re
+import subprocess
 import sys
 import xml.etree.ElementTree as ET
 from dataclasses import replace
@@ -28,6 +29,7 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCRIPT_PATH = REPO_ROOT / ".github/scripts/select_java_it_shard.py"
 WORKFLOWS = REPO_ROOT / ".github/workflows"
+TIMINGS_ARTIFACT_SCRIPT = ".github/scripts/java_it_timings_artifact.sh"
 
 
 def load_selector():
@@ -239,18 +241,75 @@ def test_ci_workflows_leave_the_shard_lanes_to_the_plan(workflow_name: str) -> N
 
 
 @pytest.mark.parametrize("workflow_name", ["ci-merge-queue.yml", "ci-nightly.yml"])
-def test_every_profile_of_a_run_plans_from_one_pinned_timings_commit(workflow_name: str) -> None:
+def test_every_profile_of_a_run_plans_from_one_pinned_timings_artifact(workflow_name: str) -> None:
     workflow = yaml.safe_load((WORKFLOWS / workflow_name).read_text(encoding="utf-8"))
     build = workflow["jobs"]["integration-test-build"]
     [pin] = [s for s in build["steps"] if s.get("id") == "timings"]
-    assert "refs/heads/ci/java-it-timing" in pin["run"]
-    assert build["outputs"]["timings-sha"] == "${{ steps.timings.outputs.sha }}"
+    assert f"{TIMINGS_ARTIFACT_SCRIPT} latest" in pin["run"]
+    assert build["permissions"]["actions"] == "read"
+    assert build["outputs"]["timings-artifact"] == "${{ steps.timings.outputs.artifact }}"
     for name in ("it-mysql-elasticsearch", "it-postgres-opensearch-redis"):
         job = workflow["jobs"][name]
         assert "integration-test-build" in job["needs"], f"{workflow_name}:{name}"
-        assert job["with"]["timings_sha"] == (
-            "${{ needs.integration-test-build.outputs.timings-sha }}"
+        assert job["permissions"]["actions"] == "read", f"{workflow_name}:{name}"
+        assert job["with"]["timings_artifact"] == (
+            "${{ needs.integration-test-build.outputs.timings-artifact }}"
         ), f"{workflow_name}:{name}"
+
+
+def test_the_nightly_uploads_the_timings_without_writing_to_the_repository() -> None:
+    nightly = yaml.safe_load((WORKFLOWS / "ci-nightly.yml").read_text(encoding="utf-8"))
+    refresh = nightly["jobs"]["refresh-it-timings"]
+    assert refresh["permissions"] == {"contents": "read", "actions": "read"}
+    [upload] = [
+        s for s in refresh["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")
+    ]
+    assert upload["with"]["name"] == "java-it-timings"
+    [refresh_step] = [s for s in refresh["steps"] if "refresh_java_it_timings.py" in s.get("run", "")]
+    # The refresh starts from the newest upload; a failed lookup must fail it, not reseed.
+    assert f"{TIMINGS_ARTIFACT_SCRIPT} latest)" in refresh_step["run"]
+    assert f"{TIMINGS_ARTIFACT_SCRIPT} latest) ||" not in refresh_step["run"]
+
+
+def _artifact(artifact_id: int, branch: str, head_repo: int, expired: bool = False) -> dict:
+    return {
+        "id": artifact_id,
+        "expired": expired,
+        "workflow_run": {"head_branch": branch, "head_repository_id": head_repo, "repository_id": 1},
+    }
+
+
+@pytest.mark.parametrize(
+    ("artifacts", "expected"),
+    [
+        # Newest first, as the API lists them: a pull request's and a fork main's uploads are skipped.
+        ([_artifact(4, "my-pr", 1), _artifact(3, "main", 2), _artifact(2, "main", 1)], "2"),
+        ([_artifact(2, "main", 1, expired=True), _artifact(1, "main", 1)], "1"),
+        ([_artifact(1, "my-pr", 1)], ""),
+        ([], ""),
+    ],
+)
+def test_only_main_s_own_timings_artifact_is_pinned(
+    tmp_path: Path, artifacts: list[dict], expected: str
+) -> None:
+    listing = tmp_path / "artifacts.json"
+    listing.write_text(json.dumps({"artifacts": artifacts}), encoding="utf-8")
+    fake_gh = tmp_path / "gh"
+    # Answers `gh api URL --jq FILTER` from the listing, as gh would with jq.
+    fake_gh.write_text(
+        '#!/usr/bin/env bash\nwhile [[ "$1" != --jq ]]; do shift; done\njq -r "$2" "$LISTING"\n',
+        encoding="utf-8",
+    )
+    fake_gh.chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(REPO_ROOT / TIMINGS_ARTIFACT_SCRIPT), "latest"],
+        env={"PATH": f"{tmp_path}:/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin",
+             "LISTING": str(listing), "GITHUB_REPOSITORY": "o/r"},
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert result.stdout.strip() == expected
 
 
 def test_a_plan_job_fails_rather_than_plan_from_other_timings_than_the_run_pinned() -> None:
@@ -258,11 +317,12 @@ def test_a_plan_job_fails_rather_than_plan_from_other_timings_than_the_run_pinne
         (WORKFLOWS / "reusable-java-integration-lanes.yml").read_text(encoding="utf-8")
     )
     steps = lanes["jobs"]["plan-shards"]["steps"]
-    [fetch] = [s for s in steps if "timings_sha" in str(s.get("env", {}))]
+    [fetch] = [s for s in steps if "timings_artifact" in str(s.get("env", {}))]
     # A fallback in one profile only would split the run's runners from different data.
     assert not fetch.get("continue-on-error")
-    assert 'git fetch --depth=1 --no-tags origin "$TIMINGS_SHA"' in fetch["run"]
+    assert f'{TIMINGS_ARTIFACT_SCRIPT} fetch "$TIMINGS_ARTIFACT"' in fetch["run"]
     assert "|| " not in fetch["run"]
+    assert lanes["permissions"]["actions"] == "read"
 
 
 def test_every_shard_runs_the_one_plan_its_profile_made() -> None:

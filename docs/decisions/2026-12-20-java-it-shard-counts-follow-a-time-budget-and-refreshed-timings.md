@@ -47,8 +47,8 @@ predicted every shard's job within about 2 minutes.
   spreads whatever it allows by load. A cap below the shards the run needs at least (one per
   non-empty pool, 8 today) fails the plan rather than exceeding it. Each profile's plan job
   computes the same split from the same timings: the caller's `integration-test-build` job pins
-  one `ci/java-it-timing` commit for the run and passes it to both profiles, and a plan job whose
-  fetch of that commit fails fails, rather than plan from other data and break the cap.
+  one timings artifact for the run and passes its id to both profiles, and a plan job whose
+  download of that artifact fails fails, rather than plan from other data and break the cap.
 - **Packing minimises the estimate.** Serial classes, then concurrent ones longest first, each go
   to the shard whose estimate they raise least, which keeps long concurrent classes apart.
 - **An `rdf` shard runs its serial classes first.** An RDF class that must run alone
@@ -63,12 +63,17 @@ predicted every shard's job within about 2 minutes.
   refreshed copy has not measured, so a recalibration or a seed for a new class takes effect on
   merge. A class the refreshed copy has measured keeps that value until new samples replace it.
 - **The nightly refreshes them.** On main, `ci-nightly.yml` job `refresh-it-timings` reads the
-  failsafe reports with `refresh_java_it_timings.py` and pushes the file to the data-only
-  `ci/java-it-timing` branch, as Playwright does with `ci/playwright-timing`. A profile whose
-  reports cover under 90% of its known classes is left unchanged; a class absent from its
-  profile's last 5 accepted runs is dropped. The checked-in file is the fallback and is re-seeded
-  by hand when the format or model changes; the run plans from it only when the branch is absent
-  or its file is malformed, which both profiles see alike.
+  failsafe reports with `refresh_java_it_timings.py`, starting from the newest copy, and uploads
+  the file as the run's `java-it-timings` artifact, kept 90 days; one refresh runs at a time.
+  `.github/scripts/java_it_timings_artifact.sh` finds the newest such artifact from a run of
+  main's own code, never a pull request's or a fork's. An artifact rather than a data branch (as
+  Playwright keeps `ci/playwright-timing`), so no workflow token writes to the repository; rather
+  than the Actions cache, which CodeQL keeps over its 10 GB limit, evicting an entry within an hour
+  of its last read. A profile whose reports cover under 90% of its known classes is left
+  unchanged; a class absent from its profile's last 5 accepted runs is dropped. The checked-in
+  file is the fallback and is re-seeded by hand when the format or model changes; the run plans
+  from it only when no artifact is found (none uploaded yet, or the last expired) or its file is
+  malformed, which both profiles see alike.
 - **One plan per profile and run.** `reusable-java-integration-lanes.yml` job `plan-shards` plans
   once; its `lanes` output is the shard matrix and each shard takes its class list from the `plan`
   output. Callers pass no lane list, and a shard never re-plans, so a rerun of one shard runs the
