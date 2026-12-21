@@ -124,7 +124,23 @@ test.describe('Tag suggestion task', () => {
         await expect(taskPanel).not.toContainText('"tagFQN"');
       });
 
+      const columnTagFqns = async () => {
+        const tableResponse = await apiContext.get(
+          `/api/v1/tables/${table.entityResponseData.id}?fields=columns,tags`
+        );
+        const { columns } = await tableResponse.json();
+
+        return (
+          columns
+            .find((column: { name: string }) => column.name === columnName)
+            ?.tags?.map((tag: { tagFQN: string }) => tag.tagFQN) ?? []
+        );
+      };
+
       await test.step('Accepting applies the tag to the column', async () => {
+        // Without this the poll below would pass on a tag the column already had.
+        expect(await columnTagFqns()).not.toContain(suggestedTag.tagFQN);
+
         const resolveResponse = waitForResponseWithStatus(
           page,
           (response) =>
@@ -137,18 +153,7 @@ test.describe('Tag suggestion task', () => {
           .click();
         await resolveResponse;
 
-        await expect
-          .poll(async () => {
-            const tableResponse = await apiContext.get(
-              `/api/v1/tables/${table.entityResponseData.id}?fields=columns,tags`
-            );
-            const { columns } = await tableResponse.json();
-
-            return columns
-              .find((column: { name: string }) => column.name === columnName)
-              ?.tags?.map((tag: { tagFQN: string }) => tag.tagFQN);
-          })
-          .toContain(suggestedTag.tagFQN);
+        await expect.poll(columnTagFqns).toContain(suggestedTag.tagFQN);
       });
     } finally {
       await afterAction();

@@ -196,17 +196,19 @@ test.describe('System announcements in Settings → Notifications', () => {
 
     const editedTitle = `Town hall moved ${RUN}`;
     await page.locator('#title').fill(editedTitle);
-    await clickAndWaitForWrite(
+    const patched = await clickAndWaitForWrite(
       page,
       page.getByTestId('announcement-submit'),
       'PATCH'
     );
+    // The row test ids key on the stored name, so follow what the server returned.
+    const { name } = (await patched.json()) as SeededAnnouncement;
     await searchList(page, editedTitle);
 
     await expect(getRowByName(page, editedTitle)).toBeVisible();
 
     // Duplicate: the form opens pre-filled, and saving makes a second row.
-    await rowActions(page, seeded.name, 'Duplicate');
+    await rowActions(page, name, 'Duplicate');
 
     await expect(page.locator('#title')).toHaveValue(`${editedTitle} (copy)`);
 
@@ -221,15 +223,17 @@ test.describe('System announcements in Settings → Notifications', () => {
     await expect(getRowByName(page, `${editedTitle} (copy)`)).toBeVisible();
 
     // Delete, behind a confirmation.
-    await rowActions(page, seeded.name, 'Delete');
+    const row = page.getByTestId(`announcement-row-${name}`);
+
+    await expect(row).toBeVisible();
+
+    await rowActions(page, name, 'Delete');
 
     await expect(page.getByTestId('announcement-delete-confirm')).toBeVisible();
 
     await clickAndWaitForWrite(page, page.getByTestId('save-button'), 'DELETE');
 
-    await expect(
-      page.getByTestId(`announcement-row-${seeded.name}`)
-    ).toHaveCount(0);
+    await expect(row).toHaveCount(0);
   });
 
   test('a non-admin sees no Announcements card and cannot open the page', async ({
