@@ -21,6 +21,7 @@ import { useSettingsModalHost } from '../../../hooks/useSettingsModalHost';
 import { queryClient } from '../../../queryClient';
 import { ADMIN_USER } from '../fixtures/user';
 import { worker } from '../msw';
+import { networkIdle } from '../network';
 import { RenderAppOptions } from '../renderWithApp';
 import { closeToasts, renderWithToasts } from '../session';
 import { scaled } from '../timeouts';
@@ -76,7 +77,10 @@ export const renderSettings = async (
 
 /** Registers the per-file cleanup every settings-modal test needs. */
 export const resetSettingsModalAfterEach = () =>
-  afterEach(() => {
+  afterEach(async () => {
+    // File hooks run before setup.ts's, which waits for the network; clearing
+    // the query client first cancels in-flight queries into unhandled rejections.
+    await networkIdle();
     // The toast queue, the modal store and the app's query client (cached
     // permissions) are module state that outlives the unmount.
     closeToasts();
