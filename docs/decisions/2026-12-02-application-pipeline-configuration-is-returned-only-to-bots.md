@@ -1,13 +1,15 @@
 # An application pipeline's app configuration is returned only to bots
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-02 (initial)
+- **Revisions:** v1 2026-12-02 (initial); v2 2026-12-21 (no copy or move out of the source
+  config by anyone but a bot)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** `IngestionPipelineSecretsTest`, `McpResponseUtilsTest#readsLeaveOutApplicationPipelineConfig`,
   `IngestionPipelineResourceIT#test_applicationConfigIsReturnedOnlyToBots`,
   `IngestionPipelineResourceIT#test_writeResponsesLeaveOutApplicationConfig`,
   `IngestionPipelineResourceIT#test_putOfAnApplicationPipelineReadWithoutItsConfigKeepsIt`,
   `IngestionPipelineResourceIT#test_applicationConfigIsAcceptedOnlyFromBots`,
+  `IngestionPipelineResourceIT#test_applicationConfigCannotBeCopiedOutOfTheSourceConfig`,
   `ApplicationWorkflowConfigTest`
 - **Related:** ADR:2026-10-26-service-connection-visibility-follows-edit-permission,
   ADR:2026-10-20-mcp-responses-mask-stored-credentials
@@ -40,6 +42,10 @@ pipeline reads them with its bot, and people read and edit an app's configuratio
   application pipeline is refused with 400
   (`IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots`). This covers a change of `pipelineType` to or from `application` that would carry a map over,
   and an edit of one value inside a map. An empty map counts as left out.
+- A PATCH of an application pipeline from any caller but a bot, an administrator included, cannot
+  copy or move a value out of `sourceConfig` (a `copy` or `move` whose `from` is in it): refused
+  with 400, since the value would be returned in the field it lands in. Other pipelines keep the
+  rule they had: only callers who are neither administrators nor bots are refused.
 - A PUT of an application pipeline that leaves out `appConfig` or `appPrivateConfig` keeps the
   stored value, so a pipeline read without them and sent back unchanged keeps its app's
   configuration. A PATCH applies to the stored pipeline, so one that does not touch the maps keeps

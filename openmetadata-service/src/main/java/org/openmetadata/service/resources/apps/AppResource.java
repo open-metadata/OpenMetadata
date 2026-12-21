@@ -294,9 +294,16 @@ public class AppResource extends EntityResource<App, AppRepository> {
     }
   }
 
-  /** {@link #keepStoredSecrets} for a patch, checked on a patched copy before anything is stored. */
-  private void requireSecretsReenteredOnChange(
-      SecurityContext securityContext, App stored, JsonPatch patch) {
+  /**
+   * {@link #keepStoredSecrets} for a patch, checked on a patched copy before anything is stored.
+   * People read the configuration's secrets masked, so their patch cannot copy or move a value out
+   * of it: placed in another field, a stored secret would be returned as stored.
+   */
+  private void requireAcceptedPatch(SecurityContext securityContext, App stored, JsonPatch patch) {
+    if (authorizer.shouldMaskPasswords(securityContext)
+        && JsonPatchUtils.readsFrom(patch, "/" + APP_CONFIGURATION_FIELD)) {
+      throw new BadRequestException(CONFIGURATION_COPY_REFUSED);
+    }
     if (!ConnectionSecretsGuard.readsStoredSecrets(securityContext)
         && touchesScheduleOrConfig(patch)) {
       keepStoredSecrets(securityContext, JsonUtils.applyPatch(stored, patch, App.class), stored);
@@ -1064,7 +1071,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
     if (reschedules) {
       authorizeAppOperation(securityContext, id, MetadataOperation.EDIT_ALL);
     }
-    requireSecretsReenteredOnChange(securityContext, app, patch);
+    requireAcceptedPatch(securityContext, app, patch);
     validatePatchedConfiguration(app, patch);
     Response response = patchInternal(uriInfo, securityContext, id, patch);
     App updatedApp = (App) response.getEntity();
@@ -1083,6 +1090,8 @@ public class AppResource extends EntityResource<App, AppRepository> {
   }
 
   private static final String APP_CONFIGURATION_FIELD = "appConfiguration";
+  private static final String CONFIGURATION_COPY_REFUSED =
+      "A patch cannot copy or move a value out of the app configuration.";
   private static final Set<String> SCHEDULE_OR_CONFIG_FIELDS =
       Set.of("appSchedule", APP_CONFIGURATION_FIELD);
 
@@ -1155,7 +1164,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
     if (reschedules) {
       authorizeAppOperation(securityContext, fqn, MetadataOperation.EDIT_ALL);
     }
-    requireSecretsReenteredOnChange(securityContext, app, patch);
+    requireAcceptedPatch(securityContext, app, patch);
     validatePatchedConfiguration(app, patch);
     Response response = patchInternal(uriInfo, securityContext, fqn, patch);
     App updatedApp = (App) response.getEntity();

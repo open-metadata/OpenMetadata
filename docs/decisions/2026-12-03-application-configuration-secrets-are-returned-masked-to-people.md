@@ -1,9 +1,11 @@
 # An app's configuration secrets are returned masked to people
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-03 (initial)
+- **Revisions:** v1 2026-12-03 (initial); v2 2026-12-21 (a typed secret counts as entered; no
+  copy or move out of the configuration)
 - **Deciders:** OpenMetadata maintainers
-- **Guard:** `AppConfigurationSecretsTest`, `McpResponseUtilsTest#readsMaskApplicationConfigurationSecrets`
+- **Guard:** `AppConfigurationSecretsTest`, `McpResponseUtilsTest#readsMaskApplicationConfigurationSecrets`,
+  `AppsResourceIT#test_patchCannotCopyAValueOutOfTheAppConfiguration`
 - **Related:** ADR:2026-10-26-service-connection-visibility-follows-edit-permission,
   ADR:2026-10-24-a-masked-connection-secret-is-kept-only-while-the-endpoint-is-unchanged,
   ADR:2026-12-02-application-pipeline-configuration-is-returned-only-to-bots
@@ -30,7 +32,12 @@ settings page, and by the app's bot.
 - **A caller who cannot read stored secrets** (neither an admin nor a bot) must enter the secrets
   again with any other change to the configuration: a PUT or PATCH that changes the configuration
   while keeping a stored secret is refused with 400. No field is exempt, since an app's
-  configuration has no fields known not to redirect a secret.
+  configuration has no fields known not to redirect a secret. A secret is kept when it arrives as
+  the mask, as the stored value or as any encrypted value; a value typed in is entered again, even
+  when it is the stored secret, as in ADR:2026-10-24-a-masked-connection-secret-is-kept-only-while-the-endpoint-is-unchanged.
+- **A PATCH from anyone but a bot** cannot copy or move a value out of `appConfiguration`
+  (a `copy` or `move` whose `from` is in it): refused with 400, since a secret placed in another
+  field would be returned as stored.
 
 ## Consequences
 

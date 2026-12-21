@@ -3771,6 +3771,30 @@ public class IngestionPipelineResourceIT
     assertFalse(asBot.contains("elsewhere:1"), asBot);
   }
 
+  /**
+   * Only bots read an application pipeline's configuration, so a patch from anyone else, an
+   * administrator included, cannot copy or move a value out of it into another field.
+   */
+  @Test
+  void test_applicationConfigCannotBeCopiedOutOfTheSourceConfig(TestNamespace ns) {
+    String secret = "exporter-key-" + ns.uniqueShortId();
+    String privateSecret = "exporter-private-" + ns.uniqueShortId();
+    IngestionPipeline pipeline = createExporterShapedPipeline(ns, secret, privateSecret);
+    ArrayNode copy = JsonUtils.getObjectMapper().createArrayNode();
+    copy.addObject()
+        .put("op", "copy")
+        .put("from", "/sourceConfig/config/appPrivateConfig/token")
+        .put("path", "/description");
+
+    OpenMetadataException refused =
+        assertThrows(
+            OpenMetadataException.class,
+            () -> SdkClients.adminClient().ingestionPipelines().patch(pipeline.getId(), copy));
+
+    assertEquals(400, refused.getStatusCode(), refused.getMessage());
+    assertEquals("First version", readMasked(pipeline.getId()).getDescription());
+  }
+
   private static void assertApplicationConfigRefused(Executable write) {
     OpenMetadataException refused = assertThrows(OpenMetadataException.class, write);
     assertEquals(400, refused.getStatusCode(), refused.getMessage());

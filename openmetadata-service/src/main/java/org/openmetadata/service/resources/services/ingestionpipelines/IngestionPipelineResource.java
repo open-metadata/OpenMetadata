@@ -81,6 +81,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipel
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientPlatform;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
+import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
@@ -1642,20 +1643,18 @@ public class IngestionPipelineResource
     IngestionPipeline patched = JsonUtils.applyPatch(original, patch, IngestionPipeline.class);
     IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
         authorizer, securityContext, patched, original);
-    if (!ConnectionSecretsGuard.readsStoredSecrets(securityContext)) {
-      requireSecretsReenteredOnRetarget(original, patched, patch);
-    }
-  }
-
-  private static void requireSecretsReenteredOnRetarget(
-      IngestionPipeline original, IngestionPipeline patched, JsonPatch patch) {
-    // The caller reads the source's secrets masked; a copy or move out of it would place a stored
-    // one where it is served as stored.
-    if (JsonPatchUtils.readsFrom(patch, "/" + SOURCE_CONFIG_FIELD)) {
+    boolean readsStoredSecrets = ConnectionSecretsGuard.readsStoredSecrets(securityContext);
+    // The caller reads the source's secrets masked, and only bots read an application pipeline's
+    // configuration; a copy or move out of it would place a stored value where it is served.
+    boolean readsOnlyMaskedSource =
+        !readsStoredSecrets || PipelineType.APPLICATION.equals(original.getPipelineType());
+    if (readsOnlyMaskedSource && JsonPatchUtils.readsFrom(patch, "/" + SOURCE_CONFIG_FIELD)) {
       throw new BadRequestException(
           "A patch cannot copy or move a value out of the source config.");
     }
-    ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(patched, original);
+    if (!readsStoredSecrets) {
+      ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(patched, original);
+    }
   }
 
   private PipelineServiceClientResponse deployPipelineInternal(
