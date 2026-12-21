@@ -3745,27 +3745,58 @@ public class IngestionPipelineResourceIT
     OpenMetadataClient editorClient =
         SdkClients.createClient(editor.getEmail(), editor.getEmail(), new String[] {});
 
-    for (OpenMetadataClient client : List.of(SdkClients.adminClient(), editorClient)) {
+    User otherOwner =
+        ns.trackRoot(
+            Entity.USER,
+            SdkClients.adminClient()
+                .users()
+                .create(
+                    new CreateUser()
+                        .withName(ns.shortPrefix("pipelineOwner"))
+                        .withEmail(ns.shortPrefix("pipelineOwner") + "@example.com")));
+    List<PipelineEdit> edits =
+        List.of(
+            new PipelineEdit(SdkClients.adminClient(), "0 3 * * *", editor),
+            new PipelineEdit(editorClient, "0 4 * * *", otherOwner));
+
+    for (PipelineEdit edit : edits) {
       IngestionPipeline read =
-          client.ingestionPipelines().get(pipeline.getId().toString(), "owners");
+          edit.client().ingestionPipelines().get(pipeline.getId().toString(), "owners");
       IngestionPipeline edited = JsonUtils.deepCopy(read, IngestionPipeline.class);
-      edited.setDescription("Patched");
-      edited.getAirflowConfig().setScheduleInterval("0 3 * * *");
-      edited.setEnabled(Boolean.FALSE.equals(read.getEnabled()));
-      edited.setOwners(List.of(editor.getEntityReference()));
-      client
+      String description = "Patched to " + edit.schedule();
+      boolean enabled = Boolean.FALSE.equals(read.getEnabled());
+      edited.setDescription(description);
+      edited.getAirflowConfig().setScheduleInterval(edit.schedule());
+      edited.setEnabled(enabled);
+      edited.setOwners(List.of(edit.owner().getEntityReference()));
+      edit.client()
           .ingestionPipelines()
           .patch(
               pipeline.getId(),
               JsonUtils.readTree(JsonUtils.getJsonPatch(read, edited).toJsonArray().toString()));
-      putAsRead(client, client.ingestionPipelines().get(pipeline.getId()));
 
-      String asBot = botPipelineJson(pipeline.getId());
-      assertTrue(asBot.contains(secret) && asBot.contains(privateSecret), asBot);
-      IngestionPipeline stored = readMasked(pipeline.getId());
-      assertEquals(PUT_BACK_DESCRIPTION, stored.getDescription());
-      assertEquals("0 3 * * *", stored.getAirflowConfig().getScheduleInterval());
+      IngestionPipeline patched =
+          SdkClients.adminClient().ingestionPipelines().get(pipeline.getId().toString(), "owners");
+      assertEquals(description, patched.getDescription());
+      assertEquals(edit.schedule(), patched.getAirflowConfig().getScheduleInterval());
+      assertEquals(enabled, patched.getEnabled());
+      assertEquals(
+          List.of(edit.owner().getId()),
+          patched.getOwners().stream().map(EntityReference::getId).toList());
+      assertApplicationConfigKept(pipeline.getId(), secret, privateSecret);
+
+      putAsRead(edit.client(), edit.client().ingestionPipelines().get(pipeline.getId()));
+      assertEquals(PUT_BACK_DESCRIPTION, readMasked(pipeline.getId()).getDescription());
+      assertApplicationConfigKept(pipeline.getId(), secret, privateSecret);
     }
+  }
+
+  private record PipelineEdit(OpenMetadataClient client, String schedule, User owner) {}
+
+  private static void assertApplicationConfigKept(
+      UUID pipelineId, String secret, String privateSecret) {
+    String asBot = botPipelineJson(pipelineId);
+    assertTrue(asBot.contains(secret) && asBot.contains(privateSecret), asBot);
   }
 
   private static void putAsRead(OpenMetadataClient client, IngestionPipeline read) {
