@@ -34,8 +34,7 @@ import PageHeader from '../../components/PageHeader/PageHeader.component';
 import PageLayoutV1 from '../../components/PageLayoutV1/PageLayoutV1';
 import ApplicationCard from '../../components/Settings/Applications/ApplicationCard/ApplicationCard.component';
 import {
-  APPLICATIONS_PAGE_SIZE,
-  GRID_PAGE_SIZE_OPTIONS,
+  APPLICATIONS_PAGE_SIZE_OPTIONS,
   ROUTES,
 } from '../../constants/constants';
 import { GlobalSettingsMenuCategory } from '../../constants/GlobalSettings.constants';
@@ -64,9 +63,8 @@ const ApplicationPage = () => {
     pageSize,
     handlePagingChange,
     handlePageChange,
-    handlePageSizeChange,
     pagingCursor,
-  } = usePaging(APPLICATIONS_PAGE_SIZE, GRID_PAGE_SIZE_OPTIONS);
+  } = usePaging(undefined, APPLICATIONS_PAGE_SIZE_OPTIONS);
   const navigate = useNavigate();
   const [isLoading, setIsLoading] = useState(true);
   const [applicationData, setApplicationData] = useState<App[]>();
@@ -266,10 +264,8 @@ const ApplicationPage = () => {
                   currentPage={currentPage}
                   isLoading={isLoading}
                   pageSize={pageSize}
-                  pageSizeOptions={GRID_PAGE_SIZE_OPTIONS}
                   paging={paging}
                   pagingHandler={handleApplicationPageChange}
-                  onShowSizeChange={handlePageSizeChange}
                 />
               )}
             </Grid.Item>

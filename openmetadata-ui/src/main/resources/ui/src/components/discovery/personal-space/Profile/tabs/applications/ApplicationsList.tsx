@@ -23,10 +23,7 @@ import {
 import { GridView } from '@openmetadata/ui-core-components/icons';
 import { FC, ReactNode, useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  APPLICATIONS_PAGE_SIZE,
-  GRID_PAGE_SIZE_OPTIONS,
-} from '../../../../../../constants/constants';
+import { APPLICATIONS_PAGE_SIZE_OPTIONS } from '../../../../../../constants/constants';
 import { Include } from '../../../../../../generated/type/include';
 import LimitWrapper from '../../../../../../hoc/LimitWrapper';
 import { useAuth } from '../../../../../../hooks/authHooks';
@@ -63,9 +60,9 @@ export const ApplicationsGrid: FC<{
 export const ApplicationsPagination: FC<
   Pick<
     ReturnType<typeof useCursorPagedList>,
-    'page' | 'pageSize' | 'totalPages' | 'onPageChange' | 'onPageSizeChange'
+    'page' | 'pageSize' | 'totalPages' | 'onPageChange'
   >
-> = ({ page, pageSize, totalPages, onPageChange, onPageSizeChange }) => (
+> = ({ page, pageSize, totalPages, onPageChange }) => (
   // Rendered into the panel's pinned footer, so it stays put while the cards
   // scroll; the footer draws the top border the card variant would.
   <AppFooter testId="applications-pagination">
@@ -73,10 +70,8 @@ export const ApplicationsPagination: FC<
       className="tw:rounded-none tw:border-0 tw:bg-transparent tw:p-0 tw:shadow-none"
       page={page}
       pageSize={pageSize}
-      pageSizeOptions={GRID_PAGE_SIZE_OPTIONS}
       total={totalPages}
       onPageChange={(nextPage) => void onPageChange(nextPage)}
-      onPageSizeChange={onPageSizeChange}
     />
   </AppFooter>
 );
@@ -102,11 +97,7 @@ const ApplicationsList: FC<ApplicationsViewProps> = ({
     isLoading,
     showPagination,
     ...pagination
-  } = useCursorPagedList(
-    fetchPage,
-    GRID_PAGE_SIZE_OPTIONS,
-    APPLICATIONS_PAGE_SIZE
-  );
+  } = useCursorPagedList(fetchPage, APPLICATIONS_PAGE_SIZE_OPTIONS);
 
   useEffect(() => {
     onHeaderChange({

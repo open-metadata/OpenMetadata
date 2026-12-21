@@ -15,10 +15,7 @@ import { Box, Grid, Typography } from '@openmetadata/ui-core-components';
 import { GridView } from '@openmetadata/ui-core-components/icons';
 import { FC, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
-import {
-  APPLICATIONS_PAGE_SIZE,
-  GRID_PAGE_SIZE_OPTIONS,
-} from '../../../../../../constants/constants';
+import { APPLICATIONS_PAGE_SIZE_OPTIONS } from '../../../../../../constants/constants';
 import { useCursorPagedList } from '../../../../../../hooks/useCursorPagedList';
 import { getMarketPlaceApplicationList } from '../../../../../../rest/applicationMarketPlaceAPI';
 import { getEntityName } from '../../../../../../utils/EntityNameUtils';
@@ -43,8 +40,7 @@ const MarketplaceList: FC<ApplicationsViewProps> = ({
     ...pagination
   } = useCursorPagedList(
     getMarketPlaceApplicationList,
-    GRID_PAGE_SIZE_OPTIONS,
-    APPLICATIONS_PAGE_SIZE
+    APPLICATIONS_PAGE_SIZE_OPTIONS
   );
 
   useEffect(() => {

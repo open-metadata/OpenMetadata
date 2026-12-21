@@ -12,7 +12,7 @@
  */
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { GRID_PAGE_SIZE_OPTIONS, ROUTES } from '../../constants/constants';
+import { ROUTES } from '../../constants/constants';
 import { CursorType } from '../../enums/pagination.enum';
 import LimitWrapper from '../../hoc/LimitWrapper';
 import { usePaging } from '../../hooks/paging/usePaging';
@@ -130,7 +130,7 @@ describe('ApplicationPage', () => {
       render(<ApplicationPage />);
     });
 
-    expect(usePaging).toHaveBeenCalledWith(48, GRID_PAGE_SIZE_OPTIONS);
+    expect(usePaging).toHaveBeenCalledWith(undefined, [48]);
   });
 
   it('should render all necessary elements', async () => {

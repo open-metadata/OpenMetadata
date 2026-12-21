@@ -1,7 +1,7 @@
 # Paged UI lists step 15/25/50 and paged card grids step 12/24/48
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-10-13 (initial) · v2 2026-12-21 (application lists start at 48)
+- **Revisions:** v1 2026-10-13 (initial) · v2 2026-12-21 (application lists use a fixed page of 48)
 - **Deciders:** Sweta Agarwalla
 - **Guard:** `PaginationUtils.test.ts` (`view page sizes` describe block)
 - **Related:** —
@@ -56,11 +56,10 @@ they open. Adding a third scale, or a page size outside these, means amending th
 
 ## Amendment (v2, 2026-12-21)
 
-The application lists are the one exception to "no page sets a fixed starting size of its own":
-installed apps and the marketplace, both in the AI-mode settings modal (`ApplicationsList`,
-`MarketplaceList`) and on the classic Settings pages (`ApplicationPage`, `MarketPlacePage`), start
-at 48 (`APPLICATIONS_PAGE_SIZE`). An install has a few dozen apps at most, so a 12-card page left
-an empty band above the pinned pager on tall screens and split a short list over pages. They stay
-on the grid scale: the picker still offers 12/24/48, a size the user picks is still saved to
-`globalGridPageSize`, and on the classic pages a size in the URL still wins, but the next visit
-starts at 48 again.
+The application lists use a fixed page of 48 with no page-size picker: installed apps and the
+marketplace, both in the AI-mode settings modal (`ApplicationsList`, `MarketplaceList`) and on the
+classic Settings pages (`ApplicationPage`, `MarketPlacePage`), page with
+`APPLICATIONS_PAGE_SIZE_OPTIONS = [48]`. An install has a few dozen apps at most, so a 12-card page
+left an empty band above the pinned pager on tall screens and split a short list over pages. With
+one option there is nothing to pick, so these views never read or write `globalGridPageSize`, and
+a grid size carried in the URL is reconciled to 48 like any other off-scale size.

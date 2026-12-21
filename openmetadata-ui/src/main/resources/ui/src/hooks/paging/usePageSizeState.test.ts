@@ -61,24 +61,4 @@ describe('usePageSizeState', () => {
     expect(savedPreferences().globalGridPageSize).toBe(24);
     expect(savedPreferences().globalPageSize).toBe(15);
   });
-
-  it('starts from the initial size over the saved one', () => {
-    usePersistentStorage
-      .getState()
-      .setUserPreference('size-user', { globalGridPageSize: 12 });
-
-    const { result } = renderHook(() =>
-      usePageSizeState(GRID_PAGE_SIZE_OPTIONS, 48)
-    );
-
-    expect(result.current[0]).toBe(48);
-  });
-
-  it('ignores an initial size its options do not offer', () => {
-    const { result } = renderHook(() =>
-      usePageSizeState(GRID_PAGE_SIZE_OPTIONS, 50)
-    );
-
-    expect(result.current[0]).toBe(12);
-  });
 });
