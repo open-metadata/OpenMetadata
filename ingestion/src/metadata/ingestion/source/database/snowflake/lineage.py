@@ -40,6 +40,7 @@ from metadata.generated.schema.type.tableQuery import TableQuery
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.lineage.sql_lineage import get_column_fqn
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.database.external_table_lineage_mixin import (
     container_lookup_paths,
 )
@@ -57,6 +58,7 @@ from metadata.ingestion.source.database.snowflake.models import (
 )
 from metadata.ingestion.source.database.snowflake.queries import (
     SNOWFLAKE_ACCESS_HISTORY_LINEAGE,
+    SNOWFLAKE_ACCESS_HISTORY_VIEW_BASE_LINEAGE,
     SNOWFLAKE_COPY_HISTORY_LINEAGE,
     SNOWFLAKE_GET_STORED_PROCEDURE_QUERIES,
     SNOWFLAKE_SQL_STATEMENT,
@@ -430,6 +432,8 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
         skipped = 0
         failed = 0
         for window_start, window_end in self._iter_lineage_date_windows():
+            if self.graph is not None:
+                self._add_view_base_edges_to_graph(window_start, window_end)
             for row in self._fetch_access_history_rows(window_start, window_end):
                 try:
                     edge = self._build_access_history_edge(row)
@@ -454,7 +458,12 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
             failed,
         )
 
-    def _fetch_access_history_rows(self, window_start: datetime, window_end: datetime) -> Iterable[AccessHistoryRow]:
+    def _fetch_access_history_rows(
+        self,
+        window_start: datetime,
+        window_end: datetime,
+        sql_template: str = SNOWFLAKE_ACCESS_HISTORY_LINEAGE,
+    ) -> Iterable[AccessHistoryRow]:
         """
         Run the combined ACCESS_HISTORY query for a single [window_start,
         window_end) window and yield parsed rows. Uses `stream_results=True`
@@ -463,7 +472,7 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
         windows still run; a single malformed row is skipped so the rest of
         the window still yields.
         """
-        sql_statement = SNOWFLAKE_ACCESS_HISTORY_LINEAGE.format(
+        sql_statement = sql_template.format(
             account_usage=quote_account_usage_schema(self.service_connection.accountUsageSchema),
             start_time=window_start,
             end_time=window_end,
@@ -514,6 +523,11 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
         downstream_entity = self._resolve_snowflake_table(row.downstream_table)
         upstream_entity = self._resolve_snowflake_table(row.upstream_table)
         if downstream_entity is None or upstream_entity is None:
+            if self.graph is not None:
+                self._add_temp_lineage_edge(
+                    row.upstream_table, upstream_entity, row.downstream_table, downstream_entity
+                )
+                return None
             logger.debug(
                 "Skipping ACCESS_HISTORY edge: table not found in OpenMetadata "
                 "(upstream=`%s` found=%s, downstream=`%s` found=%s)",
@@ -540,6 +554,44 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
                 lineageDetails=lineage_details,
             )
         )
+
+    def _add_temp_lineage_edge(
+        self,
+        upstream_name: str,
+        upstream_entity: Table | None,
+        downstream_name: str,
+        downstream_entity: Table | None,
+    ) -> None:
+        """
+        Keep an edge with an end that is not in OpenMetadata (a temporary or transient
+        table, or a temporary view) in the temp-table lineage graph, so
+        `get_lineage_by_graph` can join `A -> tmp -> B` into `A -> B` once the run ends.
+        Nodes use Snowflake's fully qualified names, which every ACCESS_HISTORY row carries.
+        """
+        for name, entity in ((upstream_name, upstream_entity), (downstream_name, downstream_entity)):
+            self.graph.add_node(name, fqns=[model_str(entity.fullyQualifiedName)] if entity else [])
+        self.graph.add_edge(upstream_name, downstream_name)
+
+    def _add_view_base_edges_to_graph(self, window_start: datetime, window_end: datetime) -> None:
+        """
+        Add `base table -> view` edges for views missing from OpenMetadata, the hop
+        ACCESS_HISTORY never records as an edge. A view that is in OpenMetadata already
+        gets its lineage from its definition, and an edge read through `BASE_OBJECTS_ACCESSED`
+        would skip any view nested inside it.
+        """
+        for row in self._fetch_access_history_rows(
+            window_start, window_end, SNOWFLAKE_ACCESS_HISTORY_VIEW_BASE_LINEAGE
+        ):
+            if not (row.upstream_table and row.downstream_table):
+                continue
+            if self._resolve_snowflake_table(row.downstream_table) is not None:
+                continue
+            self._add_temp_lineage_edge(
+                row.upstream_table,
+                self._resolve_snowflake_table(row.upstream_table),
+                row.downstream_table,
+                None,
+            )
 
     @staticmethod
     def _parse_column_pairs(raw: object) -> list[tuple[str, str]]:

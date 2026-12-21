@@ -782,6 +782,64 @@ SNOWFLAKE_ACCESS_HISTORY_LINEAGE = textwrap.dedent(
     """
 )
 
+# A view's dependencies are DDL, so ACCESS_HISTORY never records a `base -> view` edge; a
+# temporary view (dbt's default `__DBT_TMP` relation) would otherwise end temp-table
+# stitching. BASE_OBJECTS_ACCESSED lists the tables a query reached through its views, but
+# not which view each came from, so only queries that read exactly one view are trusted,
+# and tables the query also read directly are not attributed to the view.
+SNOWFLAKE_ACCESS_HISTORY_VIEW_BASE_LINEAGE = textwrap.dedent(
+    """
+    WITH write_queries AS (
+        SELECT
+            ah.QUERY_ID,
+            ah.DIRECT_OBJECTS_ACCESSED,
+            ah.BASE_OBJECTS_ACCESSED
+        FROM {account_usage}.ACCESS_HISTORY ah
+        WHERE ah.QUERY_START_TIME
+            BETWEEN to_timestamp_ltz('{start_time}') AND to_timestamp_ltz('{end_time}')
+          AND ARRAY_SIZE(ah.OBJECTS_MODIFIED) > 0
+    ),
+    direct_objects AS (
+        SELECT
+            wq.QUERY_ID,
+            direct.value:"objectName"::STRING AS OBJECT_NAME,
+            direct.value:"objectDomain"::STRING AS OBJECT_DOMAIN
+        FROM write_queries wq,
+             LATERAL FLATTEN(input => wq.DIRECT_OBJECTS_ACCESSED) direct
+    ),
+    single_view_queries AS (
+        SELECT QUERY_ID, MIN(OBJECT_NAME) AS VIEW_NAME
+        FROM direct_objects
+        WHERE OBJECT_DOMAIN = 'View'
+        GROUP BY QUERY_ID
+        HAVING COUNT(DISTINCT OBJECT_NAME) = 1
+    ),
+    base_objects AS (
+        SELECT
+            wq.QUERY_ID,
+            base.value:"objectName"::STRING AS OBJECT_NAME
+        FROM write_queries wq,
+             LATERAL FLATTEN(input => wq.BASE_OBJECTS_ACCESSED) base
+        WHERE base.value:"objectDomain"::STRING IN
+                ('Table', 'View', 'Materialized view', 'Dynamic table', 'External table', 'Iceberg table')
+          AND base.value:"objectName"::STRING IS NOT NULL
+    )
+    SELECT * FROM (
+        SELECT DISTINCT
+            bo.OBJECT_NAME AS UPSTREAM_TABLE,
+            svq.VIEW_NAME AS DOWNSTREAM_TABLE
+        FROM single_view_queries svq
+        JOIN base_objects bo
+            ON bo.QUERY_ID = svq.QUERY_ID
+        LEFT JOIN direct_objects dob
+            ON dob.QUERY_ID = bo.QUERY_ID
+            AND dob.OBJECT_NAME = bo.OBJECT_NAME
+        WHERE dob.QUERY_ID IS NULL
+    )
+    {filter_condition}
+    """
+)
+
 SNOWFLAKE_COPY_HISTORY_LINEAGE = textwrap.dedent(
     """
     SELECT
