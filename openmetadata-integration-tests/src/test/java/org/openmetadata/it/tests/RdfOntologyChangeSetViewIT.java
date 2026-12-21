@@ -32,7 +32,6 @@ import java.util.Map;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.util.RdfAccessFixtures;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.TestLane;
@@ -53,14 +52,15 @@ import org.openmetadata.service.Entity;
  * A change set is a draft, read with the draft read right and with its evidence masked per reader,
  * so the knowledge graph holds none of it and its RDF view refuses every caller.
  *
- * <p>Isolated like the other {@code /v1/rdf/sparql/agent} tests ({@link AgentSparqlResourceIT},
+ * <p>Runs alone ({@link TestLane#SERIAL}) like the other {@code /v1/rdf/sparql/agent} tests ({@link
+ * AgentSparqlResourceIT},
  * {@link RdfAgentCallersIT}, {@link RdfPolicyRevocationIT}): this test calls {@link
  * RdfAccessFixtures#markProjectionReady()} and polls the shared projection over several seconds, so
  * concurrent bulk RDF imports can otherwise lag {@code rdf_live_write_queue} past {@code
  * MAX_HEALTHY_LAG_MILLIS} mid-loop and flip the projection to {@code DEGRADED}.
  */
 @Tag(TestLane.RDF)
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class RdfOntologyChangeSetViewIT extends BaseOntologyApprovalIT {
   private static final String COLUMN = "hidden_evidence_column";

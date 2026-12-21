@@ -1,7 +1,7 @@
 # Java IT shard counts end the run earliest within a runner cap, from nightly-refreshed class timings
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s); v3 2026-12-20 (the serial pool's shards are named `serial-N`); v4 2026-12-20 (a run uses at most `max_run_shards` runners, 26; the checked-in model and seeds always apply); v5 2026-12-20 (each next shard goes to the bottleneck pool; the 15-minute budget only warns)
+- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-20 (the plan warns about classes over 300 s); v3 2026-12-20 (the serial pool's shards are named `serial-N`); v4 2026-12-20 (a run uses at most `max_run_shards` runners, 26; the checked-in model and seeds always apply); v5 2026-12-20 (each next shard goes to the bottleneck pool; the 15-minute budget only warns); v6 2026-12-21 (the cap is 28: each profile gains an `rdf-serial` shard)
 - **Deciders:** Platform
 - **Guard:** `.github/scripts/tests/test_select_java_it_shard.py`,
   `.github/scripts/tests/test_refresh_java_it_timings.py`, and
@@ -40,10 +40,11 @@ predicted every shard's job within about 2 minutes.
   useful once a growing suite cannot meet it. `budget_seconds` (15 minutes) remains only as a
   warning for a shard estimated past it.
 - **A run never uses more than `max_run_shards` runners.** It is a hard cap on both CI profiles
-  together, set in the `model` section of `.github/java-tests/it-timings.json` (26, what the fixed
-  plan of 19 Dec used: 13 per profile) and overridable with `--max-run-shards`. To change it, edit
+  together, set in the `model` section of `.github/java-tests/it-timings.json` (28: the fixed plan
+  of 19 Dec used 13 per profile, and each profile's `rdf-serial` pool, the rdf classes that must run
+  alone, adds one) and overridable with `--max-run-shards`. To change it, edit
   that one value; the allocation above spreads whatever it allows by load. A cap below the
-  shards the run needs at least (one per non-empty pool, 8 today) fails the plan rather than
+  shards the run needs at least (one per non-empty pool, 10 today) fails the plan rather than
   exceeding it. Each profile's plan job computes the same split from the same timings; a nightly
   refresh landing between the two jobs' fetches can move the run one runner off its cap, which
   the next run corrects.

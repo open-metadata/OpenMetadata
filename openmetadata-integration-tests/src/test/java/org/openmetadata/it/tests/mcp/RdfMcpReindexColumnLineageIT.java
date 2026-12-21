@@ -36,7 +36,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -74,12 +73,11 @@ import org.openmetadata.service.Entity;
  * through matches real output.
  *
  * <p>Runs alone: the reindex recreates the index and so clears the shared RDF dataset that every
- * class in the {@code rdf} lane reads. It needs the RDF store, which only the {@code rdf} lane
- * starts, so it is {@code @Isolated} in that concurrent lane instead of tagged {@link
- * TestLane#SERIAL}, whose lane runs without RDF.
+ * class in the {@code rdf} lane reads. So it is tagged {@link TestLane#SERIAL} and runs in the rdf
+ * lane's isolated fork, where the RDF store stays on.
  */
 @Tag(TestLane.RDF)
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfMcpReindexColumnLineageIT extends McpTestBase {
   private static final String FIXTURE_PREFIX = "rdfmcpreindex";
@@ -141,7 +139,7 @@ public class RdfMcpReindexColumnLineageIT extends McpTestBase {
   }
 
   /** Reads the child columns the live projection holds for one parent column, through MCP. */
-  private static List<String> childColumnsProjectedFor(final String parentColumnFqn)
+  private List<String> childColumnsProjectedFor(final String parentColumnFqn)
       throws Exception {
     final String query =
         "PREFIX om: <"

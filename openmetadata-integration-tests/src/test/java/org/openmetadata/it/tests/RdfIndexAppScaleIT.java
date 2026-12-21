@@ -35,9 +35,6 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
@@ -70,8 +67,7 @@ import org.openmetadata.service.rdf.RdfRepository;
  * {@code -DrdfScaleTables=5000} and {@code -DrdfScaleWideEvery=100}.
  */
 @Tag(TestLane.RDF)
-@Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfIndexAppScaleIT {
 

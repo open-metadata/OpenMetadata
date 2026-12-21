@@ -300,7 +300,8 @@ def test_lane_membership_is_read_from_the_it_pom() -> None:
     assert planner.lane_for(by_name["SessionMultiNodeIT"]) == "multi-node"
     assert planner.lane_for(by_name["SearchIndexRetryQueueIT"]) == "retry-queue"
     assert planner.lane_for(by_name["TestCaseBulkAddAllIT"]) == "global-state"
-    assert planner.lane_for(by_name["RdfResourceIT"]) == "rdf"
+    assert planner.lane_for(by_name["RdfResourceIT"]) == "rdf-isolated"
+    assert planner.lane_for(by_name["LodResourceIT"]) == "rdf"
     assert planner.lane_for(by_name["ReindexStatsIT"]) == "search-it"
     assert planner.lane_for(by_name["TableResourceIT"]) == "parallel"
     # A scale class under tests/search carries no search-cluster tag, so search-it leaves it out.
@@ -323,9 +324,9 @@ def test_a_suite_selects_its_classes_by_path_or_by_tag() -> None:
 
 
 def test_serial_tests_run_only_in_the_isolated_fork_of_every_engine() -> None:
-    # Lanes select classes by tag: every isolated fork runs only `serial` classes (the
-    # multi-node and retry-queue lanes clear that filter and name their classes), and every
-    # concurrent fork leaves them out.
+    # Lanes select classes by tag: every isolated fork runs only `serial` classes that are not
+    # `rdf` ones (the rdf-isolated lane runs those with RDF on; the multi-node and retry-queue
+    # lanes clear that filter and name their classes), and every concurrent fork leaves them out.
     root = ET.fromstring(REPO.pom)
     ns = {"m": "http://maven.apache.org/POM/4.0.0"}
     properties = root.find("m:properties", ns)
@@ -351,7 +352,7 @@ def test_serial_tests_run_only_in_the_isolated_fork_of_every_engine() -> None:
         isolated = executions["isolated-tests"].find("m:configuration", ns)
         parallel = executions["parallel-tests"].find("m:configuration", ns)
         assert isolated.find("m:includes", ns) is None, checked[-1]
-        assert resolved(isolated.findtext("m:groups", namespaces=ns)) == {"serial"}, checked[-1]
+        assert resolved(isolated.findtext("m:groups", namespaces=ns)) == {"serial & !rdf"}, checked[-1]
         assert {"serial", "search-cluster"} <= resolved(
             parallel.findtext("m:excludedGroups", namespaces=ns)
         )
@@ -578,8 +579,8 @@ def test_every_it_command_pins_an_engine_profile_and_skips_unit_tests() -> None:
     )
 
     commands = it_commands(plan)
-    # parallel, global-state, multi-node (a multi-node RDF class), rdf and search-it
-    assert len(commands) == 5
+    # parallel, global-state, multi-node (a multi-node RDF class), rdf, rdf-isolated and search-it
+    assert len(commands) == 6
     for argv in commands:
         assert any(arg.startswith("-P") for arg in argv)
         assert "-am" in argv and "-Dfailsafe.failIfNoSpecifiedTests=false" in argv
@@ -593,7 +594,7 @@ def test_every_it_command_pins_an_engine_profile_and_skips_unit_tests() -> None:
         )
 
     assert "-DintegrationTests.lane=global-state" in command_running("SystemResourceIT")
-    assert "-DintegrationTests.lane=rdf" in command_running("RdfResourceIT")
+    assert "-DintegrationTests.lane=rdf-isolated" in command_running("RdfResourceIT")
     assert "-DintegrationTests.lane=multi-node" in command_running("RdfDisabledMarkLifecycleIT")
     assert "-DintegrationTests.lane=parallel" in command_running("TableResourceIT")
     assert "-Psearch-it" in command_running("ReindexStatsIT")

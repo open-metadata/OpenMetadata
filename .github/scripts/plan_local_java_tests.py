@@ -685,7 +685,8 @@ class Repo:
 
         A lane names comma-separated pom properties (`pomProperties`), a failsafe execution
         whose first `<includes>` lists its classes (`pomExecutionIncludes`), or the JUnit tags
-        its execution selects (`sourceTags`), read from the class annotations.
+        its execution selects, read from the class annotations: any of `sourceTags`, or every
+        one of `allSourceTags`. Lanes match in map order, so a narrower lane comes first.
         """
         lanes: dict[str, list[str]] = {}
         for lane, config in self.maven["lanes"].items():
@@ -720,6 +721,9 @@ class Repo:
                     )
                 ]
             patterns += self._classes_tagged(config.get("sourceTags", []))
+            every_tag = [set(self._classes_tagged([tag])) for tag in config.get("allSourceTags", [])]
+            if every_tag:
+                patterns += sorted(set.intersection(*every_tag))
             lanes[lane] = patterns
         return lanes
 

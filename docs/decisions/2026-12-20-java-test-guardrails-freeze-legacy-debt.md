@@ -1,7 +1,7 @@
 # Java test performance and non-flakiness guardrails freeze legacy debt and block new violations
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-20 (initial)
+- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-21 (a lock on a `SharedResourceLocks` constant is allowed; an `/v1/rdf/sparql/agent` IT runs alone through its lane tags, not `@Isolated`)
 - **Deciders:** Platform & Backend maintainers
 - **Guard:** `ServiceTestArchitectureTest`, `IntegrationTestArchitectureTest`, `TestGuardrailSupportTest`, `.github/scripts/check_java_test_guardrails.py`, `.github/scripts/tests/test_java_test_guardrails.py`
 - **Related:** ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-their-limit, PR #41113, PR #41142, PR #41143, PR #41144
@@ -41,8 +41,17 @@ test code.
      against compiled bytecode.
 
 3. **Zero-exemption invariant for `/v1/rdf/sparql/agent` ITs.** Any `*IT` class querying
-   `/v1/rdf/sparql/agent` reads global `RdfProjectionStateResolver` readiness and must be annotated
-   with `@Isolated`; this rule accepts no baseline entries.
+   `/v1/rdf/sparql/agent` reads global `RdfProjectionStateResolver` readiness and must run alone:
+   its top-level class carries `@Tag(TestLane.RDF)` and `@Tag(TestLane.SERIAL)`, which run it in
+   the `rdf-isolated` lane (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane);
+   this rule accepts no baseline entries.
+
+4. **A named shared lock is not a new violation.** `@ResourceLock` on a constant of
+   `org.openmetadata.it.util.SharedResourceLocks` passes `no_isolated_lock`: it serializes only the
+   few classes that touch that one resource, as JUnit's READ and READ_WRITE modes intend. Any other
+   lock key, `Resources.GLOBAL`, `@Isolated` and `@Execution(SAME_THREAD)` still fail; a class that
+   must run alone carries its `TestLane` tag instead. `SharedResourceLocks.java` is protected in
+   `.github/CODEOWNERS`, so a new constant gets the same review as a baseline entry.
 
 ## Consequences
 

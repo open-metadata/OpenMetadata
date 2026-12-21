@@ -34,7 +34,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
@@ -61,7 +60,6 @@ import org.slf4j.LoggerFactory;
  */
 @ExtendWith(TestNamespaceExtension.class)
 @Tag(TestLane.BENCHMARK)
-@Isolated
 class EntityCacheMemoryIT {
 
   private static final Logger LOG = LoggerFactory.getLogger(EntityCacheMemoryIT.class);

@@ -62,14 +62,18 @@ until the kit exists, the I rules say how to meet them on the shared server. Kit
   `filterByFqn`); wait for your own alert's tick (`QuietAlert.awaitScheduledTickIsOver`), never a
   quiet global stream; an SQL counter keeps only your own requests' statements.
 - I3. (R6) Do not add `@Isolated`, a GLOBAL `@ResourceLock`, `@Tag(TestLane.SERIAL)` or
-  `@Execution(SAME_THREAD)` to hide shared state.
+  `@Execution(SAME_THREAD)` to hide shared state. The guardrail
+  (ADR:2026-12-20-java-test-guardrails-freeze-legacy-debt) fails a new `@Isolated`,
+  `@Execution(SAME_THREAD)` or lock outside `SharedResourceLocks`.
 - I4. (R6, interim) A resource a few known classes share takes a named lock: a constant in
   `SharedResourceLocks`, declared READ_WRITE on every class that writes it and READ on every reader.
+  A new constant needs its code owners' review.
 - I5. (R5, interim) A class is serial only if its subject is server-wide (security config, an
   infrastructure fault, a whole-table migration, a full reindex, scheduler control, exact counts on
   the shared event stream, a server setting, a seeded default). It carries `@Tag(TestLane.SERIAL)`;
   its Javadoc and PR body name the shared state and why it cannot be scoped; only the method that
-  needs it moves to a small serial class. An RDF class keeps `@Isolated` in the `rdf` lane instead.
+  needs it moves to a small serial class. An RDF class also keeps `@Tag(TestLane.RDF)` and runs in
+  the `rdf-isolated` lane, with RDF on; a class calling `/v1/rdf/sparql/agent` must.
 - I6. (R9) No test hooks in production code: no static setter, `*ForTest` method or singleton so a
   test can swap something (U5).
 - I7. (R7, interim) Awaitility on a condition about your own entities, with an alias naming it and

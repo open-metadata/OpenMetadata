@@ -18,6 +18,23 @@
           "-DintegrationTests.lane=parallel"
         ]
       },
+      "rdf-isolated": {
+        "allSourceTags": [
+          "rdf",
+          "serial"
+        ],
+        "args": [
+          "-DintegrationTests.lane=rdf-isolated"
+        ]
+      },
+      "retry-queue": {
+        "pomProperties": [
+          "integrationTests.retryQueueTests"
+        ],
+        "args": [
+          "-DintegrationTests.lane=retry-queue"
+        ]
+      },
       "global-state": {
         "sourceTags": [
           "serial"
@@ -32,14 +49,6 @@
         ],
         "args": [
           "-DintegrationTests.lane=multi-node"
-        ]
-      },
-      "retry-queue": {
-        "pomProperties": [
-          "integrationTests.retryQueueTests"
-        ],
-        "args": [
-          "-DintegrationTests.lane=retry-queue"
         ]
       },
       "rdf": {

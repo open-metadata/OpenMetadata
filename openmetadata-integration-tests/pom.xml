@@ -36,7 +36,7 @@
          (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane). -->
     <integrationTests.parallelExcludedGroups>serial,multi-node,rdf,search-cluster,scale,benchmark,load</integrationTests.parallelExcludedGroups>
     <integrationTests.parallelGroups></integrationTests.parallelGroups>
-    <integrationTests.isolatedGroups>serial</integrationTests.isolatedGroups>
+    <integrationTests.isolatedGroups>serial &amp; !rdf</integrationTests.isolatedGroups>
     <integrationTests.multiNodeTests>SessionMultiNodeIT,SessionRedisMultiNodeIT,CredentialRevocationTwoProcessIT,RevokeWaitForPropagationIT,OpsRegenerateBotTokensIT,OpsFernetKeyRotationIT,CsvExportMultiNodeIT,RdfDisabledMarkLifecycleIT,DomainAuthContextTwoProcessIT</integrationTests.multiNodeTests>
     <integrationTests.retryQueueTests>SearchIndexRetryQueueIT</integrationTests.retryQueueTests>
     <integrationTests.enableRdf>false</integrationTests.enableRdf>
@@ -400,7 +400,7 @@
     </profile>
     <!-- One CI shard of the serial classes. select_java_it_shard.py passes the shard's classes as
          -Dit.test, so the list, not a tag, picks what runs; it holds the serial-tagged classes and
-         the few that keep @Isolated. Locally, use global-state to run every serial class. -->
+         the named retry-queue class. Locally, use global-state to run every serial class. -->
     <profile>
       <id>integration-lane-isolated</id>
       <activation>
@@ -477,6 +477,25 @@
         <integrationTests.parallelExcludedGroups>serial,multi-node,search-cluster,scale,benchmark,load</integrationTests.parallelExcludedGroups>
       </properties>
     </profile>
+    <!-- The rdf classes that must run alone (TestLane.RDF and TestLane.SERIAL): the isolated fork,
+         one class at a time, with RDF on. The rdf lane leaves them out through its serial exclusion
+         (ADR:2026-12-08-exclusive-integration-tests-run-in-the-serial-lane). -->
+    <profile>
+      <id>integration-lane-rdf-isolated</id>
+      <activation>
+        <property>
+          <name>integrationTests.lane</name>
+          <value>rdf-isolated</value>
+        </property>
+      </activation>
+      <properties>
+        <integrationTests.skipIsolated>false</integrationTests.skipIsolated>
+        <integrationTests.skipParallel>true</integrationTests.skipParallel>
+        <integrationTests.enableRdf>true</integrationTests.enableRdf>
+        <it.test>*IT</it.test>
+        <integrationTests.isolatedGroups>rdf &amp; serial</integrationTests.isolatedGroups>
+      </properties>
+    </profile>
     <!-- MySQL + Elasticsearch (default) -->
     <profile>
       <id>mysql-elasticsearch</id>
@@ -505,6 +524,7 @@
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>@{argLine} -Xmx4096m -XX:+UseG1GC</argLine>
                   <systemPropertyVariables>
+                    <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
                     <searchType>elasticsearch</searchType>
                     <searchImage>docker.elastic.co/elasticsearch/elasticsearch:9.3.0</searchImage>
@@ -609,6 +629,7 @@
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>@{argLine} -Xmx4096m -XX:+UseG1GC</argLine>
                   <systemPropertyVariables>
+                    <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
                     <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
@@ -714,6 +735,7 @@
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>@{argLine} -Xmx4096m -XX:+UseG1GC</argLine>
                   <systemPropertyVariables>
+                    <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
                     <searchType>opensearch</searchType>
                     <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
@@ -820,6 +842,7 @@
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>@{argLine} -Xmx4096m -XX:+UseG1GC</argLine>
                   <systemPropertyVariables>
+                    <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
                     <searchType>elasticsearch</searchType>
                     <searchImage>docker.elastic.co/elasticsearch/elasticsearch:9.3.0</searchImage>
@@ -924,6 +947,7 @@
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>@{argLine} -Xmx4096m -XX:+UseG1GC</argLine>
                   <systemPropertyVariables>
+                    <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
                     <searchType>opensearch</searchType>
                     <searchImage>opensearchproject/opensearch:3.10.1</searchImage>
@@ -1027,6 +1051,7 @@
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>@{argLine} -Xmx4096m -XX:+UseG1GC</argLine>
                   <systemPropertyVariables>
+                    <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>mysql</databaseType>
                     <searchType>elasticsearch</searchType>
                     <searchImage>docker.elastic.co/elasticsearch/elasticsearch:9.3.0</searchImage>
@@ -1148,6 +1173,7 @@
                   <forkedProcessTimeoutInSeconds>${integrationTests.forkTimeoutSeconds}</forkedProcessTimeoutInSeconds>
                   <argLine>@{argLine} -Xmx4096m -XX:+UseG1GC</argLine>
                   <systemPropertyVariables>
+                    <enableRdf>${integrationTests.enableRdf}</enableRdf>
                     <databaseType>postgres</databaseType>
                     <searchType>elasticsearch</searchType>
                     <searchImage>docker.elastic.co/elasticsearch/elasticsearch:9.3.0</searchImage>

@@ -43,11 +43,18 @@ DEFAULT_IT_SOURCE_ROOT = (
 DEFAULT_POM_PATH = REPO_ROOT / "openmetadata-integration-tests/pom.xml"
 DEFAULT_TIMINGS_PATH = REPO_ROOT / ".github/java-tests/it-timings.json"
 
-POOLS: tuple[str, ...] = ("parallel", "serial", "rdf", "multi-node")
-# The isolated and multi-node Maven lanes turn JUnit parallelism off: their classes run one by one.
-SERIAL_POOLS = frozenset({"serial", "multi-node"})
+POOLS: tuple[str, ...] = ("parallel", "serial", "rdf", "rdf-serial", "multi-node")
+# The isolated, rdf-isolated and multi-node Maven lanes turn JUnit parallelism off: their classes
+# run one by one.
+SERIAL_POOLS = frozenset({"serial", "rdf-serial", "multi-node"})
 # The most shards the planner gives a pool.
-MAX_SHARDS: dict[str, int] = {"parallel": 12, "serial": 8, "rdf": 4, "multi-node": 1}
+MAX_SHARDS: dict[str, int] = {
+    "parallel": 12,
+    "serial": 8,
+    "rdf": 4,
+    "rdf-serial": 2,
+    "multi-node": 1,
+}
 # A shard is added only if it ends the run's slowest shard at least this much sooner.
 MIN_SHARD_GAIN_SECONDS = 30.0
 
@@ -61,14 +68,14 @@ class PlanModel:
     parallel shard completes per wall-clock second (sum of class elapsed / test span), median
     5.6 on the same runs. budget_seconds: a shard estimated past it is reported as a warning;
     it does not size the plan.
-    max_run_shards: the hard cap on runners for every profile of one run together; 26 is what
-    the fixed plan of 19 Dec 2026 used (13 per profile).
+    max_run_shards: the hard cap on runners for every profile of one run together; 28 is the
+    fixed plan of 19 Dec 2026 (13 per profile) plus each profile's rdf-isolated shard.
     """
 
     startup_seconds: float = 240.0
     parallel_overlap: float = 5.6
     budget_seconds: float = 900.0
-    max_run_shards: int = 26
+    max_run_shards: int = 28
 
 # Maps each pool to the Maven -DintegrationTests.lane=<profile> value in pom.xml. The serial pool's
 # shards (serial-N) are named after the tag their classes carry and run the pom's isolated profile.
@@ -76,6 +83,7 @@ POOL_MAVEN_LANE: dict[str, str] = {
     "parallel": "parallel",
     "serial": "isolated",
     "rdf": "rdf",
+    "rdf-serial": "rdf-isolated",
     "multi-node": "multi-node",
 }
 
@@ -386,7 +394,9 @@ def discover_test_classes(
             pool = "serial"
             is_isolated = True
         elif "rdf" in tags or matches_any_pattern(simple_name, rel_path, rdf_pats):
-            pool = "rdf"
+            # An rdf class that must run alone keeps RDF on, so it runs in the rdf lane's own
+            # isolated fork, not in the serial lane.
+            pool = "rdf-serial" if is_isolated or "serial" in tags else "rdf"
         elif is_isolated or "serial" in tags:
             pool = "serial"
             is_isolated = True

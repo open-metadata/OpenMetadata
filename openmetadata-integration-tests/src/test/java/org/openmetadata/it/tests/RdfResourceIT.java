@@ -25,7 +25,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -69,14 +68,15 @@ import org.openmetadata.service.Entity;
  * <p>Tests verify that entities are properly stored in the RDF knowledge graph when RDF is enabled.
  * Uses the Fuseki SPARQL endpoint to verify entity creation, updates, and deletion.
  *
- * <p>Isolated in the rdf lane, pending de-isolation: its waits give the server's shared RDF live
+ * <p>Runs alone in the rdf lane's isolated fork ({@link TestLane#SERIAL}): its waits give the
+ * server's shared RDF live
  * write queue 10 seconds to deliver its own entities, which holds only while no other class's
  * writes queue ahead of them.
  *
  * <p>Migrated from: org.openmetadata.service.resources.rdf.RdfResourceTest
  */
 @Tag(TestLane.RDF)
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfResourceIT {
 

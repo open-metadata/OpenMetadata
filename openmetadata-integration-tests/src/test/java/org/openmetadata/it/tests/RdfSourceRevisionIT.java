@@ -37,9 +37,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.util.RdfTestUtils;
@@ -63,12 +60,11 @@ import org.openmetadata.service.rdf.RdfUpdater;
 
 /**
  * Writes that reach the serving graph without the live-write queue must still move the enqueued
- * watermark, or reasoning results computed before them would pass for current. Isolated, so no
- * other test records a write outside the queue while one is measured.
+ * watermark, or reasoning results computed before them would pass for current. Runs alone ({@link
+ * TestLane#SERIAL}), so no other test records a write outside the queue while one is measured.
  */
 @Tag(TestLane.RDF)
-@Execution(ExecutionMode.SAME_THREAD)
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfSourceRevisionIT {
   private static final String APP_NAME = "RdfIndexApp";

@@ -42,9 +42,6 @@ public final class SharedResourceLocks {
   /** Whether MCP answers at all: the MCP app and the MCP configuration setting. */
   public static final String MCP_AVAILABILITY = "mcpAvailability";
 
-  /** The seeded Data Consumer SPARQL grant and the latest RdfIndexApp run that gate agent SPARQL. */
-  public static final String RDF_AGENT_SPARQL_ACCESS = "rdfAgentSparqlAccess";
-
   /** The in-process {@code rdf.dereferenceableIris} setting the LOD endpoint reads. */
   public static final String RDF_DEREFERENCEABLE_IRIS = "rdfConfig:dereferenceableIris";
 

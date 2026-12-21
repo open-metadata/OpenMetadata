@@ -216,6 +216,20 @@ def test_it_scan_catches_shared_entities_base_entity_it_service_pkg_and_nested_i
         }
         """,
     )
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/RunsAloneAgentIT.java",
+        """
+        package org.openmetadata.it.tests;
+        import org.junit.jupiter.api.Tag;
+        import org.openmetadata.it.util.TestLane;
+        @Tag(TestLane.RDF)
+        @Tag(TestLane.SERIAL)
+        class RunsAloneAgentIT {
+          private static final String PATH = "/v1/rdf/sparql/agent";
+        }
+        """,
+    )
     findings, paths = guardrails.scan_it_tests(tmp_path, excluded=set())
     assert "org.openmetadata.it.tests.NewEntityIT" in findings["no_new_base_entity_it"]
     assert "org.openmetadata.it.tests.NewEntityIT" in findings["no_shared_entities"]
@@ -223,8 +237,10 @@ def test_it_scan_catches_shared_entities_base_entity_it_service_pkg_and_nested_i
         "org.openmetadata.service.leak.PackagePrivateIT"
         in findings["no_it_in_service_package"]
     )
+    # An agent caller runs alone through its lane tags; @Isolated no longer satisfies the rule.
     assert findings["rdf_agent_sparql_requires_isolation"] == {
-        "org.openmetadata.service.leak.PackagePrivateIT"
+        "org.openmetadata.service.leak.PackagePrivateIT",
+        "org.openmetadata.it.tests.IsolatedAgentIT",
     }
     baseline = {
         rule: {"org.openmetadata.service.leak.PackagePrivateIT"} for rule in findings

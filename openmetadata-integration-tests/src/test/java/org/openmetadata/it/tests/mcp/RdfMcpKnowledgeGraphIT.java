@@ -83,15 +83,13 @@ import org.slf4j.LoggerFactory;
  * output.
  *
  * <p>Tests remove the default SPARQL grant from the seeded {@code DataConsumerPolicy} and record
- * {@code RdfIndexApp} runs, and both gate every non-admin SPARQL caller, so the class holds
- * {@link SharedResourceLocks#RDF_AGENT_SPARQL_ACCESS} like every class that depends on them.
+ * {@code RdfIndexApp} runs, and both gate every non-admin SPARQL caller, so the class runs alone
+ * ({@link TestLane#SERIAL}) like every class that depends on them.
  */
 // Fully qualified: the catalog Tag entity is imported too.
 @org.junit.jupiter.api.Tag(TestLane.RDF)
+@org.junit.jupiter.api.Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
-@ResourceLock(
-    value = SharedResourceLocks.RDF_AGENT_SPARQL_ACCESS,
-    mode = ResourceAccessMode.READ_WRITE)
 @ResourceLock(value = SharedResourceLocks.MCP_AVAILABILITY, mode = ResourceAccessMode.READ)
 public class RdfMcpKnowledgeGraphIT extends McpTestBase {
   static final String BASE_URI = "https://open-metadata.org/";

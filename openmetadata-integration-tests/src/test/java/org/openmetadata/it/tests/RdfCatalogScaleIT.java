@@ -28,7 +28,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.platform.engine.discovery.DiscoverySelectors;
 import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
 import org.junit.platform.launcher.core.LauncherFactory;
@@ -51,7 +50,7 @@ import org.testcontainers.containers.wait.strategy.Wait;
 
 /** Full catalog rebuild, serving-query and interrupted-rebuild validation. Opt in explicitly. */
 @Tag(TestLane.RDF)
-@Isolated
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 @EnabledIfSystemProperty(named = "rdfCatalogScale", matches = "true")
 public class RdfCatalogScaleIT {

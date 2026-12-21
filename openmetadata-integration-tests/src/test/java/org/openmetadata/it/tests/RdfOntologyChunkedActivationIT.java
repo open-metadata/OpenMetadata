@@ -19,7 +19,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
@@ -54,8 +53,8 @@ import org.openmetadata.service.rdf.storage.RdfStorageInterface;
  * the chunk to 64 KiB), so delivery stages the graph in chunks and moves it into place.
  */
 @Tag(TestLane.RDF)
+@Tag(TestLane.SERIAL)
 @EnabledIfSystemProperty(named = "enableRdf", matches = "true")
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfOntologyChunkedActivationIT extends BaseOntologyApprovalIT {
   private static final int CLASSES = 150;

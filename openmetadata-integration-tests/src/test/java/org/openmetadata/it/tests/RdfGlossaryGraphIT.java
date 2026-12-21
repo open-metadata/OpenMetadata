@@ -35,9 +35,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
@@ -72,8 +69,7 @@ import org.slf4j.LoggerFactory;
  * <p>Runs in the rdf lane, which starts Fuseki and turns RDF on for the server.
  */
 @Tag(TestLane.RDF)
-@Isolated
-@Execution(ExecutionMode.SAME_THREAD)
+@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 public class RdfGlossaryGraphIT {
 

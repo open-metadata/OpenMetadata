@@ -27,8 +27,6 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.ResourceAccessMode;
-import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
@@ -37,7 +35,6 @@ import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.RbacPreferencesFixture.Surface;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.api.CreateBot;
 import org.openmetadata.schema.api.policies.CreatePolicy;
@@ -89,13 +86,11 @@ import org.slf4j.LoggerFactory;
  * unreadable.
  *
  * <p>Some tests remove the seeded Data Consumer SPARQL grant or record an RdfIndexApp run that
- * closes the projection, so the class holds {@link SharedResourceLocks#RDF_AGENT_SPARQL_ACCESS},
- * as does every class whose callers depend on either.
+ * closes the projection, so the class runs alone ({@link TestLane#SERIAL}), as does every class
+ * whose callers depend on either.
  */
 @Tag(TestLane.RDF)
-@ResourceLock(
-    value = SharedResourceLocks.RDF_AGENT_SPARQL_ACCESS,
-    mode = ResourceAccessMode.READ_WRITE)
+@Tag(TestLane.SERIAL)
 public class AgentSparqlResourceIT {
   private static final String AGENT_PATH = "/v1/rdf/sparql/agent";
   private static final String IMPERSONATE_HEADER = "X-Impersonate-User";

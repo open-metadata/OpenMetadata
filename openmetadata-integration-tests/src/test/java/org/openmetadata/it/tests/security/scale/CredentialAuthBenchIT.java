@@ -35,7 +35,6 @@ import java.util.function.ToDoubleFunction;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bench.BenchmarkMetrics;
 import org.openmetadata.it.tests.CredentialFixtures;
 import org.openmetadata.it.util.SqlQueryCounter;
@@ -66,7 +65,6 @@ import org.slf4j.LoggerFactory;
  * shorten the run for a smoke test; the defaults are the measured configuration.
  */
 @Tag(TestLane.SCALE)
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class CredentialAuthBenchIT {
   private static final Logger LOG = LoggerFactory.getLogger(CredentialAuthBenchIT.class);

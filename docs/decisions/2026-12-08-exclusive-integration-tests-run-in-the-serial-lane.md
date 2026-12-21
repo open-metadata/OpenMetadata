@@ -1,7 +1,7 @@
 # Exclusive integration tests run in the serial lane
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-08 (initial); v2 2026-12-15 (search-it selected by `TestTags.SEARCH_CLUSTER`, not by folder); v3 2026-12-20 (the constants class `TestTags` is renamed `TestLane`); v4 2026-12-20 (lanes are split into shards sized by a time budget; the no-shards rule is withdrawn)
+- **Revisions:** v1 2026-12-08 (initial); v2 2026-12-15 (search-it selected by `TestTags.SEARCH_CLUSTER`, not by folder); v3 2026-12-20 (the constants class `TestTags` is renamed `TestLane`); v4 2026-12-20 (lanes are split into shards sized by a time budget; the no-shards rule is withdrawn); v5 2026-12-21 (an RDF class that needs exclusive access is tagged `serial` too and runs in the `rdf-isolated` lane; no class keeps `@Isolated`)
 - **Deciders:** OpenMetadata maintainers
 - **Guard:** reviewer (`REVIEW.md`, "Flaky by construction"); the tag filters in the IT pom: `integrationTests.parallelExcludedGroups` on every `parallel-tests` execution, `integrationTests.isolatedGroups` on every `isolated-tests` execution and `groups` on the `search-it` execution
 - **Related:** #39679, ADR:2026-11-24-backend-ci-gates-integration-lanes-behind-unit-tests-and-builds-once, ADR:2026-12-19-java-it-consolidates-to-two-profiles-with-measured-time-sharding, ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings
@@ -71,3 +71,14 @@ ADR:2026-12-10-java-integration-lanes-are-out-of-the-merge-queue-until-they-fit-
 2026-12-20: Shard counts no longer follow the 15-minute budget: each next shard goes to the
 bottleneck pool, within a cap of 26 runners per run
 (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).
+
+2026-12-21: The `rdf` lane no longer keeps `@Isolated`. An RDF class that needs exclusive access
+carries `@Tag(TestLane.RDF)` and `@Tag(TestLane.SERIAL)` and runs in the `rdf-isolated` Maven lane:
+the isolated fork with RDF on, one class at a time, selecting `rdf & serial`. In CI those classes
+form the `rdf-serial` pool (`rdf-serial-N` shards); the `rdf` lane leaves them out through its
+`serial` exclusion, and the default isolated fork selects `serial & !rdf`, so the serial lane never
+runs a class without the RDF store it needs. The benchmark, scale and retry-queue classes that kept
+`@Isolated` drop it: their lanes already run one class at a time, and the retry-queue class carries
+`serial` so a run with no lane keeps it out of the concurrent fork. A class now says "run me alone"
+in one way only, its `serial` tag. The cap of 26 runners rises to 28, one `rdf-serial` shard per
+profile (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).

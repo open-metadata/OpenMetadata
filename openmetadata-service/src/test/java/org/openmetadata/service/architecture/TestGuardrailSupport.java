@@ -267,10 +267,6 @@ public final class TestGuardrailSupport {
     return current;
   }
 
-  public static boolean isAnnotatedWithIsolated(final JavaClass javaClass) {
-    return hasAnnotationNamed(javaClass.getAnnotations(), ISOLATED_ANNOTATION);
-  }
-
   private static boolean matchesTargetTest(
       final JavaClass topLevel,
       final Predicate<String> nameMatcher,

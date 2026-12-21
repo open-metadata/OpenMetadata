@@ -13,6 +13,7 @@
 
 package org.openmetadata.it.architecture;
 
+import com.tngtech.archunit.core.domain.JavaAnnotation;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import java.io.IOException;
@@ -33,6 +34,7 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.it.util.SharedResourceLocks;
+import org.openmetadata.it.util.TestLane;
 import org.openmetadata.service.architecture.TestGuardrailSupport;
 
 /**
@@ -47,6 +49,10 @@ class IntegrationTestArchitectureTest {
   private static final String BASE_ENTITY_IT = "org.openmetadata.it.tests.BaseEntityIT";
   private static final String SERVICE_PACKAGE = "org.openmetadata.service";
   private static final String RDF_AGENT_ENDPOINT = "/v1/rdf/sparql/agent";
+  private static final String TAG_ANNOTATION = "org.junit.jupiter.api.Tag";
+  private static final String TAGS_ANNOTATION = "org.junit.jupiter.api.Tags";
+  private static final String VALUE_ATTRIBUTE = "value";
+  private static final Set<String> RUNS_ALONE_WITH_RDF = Set.of(TestLane.RDF, TestLane.SERIAL);
   private static final String JAVA_EXTENSION = ".java";
   private static final Set<String> EXCLUDED =
       Set.of(IntegrationTestArchitectureTest.class.getName());
@@ -180,19 +186,34 @@ class IntegrationTestArchitectureTest {
   }
 
   @Test
-  void rdfAgentSparqlTestsMustBeIsolated() {
-    final SortedSet<String> unisolated = new TreeSet<>();
+  void rdfAgentSparqlTestsMustRunAlone() {
+    final SortedSet<String> notAlone = new TreeSet<>();
     for (final String className : findRdfAgentSparqlTestClasses()) {
-      final JavaClass javaClass = CLASSES.get(className);
-      if (!TestGuardrailSupport.isAnnotatedWithIsolated(javaClass)) {
-        unisolated.add(className);
+      if (!laneTags(CLASSES.get(className)).containsAll(RUNS_ALONE_WITH_RDF)) {
+        notAlone.add(className);
       }
     }
     TestGuardrailSupport.assertNoNewViolations(
         "rdf_agent_sparql_requires_isolation",
-        unisolated,
+        notAlone,
         Map.of(),
-        "ITs querying /v1/rdf/sparql/agent read global RdfProjectionStateResolver readiness and must be annotated with @Isolated.");
+        "ITs querying /v1/rdf/sparql/agent read global RdfProjectionStateResolver readiness, so they run alone: tag the top-level class @Tag(TestLane.RDF) and @Tag(TestLane.SERIAL).");
+  }
+
+  private static Set<String> laneTags(final JavaClass javaClass) {
+    return javaClass.getAnnotations().stream()
+        .flatMap(IntegrationTestArchitectureTest::tagValues)
+        .collect(Collectors.toSet());
+  }
+
+  private static Stream<String> tagValues(final JavaAnnotation<?> annotation) {
+    final Object value = annotation.get(VALUE_ATTRIBUTE).orElse("");
+    return switch (annotation.getRawType().getName()) {
+      case TAG_ANNOTATION -> Stream.of(String.valueOf(value));
+      case TAGS_ANNOTATION -> Arrays.stream((Object[]) value)
+          .flatMap(tag -> tagValues((JavaAnnotation<?>) tag));
+      default -> Stream.empty();
+    };
   }
 
   private static SortedSet<String> findRdfAgentSparqlTestClasses() {

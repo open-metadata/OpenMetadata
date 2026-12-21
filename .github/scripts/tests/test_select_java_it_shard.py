@@ -185,10 +185,16 @@ def test_repo_partition_covers_every_runnable_class_without_overlap() -> None:
         if shard.pool == "rdf"
         for c in shard.classes
     }
-    assert "RdfDisabledMarkLifecycleIT" not in rdf_names
-    assert "RdfResourceIT" in rdf_names
+    rdf_serial_names = {
+        c.simple_name
+        for shard in shards.values()
+        if shard.pool == "rdf-serial"
+        for c in shard.classes
+    }
+    assert "RdfDisabledMarkLifecycleIT" not in rdf_names | rdf_serial_names
     assert "LodResourceIT" in rdf_names
-    assert "AgentSparqlResourceIT" in rdf_names
+    # The rdf classes that must run alone run in the rdf lane's isolated fork, with RDF on.
+    assert {"RdfResourceIT", "AgentSparqlResourceIT"} <= rdf_serial_names
 
 
 def _timing_profiles() -> list[str]:
@@ -318,7 +324,7 @@ def test_synthetic_inheritance_comments_and_lpt_balance(tmp_path: Path) -> None:
     )
     (src / "RdfAlphaIT.java").write_text(
         "package org.openmetadata.it.tests;\n"
-        "@Isolated\n"
+        '@Tag("serial")\n'
         "class RdfAlphaIT { @Test void a() {} }\n",
         encoding="utf-8",
     )
@@ -391,7 +397,7 @@ def test_synthetic_inheritance_comments_and_lpt_balance(tmp_path: Path) -> None:
 
     shards = SELECTOR.build_all_shards(
         classes,
-        shard_counts={"parallel": 2, "serial": 2, "rdf": 2, "multi-node": 1},
+        shard_counts={"parallel": 2, "serial": 2, "rdf": 1, "rdf-serial": 1, "multi-node": 1},
     )
     assert [c.simple_name for c in shards["parallel-1"].classes] == ["SlowConcurrentIT"]
     assert [c.simple_name for c in shards["parallel-2"].classes] == ["FastConcurrentIT"]
@@ -399,10 +405,10 @@ def test_synthetic_inheritance_comments_and_lpt_balance(tmp_path: Path) -> None:
         "GlobalOneIT",
         "ChildLockedIT",
     }
-    assert {shards["rdf-1"].classes[0].simple_name, shards["rdf-2"].classes[0].simple_name} == {
-        "RdfAlphaIT",
-        "RdfBetaIT",
-    }
+    # An rdf class that must run alone gets the rdf lane's isolated fork, never the serial lane.
+    assert [c.simple_name for c in shards["rdf-1"].classes] == ["RdfBetaIT"]
+    assert [c.simple_name for c in shards["rdf-serial-1"].classes] == ["RdfAlphaIT"]
+    assert shards["rdf-serial-1"].maven_lane == "rdf-isolated"
 
 
 def test_same_stem_in_different_packages_string_comments_and_path_patterns(
@@ -641,7 +647,7 @@ def test_the_repo_plan_never_takes_more_runners_than_the_run_cap(
         assert SELECTOR.main(args) == 0
         total += len(json.loads(capsys.readouterr().out)["lanes"])
     assert total <= cap
-    assert SELECTOR.load_model(SELECTOR.DEFAULT_TIMINGS_PATH).max_run_shards == 26
+    assert SELECTOR.load_model(SELECTOR.DEFAULT_TIMINGS_PATH).max_run_shards == 28
 
 
 def test_the_run_cap_is_read_from_the_checked_in_model(

@@ -22,7 +22,6 @@ import java.util.Map;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.bench.BenchmarkMetrics;
 import org.openmetadata.it.tests.security.scale.CredentialPopulation.Principal;
 import org.openmetadata.it.util.TestLane;
@@ -50,7 +49,6 @@ import org.slf4j.LoggerFactory;
  * upper bound. Proof of work: the cached-subjects gauge equals the warmed count.
  */
 @Tag(TestLane.SCALE)
-@Isolated
 @ExtendWith(TestNamespaceExtension.class)
 class CredentialMemoryIT {
   private static final Logger LOG = LoggerFactory.getLogger(CredentialMemoryIT.class);

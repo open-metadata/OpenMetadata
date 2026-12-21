@@ -4,7 +4,7 @@
     "startup_seconds": 240.0,
     "parallel_overlap": 5.6,
     "budget_seconds": 900.0,
-    "max_run_shards": 26
+    "max_run_shards": 28
   },
   "profiles": {
     "mysql-elasticsearch": {

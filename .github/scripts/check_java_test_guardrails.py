@@ -86,7 +86,8 @@ REMEDIATIONS = {
     ),
     "rdf_agent_sparql_requires_isolation": (
         "ITs querying /v1/rdf/sparql/agent read global RdfProjectionStateResolver "
-        "readiness and must be annotated with @Isolated on the top-level class."
+        "readiness, so they run alone: tag the top-level class @Tag(TestLane.RDF) and "
+        "@Tag(TestLane.SERIAL)."
     ),
 }
 
@@ -134,7 +135,8 @@ RE_RESOURCE_LOCK_KEY = re.compile(
 RE_SHARED_LOCK_KEY = re.compile(r"^(?:[\w.]*\.)?SharedResourceLocks\.(?P<name>\w+)$")
 RE_SHARED_LOCK_CONSTANT = re.compile(r"\bstatic\s+final\s+String\s+(\w+)\s*=")
 SHARED_LOCKS_FILE = "org/openmetadata/it/util/SharedResourceLocks.java"
-RE_ISOLATED_ONLY = re.compile(r"@(?:org\.junit\.jupiter\.api\.parallel\.)?Isolated\b")
+RE_LANE_TAG = re.compile(r"@(?:org\.junit\.jupiter\.api\.)?Tag\(\s*TestLane\.([A-Z_]+)\s*\)")
+RUNS_ALONE_WITH_RDF = frozenset({"RDF", "SERIAL"})
 RE_ORDERING = re.compile(r"@(?:org\.junit\.jupiter\.api\.)?(?:TestMethodOrder|Order)\b")
 RE_SHARED_ENTITIES = re.compile(r"\bSharedEntities\b")
 RE_EXTENDS = re.compile(r"\bclass\s+(\w+)(?:<[^>{]*>)?\s+extends\s+([\w.]+)")
@@ -293,13 +295,13 @@ def has_unnamed_lock(stripped: str, named: frozenset[str]) -> bool:
     return False
 
 
-def has_top_level_isolated_annotation(stripped: str, simple_name: str) -> bool:
-    """Require @Isolated on the owning top-level class header, not on a @Nested class."""
+def has_top_level_lane_tags(stripped: str, simple_name: str, lanes: frozenset[str]) -> bool:
+    """Require the TestLane tags on the owning top-level class header, not on a @Nested class."""
     class_decl = re.search(rf"\bclass\s+{re.escape(simple_name)}\b", stripped)
     if not class_decl:
         return False
     header = stripped[: class_decl.start()]
-    return bool(RE_ISOLATED_ONLY.search(header))
+    return lanes <= set(RE_LANE_TAG.findall(header))
 
 
 def collect_base_entity_subclasses(it_root: Path) -> set[str]:
@@ -408,8 +410,8 @@ def scan_it_tests(
             findings["no_shared_entities"].add(fqcn)
         if fqcn.startswith("org.openmetadata.service."):
             findings["no_it_in_service_package"].add(fqcn)
-        if '"/v1/rdf/sparql/agent"' in raw and not has_top_level_isolated_annotation(
-            stripped, java_file.stem
+        if '"/v1/rdf/sparql/agent"' in raw and not has_top_level_lane_tags(
+            stripped, java_file.stem, RUNS_ALONE_WITH_RDF
         ):
             findings["rdf_agent_sparql_requires_isolation"].add(fqcn)
     return findings, paths

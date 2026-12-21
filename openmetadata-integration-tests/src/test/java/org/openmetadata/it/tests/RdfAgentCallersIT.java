@@ -20,9 +20,6 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
@@ -64,8 +61,7 @@ import org.openmetadata.service.rdf.RdfRepository;
  * restricted user, and that same bot acting as itself.
  */
 @Tag(TestLane.RDF)
-@Isolated
-@Execution(ExecutionMode.SAME_THREAD)
+@Tag(TestLane.SERIAL)
 class RdfAgentCallersIT {
   private static final String AGENT_PATH = "/v1/rdf/sparql/agent";
   private static final String IMPERSONATE_HEADER = "X-Impersonate-User";
