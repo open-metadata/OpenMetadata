@@ -275,14 +275,21 @@ test.describe.serial('Persona operations', () => {
       `Are you sure you want to remove ${user.responseData.name}?`
     );
 
-    const updateResponse = page.waitForResponse(`/api/v1/personas/*`);
+    const updateResponse = page.waitForResponse(
+      (response) =>
+        response.url().includes('/api/v1/personas/') &&
+        response.request().method() === 'PATCH'
+    );
 
     await page
       .locator('[data-testid="remove-confirmation-modal"]')
       .getByText('Confirm')
       .click();
 
-    await updateResponse;
+    expect((await updateResponse).ok()).toBe(true);
+    await expect(
+      page.locator(`[data-row-key="${user.responseData.name}"]`)
+    ).toHaveCount(0);
   });
 
   test('Delete persona should work properly', async ({ page }) => {
@@ -297,7 +304,7 @@ test.describe.serial('Persona operations', () => {
     );
 
     await page.click('[data-testid="confirm-button"]');
-    await deleteResponse;
+    expect((await deleteResponse).ok()).toBe(true);
 
     await page.waitForURL('**/settings/persona');
   });
@@ -765,6 +772,7 @@ test.describe.serial('Team persona setting flow', () => {
       await redirectToHomePage(dataConsumerPage);
       await testTeam.visitTeamPage(dataConsumerPage);
 
+      await expect(dataConsumerPage.getByTestId('team-persona')).toBeVisible();
       await expect(
         dataConsumerPage.getByTestId('default-edit-user-persona')
       ).not.toBeVisible();

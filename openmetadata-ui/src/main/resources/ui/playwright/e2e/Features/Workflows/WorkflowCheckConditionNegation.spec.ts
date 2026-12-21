@@ -182,6 +182,17 @@ test.describe(
       expect(
         getSavedRules(response.request().postDataJSON() as WorkflowBody)
       ).toEqual({ and: [{ '!': tagIs(TAG_FQN) }] });
+      expect(getSavedRules((await response.json()) as WorkflowBody)).toEqual({
+        and: [{ '!': tagIs(TAG_FQN) }],
+      });
+
+      const reopened = await openCheckNode(page, name);
+
+      await expect(
+        reopened
+          .getByTestId('advanced-search-operator-select')
+          .getByRole('combobox')
+      ).toHaveValue('Is Not');
     });
   }
 );
