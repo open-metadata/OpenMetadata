@@ -575,8 +575,12 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
           relation.toId(),
           metadata.getRelationType());
     }
+    final boolean recordsAuthoredType = metadata.getAuthoredRelationType() != null;
     return toOntologySemanticEdge(
-        relation, metadata, relationshipType, hasInversePartner(metadata, relationshipTypes));
+        relation,
+        metadata,
+        relationshipType,
+        !recordsAuthoredType && hasInversePartner(metadata, relationshipTypes));
   }
 
   /**
