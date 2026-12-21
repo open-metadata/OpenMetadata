@@ -300,6 +300,54 @@ class SearchIndexRetryWorkerTest {
     assertEquals("Sales", replayed.getValue().getFieldsDeleted().getFirst().getOldValue());
   }
 
+  /**
+   * Only a row whose name has the queued-refresh suffix and whose change names a rename or a deleted
+   * value is a queued chunk refresh; any other row under such a name is an ordinary retry row.
+   */
+  @Test
+  void aRowIsAQueuedChunkRefreshOnlyWhenItsChangeNamesARenameOrADeletedValue() {
+    final SearchIndexRetryWorker retryWorker =
+        new SearchIndexRetryWorker(mock(CollectionDAO.class), mock(SearchRepository.class));
+    final String id = UUID.randomUUID().toString();
+    final String queuedUnder = "Daily" + SearchRepository.QUEUED_DELETE_SUFFIX;
+    final ChangeDescription removed =
+        new ChangeDescription()
+            .withFieldsDeleted(
+                List.of(
+                    new FieldChange()
+                        .withName(SearchRepository.DELETED_CHUNK_VALUE)
+                        .withOldValue("Daily")
+                        .withNewValue(Entity.TEST_SUITE)));
+    final ChangeDescription reviewersChanged =
+        new ChangeDescription().withFieldsUpdated(List.of(new FieldChange().withName("reviewers")));
+
+    assertTrue(
+        retryWorker.isQueuedChunkRefresh(
+            queuedRow(id, queuedUnder, ChildChunkAccessRefresh.REQUEUE_REASON, removed)));
+    assertFalse(
+        retryWorker.isQueuedChunkRefresh(
+            queuedRow(id, queuedUnder, ChildChunkAccessRefresh.REQUEUE_REASON, reviewersChanged)));
+    assertFalse(
+        retryWorker.isQueuedChunkRefresh(
+            new SearchIndexRetryRecord(
+                id, queuedUnder, "bulk failure", STATUS_PENDING, Entity.TEST_SUITE, 0, null)));
+    assertFalse(
+        retryWorker.isQueuedChunkRefresh(
+            queuedRow(id, "Daily", ChildChunkAccessRefresh.REQUEUE_REASON, removed)));
+  }
+
+  private static SearchIndexRetryRecord queuedRow(
+      String id, String fqn, String reason, ChangeDescription change) {
+    return new SearchIndexRetryRecord(
+        id,
+        fqn,
+        SearchIndexRetryQueue.withPropagationContext(reason, change),
+        STATUS_PENDING,
+        Entity.TEST_SUITE,
+        0,
+        null);
+  }
+
   /** A live chunk delete the cluster refused reaches the queue, and the retry replays it. */
   @Test
   void aRetryOfAnEntityThatIsGoneRemovesItsChunks() throws Exception {

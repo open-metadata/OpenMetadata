@@ -200,7 +200,7 @@ public class SearchIndexRetryWorker implements Managed {
         completeClaim(record);
         return;
       }
-      if (SearchRepository.isQueuedChunkRefresh(record.getEntityFqn())) {
+      if (isQueuedChunkRefresh(record)) {
         replayQueuedChunkRefresh(record);
         completeClaim(record);
         return;
@@ -755,6 +755,12 @@ public class SearchIndexRetryWorker implements Managed {
    * names no entity. The refresh is replayed from the queued change alone, without resolving the
    * row: the entity may have been deleted since, or its name taken by another entity.
    */
+  boolean isQueuedChunkRefresh(SearchIndexRetryRecord record) {
+    return SearchRepository.hasQueuedChunkRefreshName(record.getEntityFqn())
+        && SearchRepository.carriesChunkRefresh(
+            SearchIndexRetryQueue.getPropagationContext(record.getFailureReason()));
+  }
+
   void replayQueuedChunkRefresh(SearchIndexRetryRecord record) {
     final String entityId = normalize(record.getEntityId());
     final ChangeDescription queued =

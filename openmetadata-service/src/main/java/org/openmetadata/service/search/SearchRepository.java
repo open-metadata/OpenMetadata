@@ -3985,8 +3985,10 @@ public class SearchRepository {
   static final String DELETED_CHUNK_VALUE = "chunkAccessValueDeleted";
 
   // A rename or delete refresh that cannot run is queued under the entity's id and its name with
-  // one of these suffixes. An entity name never contains "::", so no other row of the entity
-  // replaces the queued change, and the retry never resolves the row to an entity by that name.
+  // one of these suffixes. Entity names do not contain "::" (a test suite's name is the one type
+  // that does not say so), so no other row of the entity replaces the queued change. The retry
+  // takes a row for such a refresh only when its queued change also names a rename or a deleted
+  // value, so a row of any other kind is never replayed as one.
   static final String QUEUED_RENAME_SUFFIX = "::chunkAccessRenamed";
   static final String QUEUED_DELETE_SUFFIX = "::chunkAccessDeleted";
 
@@ -4062,9 +4064,14 @@ public class SearchRepository {
     }
   }
 
-  /** Whether a retry row was queued by a rename or delete refresh, from the name it is under. */
-  static boolean isQueuedChunkRefresh(String queuedFqn) {
+  /** Whether a retry row is under a name that a rename or delete refresh queues its change under. */
+  static boolean hasQueuedChunkRefreshName(String queuedFqn) {
     return !queuedSuffixOf(queuedFqn).isEmpty();
+  }
+
+  /** Whether a queued change names a rename or a deleted value, which a chunk refresh replays. */
+  static boolean carriesChunkRefresh(ChangeDescription change) {
+    return renamedFrom(change).isPresent() || !deletedValuesOf(change).isEmpty();
   }
 
   private static String queuedSuffixOf(String queuedFqn) {
@@ -4133,14 +4140,17 @@ public class SearchRepository {
    * named: replayed whether the deleted entity can still be read (a soft delete) or not.
    */
   void replayChunkAccessAfterDelete(QueuedUnder deleted, ChangeDescription change) {
-    final List<FieldChange> removed =
-        listOrEmpty(change == null ? null : change.getFieldsDeleted()).stream()
-            .filter(field -> DELETED_CHUNK_VALUE.equals(field.getName()))
-            .filter(field -> field.getOldValue() instanceof String)
-            .toList();
+    final List<FieldChange> removed = deletedValuesOf(change);
     if (!removed.isEmpty() && vectorServiceForChunkRefresh() != null) {
       scheduleAfterDelete(deleted, removed);
     }
+  }
+
+  private static List<FieldChange> deletedValuesOf(ChangeDescription change) {
+    return listOrEmpty(change == null ? null : change.getFieldsDeleted()).stream()
+        .filter(field -> DELETED_CHUNK_VALUE.equals(field.getName()))
+        .filter(field -> field.getOldValue() instanceof String)
+        .toList();
   }
 
   private void scheduleAfterDelete(QueuedUnder deleted, List<FieldChange> removed) {
