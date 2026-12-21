@@ -17,7 +17,7 @@ import {
   TotalOccurrences,
 } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
-import { isEmpty } from 'lodash';
+import { first, isEmpty } from 'lodash';
 import {
   lazy,
   RefObject,
@@ -36,6 +36,11 @@ import {
 import { EntityType } from '../../../../enums/entity.enum';
 import { useElementInView } from '../../../../hooks/useElementInView';
 import { useFqn } from '../../../../hooks/useFqn';
+import {
+  getIncidentStateId,
+  useIncidentHistory,
+} from '../../../../hooks/useIncidentHistory';
+import { getListTestCaseIncidentByStateId } from '../../../../rest/incidentManagerAPI';
 import {
   getTaskById,
   getTaskCounts,
@@ -222,10 +227,36 @@ const TestCaseIncidentTab = () => {
     taskList.refetch();
   };
 
+  // The page header reads the incident's status from this shared history, so
+  // publish the latest status after every transition or assignee change.
+  const incidentStateId = getIncidentStateId(selectedTask);
+  const { addStatuses } = useIncidentHistory(incidentStateId, false);
+  const publishIncidentStatus = async () => {
+    if (!incidentStateId) {
+      return;
+    }
+    try {
+      const { data } = await getListTestCaseIncidentByStateId(incidentStateId, {
+        limit: 1,
+      });
+      const latest = first(data);
+      if (latest) {
+        addStatuses([latest]);
+      }
+    } catch {
+      // The header keeps its last status; the panel already shows the change.
+    }
+  };
+
+  const handleTaskUpdated = () => {
+    refreshTasks();
+    publishIncidentStatus();
+  };
+
   // Ack and reassign keep the incident open; only a terminal status moves it
   // to the closed list, where it stays selected.
   const handleTaskResolved = (task: Task) => {
-    refreshTasks();
+    handleTaskUpdated();
     if (isTaskTerminalStatus(task.status)) {
       handleUpdateTaskFilter('close');
       setResolvedTaskId(task.id);
@@ -329,7 +360,7 @@ const TestCaseIncidentTab = () => {
             taskId={selectedTask.id}
             onCommentsChanged={refreshTasks}
             onResolved={handleTaskResolved}
-            onTaskUpdated={refreshTasks}
+            onTaskUpdated={handleTaskUpdated}
           />
         )}
       </div>

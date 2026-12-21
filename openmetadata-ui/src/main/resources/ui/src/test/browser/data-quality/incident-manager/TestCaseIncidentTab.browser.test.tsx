@@ -286,11 +286,32 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
     await expect.element(panel()).toBeVisible();
   });
 
-  test('Acknowledge keeps the incident on the open list', async () => {
+  test('Acknowledge keeps the incident on the open list and updates the header', async () => {
     let bodies: ResolveTask[] = [];
+    const newStatus = statusRecord(0, TestCaseResolutionStatusTypes.New);
+    const ackStatus = statusRecord(1, TestCaseResolutionStatusTypes.ACK);
     const tasks = await openIncidentTab((server) => {
       bodies = serveIncidentTransitions(server);
+      worker.use(
+        http.get(
+          '/api/v1/dataQuality/testCases/testCaseIncidentStatus/stateId/:stateId',
+          () => {
+            const statuses = bodies.length
+              ? [ackStatus, newStatus]
+              : [newStatus];
+
+            return HttpResponse.json({
+              data: statuses,
+              paging: { total: statuses.length },
+            });
+          }
+        )
+      );
     });
+    const headerStatus = page.getByTestId(`${TEST_CASE.name}-status`);
+
+    await expect.element(headerStatus).toHaveTextContent('New');
+
     const listReads = tasks.lists.length;
 
     await userEvent.click(panel().getByTestId('task-transition-ack'));
@@ -303,6 +324,7 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
     await expect
       .element(page.getByTestId('open-task'))
       .toHaveTextContent('1 Open');
+    await expect.element(headerStatus).toHaveTextContent('Ack');
     await expect
       .element(page.getByTestId(`inbox-task-${STATE_ID}`))
       .toBeVisible();
