@@ -49,7 +49,7 @@ import {
 } from '../../../../generated/tests/testCase';
 import { TestCaseResolutionStatus } from '../../../../generated/tests/testCaseResolutionStatus';
 import { TestSuite } from '../../../../generated/tests/testSuite';
-import { cacheInlinePermissions } from '../../../../hooks/useEntityPermissions/cacheInlinePermissions';
+import { cacheInlinePermissions } from '../../../../hooks/useEntityPermissions/cacheInlinePermissions.utils';
 import { TestCasePageTabs } from '../../../../pages/IncidentManager/IncidentManager.interface';
 import { deleteEntity } from '../../../../rest/miscAPI';
 import {

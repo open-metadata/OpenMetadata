@@ -24,7 +24,7 @@ import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { TestCaseIncidentGroup } from '../../../../generated/tests/testCaseIncidentGroup';
 import { TestCaseResolutionStatus } from '../../../../generated/tests/testCaseResolutionStatus';
 import { useDomainStore } from '../../../../hooks/useDomainStore';
-import { cacheInlinePermissions } from '../../../../hooks/useEntityPermissions/cacheInlinePermissions';
+import { cacheInlinePermissions } from '../../../../hooks/useEntityPermissions/cacheInlinePermissions.utils';
 import {
   getListTestCaseIncidentStatus,
   TestCaseIncidentStatusParams,

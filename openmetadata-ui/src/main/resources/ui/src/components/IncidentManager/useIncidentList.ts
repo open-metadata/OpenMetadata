@@ -26,7 +26,7 @@ import { Table } from '../../generated/entity/data/table';
 import { Include } from '../../generated/type/include';
 import { usePaging } from '../../hooks/paging/usePaging';
 import { useDomainStore } from '../../hooks/useDomainStore';
-import { cacheInlinePermissions } from '../../hooks/useEntityPermissions/cacheInlinePermissions';
+import { cacheInlinePermissions } from '../../hooks/useEntityPermissions/cacheInlinePermissions.utils';
 import { TestCaseIncidentStatusData } from '../../pages/IncidentManager/IncidentManager.interface';
 import { Option } from '../../pages/TasksPage/TasksPage.interface';
 import {

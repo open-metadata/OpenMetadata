@@ -17,7 +17,7 @@ import { ResourceEntity } from '../../../enums/permissions.enum';
 import { ResourcePermission } from '../../../generated/entity/policies/accessControl/resourcePermission';
 import { Operation } from '../../../generated/entity/policies/policy';
 import { TestDefinition } from '../../../generated/tests/testDefinition';
-import { cacheInlinePermissions } from '../../../hooks/useEntityPermissions/cacheInlinePermissions';
+import { cacheInlinePermissions } from '../../../hooks/useEntityPermissions/cacheInlinePermissions.utils';
 import {
   checkPermission,
   DEFAULT_ENTITY_PERMISSION,
