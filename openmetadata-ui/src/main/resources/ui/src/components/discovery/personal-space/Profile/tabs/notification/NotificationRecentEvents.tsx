@@ -120,12 +120,7 @@ function NotificationRecentEvents({
     []
   );
 
-  // Monotonic token for the most recent in-flight fetch. Each call captures
-  // its own id; a later call bumps the ref so the superseded request's
-  // `isStale()` returns true. Mirrors the `ignore`-flag guard the sibling
-  // AlertRecentEventsTab.tsx uses, but tracks the latest request via a ref so
-  // overlapping fetches started outside the [filter] effect (page navigation,
-  // page-size change) are guarded too, not just effect-driven ones.
+  // A fetch superseded by a later one (filter or page change) must not touch state.
   const latestRequestIdRef = useRef(0);
 
   const getAlertRecentEvents = useCallback(
