@@ -139,8 +139,8 @@ describe('Tests for DataAssetsHeaderUtils', () => {
     expect(JSON.stringify(assetData.extraInfo)).toContain('label.type');
     expect(JSON.stringify(assetData.extraInfo)).toContain('Regular');
 
-    expect(JSON.stringify(assetData.extraInfo)).toContain('label.usage');
-    expect(JSON.stringify(assetData.extraInfo)).toContain('getUsagePercentile');
+    // TableUsageStrip draws a table's usage, not a header property.
+    expect(JSON.stringify(assetData.extraInfo)).not.toContain('label.usage');
 
     expect(JSON.stringify(assetData.extraInfo)).toContain(
       'label.column-plural'

@@ -133,6 +133,17 @@ import {
 } from './DataAssetsHeader.utils';
 import { FollowStarIcon } from './FollowStarIcon.component';
 import { StatItem } from './StatItem.component';
+import { TableUsageStrip } from './TableUsageStrip';
+
+/** A table's usage summary when its viewer may see usage; else none, so no strip. */
+const getShownTableUsage = (
+  entityType: EntityType,
+  dataAsset: DataAssetsHeaderProps['dataAsset'],
+  showsUsage: boolean
+) =>
+  entityType === EntityType.TABLE && showsUsage
+    ? (dataAsset as Table).usageSummary
+    : undefined;
 
 // Extracted so the boolean short-circuits live in their own complexity scope
 // instead of DataAssetsHeader's render body.
@@ -1236,6 +1247,14 @@ export const DataAssetsHeader = ({
 
           {extraInfo}
         </div>
+
+        <TableUsageStrip
+          usageSummary={getShownTableUsage(
+            entityType,
+            dataAsset,
+            isCustomizedView || flags.canViewUsage
+          )}
+        />
       </div>
 
       {renderFooterOverlays()}
