@@ -649,7 +649,13 @@ public class SearchIndexRetryWorker implements Managed {
     public synchronized void missed(final String reason) {
       if (!ended) {
         ended = true;
+        // Released before the row is updated: if recording the outcome throws, the claim must stop
+        // being renewed so it goes stale and another worker replays the row. Removing it after
+        // would keep renewing a claim whose outcome was never recorded.
         heldClaims.remove(record);
+        // A QUEUE_FULL cannot follow a chunk failure: chunk work is scheduled from a page that only
+        // runs after the reconcile was accepted. After a real chunk failure the attempt is counted
+        // on purpose.
         if (chunkFailed) {
           recordCountedFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON);
         } else {
