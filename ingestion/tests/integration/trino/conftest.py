@@ -352,7 +352,7 @@ def create_service_request(trino_container):
         connection=DatabaseConnection(
             config=TrinoConnection(
                 username=trino_container.user,
-                hostPort="localhost:" + trino_container.get_exposed_port(trino_container.port),
+                hostPort=f"localhost:{trino_container.get_exposed_port(trino_container.port)}",
                 catalog="minio",
                 connectionArguments={"http_scheme": "http"},
             )
