@@ -12,9 +12,14 @@
 """Test Redshift Utils"""
 
 import unittest
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
+import pytest
+from sqlalchemy_redshift.dialect import FOREIGN_KEY_RE, RedshiftDialect
+
 from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
+from metadata.ingestion.source.database.redshift.metadata import RedshiftSource
 from metadata.ingestion.source.database.redshift.utils import (
     _get_all_relation_info,
     _get_args_and_kwargs,
@@ -506,6 +511,36 @@ class TestRedshiftExternalTableTypeMapping(unittest.TestCase):
                     expected_om_type,
                     f"'{external_type}' resolved to {resolved}, expected {expected_om_type}",
                 )
+
+
+@pytest.mark.parametrize(
+    ("target", "table_name"),
+    [
+        ("parent", "parent"),
+        ("public.parent", "parent"),
+        ('public."my.parent"', "my.parent"),
+        ('public."a""b"', 'a"b'),
+        ('public."."', "."),
+        ('public.""""', '"'),
+    ],
+)
+def test_foreign_key_reflects_raw_target_table_name(target, table_name):
+    source = SimpleNamespace(engine=SimpleNamespace(dialect=RedshiftDialect()))
+    (foreign_key,) = RedshiftSource._extract_fkeys(
+        source,
+        {
+            "key": "fk_child_parent",
+            "condef": f"FOREIGN KEY (parent_id) REFERENCES {target}(id)",
+            "database": "test_db",
+        },
+    )
+
+    assert foreign_key["referred_table"] == table_name
+
+
+@pytest.mark.parametrize("target", ["", "public.", "db.public.parent"])
+def test_foreign_key_regex_rejects_missing_or_overqualified_targets(target):
+    assert FOREIGN_KEY_RE.match(f"FOREIGN KEY (parent_id) REFERENCES {target}(id)") is None
 
 
 if __name__ == "__main__":
