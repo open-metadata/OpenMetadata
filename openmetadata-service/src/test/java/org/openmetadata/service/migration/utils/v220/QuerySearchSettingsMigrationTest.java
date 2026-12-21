@@ -40,7 +40,6 @@ class QuerySearchSettingsMigrationTest {
 
     assertEquals(List.of("name", "query"), values(searchFields(stored), "field"));
     assertEquals(7.0, searchFields(stored).get(1).path("boost").asDouble());
-    assertEquals(List.of("query", "name"), values(allowedFields(stored), "name"));
     assertFalse(QuerySearchSettingsMigration.pointAtSqlText(stored));
   }
 
@@ -83,10 +82,6 @@ class QuerySearchSettingsMigrationTest {
 
   private static JsonNode searchFields(final JsonNode settings) {
     return settings.path("assetTypeConfigurations").get(1).path("searchFields");
-  }
-
-  private static JsonNode allowedFields(final JsonNode settings) {
-    return settings.path("allowedFields").get(0).path("fields");
   }
 
   private static List<String> values(final JsonNode fields, final String key) {

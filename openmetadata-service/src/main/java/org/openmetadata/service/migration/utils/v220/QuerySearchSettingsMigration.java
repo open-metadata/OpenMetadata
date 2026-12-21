@@ -49,10 +49,6 @@ public final class QuerySearchSettingsMigration {
   private static final String ASSET_TYPE = "assetType";
   private static final String SEARCH_FIELDS = "searchFields";
   private static final String FIELD = "field";
-  private static final String ALLOWED_FIELDS = "allowedFields";
-  private static final String ENTITY_TYPE = "entityType";
-  private static final String FIELDS = "fields";
-  private static final String NAME = "name";
 
   private static final String SELECT_SETTINGS =
       "SELECT json FROM openmetadata_settings WHERE configType = :configType";
@@ -85,44 +81,33 @@ public final class QuerySearchSettingsMigration {
     }
   }
 
+  /** Only the search fields: the server replaces the stored allowedFields on every start. */
   static boolean pointAtSqlText(final ObjectNode settings) {
-    final boolean searchFieldsChanged =
-        replaceFields(
-            queryEntry(settings, ASSET_TYPE_CONFIGURATIONS, ASSET_TYPE, SEARCH_FIELDS), FIELD);
-    final boolean allowedFieldsChanged =
-        replaceFields(queryEntry(settings, ALLOWED_FIELDS, ENTITY_TYPE, FIELDS), NAME);
-    return searchFieldsChanged || allowedFieldsChanged;
-  }
-
-  private static JsonNode queryEntry(
-      final ObjectNode settings,
-      final String arrayName,
-      final String keyName,
-      final String fieldsName) {
-    return settings
-        .path(arrayName)
-        .valueStream()
-        .filter(entry -> QUERY.equals(entry.path(keyName).asText()))
-        .findFirst()
-        .map(entry -> entry.path(fieldsName))
-        .orElse(null);
+    return replaceFields(
+        settings
+            .path(ASSET_TYPE_CONFIGURATIONS)
+            .valueStream()
+            .filter(entry -> QUERY.equals(entry.path(ASSET_TYPE).asText()))
+            .findFirst()
+            .map(entry -> entry.path(SEARCH_FIELDS))
+            .orElse(null));
   }
 
   /** Renames {@code queryText} to {@code query} unless already present; drops unmapped fields. */
-  private static boolean replaceFields(final JsonNode fields, final String key) {
+  private static boolean replaceFields(final JsonNode fields) {
     boolean changed = false;
     if (fields instanceof ArrayNode array) {
       final boolean hasQuery =
-          array.valueStream().anyMatch(field -> QUERY.equals(field.path(key).asText()));
+          array.valueStream().anyMatch(field -> QUERY.equals(field.path(FIELD).asText()));
       final Iterator<JsonNode> it = array.iterator();
       while (it.hasNext()) {
         final JsonNode field = it.next();
-        final String name = field.path(key).asText();
+        final String name = field.path(FIELD).asText();
         if (UNMAPPED_FIELDS.contains(name) || OLD_FIELD.equals(name) && hasQuery) {
           it.remove();
           changed = true;
         } else if (OLD_FIELD.equals(name) && field instanceof ObjectNode object) {
-          object.put(key, QUERY);
+          object.put(FIELD, QUERY);
           changed = true;
         }
       }
