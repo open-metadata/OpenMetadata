@@ -2,6 +2,7 @@ package org.openmetadata.service.search;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -18,12 +19,16 @@ import jakarta.json.JsonObject;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.io.StringReader;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.openmetadata.schema.search.SearchRequest;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedFieldQuery;
 import org.openmetadata.service.search.InheritedFieldEntitySearch.InheritedFieldResult;
 import org.openmetadata.service.security.listaccess.AccessScope;
@@ -152,6 +157,95 @@ class DefaultInheritedFieldEntitySearchTest {
     // Then: Should return fallback instead of throwing exception
     assertEquals(0, result.total());
     assertEquals(0, result.entities().size());
+  }
+
+  @Test
+  void visitsAssetsFromSuccessiveSearchCursors() throws IOException {
+    final UUID first = UUID.randomUUID();
+    final UUID second = UUID.randomUUID();
+    final List<EntityReference> assets = new ArrayList<>();
+    when(searchGateway.search(any(), eq(SYSTEM_SCOPE)))
+        .thenAnswer(
+            invocation -> {
+              final SearchRequest request = invocation.getArgument(0);
+              final List<Object> cursor = request.getSearchAfter();
+              if (cursor.isEmpty()) {
+                return cursorPage(first);
+              }
+              if (cursor.equals(List.of(first.toString(), "asset"))) {
+                return cursorPage(second);
+              }
+              assertEquals(List.of(second.toString(), "asset"), cursor);
+              return Response.ok("{\"hits\":{\"hits\":[]}}").build();
+            });
+
+    inheritedFieldSearch.forEachEntityPage(
+        InheritedFieldQuery.forDataProduct(UUID.randomUUID().toString(), 0, 1), assets::addAll);
+
+    assertEquals(List.of(first, second), assets.stream().map(EntityReference::getId).toList());
+  }
+
+  @Test
+  void propagatesFirstPageSearchFailures() throws IOException {
+    final List<EntityReference> assets = new ArrayList<>();
+    when(searchGateway.search(any(), eq(SYSTEM_SCOPE)))
+        .thenThrow(new IOException("Search unavailable"));
+
+    final IOException failure =
+        assertThrows(
+            IOException.class,
+            () ->
+                inheritedFieldSearch.forEachEntityPage(
+                    InheritedFieldQuery.forDataProduct(UUID.randomUUID().toString(), 0, 100),
+                    assets::addAll));
+    assertEquals("Search unavailable", failure.getMessage());
+    assertTrue(assets.isEmpty());
+  }
+
+  @Test
+  void rejectsPartialSearchResponsesBeforeVisitingAssets() throws IOException {
+    final List<EntityReference> assets = new ArrayList<>();
+    when(searchGateway.search(any(), eq(SYSTEM_SCOPE)))
+        .thenReturn(Response.ok("{\"_shards\":{\"failed\":1},\"hits\":{\"hits\":[]}}").build());
+
+    assertThrows(
+        IOException.class,
+        () ->
+            inheritedFieldSearch.forEachEntityPage(
+                InheritedFieldQuery.forDataProduct(UUID.randomUUID().toString(), 0, 100),
+                assets::addAll));
+    assertTrue(assets.isEmpty());
+  }
+
+  @Test
+  void visitsLaterPagesAndReportsUnmappableHits() throws IOException {
+    final UUID validId = UUID.randomUUID();
+    final List<EntityReference> assets = new ArrayList<>();
+    final Response invalidPage =
+        Response.ok("{\"hits\":{\"hits\":[{\"sort\":[\"bad-id\",\"asset\"]}]}}").build();
+    when(searchGateway.search(any(), eq(SYSTEM_SCOPE)))
+        .thenReturn(
+            invalidPage, cursorPage(validId), Response.ok("{\"hits\":{\"hits\":[]}}").build());
+
+    final IOException failure =
+        assertThrows(
+            IOException.class,
+            () ->
+                inheritedFieldSearch.forEachEntityPage(
+                    InheritedFieldQuery.forDataProduct(UUID.randomUUID().toString(), 0, 1),
+                    assets::addAll));
+    assertEquals("Unmappable inherited asset references: 1", failure.getMessage());
+    assertEquals(List.of(validId), assets.stream().map(EntityReference::getId).toList());
+  }
+
+  private static Response cursorPage(final UUID id) {
+    return Response.ok(
+            """
+            {"hits":{"hits":[{"_source":{"id":"%1$s","entityType":"table","name":"asset"},
+                              "sort":["%1$s","asset"]}]}}
+            """
+                .formatted(id))
+        .build();
   }
 
   @Test

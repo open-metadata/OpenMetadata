@@ -2,7 +2,7 @@ package org.openmetadata.service.jdbi3;
 
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
-import java.util.List;
+import java.io.IOException;
 import java.util.function.Consumer;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
@@ -113,35 +113,20 @@ public final class DataContractInheritedResultsCleanup {
     } while (after != null);
   }
 
-  static void forEachAssetOf(EntityReference dataProductRef, Consumer<EntityInterface<?>> action) {
-    DataProductRepository dataProducts =
+  private static void forEachAssetOf(
+      final EntityReference dataProductRef, final Consumer<EntityInterface<?>> action) {
+    final DataProductRepository dataProducts =
         (DataProductRepository) Entity.getEntityRepository(Entity.DATA_PRODUCT);
-    int offset = 0;
-    int total = 0;
-    while (true) {
-      ResultList<EntityReference> result =
-          dataProducts.getDataProductAssets(dataProductRef.getId(), PAGE_SIZE, offset);
-      List<EntityReference> page = result.getData();
-      int pageTotal = result.getPaging() != null ? result.getPaging().getTotal() : 0;
-      if (pageTotal > 0) {
-        total = pageTotal;
-      }
-      if (nullOrEmpty(page)) {
-        if (offset < total) {
-          LOG.warn(
-              "Data Product {}: stopped paging at offset {} of {} assets; "
-                  + "search returned an empty page before the total was consumed",
-              dataProductRef.getFullyQualifiedName(),
-              offset,
-              total);
-        }
-        break;
-      }
-      page.stream().map(DataContractInheritedResultsCleanup::loadAsset).forEach(action);
-      offset += PAGE_SIZE;
-      if (offset >= total) {
-        break;
-      }
+    try {
+      dataProducts.forEachAssetPage(
+          dataProductRef.getId(),
+          page ->
+              page.stream().map(DataContractInheritedResultsCleanup::loadAsset).forEach(action));
+    } catch (IOException e) {
+      LOG.error(
+          "Failed to finish contract cleanup for Data Product {}",
+          dataProductRef.getFullyQualifiedName(),
+          e);
     }
   }
 
