@@ -10,15 +10,20 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import React, { useCallback } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import { EntityTabs } from '../../../enums/entity.enum';
+import { getTaskById } from '../../../rest/tasksAPI';
 import EntityLink from '../../../utils/EntityLink';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import {
   ActivityFeedTabProps,
   ActivityFeedTabs,
 } from '../../ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
+import { isTaskAboutEntity } from '../../ActivityFeed/ActivityFeedTab/ActivityFeedTab.utils';
+import Loader from '../../common/Loader/Loader';
+import { useLinkedTaskId } from '../../discovery/personal-space/InboxPage/useLinkedTaskId';
+import { INBOX_TASK_ID_PARAM } from '../../discovery/personal-space/personalSpace.constants';
 import ActivityFeed, { ActivityFeedView } from './ActivityFeed';
 import { useActivityDatePresetParam } from './useActivityDatePresetParam';
 import { useTaskStatusParam } from './useTaskStatusParam';
@@ -51,6 +56,60 @@ const ActivityFeedEntityTab: React.FC<ActivityFeedEntityTabProps> = ({
   const view: ActivityFeedView =
     subTab === ActivityFeedTabs.TASKS ? 'tasks' : 'activity';
 
+  // The task queue opens whatever `?taskId=` names, so a link to another
+  // asset's task would show it inside this one. The queue mounts only once the
+  // linked task proves to be about this entity; otherwise the link is dropped.
+  const linkedTaskId = useLinkedTaskId();
+  // Keyed by entity too: the same task id on another asset's page is checked again.
+  const [verifiedLink, setVerifiedLink] = useState<string>();
+  const linkKey = `${entityLink}|${linkedTaskId}`;
+  const isVerifyingLinkedTask =
+    view === 'tasks' && linkedTaskId !== undefined && verifiedLink !== linkKey;
+  useEffect(() => {
+    if (!isVerifyingLinkedTask || !linkedTaskId) {
+      return undefined;
+    }
+    let isCurrent = true;
+    const dropLink = () => {
+      const params = new URLSearchParams(search);
+      params.delete(INBOX_TASK_ID_PARAM);
+      navigate({ search: params.toString() }, { replace: true });
+    };
+    getTaskById(linkedTaskId, { fields: 'about' })
+      .then(({ data }) => {
+        if (!isCurrent) {
+          return;
+        }
+        if (
+          isTaskAboutEntity(
+            data,
+            EntityLink.getEntityType(entityLink),
+            EntityLink.getEntityFqn(entityLink)
+          )
+        ) {
+          setVerifiedLink(linkKey);
+        } else {
+          dropLink();
+        }
+      })
+      .catch(() => {
+        if (isCurrent) {
+          dropLink();
+        }
+      });
+
+    return () => {
+      isCurrent = false;
+    };
+  }, [
+    isVerifyingLinkedTask,
+    linkedTaskId,
+    linkKey,
+    entityLink,
+    search,
+    navigate,
+  ]);
+
   const handleViewChange = useCallback(
     (next: ActivityFeedView) =>
       navigate(
@@ -75,6 +134,10 @@ const ActivityFeedEntityTab: React.FC<ActivityFeedEntityTabProps> = ({
     onUpdateEntityDetails?.();
     onFeedUpdate();
   }, [onUpdateEntityDetails, onFeedUpdate]);
+
+  if (isVerifyingLinkedTask) {
+    return <Loader />;
+  }
 
   return (
     <ActivityFeed

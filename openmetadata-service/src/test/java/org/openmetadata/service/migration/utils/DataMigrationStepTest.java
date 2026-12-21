@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.service.jdbi3.MigrationDAO;
+import org.openmetadata.service.migration.utils.v210.ConversationMigration;
 
 class DataMigrationStepTest {
 
@@ -74,5 +75,19 @@ class DataMigrationStepTest {
         DataMigrationStep.markerFor("2.1.0", STEP),
         DataMigrationStep.markerFor("2.1.1", STEP),
         "SERVER_MIGRATION_SQL_LOGS keys on the marker alone, so it must include the version");
+  }
+
+  @Test
+  void conversationCutoverIsSkippedOnReRunWhenItsMarkerIsAlreadyRecorded() {
+    String marker = DataMigrationStep.markerFor(VERSION, ConversationMigration.STEP_NAME);
+    when(migrationDAO.getSqlQuery(VERSION, marker))
+        .thenReturn("-- data migration step " + ConversationMigration.STEP_NAME);
+
+    DataMigrationStep.runOnce(
+        migrationDAO, VERSION, ConversationMigration.STEP_NAME, runs::incrementAndGet);
+
+    assertEquals(
+        0, runs.get(), "the conversation cutover must not re-run once its marker is recorded");
+    verify(migrationDAO, never()).upsertServerMigrationSQL(anyString(), anyString(), anyString());
   }
 }

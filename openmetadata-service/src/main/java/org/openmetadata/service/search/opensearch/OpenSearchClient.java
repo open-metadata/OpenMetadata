@@ -20,6 +20,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.BiFunction;
 import java.util.stream.Collectors;
 import javax.net.ssl.SSLContext;
 import lombok.Getter;
@@ -62,6 +63,8 @@ import org.openmetadata.service.search.SearchHealthStatus;
 import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchResultListMapper;
 import org.openmetadata.service.search.SearchSortFilter;
+import org.openmetadata.service.search.lineage.LineageVisibility;
+import org.openmetadata.service.search.lineage.RedisLineageGraphCache;
 import org.openmetadata.service.search.nlq.NLQService;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryBuilderFactory;
 import org.openmetadata.service.search.opensearch.queries.OpenSearchQueryDsl;
@@ -421,9 +424,23 @@ public class OpenSearchClient implements SearchClient {
     return ensureLineageBuilder().searchLineage(lineageRequest);
   }
 
+  @Override
+  public LineageVisibility.Graph searchScopedLineageGraph(
+      SearchLineageRequest request,
+      BiFunction<SearchLineageResult, Set<String>, LineageVisibility> resolveVisibility)
+      throws IOException {
+    return ensureLineageBuilder().searchScopedLineageGraph(request, resolveVisibility);
+  }
+
   public SearchLineageResult searchLineageWithDirection(SearchLineageRequest lineageRequest)
       throws IOException {
     return ensureLineageBuilder().searchLineageWithDirection(lineageRequest);
+  }
+
+  @Override
+  public SearchLineageResult walkLineage(SearchLineageRequest request, int nodeLimit)
+      throws IOException {
+    return ensureLineageBuilder().walkLineage(request, nodeLimit);
   }
 
   @Override
@@ -457,9 +474,21 @@ public class OpenSearchClient implements SearchClient {
   }
 
   @Override
+  public LineagePaginationInfo getLineagePaginationInfo(
+      SearchLineageRequest counted, LineageVisibility visibility) throws IOException {
+    return ensureLineageBuilder().getLineagePaginationInfo(counted, visibility);
+  }
+
+  @Override
   public SearchLineageResult searchLineageByEntityCount(EntityCountLineageRequest request)
       throws IOException {
     return ensureLineageBuilder().searchLineageByEntityCount(request);
+  }
+
+  @Override
+  public SearchLineageResult searchLineageByEntityCount(
+      EntityCountLineageRequest request, LineageVisibility visibility) throws IOException {
+    return ensureLineageBuilder().searchLineageByEntityCount(request, visibility);
   }
 
   @Override
@@ -490,10 +519,12 @@ public class OpenSearchClient implements SearchClient {
 
   @Override
   public void invalidateLineageCache(String fqn) {
-    if (lineageGraphBuilder == null) {
-      return;
+    OSLineageGraphBuilder builder = lineageGraphBuilder;
+    if (builder != null) {
+      builder.invalidateLineageCacheForFqn(fqn);
+    } else {
+      RedisLineageGraphCache.invalidator().invalidate(null, null, fqn);
     }
-    lineageGraphBuilder.invalidateLineageCacheForFqn(fqn);
   }
 
   @Override

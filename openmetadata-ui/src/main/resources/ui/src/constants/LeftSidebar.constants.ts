@@ -20,6 +20,7 @@ import {
   Column,
   Compass03,
   ContextCenter,
+  CpuChip01,
   DataContract,
   DataObservability,
   DataProduct,
@@ -162,6 +163,13 @@ export const SIDEBAR_LIST: Array<LeftSidebarItem> = [
         dataTestId: `app-bar-item-${SidebarItem.DATA_PRODUCT}`,
       },
     ],
+  },
+  {
+    key: ROUTES.AI_REGISTRY,
+    title: 'label.ai-registry',
+    redirect_url: ROUTES.AI_REGISTRY,
+    icon: CpuChip01,
+    dataTestId: `app-bar-item-${SidebarItem.AI_REGISTRY}`,
   },
   {
     key: 'governance',

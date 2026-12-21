@@ -19,6 +19,8 @@ import org.apache.commons.csv.CSVParser;
 import org.apache.commons.csv.CSVPrinter;
 import org.apache.commons.csv.CSVRecord;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -27,6 +29,7 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.CsvJobClient;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
 import org.openmetadata.it.util.GovernanceWorkflowActions;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreateDatabase;
@@ -83,6 +86,33 @@ public class DatabaseSchemaResourceIT extends BaseEntityIT<DatabaseSchema, Creat
     supportsDataContract = true;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE =
+      new TestNamespace("DatabaseSchemaResourceIT");
+  private static volatile Database sharedDatabase;
+
+  @BeforeAll
+  static void createSharedDatabase() {
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+    sharedDatabase =
+        Databases.create()
+            .name(CLASS_NAMESPACE.prefix("database"))
+            .in(service.getFullyQualifiedName())
+            .execute();
+  }
+
+  @AfterAll
+  static void deleteSharedDatabase() {
+    sharedDatabase = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private Database resolveDatabase(TestNamespace ns) {
+    Database database = sharedDatabase;
+    return database != null && ns.belongsTo(DatabaseSchemaResourceIT.class)
+        ? database
+        : createDatabase(ns, DatabaseServiceTestFactory.createPostgres(ns));
+  }
+
   // Store last created schema for import/export tests
   private DatabaseSchema lastCreatedSchema;
 
@@ -92,12 +122,9 @@ public class DatabaseSchemaResourceIT extends BaseEntityIT<DatabaseSchema, Creat
 
   @Override
   protected CreateDatabaseSchema createMinimalRequest(TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    Database database = createDatabase(ns, service);
-
     CreateDatabaseSchema request = new CreateDatabaseSchema();
     request.setName(ns.prefix("schema"));
-    request.setDatabase(database.getFullyQualifiedName());
+    request.setDatabase(resolveDatabase(ns).getFullyQualifiedName());
     request.setDescription("Test schema created by integration test");
 
     return request;
@@ -105,12 +132,9 @@ public class DatabaseSchemaResourceIT extends BaseEntityIT<DatabaseSchema, Creat
 
   @Override
   protected CreateDatabaseSchema createRequest(String name, TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    Database database = createDatabase(ns, service);
-
     CreateDatabaseSchema request = new CreateDatabaseSchema();
     request.setName(name);
-    request.setDatabase(database.getFullyQualifiedName());
+    request.setDatabase(resolveDatabase(ns).getFullyQualifiedName());
 
     return request;
   }

@@ -316,4 +316,18 @@ describe('lineageAPI', () => {
       }),
     });
   });
+
+  it('searchLineageNodes forwards an AbortSignal when provided', async () => {
+    mockPost.mockResolvedValue({ data: { aggregations: {} } });
+    const controller = new AbortController();
+    const scope = { fqn: 'svc.root', upstreamDepth: 1, downstreamDepth: 2 };
+
+    await searchLineageNodes(scope, 'view', undefined, controller.signal);
+
+    expect(mockPost).toHaveBeenCalledWith(
+      '/lineage/aggregate',
+      expect.any(Object),
+      { signal: controller.signal }
+    );
+  });
 });

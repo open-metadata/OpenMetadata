@@ -192,6 +192,14 @@
     "TableResourceIT",
     "UserResourceIT",
     "GlossaryTermResourceIT",
+    "GlossaryTermBatchIT",
+    "GlossaryTermHierarchyIT",
+    "GlossaryTermRelatedTermsIT",
+    "GlossaryTermFieldsIT",
+    "GlossaryTermSearchIT",
+    "GlossaryTermAssetCountsIT",
+    "GlossaryTermBulkAssetTaggingIT",
+    "GlossaryTermDeleteAndRenameIT",
     "ConfigResourceIT",
     "SeedDataPresenceIT"
   ],
@@ -710,6 +718,7 @@
         "openmetadata-spec/src/main/resources/json/schema/api/data/loadGlossary.json",
         "openmetadata-spec/src/main/resources/json/schema/api/data/updateTermRelation.json",
         "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/Glossary*IT.java",
+        "openmetadata-integration-tests/src/test/java/org/openmetadata/it/tests/GlossaryTermITSupport.java",
         "openmetadata-service/src/test/java/org/openmetadata/service/glossary/**"
       ],
       "tests": [
@@ -864,6 +873,7 @@
       ],
       "tests": [
         "*Task*IT",
+        "AIRegistry*IT",
         "*Activity*IT",
         "*Announcement*IT",
         "*Feed*IT",
@@ -1323,6 +1333,7 @@
       "name": "it-harness",
       "description": "The IT harness and its own tests.",
       "sources": [
+        "openmetadata-integration-tests/src/test/java/org/openmetadata/it/architecture/**",
         "openmetadata-integration-tests/src/test/java/org/openmetadata/it/bootstrap/**",
         "openmetadata-integration-tests/src/test/java/org/openmetadata/it/server/**",
         "openmetadata-integration-tests/src/test/java/org/openmetadata/it/util/**",
@@ -1334,6 +1345,7 @@
         "openmetadata-integration-tests/src/test/resources/**"
       ],
       "tests": [
+        "org/openmetadata/it/architecture/*Test.java",
         "org/openmetadata/it/bench/*Test.java",
         "org/openmetadata/it/bootstrap/*Test.java",
         "org/openmetadata/it/factories/*Test.java",
