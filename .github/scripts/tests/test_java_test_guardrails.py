@@ -285,6 +285,76 @@ def test_it_lock_on_a_named_shared_resource_is_allowed_and_any_other_lock_is_not
     }
 
 
+def test_it_shared_resource_locks_are_a_closed_list(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "org/openmetadata/it/util/SharedResourceLocks.java",
+        """
+        package org.openmetadata.it.util;
+        public final class SharedResourceLocks {
+          public static final String ROLE_POLICIES = "role:policies";
+          public static final String NEW_RESOURCE = "new:resource";
+        }
+        """,
+    )
+    findings, paths = guardrails.scan_it_tests(tmp_path, excluded=set())
+    assert findings["shared_resource_locks"] == {"ROLE_POLICIES", "NEW_RESOURCE"}
+
+    errors = guardrails.compare_against_baseline(
+        findings,
+        {"shared_resource_locks": {"ROLE_POLICIES"}},
+        paths,
+        "openmetadata-integration-tests",
+        repo_root=tmp_path,
+    )
+    assert len(errors) == 1
+    assert "NEW_RESOURCE" in errors[0] and "SharedResourceLocks.java" in errors[0]
+
+
+def test_it_scan_sees_a_nested_generic_bound_and_an_inherited_shared_entities_accessor(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/BaseEntityIT.java",
+        """
+        package org.openmetadata.it.tests;
+        public abstract class BaseEntityIT<T, K> {
+          protected SharedEntities shared() { return null; }
+        }
+        """,
+    )
+    # A bound with its own type argument once hid the extends clause behind it.
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/BaseServiceIT.java",
+        """
+        package org.openmetadata.it.tests;
+        public abstract class BaseServiceIT<T extends EntityInterface<?>, K extends CreateEntity>
+            extends BaseEntityIT<T, K> {}
+        """,
+    )
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/NewServiceIT.java",
+        """
+        package org.openmetadata.it.tests;
+        public class NewServiceIT extends BaseServiceIT<Service, CreateService> {
+          void t() {
+            useTag(shared().PII_SENSITIVE_TAG_LABEL);
+          }
+        }
+        """,
+    )
+    findings, _ = guardrails.scan_it_tests(tmp_path, excluded=set())
+    new_service = "org.openmetadata.it.tests.NewServiceIT"
+    assert {new_service, "org.openmetadata.it.tests.BaseServiceIT"} <= findings[
+        "no_new_base_entity_it"
+    ]
+    # NewServiceIT never names SharedEntities: it reaches it through the inherited shared().
+    assert new_service in findings["no_shared_entities"]
+
+
 def test_mutable_static_field_matcher_is_linear_on_adversarial_input() -> None:
     adversarial = "public" + "\t\tpublic" * 500 + "\n"
     start = time.monotonic()

@@ -54,6 +54,7 @@ class IntegrationTestArchitectureTest {
   private static final String VALUE_ATTRIBUTE = "value";
   private static final Set<String> RUNS_ALONE_WITH_RDF = Set.of(TestLane.RDF, TestLane.SERIAL);
   private static final String JAVA_EXTENSION = ".java";
+  private static final String SHARED_RESOURCE_LOCKS_RULE = "shared_resource_locks";
   private static final Set<String> EXCLUDED =
       Set.of(IntegrationTestArchitectureTest.class.getName());
   private static final JavaClasses CLASSES =
@@ -80,6 +81,7 @@ class IntegrationTestArchitectureTest {
     current.put(
         "no_thread_sleep", TestGuardrailSupport.classesCallingSleep(CLASSES, IT_NAMES, EXCLUDED));
     current.put("no_isolated_lock", classesWithUnnamedLocks());
+    current.put(SHARED_RESOURCE_LOCKS_RULE, sharedResourceLockNames());
     current.put(
         "no_test_ordering",
         TestGuardrailSupport.classesWithTestOrdering(CLASSES, IT_NAMES, EXCLUDED));
@@ -124,12 +126,29 @@ class IntegrationTestArchitectureTest {
         CLASSES, IT_NAMES, EXCLUDED, namedSharedResources());
   }
 
+  @Test
+  void sharedResourceLocksStayAClosedList() {
+    TestGuardrailSupport.assertNoNewViolations(
+        SHARED_RESOURCE_LOCKS_RULE,
+        sharedResourceLockNames(),
+        BASELINE,
+        "A new SharedResourceLocks constant lets more classes block each other. Isolate the data with TestNamespace instead; if a resource truly cannot be scoped, add its name to the baseline, which code owners review.");
+  }
+
   private static Set<String> namedSharedResources() {
-    return Arrays.stream(SharedResourceLocks.class.getDeclaredFields())
-        .filter(field -> Modifier.isStatic(field.getModifiers()))
-        .filter(field -> field.getType() == String.class)
+    return lockFields()
         .map(IntegrationTestArchitectureTest::constantValue)
         .collect(Collectors.toUnmodifiableSet());
+  }
+
+  private static SortedSet<String> sharedResourceLockNames() {
+    return lockFields().map(Field::getName).collect(Collectors.toCollection(TreeSet::new));
+  }
+
+  private static Stream<Field> lockFields() {
+    return Arrays.stream(SharedResourceLocks.class.getDeclaredFields())
+        .filter(field -> Modifier.isStatic(field.getModifiers()))
+        .filter(field -> field.getType() == String.class);
   }
 
   private static String constantValue(final Field field) {

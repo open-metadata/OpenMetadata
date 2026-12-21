@@ -84,6 +84,11 @@ REMEDIATIONS = {
         "Place new integration tests under org.openmetadata.it.., not "
         "org.openmetadata.service.., and test through the public API."
     ),
+    "shared_resource_locks": (
+        "A new SharedResourceLocks constant lets more classes block each other. Isolate the "
+        "data with TestNamespace instead; if a resource truly cannot be scoped, add its name "
+        "to the baseline, which code owners review."
+    ),
     "rdf_agent_sparql_requires_isolation": (
         "ITs querying /v1/rdf/sparql/agent read global RdfProjectionStateResolver "
         "readiness, so they run alone: tag the top-level class @Tag(TestLane.RDF) and "
@@ -139,7 +144,11 @@ RE_LANE_TAG = re.compile(r"@(?:org\.junit\.jupiter\.api\.)?Tag\(\s*TestLane\.([A
 RUNS_ALONE_WITH_RDF = frozenset({"RDF", "SERIAL"})
 RE_ORDERING = re.compile(r"@(?:org\.junit\.jupiter\.api\.)?(?:TestMethodOrder|Order)\b")
 RE_SHARED_ENTITIES = re.compile(r"\bSharedEntities\b")
-RE_EXTENDS = re.compile(r"\bclass\s+(\w+)(?:<[^>{]*>)?\s+extends\s+([\w.]+)")
+# A method that hands out SharedEntities: its callers depend on SharedEntities without naming it.
+RE_SHARED_ENTITIES_ACCESSOR = re.compile(r"\bSharedEntities\s+(\w+)\s*\(\s*\)")
+RE_CLASS_NAME = re.compile(r"\bclass\s+(\w+)")
+RE_GENERIC_ARGS = re.compile(r"<[^<>]*>")
+RE_HEADER_EXTENDS = re.compile(r"^\s*extends\s+([\w.]+)")
 # Linear-time modifier prefix matcher: leading whitespace sits outside the repeating group,
 # and each modifier is followed by horizontal whitespace before the next letter.
 RE_STATIC_MODIFIER_LINE = re.compile(
@@ -304,6 +313,48 @@ def has_top_level_lane_tags(stripped: str, simple_name: str, lanes: frozenset[st
     return lanes <= set(RE_LANE_TAG.findall(header))
 
 
+def declared_parents(stripped: str) -> list[tuple[str, str]]:
+    """(class, superclass) for each class declared in the source.
+
+    Generic parameters are erased innermost first, so a nested bound such as
+    `<T extends EntityInterface<?>, K>` cannot hide the extends clause after it.
+    """
+    parents: list[tuple[str, str]] = []
+    for match in RE_CLASS_NAME.finditer(stripped):
+        header = stripped[match.end() : stripped.find("{", match.end())]
+        erased = None
+        while erased != header:
+            erased, header = header, RE_GENERIC_ARGS.sub("", header)
+        extends = RE_HEADER_EXTENDS.match(header)
+        if extends:
+            parents.append((match.group(1), extends.group(1).split(".")[-1]))
+    return parents
+
+
+def shared_entities_accessors(it_root: Path) -> frozenset[str]:
+    """Names of the no-argument methods in IT sources that return SharedEntities.
+
+    SharedEntities' own factory methods are left out: callers name the class to reach them.
+    """
+    names: set[str] = set()
+    for java_file in it_root.rglob("*.java"):
+        if java_file.stem == "SharedEntities":
+            continue
+        stripped = strip_comments_and_strings(java_file.read_text(encoding="utf-8"))
+        names.update(RE_SHARED_ENTITIES_ACCESSOR.findall(stripped))
+    return frozenset(names)
+
+
+def uses_shared_entities(stripped: str, accessors: frozenset[str]) -> bool:
+    """Names SharedEntities, or calls a method that returns it (such as an inherited shared())."""
+    if RE_SHARED_ENTITIES.search(stripped):
+        return True
+    return any(
+        re.search(rf"(?:(?<![\w.])|\bthis\.){re.escape(name)}\s*\(\s*\)", stripped)
+        for name in accessors
+    )
+
+
 def collect_base_entity_subclasses(it_root: Path) -> set[str]:
     """Resolve direct and transitive subclasses of BaseEntityIT across IT sources."""
     parent_by_simple: dict[str, str] = {}
@@ -313,8 +364,7 @@ def collect_base_entity_subclasses(it_root: Path) -> set[str]:
         fqcn = fqcn_from_path(it_root, java_file)
         simple = java_file.stem
         fqcn_by_simple.setdefault(simple, set()).add(fqcn)
-        for match in RE_EXTENDS.finditer(stripped):
-            cls_name, super_name = match.group(1), match.group(2).split(".")[-1]
+        for cls_name, super_name in declared_parents(stripped):
             if cls_name == simple:
                 parent_by_simple[simple] = super_name
     result: set[str] = set()
@@ -389,6 +439,9 @@ def scan_it_tests(
     if not it_root.is_dir():
         return findings, paths
     named_locks = shared_lock_names(it_root)
+    findings["shared_resource_locks"] = set(named_locks)
+    paths.update({name: it_root / SHARED_LOCKS_FILE for name in named_locks})
+    accessors = shared_entities_accessors(it_root)
     for java_file in sorted(it_root.rglob("*.java")):
         if not is_it_test_name(java_file.stem):
             continue
@@ -406,7 +459,7 @@ def scan_it_tests(
             findings["no_test_ordering"].add(fqcn)
         if has_mutable_static_field(stripped):
             findings["no_mutable_static_fields"].add(fqcn)
-        if RE_SHARED_ENTITIES.search(stripped):
+        if uses_shared_entities(stripped, accessors):
             findings["no_shared_entities"].add(fqcn)
         if fqcn.startswith("org.openmetadata.service."):
             findings["no_it_in_service_package"].add(fqcn)
