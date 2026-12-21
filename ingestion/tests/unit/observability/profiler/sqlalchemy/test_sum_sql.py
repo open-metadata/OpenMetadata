@@ -20,6 +20,7 @@ import sqlalchemy
 from sqlalchemy import Column, Float, Integer, MetaData, Numeric, Table, bindparam, case, create_engine, select
 from sqlalchemy.dialects import mssql, mysql
 from sqlalchemy.engine.default import DefaultDialect
+from sqlalchemy.types import NullType
 
 from metadata.generated.schema.entity.data.table import Column as OMColumn
 from metadata.generated.schema.entity.data.table import DataType
@@ -131,7 +132,7 @@ def test_sum_metric_routes_column_type_through_om_mapping(mock_schema, mock_data
 
     expr = Sum(col).fn()
     # Untyped so result conversion stays as the driver returns it (no Decimal scale rounding).
-    assert isinstance(expr.type, sqlalchemy.NullType)
+    assert isinstance(expr.type, NullType)
     sql = str(select(expr).compile())
     assert "SUM(price)" in sql
     assert "CAST" not in sql
