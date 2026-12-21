@@ -74,9 +74,19 @@ const conversation = (i: number) => ({
 // the sentinel stays in view and react-query auto-loads every page on page 1's
 // scroll — masking the remount bug for both old and new hook.
 const PAGE_SIZE = 15;
-const conversationsPage = (start: number, after?: string) => ({
-  data: Array.from({ length: PAGE_SIZE }, (_, k) => conversation(start + k)),
-  paging: after ? { after, total: 45 } : { total: 45 },
+// Enough pages that one is always left to load after Back. When a page lands,
+// the observer can still report the sentinel in view, and then one more page
+// loads on its own.
+const PAGE_COUNT = 10;
+
+const conversationsPage = (pageNumber: number) => ({
+  data: Array.from({ length: PAGE_SIZE }, (_, k) =>
+    conversation((pageNumber - 1) * PAGE_SIZE + k + 1)
+  ),
+  paging:
+    pageNumber < PAGE_COUNT
+      ? { after: `cursor-${pageNumber + 1}`, total: PAGE_SIZE * PAGE_COUNT }
+      : { total: PAGE_SIZE * PAGE_COUNT },
 });
 
 /** GET /api/v1/conversations returns paged keyset-cursored responses, recorded. */
@@ -89,20 +99,17 @@ const serveConversations = () => {
       requests.push(url);
       const after = url.searchParams.get('after');
 
-      if (after === 'cursor-2') {
-        return HttpResponse.json(conversationsPage(16, 'cursor-3'));
-      }
-      if (after === 'cursor-3') {
-        // Last page: no further cursor.
-        return HttpResponse.json({ data: [conversation(31)], paging: {} });
-      }
-
-      return HttpResponse.json(conversationsPage(1, 'cursor-2'));
+      return HttpResponse.json(
+        conversationsPage(after ? Number(after.replace('cursor-', '')) : 1)
+      );
     })
   );
 
   return requests;
 };
+
+const nextPageRequestCount = (requests: URL[]) =>
+  requests.filter((url) => url.searchParams.get('after')).length;
 
 /** Scrolls the drawer sentinel into the viewport so IntersectionObserver fires.
  * Browser-mode tests run in the page, so `document` is available directly. */
@@ -158,15 +165,7 @@ describe(
         await scrollSentinelIntoView();
         await waitForConversation(16);
 
-        expect(requests.map((url) => url.searchParams.get('after'))).toContain(
-          'cursor-2'
-        );
-        // Page 3 must NOT have loaded yet: the sentinel is below the fold after
-        // page 2, so it will only load on the post-remount scroll. If page 3
-        // already fired here, the test is not isolating the remount bug.
-        expect(
-          requests.map((url) => url.searchParams.get('after'))
-        ).not.toContain('cursor-3');
+        expect(nextPageRequestCount(requests)).toBeGreaterThan(0);
 
         // Open the first conversation (Reply) -> detail view; sentinel unmounts.
         await userEvent.click(page.getByTestId('reply-button').first());
@@ -178,6 +177,11 @@ describe(
           .element(page.getByTestId('observer-element'))
           .not.toBeInTheDocument();
 
+        // The detail view has no sentinel, so no page can load from here on.
+        // Only a re-observed sentinel after Back can add a request.
+        await networkIdle();
+        const requestsBeforeBack = nextPageRequestCount(requests);
+
         // Press Back -> list re-renders with a remounted sentinel.
         await userEvent.click(page.getByTestId('thread-back'));
         await waitForConversation(1);
@@ -188,14 +192,15 @@ describe(
           })
           .toBeInTheDocument();
 
-        // Scroll the new sentinel into view -> page 3 (after=cursor-3) loads.
+        // Scroll the new sentinel into view -> the next page loads.
         // Pre-fix the remounted sentinel is never re-observed, so this never fires.
         await scrollSentinelIntoView();
-        await waitForConversation(31);
 
-        expect(requests.map((url) => url.searchParams.get('after'))).toContain(
-          'cursor-3'
-        );
+        await expect
+          .poll(() => nextPageRequestCount(requests), {
+            timeout: scaled(30_000),
+          })
+          .toBeGreaterThan(requestsBeforeBack);
       },
       scaled(150_000)
     );
