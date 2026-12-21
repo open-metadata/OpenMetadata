@@ -1010,6 +1010,18 @@ class TestBigqueryRegionAwareQueries:
         self.bq_source.engine.connect.assert_not_called()
 
 
+def _prepare_events_request(source: BigquerySource) -> CreateTableRequest:
+    _, partition = source.get_table_partition_details("events", MOCK_SCHEMA_NAME, inspector=Mock())
+    return source.prepare_table_request(
+        CreateTableRequest(
+            name=EntityName("events"),
+            databaseSchema=FullyQualifiedEntityName("svc.project.dataset"),
+            columns=[],
+            tablePartition=partition,
+        )
+    )
+
+
 @pytest.mark.parametrize(
     "partitioning, expected",
     [
@@ -1041,15 +1053,7 @@ def test_partition_retention_reuses_table_object(partitioning: dict, expected: s
         }
     )
 
-    _, partition = source.get_table_partition_details("events", MOCK_SCHEMA_NAME, inspector=Mock())
-    request = source.prepare_table_request(
-        CreateTableRequest(
-            name=EntityName("events"),
-            databaseSchema=FullyQualifiedEntityName("svc.project.dataset"),
-            columns=[],
-            tablePartition=partition,
-        )
-    )
+    request = _prepare_events_request(source)
 
     if "timePartitioning" in partitioning or "rangePartitioning" in partitioning:
         assert request.tablePartition is not None
@@ -1179,6 +1183,20 @@ class TestBigqueryPerSchemaCaching:
             self.bq_source.get_table_obj(table_name="events")
 
         assert self.bq_source.client.get_table.call_count == 1
+
+    @pytest.mark.parametrize("refetch", [Forbidden("Permission denied"), None])
+    def test_failed_retention_refetch_preserves_partitioned_table(self, refetch):
+        source = self.bq_source
+        source.context.get().upsert("database_schema", MOCK_SCHEMA_NAME)
+        source._table_obj_cache = _EvictedOnReadCache(capacity=1)
+        table = BQTable(f"{MOCK_DB_NAME}.{MOCK_SCHEMA_NAME}.events")
+        table._properties["timePartitioning"] = {"type": "DAY", "expirationMs": "2592000000"}
+        source.client.get_table.side_effect = [table, refetch]
+
+        request = _prepare_events_request(source)
+
+        assert request.tablePartition.columns[0].columnName == "_PARTITIONDATE"
+        assert "retentionPeriod" not in request.model_dump(mode="json", exclude_unset=True)
 
     def test_interleaved_schemas_keep_their_own_description(self):
         """
