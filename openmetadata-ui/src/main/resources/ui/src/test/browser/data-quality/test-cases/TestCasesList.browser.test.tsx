@@ -436,9 +436,7 @@ describe('Data Quality test cases list filters (Classic)', () => {
         .poll(
           () =>
             dataProductSearches.some((url) =>
-              url.searchParams
-                .get('q')
-                ?.includes(dataProduct.displayName ?? '')
+              url.searchParams.get('q')?.includes(dataProduct.displayName ?? '')
             ),
           { timeout: 5_000 }
         )
