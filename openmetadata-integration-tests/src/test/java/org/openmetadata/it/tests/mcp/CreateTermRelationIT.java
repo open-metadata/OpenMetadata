@@ -12,6 +12,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.util.ChangeEventLog;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -33,7 +34,7 @@ import org.openmetadata.schema.type.TermRelation;
 import org.openmetadata.service.Entity;
 
 /** Real MCP dispatch and persistence with caller permissions, independent of RDF. */
-@Execution(ExecutionMode.SAME_THREAD)
+@Execution(ExecutionMode.CONCURRENT)
 @ExtendWith(TestNamespaceExtension.class)
 class CreateTermRelationIT extends McpTestBase {
   private static final String TOOL = "create_term_relation";
@@ -52,16 +53,28 @@ class CreateTermRelationIT extends McpTestBase {
   void permittedNonAdministratorCreatesAnAiSuggestedTypedRelation(final TestNamespace namespace)
       throws Exception {
     final String editor = editorToken(namespace);
+    final long since = System.currentTimeMillis() - 1000;
     final JsonNode result = call(relation(), editor);
     assertThat(result.path("_operation").asText()).isEqualTo("updated");
     assertThat(result.has("relatedTerms")).isFalse();
+    assertSuggestedRelation(namespace);
+    final List<JsonNode> updates =
+        ChangeEventLog.awaitUpdates(
+            Entity.GLOSSARY_TERM, source.getId(), Entity.FIELD_RELATED_TERMS, since, 1);
+    assertThat(updates).hasSize(1);
+    final JsonNode repeated = call(relation(), editor);
+    assertThat(repeated.path("_operation").asText()).isEqualTo("unchanged");
+    assertThat(relations(source)).hasSize(1);
+    assertThat(ChangeEventLog.updatesFor(Entity.GLOSSARY_TERM, source.getId(), since))
+        .containsExactlyElementsOf(updates);
+  }
+
+  private void assertSuggestedRelation(final TestNamespace namespace) {
     final TermRelation edge = onlyRelation(source);
     assertThat(edge.getTerm().getId()).isEqualTo(target.getId());
     assertThat(edge.getProvenance()).isEqualTo(RelationProvenance.AI_SUGGESTED);
     assertThat(edge.getStatus()).isEqualTo(EntityStatus.UNPROCESSED);
     assertThat(edge.getCreatedBy()).isEqualTo(namespace.shortPrefix("editor"));
-    call(relation(), editor);
-    assertThat(relations(source)).hasSize(1);
   }
 
   @Test

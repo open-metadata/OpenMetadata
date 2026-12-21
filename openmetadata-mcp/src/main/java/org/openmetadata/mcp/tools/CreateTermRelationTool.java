@@ -116,10 +116,14 @@ final class CreateTermRelationTool {
     return result;
   }
 
+  static EventType changeType(final Response response) {
+    final String header = response.getHeaderString(RestUtil.CHANGE_CUSTOM_HEADER);
+    return header == null ? EventType.ENTITY_UPDATED : EventType.fromValue(header);
+  }
+
   private static String appliedOperation(
       final Response response, final GlossaryTerm term, final String caller) {
-    final String header = response.getHeaderString(RestUtil.CHANGE_CUSTOM_HEADER);
-    final EventType event = header == null ? EventType.ENTITY_UPDATED : EventType.fromValue(header);
+    final EventType event = changeType(response);
     final boolean unchanged = event == EventType.ENTITY_NO_CHANGE;
     if (!unchanged) {
       McpChangeEventUtil.publishChangeEvent(term, event, caller);
