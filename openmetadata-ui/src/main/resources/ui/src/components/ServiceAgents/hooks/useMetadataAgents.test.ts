@@ -611,7 +611,9 @@ describe('classification status reconciliation', () => {
 
   it('lets a matching terminal parent refresh hand off to a later run', async () => {
     const read = holdStatusRead();
-    const { result, rerender } = renderAgentsHook([pipeline()]);
+    const { result, rerender } = renderAgentsHook([
+      pipeline('run-1', PipelineState.Failed, 12, { endDate: 90 }),
+    ]);
     act(() => {
       emit(ProgressUpdateType.Discovery, 95, 'run-1', 0);
       emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
@@ -719,6 +721,63 @@ describe('classification status reconciliation', () => {
 
     await act(async () => {
       read.reject(new Error('unavailable'));
+    });
+  });
+
+  it('keeps the confirmed run when the parent repeats the targeted status list', async () => {
+    const fasterClock = pipeline('run-0', PipelineState.Success, 30, {
+      timestamp: 120,
+    });
+    const selected = pipeline('run-1', PipelineState.PartialSuccess, 97, {
+      timestamp: 90,
+      endDate: 110,
+    });
+    const snapshot = {
+      ...selected,
+      pipelineStatuses: [
+        ...(fasterClock.pipelineStatuses ?? []),
+        ...(selected.pipelineStatuses ?? []),
+      ],
+    };
+    mockGetIngestionPipelineByFqn.mockResolvedValueOnce(snapshot);
+    const { result, rerender } = renderAgentsHook([pipeline()]);
+    await act(async () => {
+      emit(ProgressUpdateType.Discovery, 90, 'run-1', 0);
+      emit(ProgressUpdateType.PipelineComplete, 110, 'run-1', 100);
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'partial',
+      currentRunId: 'run-1',
+      assets: 97,
+    });
+
+    rerender({ pipelines: [snapshot] });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'partial',
+      currentRunId: 'run-1',
+      assets: 97,
+    });
+  });
+
+  it('accepts an undated terminal status after the first discovery for a running row', async () => {
+    mockGetIngestionPipelineByFqn.mockResolvedValueOnce(
+      pipeline('run-1', PipelineState.PartialSuccess, 97, { timestamp: 90 })
+    );
+    const { result } = renderAgentsHook([
+      pipeline('run-1', PipelineState.Running, 12, { timestamp: 90 }),
+    ]);
+    await act(async () => {
+      emit(ProgressUpdateType.Discovery, 95, 'run-1', 0);
+      emit(ProgressUpdateType.Processing, 100, 'run-1', 50);
+      emit(ProgressUpdateType.PipelineComplete, 110, 'run-1', 100);
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'partial',
+      currentRunId: 'run-1',
+      assets: 97,
     });
   });
 

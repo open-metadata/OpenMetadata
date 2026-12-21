@@ -47,7 +47,7 @@ interface LastRunEvent {
   sameRunDiscoveryAt?: number;
 }
 
-const SUPERSEDED_RUN_LIMIT = 100;
+const RUN_HISTORY_LIMIT = 100;
 const TERMINAL_PIPELINE_STATES = new Set([
   PipelineState.Success,
   PipelineState.PartialSuccess,
@@ -57,7 +57,10 @@ const TERMINAL_PIPELINE_STATES = new Set([
 
 type LiveProgress = Pick<Agent, AgentFields> &
   Partial<Pick<Agent, 'currentRunId' | 'errors' | 'warnings' | 'lastRunAt'>> & {
-    confirmedRun?: AgentRecentRun;
+    confirmation?: {
+      run: AgentRecentRun;
+      observedRunIds: string[];
+    };
   };
 
 const isTerminalAgentStatus = (status: Agent['status']): boolean =>
@@ -116,7 +119,7 @@ const updateSupersededRunIds = (
 
   return agent.isDatabaseAutoClassification && previous.length
     ? Array.from(new Set([...superseded, ...previous])).slice(
-        -SUPERSEDED_RUN_LIMIT
+        -RUN_HISTORY_LIMIT
       )
     : superseded;
 };
@@ -126,17 +129,22 @@ const getSameRunDiscoveryAt = (
   lastEvent: LastRunEvent | undefined,
   event: ServiceProgressEvent
 ): number | undefined => {
+  const previous = lastEvent?.runId === event.runId ? lastEvent : undefined;
+  const previouslyTerminal =
+    isTerminalAgentStatus(agent.status) ||
+    (previous && isTerminalProgressUpdate(previous.updateType));
+  const isReplacement =
+    previouslyTerminal || previous?.sameRunDiscoveryAt !== undefined;
   if (
     agent.isDatabaseAutoClassification &&
     agent.currentRunId === event.runId &&
-    event.event.updateType === ProgressUpdateType.Discovery
+    event.event.updateType === ProgressUpdateType.Discovery &&
+    isReplacement
   ) {
     return event.event.timestamp;
   }
 
-  return lastEvent?.runId === event.runId
-    ? lastEvent.sameRunDiscoveryAt
-    : undefined;
+  return previous?.sameRunDiscoveryAt;
 };
 
 const shouldWaitForStatusRead = (
@@ -186,10 +194,11 @@ const selectLiveProgress = (agent: Agent): LiveProgress => {
 
 const overlayProgress = (
   base: Agent,
-  { confirmedRun, ...progress }: LiveProgress
+  { confirmation, ...progress }: LiveProgress
 ): Agent => {
   let { recentRuns } = base;
-  if (confirmedRun) {
+  if (confirmation) {
+    const confirmedRun = confirmation.run;
     recentRuns = recentRuns.map((run) =>
       run.id === confirmedRun.id ? confirmedRun : run
     );
@@ -229,34 +238,48 @@ const getTerminalStatus = (
 const getTerminalProgress = (
   pipeline: IngestionPipeline,
   status: PipelineStatus,
-  serviceCategory: ServiceCategory
+  serviceCategory: ServiceCategory,
+  previouslyObservedRunIds: string[] = []
 ): LiveProgress => {
   const terminal = mapPipelineToAgent(
     { ...pipeline, pipelineStatuses: [status] },
     serviceCategory
   );
+  const listedRunIds =
+    pipeline.pipelineStatuses
+      ?.slice(0, RUN_HISTORY_LIMIT)
+      .flatMap(({ runId }) => (runId === undefined ? [] : [runId])) ?? [];
+  const observedRunIds = Array.from(
+    new Set([...listedRunIds, ...previouslyObservedRunIds])
+  ).slice(0, RUN_HISTORY_LIMIT);
 
   return {
     ...selectLiveProgress(terminal),
     lastRunAt: terminal.lastRunAt,
-    confirmedRun: terminal.recentRuns[0],
+    confirmation: { run: terminal.recentRuns[0], observedRunIds },
   };
 };
 
 const isLaterParentRun = (
   base: Agent,
   terminal: PipelineStatus,
+  live: LiveProgress,
   current: Agent,
   lastEvent: LastRunEvent
 ): boolean => {
+  const runId = base.currentRunId;
+  const observedRunIds = live.confirmation?.observedRunIds;
+  // The list can lead with an older run whose runner had a faster clock.
+  if (!runId || !observedRunIds || observedRunIds.includes(runId)) {
+    return false;
+  }
   const isLater =
     (base.lastRunAt ?? -Infinity) > (terminal.timestamp ?? Infinity);
 
-  return Boolean(
-    base.currentRunId &&
-      base.currentRunId !== terminal.runId &&
-      isLater &&
-      !isSupersededRun(current, lastEvent, base.currentRunId)
+  return (
+    runId !== terminal.runId &&
+    isLater &&
+    !isSupersededRun(current, lastEvent, runId)
   );
 };
 
@@ -296,7 +319,7 @@ const mergePipelineProgress = (
     current &&
     lastEvent &&
     nextRunId &&
-    isLaterParentRun(base, status, current, lastEvent)
+    isLaterParentRun(base, status, live, current, lastEvent)
   ) {
     lastEvent.supersededRunIds = updateSupersededRunIds(
       current,
@@ -308,7 +331,12 @@ const mergePipelineProgress = (
 
     return base;
   }
-  const terminal = getTerminalProgress(pipeline, status, serviceCategory);
+  const terminal = getTerminalProgress(
+    pipeline,
+    status,
+    serviceCategory,
+    live.confirmation?.observedRunIds
+  );
   liveOverrides.set(base.fqn, terminal);
 
   return overlayProgress(base, terminal);
@@ -398,7 +426,12 @@ export const useMetadataAgents = (
             terminalEvent.sameRunDiscoveryAt
           );
           if (status) {
-            terminal = getTerminalProgress(fresh, status, serviceCategory);
+            terminal = getTerminalProgress(
+              fresh,
+              status,
+              serviceCategory,
+              liveOverridesRef.current.get(fqn)?.confirmation?.observedRunIds
+            );
           }
         } else {
           updated = mapPipelineToAgent(fresh, serviceCategory);
