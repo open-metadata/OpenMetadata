@@ -2,6 +2,7 @@ package org.openmetadata.service.search.vector;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
@@ -105,17 +106,9 @@ class ScrolledChildPagesTest {
     AbstractVectorIndexService chunks = mock(AbstractVectorIndexService.class);
     when(chunks.getChunkIndexName()).thenReturn("vector_chunks");
     UUID holder = UUID.randomUUID();
-    ObjectNode response = MAPPER.createObjectNode().put("_scroll_id", "scroll-1");
-    response
-        .putObject("hits")
-        .putArray("hits")
-        .addObject()
-        .put("_id", holder + "_0")
-        .putObject("_source")
-        .put("parentId", holder.toString())
-        .put("entityType", Entity.TABLE);
-    when(chunks.executeGenericRequest(eq("POST"), anyString(), anyString()))
-        .thenReturn(response.toString())
+    when(chunks.executeGenericRequest(eq("POST"), anyString(), any()))
+        .thenReturn("{}")
+        .thenReturn(holderHit("scroll-1", holder))
         .thenReturn(page("scroll-2"));
     List<List<UUID>> listed = new ArrayList<>();
 
@@ -128,12 +121,13 @@ class ScrolledChildPagesTest {
     assertEquals(List.of(List.of(holder)), listed);
     ArgumentCaptor<String> endpoints = ArgumentCaptor.forClass(String.class);
     ArgumentCaptor<String> bodies = ArgumentCaptor.forClass(String.class);
-    verify(chunks, times(2))
+    verify(chunks, times(3))
         .executeGenericRequest(eq("POST"), endpoints.capture(), bodies.capture());
+    assertEquals("/vector_chunks/_refresh", endpoints.getAllValues().getFirst());
     assertEquals(
         "/vector_chunks/_search?scroll=15m&ignore_unavailable=true",
-        endpoints.getAllValues().getFirst());
-    JsonNode filter = MAPPER.readTree(bodies.getAllValues().getFirst()).at("/query/bool/filter");
+        endpoints.getAllValues().get(1));
+    JsonNode filter = MAPPER.readTree(bodies.getAllValues().get(1)).at("/query/bool/filter");
     assertEquals(0, filter.at("/0/term/chunkIndex").asInt(-1));
     JsonNode should = filter.at("/1/bool/should");
     assertEquals("Cls.old", should.at("/0/term/tags.tagFQN").asText());
@@ -142,6 +136,40 @@ class ScrolledChildPagesTest {
     assertEquals("Cls.old.", should.at("/3/prefix/policyTags").asText());
     assertEquals(1, filter.at("/1/bool/minimum_should_match").asInt());
     verify(chunks).executeGenericRequest("DELETE", "/_search/scroll", clear("scroll-2"));
+  }
+
+  /**
+   * Chunk writes are not refreshed, so a holder written a moment ago is searchable only once the
+   * chunk index is refreshed; the scroll is opened after that.
+   */
+  @Test
+  void aHolderWrittenButNotYetRefreshedIsListedOnceTheChunkIndexIsRefreshed() {
+    AbstractVectorIndexService chunks = mock(AbstractVectorIndexService.class);
+    when(chunks.getChunkIndexName()).thenReturn("vector_chunks");
+    UUID holder = UUID.randomUUID();
+    boolean[] refreshed = {false};
+    when(chunks.executeGenericRequest(eq("POST"), anyString(), any()))
+        .thenAnswer(
+            call -> {
+              String endpoint = call.getArgument(1);
+              String answer = page("scroll-end");
+              if (endpoint.endsWith("/_refresh")) {
+                refreshed[0] = true;
+                answer = "{}";
+              } else if (endpoint.contains("/_search?scroll=") && refreshed[0]) {
+                answer = holderHit("scroll-1", holder);
+              }
+              return answer;
+            });
+    List<List<UUID>> listed = new ArrayList<>();
+
+    new ScrolledChildPages(() -> chunks)
+        .forEachHolderPage(
+            new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN"), "Cls.old"),
+            500,
+            page -> listed.add(ids(page)));
+
+    assertEquals(List.of(List.of(holder)), listed);
   }
 
   /**
@@ -222,6 +250,19 @@ class ScrolledChildPagesTest {
           .put("id", id.toString())
           .put("entityType", Entity.TABLE);
     }
+    return response.toString();
+  }
+
+  private static String holderHit(String scrollId, UUID holder) {
+    ObjectNode response = MAPPER.createObjectNode().put("_scroll_id", scrollId);
+    response
+        .putObject("hits")
+        .putArray("hits")
+        .addObject()
+        .put("_id", holder + "_0")
+        .putObject("_source")
+        .put("parentId", holder.toString())
+        .put("entityType", Entity.TABLE);
     return response.toString();
   }
 

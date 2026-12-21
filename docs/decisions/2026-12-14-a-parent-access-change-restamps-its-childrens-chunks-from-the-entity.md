@@ -9,7 +9,8 @@
   tagged assets evicted from the cache; sub-domains and a suite's test cases listed
   from the database a page at a time; a queued rename keyed by the name it left; the own chunks of
   the domains below a renamed domain; a column-tag change of a table without test cases); v5 2026-12-21 (a queued rename or
-  delete refresh kept in a retry row of its own and replayed from its change)
+  delete refresh kept in a retry row of its own and replayed from its change); v6 2026-12-21
+  (the holder listing refreshes the chunk index first)
 - **Deciders:** Search and vector search maintainers
 - **Guard:** `VectorChunkParentChangeIT` (both engine pairs: schema, sub-domains at two levels
   and their data products, data product move, domain / tag / classification / glossary-term
@@ -228,6 +229,10 @@ chunks of a table with an owner of its own.
   has chunks. The child tags of a renamed classification or tag and the child terms of a renamed
   glossary or glossary term are not rewritten this way: their own chunks keep their old own name
   until their next write or a reindex.
+- Chunk writes are not refreshed, so a rename's or a delete's holder listing refreshes the chunk
+  index once before it opens its scroll. A first chunk write of the name that is still in flight
+  when the scroll opens lands after it and carries the old name, so that entity keeps it until its
+  next write or a reindex.
 - A queued rename row lives until the retry runs; two renames in a row leave two rows, each
   clearing the name it left.
 - A delete's refresh reads the live chunk index only, as a rename's does. A deleted domain or label

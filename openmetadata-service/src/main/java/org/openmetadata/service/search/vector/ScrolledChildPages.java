@@ -57,8 +57,11 @@ final class ScrolledChildPages implements ChildChunkAccessRefresh.ChildPages {
     if (!(search.get() instanceof AbstractVectorIndexService service)) {
       throw new IllegalStateException("No chunk index to list the holders of a renamed name from");
     }
+    final String chunkIndex = service.getChunkIndexName();
+    // Chunk writes are not refreshed, and a scroll lists only what was searchable when it opened.
+    service.executeGenericRequest("POST", "/" + chunkIndex + "/_refresh", null);
     scroll(
-        endpoint(List.of(service.getChunkIndexName())),
+        endpoint(List.of(chunkIndex)),
         holderPage(heldName, pageSize),
         "the chunks that name " + heldName.value(),
         PARENT_ID,
