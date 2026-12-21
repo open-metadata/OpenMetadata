@@ -34,6 +34,7 @@ import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.service.governance.workflows.WorkflowEventConsumer.GOVERNANCE_BOT;
 
 import jakarta.ws.rs.core.Response;
@@ -44,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -73,6 +75,8 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.context.review.ExtractedMemoryApprover;
 import org.openmetadata.service.context.review.MemoryEvidenceHolds;
+import org.openmetadata.service.exception.CatalogExceptionMessage;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.PreconditionFailedException;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -244,6 +248,88 @@ class ContextMemoryRepositoryTest {
 
         assertEquals(ContextMemoryStatus.APPROVED, memory.getEntityStatus(), writer);
       }
+    }
+  }
+
+  /**
+   * Issue 39725: extraction writes as admin, and an install whose admin principals are SSO accounts
+   * has no user of that name. Every extracted memory failed to save, so the page ended Failed.
+   */
+  @Test
+  void theSystemWriterCreatesAMemoryWithoutOwnerWhenNoAdminUserExists() {
+    withoutAnAdminUser(
+        entities -> {
+          ContextMemory extracted =
+              byWriter(Entity.ADMIN_USER_NAME, ContextMemoryStatus.UNPROCESSED);
+
+          repository.prepare(extracted, false);
+
+          assertTrue(listOrEmpty(extracted.getOwners()).isEmpty());
+        });
+  }
+
+  /** The same install: an extracted memory that disputes another must still resolve it. */
+  @Test
+  void theSystemWriterResolvesTheMemoryItDisputesWhenNoAdminUserExists() {
+    ContextMemory alicesPrivateMemory = memory(MemoryVisibility.PRIVATE);
+    MemoryDispute dispute = dispute();
+    dispute.getMemory().setId(alicesPrivateMemory.getId());
+    withoutAnAdminUser(
+        entities -> {
+          entities
+              .when(
+                  () ->
+                      Entity.getEntity(
+                          any(EntityReference.class), anyString(), eq(Include.NON_DELETED)))
+              .thenReturn(alicesPrivateMemory);
+          ContextMemory extracted =
+              byWriter(Entity.ADMIN_USER_NAME, ContextMemoryStatus.DRAFT)
+                  .withDisputes(List.of(dispute));
+
+          repository.prepare(extracted, false);
+
+          assertEquals(
+              alicesPrivateMemory.getId(), extracted.getDisputes().getFirst().getMemory().getId());
+        });
+  }
+
+  /** Where the user exists, as on a default install, it still owns what the system extracts. */
+  @Test
+  void theCreatorOwnsANewMemoryWhenTheirUserExists() {
+    withWriters(
+        () -> {
+          for (String writer : List.of(Entity.ADMIN_USER_NAME, "ai-bot")) {
+            ContextMemory memory = byWriter(writer, ContextMemoryStatus.UNPROCESSED);
+
+            repository.prepare(memory, false);
+
+            assertEquals(writer, memory.getOwners().getFirst().getName());
+          }
+        });
+  }
+
+  private static void withoutAnAdminUser(Consumer<MockedStatic<Entity>> assertions) {
+    EntityNotFoundException noAdmin =
+        new EntityNotFoundException(
+            CatalogExceptionMessage.entityNotFound(Entity.USER, Entity.ADMIN_USER_NAME));
+    try (MockedStatic<SubjectContext> subjects = mockStatic(SubjectContext.class);
+        MockedStatic<Entity> entities = mockStatic(Entity.class, CALLS_REAL_METHODS)) {
+      subjects
+          .when(() -> SubjectContext.getSubjectContext(Entity.ADMIN_USER_NAME))
+          .thenThrow(noAdmin);
+      entities
+          .when(
+              () ->
+                  Entity.getEntityReferenceByName(
+                      Entity.USER, Entity.ADMIN_USER_NAME, Include.NON_DELETED))
+          .thenThrow(noAdmin);
+      entities
+          .when(
+              () ->
+                  Entity.findEntityByNameOrNull(
+                      Entity.USER, Entity.ADMIN_USER_NAME, Include.NON_DELETED))
+          .thenReturn(null);
+      assertions.accept(entities);
     }
   }
 
@@ -518,6 +604,12 @@ class ContextMemoryRepositoryTest {
       entities
           .when(() -> Entity.findEntityByNameOrNull(Entity.USER, "ai-bot", Include.ALL))
           .thenReturn(bot);
+      entities
+          .when(
+              () ->
+                  Entity.findEntityByNameOrNull(
+                      Entity.USER, Entity.ADMIN_USER_NAME, Include.NON_DELETED))
+          .thenReturn(new User().withId(UUID.randomUUID()).withName(Entity.ADMIN_USER_NAME));
       entities
           .when(() -> Entity.getEntityReferenceByName(Entity.USER, "alice", Include.NON_DELETED))
           .thenReturn(

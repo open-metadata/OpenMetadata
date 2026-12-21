@@ -33,6 +33,7 @@ import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemorySourceType;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.Relationship;
@@ -56,6 +57,7 @@ import org.openmetadata.service.resources.context.ContextMemoryWriteAccess;
 import org.openmetadata.service.search.vector.ContextMemoryBodyTextContributor;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.ImpersonationContext;
+import org.openmetadata.service.security.SecurityUtil;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
@@ -746,13 +748,33 @@ public class ContextMemoryRepository extends EntityRepository<ContextMemory> {
    * standard framework path so omitting owners no longer silently replaces previously set owners.
    */
   private void setCreatorAsDefaultOwner(ContextMemory entity, boolean update) {
-    if (update || !nullOrEmpty(entity.getOwners())) {
-      return;
+    if (!update && nullOrEmpty(entity.getOwners())) {
+      EntityReference creator = creatorOf(entity.getUpdatedBy());
+      if (creator != null) {
+        entity.setOwners(List.of(creator));
+      }
     }
-    entity.setOwners(
-        List.of(
-            Entity.getEntityReferenceByName(
-                Entity.USER, entity.getUpdatedBy(), Include.NON_DELETED)));
+  }
+
+  /**
+   * Extraction writes as the system writer, which needs no user of that name: an install whose
+   * admin principals are SSO accounts has none, and its extracted memories then start without an
+   * owner. Any other writer must be a user.
+   */
+  private static EntityReference creatorOf(String writer) {
+    EntityReference creator;
+    if (isSystemWriter(writer)) {
+      User systemUser = Entity.findEntityByNameOrNull(Entity.USER, writer, Include.NON_DELETED);
+      creator = systemUser == null ? null : systemUser.getEntityReference();
+    } else {
+      creator = Entity.getEntityReferenceByName(Entity.USER, writer, Include.NON_DELETED);
+    }
+    return creator;
+  }
+
+  /** Same rule as {@link EntityRepository#authorOf}: {@code admin} is the system. */
+  private static boolean isSystemWriter(String writer) {
+    return SecurityUtil.sameIdentifier(writer, Entity.ADMIN_USER_NAME);
   }
 
   private static void prepareLifecycle(ContextMemory memory, boolean update) {
@@ -770,7 +792,8 @@ public class ContextMemoryRepository extends EntityRepository<ContextMemory> {
               reference,
               ContextMemoryVisibility.guardFields(Entity.CONTEXT_MEMORY, ""),
               Include.NON_DELETED);
-      boolean admin = SubjectContext.getSubjectContext(userName).isAdmin();
+      boolean admin =
+          isSystemWriter(userName) || SubjectContext.getSubjectContext(userName).isAdmin();
       if (ContextMemoryVisibility.isVisibleToUser(target, userName, admin)) {
         return titledReference(target);
       }
