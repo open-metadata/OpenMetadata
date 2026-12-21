@@ -1425,6 +1425,74 @@ class SearchRepositoryBehaviorTest {
         List.of(new EntityReference().withId(testCaseId).withType(Entity.TEST_CASE)), listed);
   }
 
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.GLOSSARY, Entity.GLOSSARY_TERM})
+  void aGlossaryOrTermReviewerChangeListsTheTermsBelowItWhenTheRefreshRuns(String entityType)
+      throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final UUID parentId = UUID.randomUUID();
+    final UUID termId = UUID.randomUUID();
+    final EntityInterface<?> parent = mockEntity(entityType, parentId, "Finance");
+    final SearchRepository spied = spy(repository);
+    doReturn(List.of(termId.toString()))
+        .when(spied)
+        .glossaryTermIdsBelow(parentId, entityType, "", 500);
+
+    spied.refreshDependentChunkAccess(
+        entityType,
+        parent,
+        changeDescription(
+            List.of(), List.of(new FieldChange().withName(Entity.FIELD_REVIEWERS)), List.of()));
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    final List<EntityReference> listed = new ArrayList<>();
+    scheduled.getValue().listings().getFirst().pages().forEachPage(500, listed::addAll);
+    assertEquals(
+        List.of(new EntityReference().withId(termId).withType(Entity.GLOSSARY_TERM)), listed);
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.GLOSSARY, Entity.GLOSSARY_TERM})
+  void aGlossaryOrTermChangeOtherThanReviewersSchedulesNoDependentRefresh(String entityType)
+      throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+
+    repository.refreshDependentChunkAccess(
+        entityType,
+        mockEntity(entityType, UUID.randomUUID(), "Finance"),
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange().withName(Entity.FIELD_OWNERS),
+                new FieldChange().withName(Entity.FIELD_DESCRIPTION)),
+            List.of()));
+
+    verify(chunkAccess, never()).schedule(any());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {Entity.TABLE, Entity.DOMAIN, Entity.DATA_PRODUCT})
+  void aReviewerChangeOfAnEntityWhoseChildrenDoNotInheritReviewersSchedulesNothing(
+      String entityType) throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+
+    repository.refreshDependentChunkAccess(
+        entityType,
+        mockEntity(entityType, UUID.randomUUID(), "orders"),
+        changeDescription(
+            List.of(), List.of(new FieldChange().withName(Entity.FIELD_REVIEWERS)), List.of()));
+
+    verify(chunkAccess, never()).schedule(any());
+  }
+
   @Test
   void nothingIsScheduledForDependentsWhileVectorSearchIsOff() throws Exception {
     ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);

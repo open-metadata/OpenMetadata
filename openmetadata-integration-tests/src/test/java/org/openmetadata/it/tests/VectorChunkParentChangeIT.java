@@ -495,6 +495,32 @@ class VectorChunkParentChangeIT {
   }
 
   /**
+   * A glossary term's chunks carry the reviewers it inherits from its glossary and parent terms. A
+   * change of only the glossary's reviewers must reach the terms at every level, and a change of
+   * only a term's reviewers the terms below it.
+   */
+  @Test
+  void aGlossaryOrTermReviewerChangeReachesTheChunksOfTheTermsBelowIt(TestNamespace ns)
+      throws Exception {
+    String glossaryReviewer = user(ns, "gl_reviewer", null, List.of());
+    String termReviewer = user(ns, "term_reviewer", null, List.of());
+    String glossaryFqn = glossary(ns);
+    String glossary = get("/v1/glossaries/name/" + glossaryFqn).path("id").asText();
+    String term = glossaryTerm(ns, glossaryFqn, "rev_term");
+    String child = childGlossaryTerm(ns, glossaryFqn, fqnOf("/v1/glossaryTerms/", term));
+    awaitChunks(List.of(term, child));
+
+    patchPath("glossaries", glossary, "/reviewers", refs(idOfUser(glossaryReviewer), Entity.USER));
+
+    awaitChunksHoldReviewer(term, idOfUser(glossaryReviewer), true);
+    awaitChunksHoldReviewer(child, idOfUser(glossaryReviewer), true);
+
+    patchPath("glossaryTerms", term, "/reviewers", refs(idOfUser(termReviewer), Entity.USER));
+
+    awaitChunksHoldReviewer(child, idOfUser(termReviewer), true);
+  }
+
+  /**
    * A domain's owners reach every level of its sub-domains that has none of its own, and the data
    * products of those sub-domains. An owner change on the top domain must reach the chunks of a
    * sub-domain two levels down and of a data product in it, in both directions.
@@ -1017,6 +1043,16 @@ class VectorChunkParentChangeIT {
     ObjectNode body = MAPPER.createObjectNode();
     body.put("name", ns.shortPrefix(name));
     body.put("glossary", glossaryFqn);
+    body.put("description", "vector chunk parent change");
+    return post("/v1/glossaryTerms", body).path("id").asText();
+  }
+
+  private static String childGlossaryTerm(TestNamespace ns, String glossaryFqn, String parentFqn)
+      throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("name", ns.shortPrefix("rev_child"));
+    body.put("glossary", glossaryFqn);
+    body.put("parent", parentFqn);
     body.put("description", "vector chunk parent change");
     return post("/v1/glossaryTerms", body).path("id").asText();
   }

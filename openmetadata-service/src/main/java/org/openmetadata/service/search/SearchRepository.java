@@ -267,6 +267,9 @@ public class SearchRepository {
    */
   private static final int MAX_PARENT_IDS_PER_TERMS_QUERY = 1024;
 
+  private static final Set<String> INHERITING_REVIEWERS_PARENTS =
+      Set.of(Entity.GLOSSARY, Entity.GLOSSARY_TERM);
+
   private static final int REFERENCE_REINDEX_BATCH_SIZE = 100;
   private static final String REMOVE_STALE_MEMORY_VECTOR_FIELDS_SCRIPT =
       """
@@ -3963,8 +3966,30 @@ public class SearchRepository {
       } else if (Entity.TEST_SUITE.equals(entityType)
           && ChildChunkAccessRefresh.changesReviewers(changeDescription)) {
         refreshTestCasesOfSuite(entity, changeDescription);
+      } else if (INHERITING_REVIEWERS_PARENTS.contains(entityType)
+          && ChildChunkAccessRefresh.changesReviewers(changeDescription)) {
+        refreshTermsBelow(entity, entityType, changeDescription);
       }
     }
+  }
+
+  private void refreshTermsBelow(
+      EntityInterface<?> parent, String parentType, ChangeDescription change) {
+    final ChangeDescription reviewersChanged =
+        onlyFields(change, ChildChunkAccessRefresh::changesReviewers);
+    final UUID parentId = parent.getId();
+    childChunkAccess.schedule(
+        ChildChunkAccessRefresh.Refresh.ofListed(
+            List.of(),
+            List.of(
+                ChildChunkAccessRefresh.Listing.ofIds(
+                    "the glossary terms below " + parentId,
+                    Entity.GLOSSARY_TERM,
+                    (afterId, limit) -> glossaryTermIdsBelow(parentId, parentType, afterId, limit),
+                    term -> List.of())),
+            () ->
+                SearchIndexRetryQueue.enqueueWithPropagation(
+                    parent, reviewersChanged, ChildChunkAccessRefresh.REQUEUE_REASON)));
   }
 
   private void refreshTestCasesOfTable(EntityInterface<?> table, ChangeDescription change) {
@@ -4015,6 +4040,17 @@ public class SearchRepository {
             Entity.TEST_CASE,
             afterId,
             limit);
+  }
+
+  /**
+   * A page of the ids of the glossary terms below the glossary or term {@code parentId}, at every
+   * level, after {@code afterId} in id order. The parent's name is read when the listing runs, so a
+   * rename that commits first is followed.
+   */
+  List<String> glossaryTermIdsBelow(UUID parentId, String parentType, String afterId, int limit) {
+    final String fqn =
+        Entity.getEntityReferenceById(parentType, parentId, Include.ALL).getFullyQualifiedName();
+    return Entity.getCollectionDAO().glossaryTermDAO().listSubtreeIdsAfter(fqn, afterId, limit);
   }
 
   /** Whether the table has a test case; its test cases are those of its basic test suite. */
