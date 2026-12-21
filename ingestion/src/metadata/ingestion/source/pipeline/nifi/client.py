@@ -85,8 +85,6 @@ class NifiClient:
             client_config.cert = (cc_path, ck_path)
 
             self.client = TrackedREST(client_config, source_name="nifi")
-            access = self.client.get("access")
-            logger.debug(access)
 
     @property
     def token(self) -> str:
