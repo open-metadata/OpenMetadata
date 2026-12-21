@@ -472,7 +472,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@babel/code-frame@npm:^7.0.0, @babel/code-frame@npm:^7.10.4, @babel/code-frame@npm:^7.12.13, @babel/code-frame@npm:^7.27.1, @babel/code-frame@npm:^7.29.7":
+"@babel/code-frame@npm:^7.0.0, @babel/code-frame@npm:^7.12.13, @babel/code-frame@npm:^7.27.1, @babel/code-frame@npm:^7.29.7":
   version: 7.29.7
   resolution: "@babel/code-frame@npm:7.29.7"
   dependencies:
@@ -480,6 +480,17 @@ __metadata:
     js-tokens: "npm:^4.0.0"
     picocolors: "npm:^1.1.1"
   checksum: 10c0/169fc2080169a40c1760155eaaaf739bcb882df0bec76a83adbda5493645bc17270a3434b8848c494b1933e96fe1d147370001e3cda09a39f43ae30f08ef2069
+  languageName: node
+  linkType: hard
+
+"@babel/code-frame@npm:^7.10.4":
+  version: 7.29.20
+  resolution: "@babel/code-frame@npm:7.29.20"
+  dependencies:
+    "@babel/helper-validator-identifier": "npm:^7.29.20"
+    js-tokens: "npm:^4.0.0"
+    picocolors: "npm:^1.1.1"
+  checksum: 10c0/493bc609bc15d30aa011203efec0c9fe5f431bbadbaf051d4ba27a97bfc1a186087686e84e520c28f7825569eea923dfef82f8415cd2821162abee9042f98d4a
   languageName: node
   linkType: hard
 
@@ -863,6 +874,13 @@ __metadata:
   version: 7.29.17
   resolution: "@babel/helper-validator-identifier@npm:7.29.17"
   checksum: 10c0/548eca4c37e15c70f116702dbf15a2d9fdceacc16b9a547f4ed61387d357c5843943eb08197ccc2b0bcefbe47c7f13dedc20676d36c1022b120c8d47d67bf89e
+  languageName: node
+  linkType: hard
+
+"@babel/helper-validator-identifier@npm:^7.29.20":
+  version: 7.29.20
+  resolution: "@babel/helper-validator-identifier@npm:7.29.20"
+  checksum: 10c0/b549a82063188c5de9bc04b3700eb61ba013c05adc5af981eb4cb2a7fb6947432c3cb581edd5abfd869fa92c22e7466d90d7088b2e241a7731533aa6e938ac45
   languageName: node
   linkType: hard
 
@@ -5667,7 +5685,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@testing-library/dom@npm:^10.0.0":
+"@testing-library/dom@npm:^10.4.2":
   version: 10.4.2
   resolution: "@testing-library/dom@npm:10.4.2"
   dependencies:
@@ -5722,21 +5740,23 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@testing-library/react@npm:^15.0.7":
-  version: 15.0.7
-  resolution: "@testing-library/react@npm:15.0.7"
+"@testing-library/react@npm:^16.3.3":
+  version: 16.3.3
+  resolution: "@testing-library/react@npm:16.3.3"
   dependencies:
     "@babel/runtime": "npm:^7.12.5"
-    "@testing-library/dom": "npm:^10.0.0"
-    "@types/react-dom": "npm:^18.0.0"
   peerDependencies:
-    "@types/react": ^18.0.0
-    react: ^18.0.0
-    react-dom: ^18.0.0
+    "@testing-library/dom": ^10.0.0
+    "@types/react": ^18.0.0 || ^19.0.0
+    "@types/react-dom": ^18.0.0 || ^19.0.0
+    react: ^18.0.0 || ^19.0.0
+    react-dom: ^18.0.0 || ^19.0.0
   peerDependenciesMeta:
     "@types/react":
       optional: true
-  checksum: 10c0/ac8ee8968e81949ecb35f7ee34741c2c043f73dd7fee2247d56f6de6a30de4742af94f25264356863974e54387485b46c9448ecf3f6ca41cf4339011c369f2d4
+    "@types/react-dom":
+      optional: true
+  checksum: 10c0/87d65cca71a39c93fffa23746a751a7037a4b4e939ea6b234af5188e4bdec96a7568b05000db109b5b76c686899e93a329a594d7e690674e30b35594c87c9e1d
   languageName: node
   linkType: hard
 
@@ -6853,7 +6873,7 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@types/react-dom@npm:^18.0.0, @types/react-dom@npm:^18.2.19":
+"@types/react-dom@npm:^18.2.19":
   version: 18.3.7
   resolution: "@types/react-dom@npm:18.3.7"
   peerDependencies:
@@ -7522,6 +7542,13 @@ __metadata:
   peerDependencies:
     quill: ^2.0.3
   checksum: 10c0/e5516e14f11c68302133912b8de68be8671e0dff6fac63f7fa4e6c3be0bd7b4dd4e1351b09c20d0552f8153b4beee0cb50a84ba01e3a06eb2a6f4ed561d37a84
+  languageName: node
+  linkType: hard
+
+"@zip.js/zip.js@npm:^2.25.1":
+  version: 2.25.1
+  resolution: "@zip.js/zip.js@npm:2.25.1"
+  checksum: 10c0/e4a1be7ea533f2fe5767ce8f9500221aa4a558cf600eaebc831e7e2e266f16c3c9330e4280effc7e6c35e8dadf2b5d4f28419217ad885ca6a502a007d3ce8655
   languageName: node
   linkType: hard
 
@@ -15031,8 +15058,9 @@ __metadata:
     "@tailwindcss/typography": "npm:^0.5.20"
     "@tailwindcss/vite": "npm:^4.3.5"
     "@tanstack/react-query": "npm:^5.108.4"
+    "@testing-library/dom": "npm:^10.4.2"
     "@testing-library/jest-dom": "npm:^5.11.10"
-    "@testing-library/react": "npm:^15.0.7"
+    "@testing-library/react": "npm:^16.3.3"
     "@testing-library/react-hooks": "npm:^8.0.1"
     "@testing-library/user-event": "npm:^14.6.14"
     "@tiptap/core": "npm:^3.35.1"
@@ -15084,6 +15112,7 @@ __metadata:
     "@vitest/browser-playwright": "npm:4.1.12"
     "@vitest/coverage-istanbul": "npm:4.1.12"
     "@windmillcode/quill-emoji": "npm:2.0.3000"
+    "@zip.js/zip.js": "npm:^2.25.1"
     analytics: "npm:^0.8.1"
     antlr4: "npm:4.9.3"
     autoprefixer: "npm:^10.7.1"

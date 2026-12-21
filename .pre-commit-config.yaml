@@ -104,6 +104,14 @@ repos:
         language: system
         pass_filenames: false
         require_serial: true
+      - id: java-test-guardrails
+        name: Java test guardrails (frozen baselines, no new sleeps/locks/static mocks)
+        description: Fails if a Java test introduces a new unbaselined sleep, concurrency lock, ordering annotation, mutable static field, Metrics.globalRegistry usage, Mockito.mockStatic, SharedEntities dependency, BaseEntityIT subclass, service-package IT, or unisolated /v1/rdf/sparql/agent IT.
+        entry: python3 .github/scripts/check_java_test_guardrails.py
+        language: system
+        files: ^(openmetadata-(service|integration-tests)/src/test/(java/.*\.java|resources/test-guardrails/.*\.json)|\.github/scripts/check_java_test_guardrails\.py)$
+        pass_filenames: false
+        require_serial: true
       - id: yarn-engines-plugin
         name: Yarn engines-node plugin still rejects an old Node
         description: Fails if a change to .yarnrc.yml, the Yarn release or its plugins stops `yarn install` refusing a Node older than engines.node (ADR:2026-10-22-ui-nvmrc-is-the-one-node-pin).

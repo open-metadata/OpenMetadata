@@ -850,7 +850,7 @@ public class TeamRepository extends EntityRepository<Team> {
   }
 
   @Override
-  protected void preDelete(Team entity, String deletedBy) {
+  protected void preDelete(Team entity, String deletedBy, boolean hardDelete) {
     if (entity.getId().equals(organization.getId())) {
       throw new IllegalArgumentException(DELETE_ORGANIZATION);
     }

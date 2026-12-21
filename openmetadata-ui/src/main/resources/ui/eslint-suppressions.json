@@ -24,11 +24,6 @@
       "count": 1
     }
   },
-  "playwright/e2e/Features/ColumnBulkOperations.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 6
-    }
-  },
   "playwright/e2e/Features/Container.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
@@ -79,7 +74,7 @@
   },
   "playwright/e2e/Features/EntitySummaryPanel.spec.ts": {
     "om-playwright/no-positional-locator": {
-      "count": 4
+      "count": 1
     }
   },
   "playwright/e2e/Features/Glossary/GlossaryWorkflow.spec.ts": {
@@ -192,11 +187,6 @@
       "count": 1
     }
   },
-  "playwright/e2e/Pages/AppRunsHistoryLogs.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
-    }
-  },
   "playwright/e2e/Pages/DataContracts.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
@@ -205,11 +195,6 @@
   "playwright/e2e/Pages/Domains.spec.ts": {
     "om-playwright/justified-rule-disable": {
       "count": 1
-    }
-  },
-  "playwright/e2e/Pages/Entity.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 2
     }
   },
   "playwright/e2e/Pages/ExploreTree.spec.ts": {
@@ -230,11 +215,6 @@
   "playwright/e2e/Pages/IntakeForm.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 12
-    }
-  },
-  "playwright/e2e/Pages/LogsViewer.spec.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 1
     }
   },
   "playwright/e2e/Pages/ODCSImportExport.spec.ts": {
@@ -402,11 +382,6 @@
   "playwright/utils/lineage.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1
-    }
-  },
-  "playwright/utils/logsViewer.ts": {
-    "om-playwright/no-positional-locator": {
-      "count": 3
     }
   },
   "playwright/utils/reviewerWorkflow.utils.ts": {

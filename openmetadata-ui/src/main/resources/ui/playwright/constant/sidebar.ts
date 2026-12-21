@@ -90,6 +90,7 @@ export const APP_MODE_SIDEBAR_DEFAULT_NAV_KEYS = [
   'govern',
   'marketplace',
   'context-center',
+  'ai-registry',
   'lineage',
 ];
 

@@ -16,6 +16,7 @@ public final class BackgroundJobTypes {
   public static final String MEMORY_GLOSSARY_DERIVATION = "MEMORY_GLOSSARY_DERIVATION";
   public static final String INHERITED_CHANGE_FAN_OUT = "INHERITED_CHANGE_FAN_OUT";
   public static final String DERIVED_ASSIGNEE_REFRESH = "DERIVED_ASSIGNEE_REFRESH";
+  public static final String TEST_RESULT_SCOPE_REFRESH = "TEST_RESULT_SCOPE_REFRESH";
 
   private BackgroundJobTypes() {}
 }

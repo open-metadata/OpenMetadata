@@ -35,7 +35,7 @@ export const PIPELINE_TYPE_LOCALIZATION = {
   [PipelineType.ElasticSearchReindex]: 'elastic-search-re-index',
   [PipelineType.Lineage]: 'lineage',
   [PipelineType.Metadata]: 'metadata',
-  [PipelineType.PolicyAgent]: 'policy-agent',
+  [PipelineType.PolicyAgent]: 'policy',
   [PipelineType.Profiler]: 'profiler',
   [PipelineType.ReverseMetadata]: 'reverse-metadata',
   [PipelineType.TestSuite]: 'test-suite',

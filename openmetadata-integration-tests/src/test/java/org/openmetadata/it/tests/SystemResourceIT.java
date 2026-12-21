@@ -701,6 +701,47 @@ public class SystemResourceIT {
   }
 
   @Test
+  void contextHealthConflictCapsAcceptZeroAndRefuseValuesOutsideTheirBounds() throws Exception {
+    SettingsType type = SettingsType.CONTEXT_HEALTH_SETTINGS;
+    String path = "/v1/system/settings/" + type.value();
+    String original = Entity.getCollectionDAO().systemDAO().getConfigJsonWithKey(type.value());
+    ObjectNode valid = MAPPER.createObjectNode();
+    ObjectNode caps = valid.putObject("conflicts");
+    caps.put("maxJudgedPerRun", 12).put("maxSearchedPerRun", 34);
+    ArrayNode patch = MAPPER.createArrayNode();
+    patch
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/conflicts/maxJudgedPerRun")
+        .put("value", 5001);
+
+    try {
+      putSettings(type, valid);
+      JsonNode stored = storedConfigValue(path);
+      caps.put("maxJudgedPerRun", 5001);
+      assertEquals(400, statusOf(() -> putSettings(type, valid)));
+      assertEquals(stored, storedConfigValue(path));
+
+      caps.put("maxJudgedPerRun", 12).put("maxSearchedPerRun", -1);
+      assertEquals(400, statusOf(() -> putSettings(type, valid)));
+      assertEquals(stored, storedConfigValue(path));
+
+      assertEquals(400, statusOf(() -> patchSettings(path, patch)));
+      assertEquals(stored, storedConfigValue(path));
+
+      caps.put("maxJudgedPerRun", 0).put("maxSearchedPerRun", 0);
+      assertEquals(200, putSettingsStatus(type, valid));
+      assertEquals(caps, storedConfigValue(path).path("conflicts"));
+    } finally {
+      if (original == null) {
+        Entity.getSystemRepository().deleteSettings(type);
+      } else {
+        putSettings(type, MAPPER.readTree(original));
+      }
+    }
+  }
+
+  @Test
   void contextHealthSettingsUnknownSampleVisibilityIsRefused() throws Exception {
     SettingsType type = SettingsType.CONTEXT_HEALTH_SETTINGS;
     String path = "/v1/system/settings/" + type.value();
@@ -766,16 +807,34 @@ public class SystemResourceIT {
   }
 
   private static void putSettings(SettingsType type, JsonNode configValue) throws Exception {
-    ObjectNode body = MAPPER.createObjectNode();
-    body.put("config_type", type.value());
-    body.set("config_value", configValue);
     SdkClients.adminClient()
         .getHttpClient()
         .executeForString(
             HttpMethod.PUT,
             "/v1/system/settings",
-            MAPPER.writeValueAsString(body),
+            settingsBody(type, configValue),
             RequestOptions.builder().build());
+  }
+
+  private static int putSettingsStatus(SettingsType type, JsonNode configValue) throws Exception {
+    HttpRequest request =
+        HttpRequest.newBuilder(URI.create(SdkClients.baseUrl() + "/v1/system/settings"))
+            .header("Authorization", "Bearer " + SdkClients.getAdminToken())
+            .header("Content-Type", "application/json")
+            .PUT(HttpRequest.BodyPublishers.ofString(settingsBody(type, configValue)))
+            .build();
+    int status;
+    try (HttpClient client = HttpClient.newHttpClient()) {
+      status = client.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
+    }
+    return status;
+  }
+
+  private static String settingsBody(SettingsType type, JsonNode configValue) throws Exception {
+    ObjectNode body = MAPPER.createObjectNode();
+    body.put("config_type", type.value());
+    body.set("config_value", configValue);
+    return MAPPER.writeValueAsString(body);
   }
 
   private static void postJson(String path, JsonNode body) throws Exception {

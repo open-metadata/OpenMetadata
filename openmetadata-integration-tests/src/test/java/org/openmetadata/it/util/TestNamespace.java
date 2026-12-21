@@ -31,6 +31,10 @@ public class TestNamespace {
     this.classId = classId;
   }
 
+  public boolean belongsTo(Class<?> testClass) {
+    return testClass != null && testClass.getSimpleName().equals(classId);
+  }
+
   /** A top-level entity to delete during cleanup. {@code entityType} is the OM type (e.g. "table"). */
   public record EntityRoot(String entityType, UUID id) {}
 

@@ -29,7 +29,6 @@ import java.util.UUID;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
 import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.factories.TopicTestFactory;
 import org.openmetadata.it.tests.NativeOntologyGraphScanProbe.ScanObservation;
@@ -46,7 +45,6 @@ import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.RestUtil;
 
 /** The binding scan behind the data graph's clusters: exact counts, cursors, page boundaries. */
-@Isolated("Counts SQL statements while serving the native data graph over HTTP")
 @ExtendWith(TestNamespaceExtension.class)
 class NativeOntologyDataGraphBindingScanIT extends BaseOntologyApprovalIT {
   @Test

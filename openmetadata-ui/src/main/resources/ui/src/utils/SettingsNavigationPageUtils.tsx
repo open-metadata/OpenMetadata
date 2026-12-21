@@ -28,6 +28,18 @@ export const getNavigationItems = (
   });
 };
 
+// ADR:2026-12-21-navigation-editors-nest-one-level
+const MAX_NAVIGATION_DEPTH = 2;
+
+const getNavigationDepth = (nodes: NavigationTreeNode[]): number =>
+  Math.max(
+    0,
+    ...nodes.map((node) => 1 + getNavigationDepth(node.children ?? []))
+  );
+
+export const exceedsNavigationDepth = (nodes: NavigationTreeNode[]): boolean =>
+  getNavigationDepth(nodes) > MAX_NAVIGATION_DEPTH;
+
 // Icons are React components, so clone the hierarchy without serializing them.
 const structuredCloneNavigation = (
   nodes: NavigationTreeNode[]
@@ -89,5 +101,5 @@ export const moveNavigationItem = (
     );
   }
 
-  return next;
+  return exceedsNavigationDepth(next) ? treeData : next;
 };
