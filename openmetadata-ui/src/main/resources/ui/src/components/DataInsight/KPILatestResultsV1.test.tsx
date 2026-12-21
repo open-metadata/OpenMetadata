@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { findByTestId, render, screen } from '@testing-library/react';
+import { findByTestId, render, screen, within } from '@testing-library/react';
 import { UIKpiResult } from '../../interface/data-insight.interface';
 import { KPIChartType } from '../../utils/KPI/KPIUtils';
 import KPILatestResultsV1 from './KPILatestResultsV1';
@@ -79,6 +79,36 @@ describe('KPILatestResultsV1', () => {
     expect(await findByTestId(kpi, 'kpi-days-remaining')).toHaveTextContent(
       '0'
     );
+  });
+
+  it('an unmet KPI gets the overdue info icon once its end date has passed, not on its last day', () => {
+    const HOUR_MS = 60 * 60 * 1000;
+    const unmet =
+      mockProps['description-coverage-completed-description-fraction'];
+    render(
+      <KPILatestResultsV1
+        kpiLatestResultsRecord={{
+          'ended-an-hour-ago': { ...unmet, endDate: Date.now() - HOUR_MS },
+          'ends-in-an-hour': { ...unmet, endDate: Date.now() + HOUR_MS },
+        }}
+      />
+    );
+
+    expect(
+      within(screen.getByTestId('ended-an-hour-ago')).getByTestId(
+        'kpi-result-info'
+      )
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('ends-in-an-hour')).getByTestId(
+        'kpi-days-remaining'
+      )
+    ).toHaveTextContent('0');
+    expect(
+      within(screen.getByTestId('ends-in-an-hour')).queryByTestId(
+        'kpi-result-info'
+      )
+    ).not.toBeInTheDocument();
   });
 
   it('If target is met withing the time frame, it should show the success icon', async () => {
