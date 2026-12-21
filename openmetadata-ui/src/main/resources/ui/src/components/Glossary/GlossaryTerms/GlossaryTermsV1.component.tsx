@@ -216,6 +216,7 @@ const GlossaryTermsV1 = ({
       handleAssetClick,
       handleAssetSave,
       getEntityFeedCount,
+      handleFeedCount,
       refreshActiveGlossaryTerm,
       setAssetModalVisible,
       setPreviewAsset,
@@ -235,6 +236,7 @@ const GlossaryTermsV1 = ({
     assetCount,
     feedCount.conversationCount,
     feedCount.totalTasksCount,
+    handleFeedCount,
     isSummaryPanelOpen,
     isVersionView,
     assetPermissions,
@@ -310,6 +312,7 @@ const GlossaryTermsV1 = ({
         gap={3}>
         <div>
           <GlossaryHeader
+            openTaskCount={feedCount.openTaskCount}
             updateVote={updateVote}
             onAddGlossaryTerm={onAddGlossaryTerm}
             onAssetAdd={() => setAssetModalVisible(true)}
