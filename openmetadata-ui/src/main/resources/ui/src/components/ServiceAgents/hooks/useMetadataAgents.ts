@@ -248,6 +248,7 @@ const getTerminalProgress = (
   const listedRunIds =
     pipeline.pipelineStatuses
       ?.slice(0, RUN_HISTORY_LIMIT)
+      .filter(({ pipelineState }) => pipelineState !== PipelineState.Queued)
       .flatMap(({ runId }) => (runId === undefined ? [] : [runId])) ?? [];
   const observedRunIds = Array.from(
     new Set([...listedRunIds, ...previouslyObservedRunIds])

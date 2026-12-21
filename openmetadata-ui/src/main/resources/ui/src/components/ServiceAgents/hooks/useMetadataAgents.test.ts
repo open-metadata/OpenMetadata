@@ -687,6 +687,53 @@ describe('classification status reconciliation', () => {
     expect(result.current.agents[0].currentRunId).toBe('run-2');
   });
 
+  it('hands off when a queued successor starts while the stream misses it', async () => {
+    const terminal = pipeline('run-1', PipelineState.PartialSuccess, 97, {
+      timestamp: 90,
+      endDate: 100,
+    });
+    const queued = pipeline('run-2', PipelineState.Queued, 0, {
+      timestamp: 110,
+    });
+    mockGetIngestionPipelineByFqn.mockResolvedValueOnce({
+      ...terminal,
+      pipelineStatuses: [
+        ...(queued.pipelineStatuses ?? []),
+        ...(terminal.pipelineStatuses ?? []),
+      ],
+    });
+    const { result, rerender } = renderAgentsHook([pipeline()]);
+    await act(async () => {
+      emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'partial',
+      currentRunId: 'run-1',
+    });
+
+    const running = pipeline('run-2', PipelineState.Running, 12, {
+      timestamp: 110,
+    });
+    rerender({
+      pipelines: [
+        {
+          ...running,
+          pipelineStatuses: [
+            ...(running.pipelineStatuses ?? []),
+            ...(terminal.pipelineStatuses ?? []),
+          ],
+        },
+      ],
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'running',
+      currentRunId: 'run-2',
+      assets: 12,
+    });
+  });
+
   it('keeps the confirmed run when a known prior run leads the parent list', async () => {
     const previous = pipeline('run-0', PipelineState.Success, 30, {
       timestamp: 120,
