@@ -2,7 +2,8 @@
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-02 (initial); v2 2026-12-21 (an unanswered create is read back; both
-  run kinds keep the old ConfigMap, also when they cannot be listed)
+  run kinds keep the old ConfigMap, also when they cannot be listed); v3 2026-12-21 (a kill stops
+  every run that has not finished)
 - **Deciders:** Adrià Manero
 - **Guard:** `K8sPipelineClientTest` (`testDeployedConfigLivesOnlyInThePipelineSecret`,
   `testRunPipelineReadsItsConfigFromASecretTheJobOwns`,
@@ -16,7 +17,9 @@
   `testDeployKeepsTheEarlierReleaseConfigMapWhileARunReadingItIsUnfinished`,
   `testDeployKeepsTheEarlierReleaseConfigMapWhileAnOMJobOfTheOtherModeReadsIt`,
   `testRunPipelineWithOMJobOperatorReadsBackTheSecretWhoseCreateGotNoAnswer`,
-  `testKillIngestionDeletesActiveJobs`); on a K3s cluster,
+  `testKillIngestionDeletesEveryUnfinishedJob`,
+  `testKillIngestionWithOMJobOperatorDeletesEveryUnfinishedOMJob`,
+  `testKillIngestionWithOMJobOperatorFailsWhenOMJobsAreRefused`); on a K3s cluster,
   `IngestionPipelineResourceIT#triggeredRunReadsItsConfigFromASecretTheJobOwns`
 - **Related:** ADR:2026-10-27-pod-labels-and-annotations-cover-every-spawned-resource
 
@@ -57,6 +60,13 @@ separately from the server.
   - A create of the Secret, Job or OMJob that gets 409 after a retry, or no answer at all because
     the connection dropped, may have written the object. Its name is unique to the run, so it is
     read back and the run goes on; if it is not there, the create's error fails the trigger.
+- A kill stops every run of the pipeline that has not finished, including one whose pod has not
+  started yet or that waits between retries: a Job without a true `Complete` or `Failed`
+  condition, an OMJob not in a terminal phase (`Succeeded`, `Failed`). Finished runs are left to
+  their TTL, with their pods and logs. Each run is deleted with Background propagation, so
+  Kubernetes deletes its pods and its Secret with it. A listing that fails, a refused one
+  included, fails the kill. The earlier release ConfigMap cleanup below reads the same unfinished
+  runs.
 - The config itself is unchanged, so the ingestion image needs no change and any
   image version works with this server.
 - Deleting a pipeline also deletes every Secret labelled with it.

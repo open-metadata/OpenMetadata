@@ -53,7 +53,6 @@ import io.kubernetes.client.openapi.models.V1CronJobSpec;
 import io.kubernetes.client.openapi.models.V1EnvVar;
 import io.kubernetes.client.openapi.models.V1Job;
 import io.kubernetes.client.openapi.models.V1JobList;
-import io.kubernetes.client.openapi.models.V1JobStatus;
 import io.kubernetes.client.openapi.models.V1ObjectMeta;
 import io.kubernetes.client.openapi.models.V1PodList;
 import io.kubernetes.client.openapi.models.V1PodSecurityContext;
@@ -126,6 +125,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.sdk.RunOptions;
 import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
+import org.openmetadata.sdk.exception.PipelineServiceClientException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
 import org.openmetadata.service.jdbi3.BotRepository;
@@ -978,19 +978,21 @@ class K8sPipelineClientTest {
     assertEquals("*/15 * * * *", customCron.getSpec().getSchedule());
   }
 
+  /**
+   * A kill stops every Job of the pipeline that has not finished, one whose pod has not been
+   * created yet included, and leaves the finished ones to their TTL.
+   */
   @Test
-  void testKillIngestionDeletesActiveJobs() throws Exception {
+  void testKillIngestionDeletesEveryUnfinishedJob() throws Exception {
     IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
-
-    V1Job activeJob =
-        new V1Job()
-            .metadata(new V1ObjectMeta().name("om-job-test-pipeline-abc123"))
-            .status(new V1JobStatus().active(1));
-    V1JobList jobList = new V1JobList().items(List.of(activeJob));
-
-    when(batchApi.listNamespacedJob(eq(NAMESPACE))).thenReturn(listJobRequest);
-    when(listJobRequest.labelSelector(any())).thenReturn(listJobRequest);
-    when(listJobRequest.execute()).thenReturn(jobList);
+    ObjectNode running = namedJob("om-job-test-pipeline-running", null);
+    ((ObjectNode) running.path("status")).put("active", 1);
+    stubPodListFetchOnly(
+        itemsJson(
+            namedJob("om-job-test-pipeline-no-pod-yet", null),
+            running,
+            namedJob("om-job-test-pipeline-complete", "Complete"),
+            namedJob("om-job-test-pipeline-failed", "Failed")));
     when(batchApi.deleteNamespacedJob(any(), eq(NAMESPACE))).thenReturn(deleteJobRequest);
     when(deleteJobRequest.propagationPolicy(any())).thenReturn(deleteJobRequest);
     when(deleteJobRequest.execute()).thenReturn(new V1Status());
@@ -998,11 +1000,114 @@ class K8sPipelineClientTest {
     PipelineServiceClientResponse response = client.killIngestion(pipeline);
 
     assertEquals(200, response.getCode());
-    assertTrue(response.getReason().contains("1"));
-    verify(batchApi).deleteNamespacedJob(eq("om-job-test-pipeline-abc123"), eq(NAMESPACE));
-    verify(deleteJobRequest).propagationPolicy("Background");
+    assertTrue(response.getReason().contains("Killed 2 running job"));
+    assertRawListRequest(
+        "/apis/batch/v1/namespaces/" + NAMESPACE + "/jobs",
+        "app.kubernetes.io/pipeline=test-pipeline");
+    verify(batchApi).deleteNamespacedJob(eq("om-job-test-pipeline-no-pod-yet"), eq(NAMESPACE));
+    verify(batchApi).deleteNamespacedJob(eq("om-job-test-pipeline-running"), eq(NAMESPACE));
+    verify(batchApi, never()).deleteNamespacedJob(eq("om-job-test-pipeline-complete"), any());
+    verify(batchApi, never()).deleteNamespacedJob(eq("om-job-test-pipeline-failed"), any());
+    verify(deleteJobRequest, times(2)).propagationPolicy("Background");
     // The garbage collector deletes the run's pod and Secret with the Job
     verify(coreApi, never()).deleteNamespacedSecret(any(), any());
+  }
+
+  /** A Jobs listing the API refuses fails the kill, rather than reporting nothing to stop. */
+  @Test
+  void testKillIngestionFailsWhenJobsCannotBeListed() throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    when(coreApi.getApiClient()).thenReturn(apiClient);
+    when(apiClient.getBasePath()).thenReturn(K8S_BASE_PATH);
+    when(apiClient.getHttpClient()).thenReturn(httpClient);
+    Call listCall = mock(Call.class);
+    when(listCall.execute()).thenReturn(refusedResponse(403));
+    when(httpClient.newCall(any(Request.class))).thenReturn(listCall);
+
+    assertThrows(PipelineServiceClientException.class, () -> client.killIngestion(pipeline));
+
+    verify(batchApi, never()).deleteNamespacedJob(any(), any());
+  }
+
+  /**
+   * With the operator, a kill stops every OMJob that has not reached a terminal phase: pending,
+   * running, in its exit handler, or with no status yet. Succeeded and failed ones stay.
+   */
+  @Test
+  void testKillIngestionWithOMJobOperatorDeletesEveryUnfinishedOMJob() throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    stubPipelineOMJobs(
+        Map.of(
+            "items",
+            List.of(
+                namedOMJob("om-job-test-pipeline-pending", "Pending"),
+                namedOMJob("om-job-test-pipeline-running", "Running"),
+                namedOMJob("om-job-test-pipeline-exit-handler", "ExitHandlerRunning"),
+                namedOMJob("om-job-test-pipeline-no-status", null),
+                namedOMJob("om-job-test-pipeline-succeeded", "Succeeded"),
+                namedOMJob("om-job-test-pipeline-failed", "Failed"))));
+    when(customObjectsApi.deleteNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), any()))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.propagationPolicy("Background"))
+        .thenReturn(deleteCustomObjectRequest);
+    when(deleteCustomObjectRequest.execute()).thenReturn(Map.of("status", "deleted"));
+
+    PipelineServiceClientResponse response = clientWithOMJob.killIngestion(pipeline);
+
+    assertEquals(200, response.getCode());
+    assertTrue(response.getReason().contains("Killed 4 running job"));
+    for (String deleted :
+        List.of(
+            "om-job-test-pipeline-pending",
+            "om-job-test-pipeline-running",
+            "om-job-test-pipeline-exit-handler",
+            "om-job-test-pipeline-no-status")) {
+      verify(customObjectsApi)
+          .deleteNamespacedCustomObject(
+              eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs"), eq(deleted));
+    }
+    for (String kept : List.of("om-job-test-pipeline-succeeded", "om-job-test-pipeline-failed")) {
+      verify(customObjectsApi, never())
+          .deleteNamespacedCustomObject(any(), any(), any(), any(), eq(kept));
+    }
+  }
+
+  /** A refused OMJob listing fails the kill: only the ConfigMap cleanup reads it as no OMJobs. */
+  @Test
+  void testKillIngestionWithOMJobOperatorFailsWhenOMJobsAreRefused() throws Exception {
+    K8sPipelineClient clientWithOMJob = createClientWithUseOMJobOperator(true);
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", null);
+    when(customObjectsApi.listNamespacedCustomObject(
+            eq("pipelines.openmetadata.org"), eq("v1"), eq(NAMESPACE), eq("omjobs")))
+        .thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.labelSelector(any())).thenReturn(listCustomObjectsRequest);
+    when(listCustomObjectsRequest.execute()).thenThrow(new ApiException(403, "Forbidden"));
+
+    assertThrows(
+        PipelineServiceClientException.class, () -> clientWithOMJob.killIngestion(pipeline));
+
+    verify(customObjectsApi, never())
+        .deleteNamespacedCustomObject(any(), any(), any(), any(), any());
+  }
+
+  /** A Job of test-pipeline named {@code name}, finished with {@code condition} when not null. */
+  private static ObjectNode namedJob(String name, String condition) {
+    ObjectNode job = new ObjectMapper().createObjectNode();
+    job.putObject("metadata").put("name", name);
+    ArrayNode conditions = job.putObject("status").putArray("conditions");
+    if (condition != null) {
+      conditions.addObject().put("type", condition).put("status", "True");
+    }
+    return job;
+  }
+
+  /** An OMJob of test-pipeline named {@code name}, in {@code phase}, or with no status if null. */
+  private static Map<String, Object> namedOMJob(String name, String phase) {
+    return phase == null
+        ? Map.of("metadata", Map.of("name", name))
+        : Map.of("metadata", Map.of("name", name), "status", Map.of("phase", phase));
   }
 
   /** The raw list asked for full JSON objects at the path and selector given. */

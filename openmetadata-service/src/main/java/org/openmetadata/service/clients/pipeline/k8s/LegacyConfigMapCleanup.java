@@ -15,7 +15,6 @@ package org.openmetadata.service.clients.pipeline.k8s;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
-import java.io.IOException;
 import java.util.List;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
@@ -89,21 +88,17 @@ final class LegacyConfigMapCleanup {
     return exists;
   }
 
+  /** A listing of the server's own kind that fails keeps the ConfigMap, through the caller. */
   private boolean isRead(String name, String pipelineLabel) throws ApiException {
-    boolean inUse = true;
-    try {
-      inUse = anyReads(ownKind.unfinished(pipelineLabel), name);
-    } catch (IOException e) {
-      LOG.warn("Could not read the runs using ConfigMap {}: {}", name, e.getMessage());
-    }
-    return inUse || isReadByTheOtherKind(name, pipelineLabel);
+    return anyReads(ownKind.unfinished(pipelineLabel), name)
+        || isReadByTheOtherKind(name, pipelineLabel);
   }
 
   private boolean isReadByTheOtherKind(String name, String pipelineLabel) {
     boolean inUse = true;
     try {
       inUse = anyReads(otherKind.unfinishedIfServed(pipelineLabel), name);
-    } catch (ApiException | IOException e) {
+    } catch (ApiException e) {
       LOG.warn("Could not read the runs using ConfigMap {}: {}", name, e.getMessage());
     }
     return inUse;

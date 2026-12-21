@@ -757,8 +757,14 @@ public class K8sPipelineClient extends PipelineServiceClient {
       LOG.info("Killing pipeline [correlationId={}]", correlationId);
 
       String labelSelector = LABEL_PIPELINE + "=" + pipelineName;
-      List<String> running = executeWithRetry(() -> runKind.running(labelSelector));
-      for (String run : running) {
+      // Every run that has not finished, one whose pod has not started included; finished runs
+      // are left to their TTL. A listing that fails, a refused one included, fails the kill.
+      List<String> unfinished =
+          executeWithRetry(() -> runKind.unfinished(labelSelector)).stream()
+              .map(RunKind::nameOf)
+              .filter(name -> !name.isEmpty())
+              .toList();
+      for (String run : unfinished) {
         // Background deletes the run's pods and config Secret with it. An orphaned pod keeps
         // running with no owner, so neither the Job TTL nor the garbage collector would remove it.
         executeWithRetry(
@@ -768,7 +774,7 @@ public class K8sPipelineClient extends PipelineServiceClient {
             });
         LOG.info("Killed run: {} [correlationId={}]", run, correlationId);
       }
-      int killedCount = running.size();
+      int killedCount = unfinished.size();
 
       LOG.info(
           "Killed {} running job(s) for pipeline {} [correlationId={}]",

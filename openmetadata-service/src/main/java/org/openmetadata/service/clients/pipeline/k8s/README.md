@@ -142,10 +142,11 @@ Logs, Status, and Control
 - Toggle ingestion:
   - CronJob path: updates `spec.suspend`.
   - CronOMJob path: updates `spec.suspend` via custom object.
-- Kill ingestion: deletes the pipeline's running runs with Background propagation, so their pods and run Secrets go
-  with them.
-  - CronJob path: the Jobs with an active pod.
-  - OMJob path: every OMJob of the pipeline.
+- Kill ingestion: deletes every run of the pipeline that has not finished, one whose pod has not started included, with
+  Background propagation, so their pods and run Secrets go with them. Finished runs are left to their TTL. A listing
+  that fails fails the kill.
+  - CronJob path: the Jobs without a true Complete or Failed condition.
+  - OMJob path: the OMJobs not in a terminal phase (Succeeded, Failed).
 - Delete pipeline: deletes the schedule first, which could otherwise start a run in between, then the runs (Jobs
   always, OMJobs on the OMJob path), the Secrets and any earlier release's ConfigMap.
 

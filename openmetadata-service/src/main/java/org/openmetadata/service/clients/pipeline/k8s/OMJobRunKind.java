@@ -202,7 +202,7 @@ final class OMJobRunKind implements RunKind<OMJob> {
   public List<String> runs(String labelSelector) throws ApiException {
     List<String> names = new ArrayList<>();
     for (JsonNode omJob : list(labelSelector)) {
-      String name = omJob.path("metadata").path("name").asText("");
+      String name = RunKind.nameOf(omJob);
       if (!name.isEmpty()) {
         names.add(name);
       }
@@ -210,11 +210,7 @@ final class OMJobRunKind implements RunKind<OMJob> {
     return names;
   }
 
-  @Override
-  public List<String> running(String labelSelector) throws ApiException {
-    return runs(labelSelector);
-  }
-
+  /** OMJobs not in a terminal phase: pending, running, in the exit handler, or with no status. */
   @Override
   public List<JsonNode> unfinished(String labelSelector) throws ApiException {
     List<JsonNode> unfinished = new ArrayList<>();

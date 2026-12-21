@@ -99,8 +99,7 @@ class LegacyConfigMapCleanupTest {
   @Test
   void keepsItWhenTheRunsOfTheServersKindCannotBeRead() throws Exception {
     when(read.execute()).thenReturn(new V1ConfigMap());
-    when(ownKind.unfinished(LABEL)).thenThrow(new IOException("unreadable"));
-    when(otherKind.unfinishedIfServed(LABEL)).thenReturn(List.of());
+    when(ownKind.unfinished(LABEL)).thenThrow(new ApiException(new IOException("unreadable")));
 
     cleanup.deleteUnlessRead(NAME, LABEL);
 

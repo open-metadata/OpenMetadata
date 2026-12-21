@@ -18,7 +18,6 @@ import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.apis.BatchV1Api;
 import io.kubernetes.client.openapi.models.V1CronJob;
 import io.kubernetes.client.openapi.models.V1Job;
-import io.kubernetes.client.openapi.models.V1JobStatus;
 import io.kubernetes.client.openapi.models.V1OwnerReference;
 import java.io.IOException;
 import java.util.ArrayList;
@@ -162,20 +161,25 @@ final class JobRunKind implements RunKind<V1Job> {
     return list(labelSelector).stream().map(this::name).toList();
   }
 
+  /** Jobs without a true Complete or Failed condition, whether or not a pod has started. */
   @Override
-  public List<String> running(String labelSelector) throws ApiException {
-    return list(labelSelector).stream().filter(JobRunKind::isActive).map(this::name).toList();
-  }
-
-  @Override
-  public List<JsonNode> unfinished(String labelSelector) throws IOException {
+  public List<JsonNode> unfinished(String labelSelector) throws ApiException {
     List<JsonNode> unfinished = new ArrayList<>();
-    for (JsonNode job : MAPPER.readTree(jobsJson.list(labelSelector)).path("items")) {
+    for (JsonNode job : listJson(labelSelector).path("items")) {
       if (!isFinished(job)) {
         unfinished.add(job);
       }
     }
     return unfinished;
+  }
+
+  /** The raw listing; one that cannot be read fails as a call that got no answer. */
+  private JsonNode listJson(String labelSelector) throws ApiException {
+    try {
+      return MAPPER.readTree(jobsJson.list(labelSelector));
+    } catch (IOException e) {
+      throw new ApiException(e);
+    }
   }
 
   private List<V1Job> list(String labelSelector) throws ApiException {
@@ -185,11 +189,6 @@ final class JobRunKind implements RunKind<V1Job> {
         .labelSelector(labelSelector)
         .execute()
         .getItems();
-  }
-
-  private static boolean isActive(V1Job job) {
-    V1JobStatus status = job.getStatus();
-    return status != null && status.getActive() != null && status.getActive() > 0;
   }
 
   private static boolean isFinished(JsonNode job) {

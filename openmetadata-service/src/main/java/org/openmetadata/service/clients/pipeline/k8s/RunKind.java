@@ -15,7 +15,6 @@ package org.openmetadata.service.clients.pipeline.k8s;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.models.V1OwnerReference;
-import java.io.IOException;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -72,18 +71,24 @@ interface RunKind<R> {
   /** The names of the runs matching {@code labelSelector}, for the pipeline's deletion. */
   List<String> runs(String labelSelector) throws ApiException;
 
-  /** The names of the runs matching {@code labelSelector} a kill stops. */
-  List<String> running(String labelSelector) throws ApiException;
-
-  /** The runs matching {@code labelSelector} that have not finished, as the API returns them. */
-  List<JsonNode> unfinished(String labelSelector) throws ApiException, IOException;
+  /**
+   * The runs matching {@code labelSelector} that have not finished, as the API returns them: a
+   * kill stops these, and the earlier release ConfigMap stays while one of them reads it. A run
+   * whose pod has not started yet, or that waits between retries, has not finished.
+   */
+  List<JsonNode> unfinished(String labelSelector) throws ApiException;
 
   /**
    * {@link #unfinished}, for runs of a kind this server does not start: a cluster may not serve
-   * that kind at all.
+   * that kind at all. Only the ConfigMap cleanup asks this; a kill asks {@link #unfinished}.
    */
-  default List<JsonNode> unfinishedIfServed(String labelSelector) throws ApiException, IOException {
+  default List<JsonNode> unfinishedIfServed(String labelSelector) throws ApiException {
     return unfinished(labelSelector);
+  }
+
+  /** The name of a run as the API returns it; empty when it has none. */
+  static String nameOf(JsonNode run) {
+    return run.path("metadata").path("name").asText("");
   }
 
   /** A run that exists: its name and the uid the API server gave it. */
