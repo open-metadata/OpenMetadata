@@ -64,6 +64,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipel
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatusType;
+import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
@@ -74,6 +75,7 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
+import org.openmetadata.service.apps.AppConfigurationSecrets;
 import org.openmetadata.service.apps.AppException;
 import org.openmetadata.service.apps.AppTrigger;
 import org.openmetadata.service.apps.ApplicationContext;
@@ -95,6 +97,7 @@ import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.SecretsManagerFactory;
+import org.openmetadata.service.secrets.masker.ConnectionSecretsGuard;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.AuthorizationLogic;
@@ -231,6 +234,92 @@ public class AppResource extends EntityResource<App, AppRepository> {
     app.setPrivateConfiguration(null);
   }
 
+  /**
+   * {@code app} as its reader gets it: a bot reads the configuration decrypted when {@code decrypt}
+   * is set, and people read its secrets masked.
+   * ADR:2026-12-03-application-configuration-secrets-are-returned-masked-to-people
+   */
+  private App withConfigurationForCaller(
+      SecurityContext securityContext, App app, boolean decrypt) {
+    App result = app;
+    if (authorizer.shouldMaskPasswords(securityContext)) {
+      result = AppConfigurationSecrets.masked(app);
+      result.setEnabled(ApplicationHandler.getInstance().isEnabled(app.getName()));
+    } else if (decrypt) {
+      result =
+          ApplicationHandler.getInstance()
+              .appWithDecryptedAppConfiguration(app, Entity.getCollectionDAO(), searchRepository);
+    }
+    unsetAppRuntimeProperties(result);
+    return result;
+  }
+
+  /** A write response with the returned app's secrets masked for people. */
+  private Response withConfigurationForCaller(SecurityContext securityContext, Response response) {
+    if (authorizer.shouldMaskPasswords(securityContext)
+        && response.getEntity() instanceof App app) {
+      App masked = AppConfigurationSecrets.masked(JsonUtils.deepCopy(app, App.class));
+      return Response.fromResponse(response).entity(masked).build();
+    }
+    return response;
+  }
+
+  private App maskSecretsForPeople(SecurityContext securityContext, App app) {
+    return authorizer.shouldMaskPasswords(securityContext)
+        ? AppConfigurationSecrets.masked(app)
+        : app;
+  }
+
+  private Object snapshotForCaller(SecurityContext securityContext, Object snapshot) {
+    return authorizer.shouldMaskPasswords(securityContext) ? maskedSnapshot(snapshot) : snapshot;
+  }
+
+  /**
+   * A version snapshot with its configuration secrets masked. A snapshot that is not an app's JSON
+   * is returned without its body, never as stored.
+   */
+  static Object maskedSnapshot(Object snapshot) {
+    Object result;
+    try {
+      App app = JsonUtils.readValue((String) snapshot, App.class);
+      result = JsonUtils.pojoToJson(AppConfigurationSecrets.masked(app));
+    } catch (JsonParsingException | ClassCastException e) {
+      LOG.warn("Failed to read app version snapshot to mask its secrets; dropping its body", e);
+      result = REDACTED_APP_SNAPSHOT;
+    }
+    return result;
+  }
+
+  /**
+   * Keeps the stored secret wherever {@code app} sends the mask back, and asks a caller who cannot
+   * read the stored secrets to enter them again with any other change to the configuration.
+   */
+  private void keepStoredSecrets(SecurityContext securityContext, App app, App stored) {
+    if (!ConnectionSecretsGuard.readsStoredSecrets(securityContext)) {
+      AppConfigurationSecrets.requireSecretsReenteredOnChange(app, stored);
+    }
+    AppConfigurationSecrets.restoreMasked(app, stored);
+  }
+
+  /**
+   * {@link #keepStoredSecrets} for a patch, checked before anything is stored on the app as the
+   * caller read it, secrets masked, with the patch applied: that is what the caller sent. People
+   * read the configuration's secrets masked, so their patch cannot copy or move a value out of it:
+   * placed in another field, a stored secret would be returned as stored.
+   */
+  private void requireAcceptedPatch(SecurityContext securityContext, App stored, JsonPatch patch) {
+    if (authorizer.shouldMaskPasswords(securityContext)
+        && JsonPatchUtils.readsFrom(patch, "/" + APP_CONFIGURATION_FIELD)) {
+      throw new BadRequestException(CONFIGURATION_COPY_REFUSED);
+    }
+    if (!ConnectionSecretsGuard.readsStoredSecrets(securityContext)
+        && touchesScheduleOrConfig(patch)) {
+      App asRead = AppConfigurationSecrets.masked(JsonUtils.deepCopy(stored, App.class));
+      AppConfigurationSecrets.requireSecretsReenteredOnChange(
+          JsonUtils.applyPatch(asRead, patch, App.class), stored);
+    }
+  }
+
   private Object stripRuntimeSecretsFromSnapshot(Object snapshot) {
     Object stripped;
     try {
@@ -329,6 +418,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
               // Defense-in-depth: the list path does not inject runtime secrets today, but strip
               // them unconditionally so a future change that decrypts here cannot leak them.
               unsetAppRuntimeProperties(app);
+              maskSecretsForPeople(securityContext, app);
             });
     return applications;
   }
@@ -791,6 +881,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
     List<Object> versions =
         entityHistory.getVersions().stream()
             .map(this::stripRuntimeSecretsFromSnapshot)
+            .map(snapshot -> snapshotForCaller(securityContext, snapshot))
             .collect(Collectors.toList());
     entityHistory.setVersions(versions);
     return entityHistory;
@@ -828,13 +919,8 @@ public class AppResource extends EntityResource<App, AppRepository> {
           @DefaultValue("non-deleted")
           Include include) {
     App app = getInternal(uriInfo, securityContext, id, fieldsParam, include);
-    if (include != Include.DELETED && !Boolean.TRUE.equals(app.getDeleted())) {
-      app =
-          ApplicationHandler.getInstance()
-              .appWithDecryptedAppConfiguration(app, Entity.getCollectionDAO(), searchRepository);
-    }
-    unsetAppRuntimeProperties(app);
-    return app;
+    return withConfigurationForCaller(
+        securityContext, app, include != Include.DELETED && !Boolean.TRUE.equals(app.getDeleted()));
   }
 
   @GET
@@ -871,13 +957,8 @@ public class AppResource extends EntityResource<App, AppRepository> {
           @DefaultValue("non-deleted")
           Include include) {
     App app = getByNameInternal(uriInfo, securityContext, name, fieldsParam, include);
-    if (include != Include.DELETED && !Boolean.TRUE.equals(app.getDeleted())) {
-      app =
-          ApplicationHandler.getInstance()
-              .appWithDecryptedAppConfiguration(app, Entity.getCollectionDAO(), searchRepository);
-    }
-    unsetAppRuntimeProperties(app);
-    return app;
+    return withConfigurationForCaller(
+        securityContext, app, include != Include.DELETED && !Boolean.TRUE.equals(app.getDeleted()));
   }
 
   @GET
@@ -912,7 +993,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
     // Defense-in-depth: no upstream code sets runtime secrets on the version path today, but strip
     // them so the guarantee holds structurally rather than by that assumption.
     unsetAppRuntimeProperties(app);
-    return app;
+    return maskSecretsForPeople(securityContext, app);
   }
 
   @POST
@@ -938,6 +1019,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
         securityContext,
         new OperationContext(entityType, MetadataOperation.CREATE),
         new CreateResourceContext<>(entityType, app));
+    AppConfigurationSecrets.restoreMasked(app, null);
     limits.enforceLimits(
         securityContext,
         getResourceContext(),
@@ -953,7 +1035,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
     }
     // We don't want to store this information
     unsetAppRuntimeProperties(app);
-    return create(uriInfo, securityContext, app);
+    return withConfigurationForCaller(securityContext, create(uriInfo, securityContext, app));
   }
 
   @PATCH
@@ -999,6 +1081,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
     if (reschedules) {
       authorizeAppOperation(securityContext, id, MetadataOperation.EDIT_ALL);
     }
+    requireAcceptedPatch(securityContext, app, patch);
     validatePatchedConfiguration(app, patch);
     Response response = patchInternal(uriInfo, securityContext, id, patch);
     App updatedApp = (App) response.getEntity();
@@ -1013,10 +1096,12 @@ public class AppResource extends EntityResource<App, AppRepository> {
     }
     // We don't want to store this information
     unsetAppRuntimeProperties(updatedApp);
-    return response;
+    return withConfigurationForCaller(securityContext, response);
   }
 
   private static final String APP_CONFIGURATION_FIELD = "appConfiguration";
+  private static final String CONFIGURATION_COPY_REFUSED =
+      "A patch cannot copy or move a value out of the app configuration.";
   private static final Set<String> SCHEDULE_OR_CONFIG_FIELDS =
       Set.of("appSchedule", APP_CONFIGURATION_FIELD);
 
@@ -1025,10 +1110,15 @@ public class AppResource extends EntityResource<App, AppRepository> {
         || JsonUtils.extractPatchedFields(patch).contains(APP_CONFIGURATION_FIELD);
   }
 
-  /** Check the configuration a patch would store, before the patch is applied to the stored app. */
+  /**
+   * Check the configuration a patch would store, before the patch is applied to the stored app. A
+   * mask the patch sends back is checked as the stored secret it keeps.
+   */
   private void validatePatchedConfiguration(App stored, JsonPatch patch) {
     if (touchesConfiguration(patch)) {
-      validateConfigurationBeforeSave(JsonUtils.applyPatch(stored, patch, App.class));
+      App patched = JsonUtils.applyPatch(stored, patch, App.class);
+      AppConfigurationSecrets.restoreMasked(patched, stored);
+      validateConfigurationBeforeSave(patched);
     }
   }
 
@@ -1089,6 +1179,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
     if (reschedules) {
       authorizeAppOperation(securityContext, fqn, MetadataOperation.EDIT_ALL);
     }
+    requireAcceptedPatch(securityContext, app, patch);
     validatePatchedConfiguration(app, patch);
     Response response = patchInternal(uriInfo, securityContext, fqn, patch);
     App updatedApp = (App) response.getEntity();
@@ -1103,7 +1194,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
     }
     // We don't want to store this information
     unsetAppRuntimeProperties(updatedApp);
-    return response;
+    return withConfigurationForCaller(securityContext, response);
   }
 
   @PUT
@@ -1140,6 +1231,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
             : putResourceContext;
     authorizer.authorize(
         securityContext, new OperationContext(entityType, putOperation), authorizedContext);
+    keepStoredSecrets(securityContext, app, repository.findByNameOrNull(app.getName(), ALL));
     validateConfigurationBeforeSave(app);
     // The job is deleted and reinstalled before the store validates the request, so a zone the
     // repository would reject has to fail here first or the stored app ends up unscheduled.
@@ -1157,7 +1249,8 @@ public class AppResource extends EntityResource<App, AppRepository> {
     }
     // We don't want to store this information
     unsetAppRuntimeProperties(app);
-    return createOrUpdate(uriInfo, securityContext, app);
+    return withConfigurationForCaller(
+        securityContext, createOrUpdate(uriInfo, securityContext, app));
   }
 
   private void authorizeBotConfiguration(SecurityContext securityContext, CreateApp create) {
@@ -1207,7 +1300,8 @@ public class AppResource extends EntityResource<App, AppRepository> {
     limits.invalidateCache(entityType);
     // Remove from Pipeline Service
     deleteApp(securityContext, app);
-    return deleteByName(uriInfo, securityContext, name, true, hardDelete);
+    return withConfigurationForCaller(
+        securityContext, deleteByName(uriInfo, securityContext, name, true, hardDelete));
   }
 
   @DELETE
@@ -1249,7 +1343,8 @@ public class AppResource extends EntityResource<App, AppRepository> {
     // Remove from Pipeline Service
     deleteApp(securityContext, app);
     // Remove from repository
-    return delete(uriInfo, securityContext, id, true, hardDelete);
+    return withConfigurationForCaller(
+        securityContext, delete(uriInfo, securityContext, id, true, hardDelete));
   }
 
   @DELETE
@@ -1315,7 +1410,7 @@ public class AppResource extends EntityResource<App, AppRepository> {
       // We don't want to store this information
       unsetAppRuntimeProperties(app);
     }
-    return response;
+    return withConfigurationForCaller(securityContext, response);
   }
 
   @POST

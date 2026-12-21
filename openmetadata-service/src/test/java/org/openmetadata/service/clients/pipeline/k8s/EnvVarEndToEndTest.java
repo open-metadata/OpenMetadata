@@ -20,29 +20,30 @@ import com.fasterxml.jackson.dataformat.yaml.YAMLFactory;
 import io.kubernetes.client.openapi.models.V1ConfigMapKeySelector;
 import io.kubernetes.client.openapi.models.V1EnvVar;
 import io.kubernetes.client.openapi.models.V1EnvVarSource;
+import io.kubernetes.client.openapi.models.V1SecretKeySelector;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
 
 /**
  * End-to-end test for environment variable flow from K8sPipelineClient to Kubernetes.
- * Ensures ConfigMapKeyRef and other valueFrom sources are preserved through serialization.
+ * Ensures valueFrom sources (ConfigMapKeyRef, SecretKeyRef, FieldRef) are preserved through
+ * serialization.
  */
 class EnvVarEndToEndTest {
 
   private final ObjectMapper yamlMapper = new ObjectMapper(new YAMLFactory());
 
   @Test
-  void testCronOMJobEnvVarWithConfigMapKeyRef() {
-    // Create the env var as K8sPipelineClient does for CronOMJob
-    String configMapName = "om-config-test-pipeline";
+  void testCronOMJobEnvVarWithSecretKeyRef() {
+    // Create the run config env var read from a Secret
+    String secretName = "om-secret-test-pipeline";
     V1EnvVar configEnvVar =
         new V1EnvVar()
             .name("config")
             .valueFrom(
                 new V1EnvVarSource()
-                    .configMapKeyRef(
-                        new V1ConfigMapKeySelector().name(configMapName).key("config")));
+                    .secretKeyRef(new V1SecretKeySelector().name(secretName).key("config")));
 
     // Create OMJob.OMJobPodSpec with this env var
     OMJob.OMJobPodSpec podSpec =
@@ -70,17 +71,18 @@ class EnvVarEndToEndTest {
     assertNotNull(valueFrom, "valueFrom should be present");
 
     @SuppressWarnings("unchecked")
-    Map<String, Object> configMapKeyRef = (Map<String, Object>) valueFrom.get("configMapKeyRef");
-    assertNotNull(configMapKeyRef, "configMapKeyRef should be present");
-    assertEquals(configMapName, configMapKeyRef.get("name"));
-    assertEquals("config", configMapKeyRef.get("key"));
+    Map<String, Object> secretKeyRef = (Map<String, Object>) valueFrom.get("secretKeyRef");
+    assertNotNull(secretKeyRef, "secretKeyRef should be present");
+    assertFalse(valueFrom.containsKey("configMapKeyRef"));
+    assertEquals(secretName, secretKeyRef.get("name"));
+    assertEquals("config", secretKeyRef.get("key"));
   }
 
   @Test
   void testCronOMJobFullEnvVarFlow() {
     // Simulate the full CronOMJob creation with all standard env vars
     String pipelineName = "test-pipeline";
-    String configMapName = "om-config-" + pipelineName;
+    String secretName = "om-secret-" + pipelineName;
 
     List<V1EnvVar> envVars =
         List.of(
@@ -91,8 +93,7 @@ class EnvVarEndToEndTest {
                 .name("config")
                 .valueFrom(
                     new V1EnvVarSource()
-                        .configMapKeyRef(
-                            new V1ConfigMapKeySelector().name(configMapName).key("config"))),
+                        .secretKeyRef(new V1SecretKeySelector().name(secretName).key("config"))),
             new V1EnvVar().name("jobName").value("om-cronomjob-" + pipelineName),
             new V1EnvVar().name("namespace").value("openmetadata-pipelines"));
 
@@ -160,16 +161,16 @@ class EnvVarEndToEndTest {
             .findFirst()
             .orElseThrow(() -> new AssertionError("config env var not found"));
 
-    // Verify ConfigMapKeyRef is preserved
+    // Verify SecretKeyRef is preserved
     @SuppressWarnings("unchecked")
     Map<String, Object> valueFrom = (Map<String, Object>) configEnv.get("valueFrom");
     assertNotNull(valueFrom, "valueFrom should not be null");
 
     @SuppressWarnings("unchecked")
-    Map<String, Object> configMapKeyRef = (Map<String, Object>) valueFrom.get("configMapKeyRef");
-    assertNotNull(configMapKeyRef, "configMapKeyRef should be preserved");
-    assertEquals(configMapName, configMapKeyRef.get("name"));
-    assertEquals("config", configMapKeyRef.get("key"));
+    Map<String, Object> secretKeyRef = (Map<String, Object>) valueFrom.get("secretKeyRef");
+    assertNotNull(secretKeyRef, "secretKeyRef should be preserved");
+    assertEquals(secretName, secretKeyRef.get("name"));
+    assertEquals("config", secretKeyRef.get("key"));
 
     // Verify other env vars are intact
     assertEquals(6, envList.size());
@@ -199,10 +200,7 @@ class EnvVarEndToEndTest {
                 .name("SECRET")
                 .valueFrom(
                     new V1EnvVarSource()
-                        .secretKeyRef(
-                            new io.kubernetes.client.openapi.models.V1SecretKeySelector()
-                                .name("secret")
-                                .key("password"))));
+                        .secretKeyRef(new V1SecretKeySelector().name("secret").key("password"))));
 
     OMJob.OMJobPodSpec podSpec =
         OMJob.OMJobPodSpec.builder().image("test:latest").env(envVars).build();
@@ -253,17 +251,18 @@ class EnvVarEndToEndTest {
   }
 
   @Test
-  void testYamlSerializationPreservesConfigMapKeyRef() throws Exception {
-    // Test that YAML serialization/deserialization preserves ConfigMapKeyRef
-    CronOMJob cronOMJob = buildCronOMJobWithConfigMapRef();
+  void testYamlSerializationPreservesSecretKeyRef() throws Exception {
+    // Test that YAML serialization/deserialization preserves SecretKeyRef
+    CronOMJob cronOMJob = buildCronOMJobWithSecretRef();
 
     Map<String, Object> cronOMJobMap = cronOMJob.toMap();
 
     // Serialize to YAML (simulating what K8s API does)
     String yaml = yamlMapper.writeValueAsString(cronOMJobMap);
     assertNotNull(yaml);
-    assertTrue(yaml.contains("configMapKeyRef"));
-    assertTrue(yaml.contains("om-config-"));
+    assertTrue(yaml.contains("secretKeyRef"));
+    assertTrue(yaml.contains("om-secret-"));
+    assertFalse(yaml.contains("configMapKeyRef"));
 
     // Parse back from YAML
     @SuppressWarnings("unchecked")
@@ -283,29 +282,28 @@ class EnvVarEndToEndTest {
     Map<String, Object> configEnv =
         envList.stream().filter(env -> "config".equals(env.get("name"))).findFirst().orElseThrow();
 
-    // Verify ConfigMapKeyRef survived serialization
+    // Verify SecretKeyRef survived serialization
     @SuppressWarnings("unchecked")
     Map<String, Object> valueFrom = (Map<String, Object>) configEnv.get("valueFrom");
     assertNotNull(valueFrom);
 
     @SuppressWarnings("unchecked")
-    Map<String, Object> configMapKeyRef = (Map<String, Object>) valueFrom.get("configMapKeyRef");
-    assertNotNull(configMapKeyRef);
-    assertTrue(configMapKeyRef.get("name").toString().startsWith("om-config-"));
-    assertEquals("config", configMapKeyRef.get("key"));
+    Map<String, Object> secretKeyRef = (Map<String, Object>) valueFrom.get("secretKeyRef");
+    assertNotNull(secretKeyRef);
+    assertTrue(secretKeyRef.get("name").toString().startsWith("om-secret-"));
+    assertEquals("config", secretKeyRef.get("key"));
   }
 
-  private CronOMJob buildCronOMJobWithConfigMapRef() {
+  private CronOMJob buildCronOMJobWithSecretRef() {
     String pipelineName = "yaml-test-pipeline";
-    String configMapName = "om-config-" + pipelineName;
+    String secretName = "om-secret-" + pipelineName;
 
     V1EnvVar configEnvVar =
         new V1EnvVar()
             .name("config")
             .valueFrom(
                 new V1EnvVarSource()
-                    .configMapKeyRef(
-                        new V1ConfigMapKeySelector().name(configMapName).key("config")));
+                    .secretKeyRef(new V1SecretKeySelector().name(secretName).key("config")));
 
     OMJob.OMJobPodSpec podSpec =
         OMJob.OMJobPodSpec.builder()

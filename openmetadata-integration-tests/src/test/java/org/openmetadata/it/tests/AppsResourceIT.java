@@ -117,6 +117,7 @@ import org.openmetadata.service.apps.bundles.insights.DataInsightsApp;
 import org.openmetadata.service.apps.scheduler.AppScheduler;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
 import org.openmetadata.service.clients.pipeline.noop.NoopClient;
+import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
@@ -2162,6 +2163,44 @@ public class AppsResourceIT {
     }
   }
 
+  /**
+   * People read an app's configuration secrets masked, so a patch from anyone but a bot cannot copy
+   * or move a configuration value into another field, where it would be returned as stored.
+   */
+  @Test
+  void test_patchCannotCopyAValueOutOfTheAppConfiguration(TestNamespace ns) throws Exception {
+    HttpClient httpClient = SdkClients.adminClient().getHttpClient();
+    String appName = ns.prefix("copyConfig");
+    String token = Fernet.getInstance().encryptIfApplies("app-secret-" + ns.uniqueShortId());
+    RequestOptions patchOptions =
+        RequestOptions.builder().header("Content-Type", "application/json-patch+json").build();
+
+    try {
+      App installedApp =
+          installScheduledInternalApp(httpClient, appName, new HashMap<>(Map.of("token", token)));
+      String copyPatch =
+          "[{\"op\":\"copy\",\"from\":\"/appConfiguration/token\",\"path\":\"/description\"}]";
+
+      OpenMetadataException refused =
+          assertThrows(
+              OpenMetadataException.class,
+              () ->
+                  httpClient.executeForString(
+                      HttpMethod.PATCH,
+                      "/v1/apps/" + installedApp.getId(),
+                      copyPatch,
+                      patchOptions));
+
+      assertEquals(400, refused.getStatusCode(), refused.getMessage());
+      assertNotEquals(token, Apps.getByName(appName).getDescription());
+    } finally {
+      try {
+        Apps.uninstall(appName, true);
+      } catch (Exception ignored) {
+      }
+    }
+  }
+
   @Test
   void test_rejectedSchedulePutKeepsInternalAppScheduled(TestNamespace ns) throws Exception {
     HttpClient httpClient = SdkClients.adminClient().getHttpClient();
@@ -2203,6 +2242,12 @@ public class AppsResourceIT {
   }
 
   private App installScheduledInternalApp(HttpClient httpClient, String appName) throws Exception {
+    return installScheduledInternalApp(httpClient, appName, new HashMap<>());
+  }
+
+  private App installScheduledInternalApp(
+      HttpClient httpClient, String appName, Map<String, Object> appConfiguration)
+      throws Exception {
     CreateAppMarketPlaceDefinitionReq marketPlaceReq =
         new CreateAppMarketPlaceDefinitionReq()
             .withName(appName)
@@ -2229,7 +2274,7 @@ public class AppsResourceIT {
     CreateApp createApp =
         new CreateApp()
             .withName(marketPlaceDef.getName())
-            .withAppConfiguration(marketPlaceDef.getAppConfiguration())
+            .withAppConfiguration(appConfiguration)
             .withAppSchedule(
                 new AppSchedule()
                     .withScheduleTimeline(ScheduleTimeline.CUSTOM)

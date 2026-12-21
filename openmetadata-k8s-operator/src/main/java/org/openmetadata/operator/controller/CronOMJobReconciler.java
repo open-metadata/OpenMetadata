@@ -18,6 +18,8 @@ import com.cronutils.model.CronType;
 import com.cronutils.model.definition.CronDefinitionBuilder;
 import com.cronutils.model.time.ExecutionTime;
 import com.cronutils.parser.CronParser;
+import io.fabric8.kubernetes.api.model.EnvVar;
+import io.fabric8.kubernetes.api.model.EnvVarSource;
 import io.fabric8.kubernetes.api.model.ObjectMeta;
 import io.fabric8.kubernetes.api.model.ObjectMetaBuilder;
 import io.fabric8.kubernetes.client.KubernetesClient;
@@ -51,6 +53,7 @@ public class CronOMJobReconciler implements Reconciler<CronOMJobResource> {
 
   private static final Logger LOG = LoggerFactory.getLogger(CronOMJobReconciler.class);
   private static final int MAX_OMJOB_NAME_LENGTH = 63;
+  private static final String CONFIG_ENV_NAME = "config";
   private final Duration defaultRequeue;
   private final OperatorConfig config;
 
@@ -168,8 +171,6 @@ public class CronOMJobReconciler implements Reconciler<CronOMJobResource> {
     String baseName = cronOMJob.getMetadata().getName();
     String name = buildScheduledOMJobName(baseName, scheduledTime);
 
-    final String finalName = name; // Make final for use in lambda
-
     // Generate unique run ID for this execution
     String runId = UUID.randomUUID().toString();
     HashMap<String, String> labels =
@@ -194,48 +195,39 @@ public class CronOMJobReconciler implements Reconciler<CronOMJobResource> {
     // Deep copy the spec and update pipelineRunId
     OMJobSpec spec = deepCopyOMJobSpec(cronOMJob.getSpec().getOmJobSpec(), runId, name);
 
-    // Log env vars for debugging
-    if (spec != null && spec.getMainPodSpec() != null && spec.getMainPodSpec().getEnv() != null) {
-      LOG.info(
-          "Building OMJob {} from CronOMJob: {} env vars found",
-          finalName,
-          spec.getMainPodSpec().getEnv().size());
-      spec.getMainPodSpec()
-          .getEnv()
-          .forEach(
-              env -> {
-                if ("config".equals(env.getName())) {
-                  LOG.info(
-                      "Config env var in OMJob {}: value={}, valueFrom={}",
-                      finalName,
-                      env.getValue(),
-                      env.getValueFrom());
-                  if (env.getValueFrom() != null) {
-                    LOG.info("  Has valueFrom object");
-                    if (env.getValueFrom().getConfigMapKeyRef() != null) {
-                      LOG.info(
-                          "    ConfigMapKeyRef - Name: {}, Key: {}",
-                          env.getValueFrom().getConfigMapKeyRef().getName(),
-                          env.getValueFrom().getConfigMapKeyRef().getKey());
-                    } else {
-                      LOG.warn("    ConfigMapKeyRef is null despite valueFrom being present");
-                    }
-                    if (env.getValueFrom().getSecretKeyRef() != null) {
-                      LOG.info("    Has SecretKeyRef");
-                    }
-                    if (env.getValueFrom().getFieldRef() != null) {
-                      LOG.info("    Has FieldRef");
-                    }
-                    if (env.getValueFrom().getResourceFieldRef() != null) {
-                      LOG.info("    Has ResourceFieldRef");
-                    }
-                  }
-                }
-              });
-    }
+    logConfigEnvSource(name, spec);
 
     omJob.setSpec(spec);
     return omJob;
+  }
+
+  /**
+   * Logs where the scheduled run reads its config. Any {@code valueFrom} source is valid (the server
+   * sends a {@code secretKeyRef}); only one that names no source at all is worth a warning.
+   */
+  private static void logConfigEnvSource(String omJobName, OMJobSpec spec) {
+    List<EnvVar> env =
+        spec == null || spec.getMainPodSpec() == null ? null : spec.getMainPodSpec().getEnv();
+    if (env != null) {
+      LOG.info("Building OMJob {} from CronOMJob: {} env vars found", omJobName, env.size());
+      env.stream()
+          .filter(
+              envVar -> CONFIG_ENV_NAME.equals(envVar.getName()) && envVar.getValueFrom() != null)
+          .forEach(envVar -> logValueSource(omJobName, envVar.getValueFrom()));
+    }
+  }
+
+  private static void logValueSource(String omJobName, EnvVarSource source) {
+    boolean namesSource =
+        source.getSecretKeyRef() != null
+            || source.getConfigMapKeyRef() != null
+            || source.getFieldRef() != null
+            || source.getResourceFieldRef() != null;
+    if (namesSource) {
+      LOG.debug("Config env var in OMJob {} reads from {}", omJobName, source);
+    } else {
+      LOG.warn("Config env var in OMJob {} has a valueFrom that names no source", omJobName);
+    }
   }
 
   private String buildScheduledOMJobName(String baseName, Instant scheduledTime) {

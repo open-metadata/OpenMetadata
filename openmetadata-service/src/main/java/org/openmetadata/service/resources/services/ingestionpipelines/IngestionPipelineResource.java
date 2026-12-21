@@ -81,6 +81,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipel
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientPlatform;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
+import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
@@ -145,6 +146,7 @@ public class IngestionPipelineResource
   private IngestionLogStreamFactory logStreamFactory;
   static final String FIELDS = "owners,followers";
   private static final String SOURCE_CONFIG_FIELD = "sourceConfig";
+  private static final String PIPELINE_TYPE_FIELD = "pipelineType";
   private static final String NO_LOG_BACKEND =
       "No log backend is configured on this deployment, so ingestion logs cannot be streamed.";
   private static final String LOG_STREAM_FIELDS = "pipelineStatuses,ingestionRunner";
@@ -652,6 +654,8 @@ public class IngestionPipelineResource
     IngestionPipeline ingestionPipeline =
         mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
     EntityMaskerFactory.getEntityMasker().requireNoEncryptedSecrets(ingestionPipeline);
+    IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
+        authorizer, securityContext, ingestionPipeline, null);
     Response response = create(uriInfo, securityContext, ingestionPipeline);
     validateProfileSample(ingestionPipeline);
     decryptOrNullify(securityContext, (IngestionPipeline) response.getEntity(), false);
@@ -1061,7 +1065,7 @@ public class IngestionPipelineResource
     ForcedDeleteResult result = repository.forceDelete(userName, id);
     limits.invalidateCache(entityType);
     addHref(uriInfo, result.response().entity());
-    return toForceDeleteResponse(result);
+    return withRedactedEntity(toForceDeleteResponse(result), forCaller(securityContext));
   }
 
   private void authorizeForceDelete(SecurityContext securityContext, UUID id) {
@@ -1423,7 +1427,9 @@ public class IngestionPipelineResource
     // triggeredBy is an audit field recorded from the trigger request itself; whoever reports
     // run progress must not be able to set it or change it.
     pipelineStatus.setTriggeredBy(null);
-    return repository.addPipelineStatus(uriInfo, fqn, pipelineStatus).toResponse();
+    return withRedactedEntity(
+        repository.addPipelineStatus(uriInfo, fqn, pipelineStatus).toResponse(),
+        forCaller(securityContext));
   }
 
   @GET
@@ -1559,7 +1565,7 @@ public class IngestionPipelineResource
     OperationContext operationContext = new OperationContext(entityType, MetadataOperation.DELETE);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     IngestionPipeline ingestionPipeline = repository.deletePipelineStatus(id);
-    return addHref(uriInfo, ingestionPipeline);
+    return addHref(uriInfo, forCaller(securityContext).apply(ingestionPipeline));
   }
 
   /**
@@ -1575,6 +1581,10 @@ public class IngestionPipelineResource
       ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(
           ingestionPipeline, originalIngestionPipeline);
     }
+    IngestionPipelineSecrets.keepStoredApplicationConfig(
+        ingestionPipeline, originalIngestionPipeline);
+    IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
+        authorizer, securityContext, ingestionPipeline, originalIngestionPipeline);
     EntityMaskerFactory.getEntityMasker()
         .unmaskIngestionPipeline(ingestionPipeline, originalIngestionPipeline);
   }
@@ -1587,12 +1597,12 @@ public class IngestionPipelineResource
       JsonPatch patch,
       ChangeSource changeSource,
       String ifMatchHeader) {
-    if (mayRetargetSecrets(securityContext, patch)) {
+    if (needsSourceConfigCheck(securityContext, patch)) {
       authorizer.authorize(
           securityContext,
           new OperationContext(entityType, patch),
           getResourceContextById(id, ResourceContextInterface.Operation.PATCH));
-      requireSecretsReenteredOnRetarget(repository.find(id, Include.NON_DELETED), patch);
+      requireAcceptedPatch(securityContext, repository.find(id, Include.NON_DELETED), patch);
     }
     return super.patchInternal(uriInfo, securityContext, id, patch, changeSource, ifMatchHeader);
   }
@@ -1605,33 +1615,46 @@ public class IngestionPipelineResource
       JsonPatch patch,
       ChangeSource changeSource,
       String ifMatchHeader) {
-    if (mayRetargetSecrets(securityContext, patch)) {
+    if (needsSourceConfigCheck(securityContext, patch)) {
       authorizer.authorize(
           securityContext,
           new OperationContext(entityType, patch),
           getResourceContextByName(fqn, ResourceContextInterface.Operation.PATCH));
-      requireSecretsReenteredOnRetarget(repository.findByName(fqn, Include.NON_DELETED), patch);
+      requireAcceptedPatch(securityContext, repository.findByName(fqn, Include.NON_DELETED), patch);
     }
     return super.patchInternal(uriInfo, securityContext, fqn, patch, changeSource, ifMatchHeader);
   }
 
-  /** Only a patch that can rewrite the source config can carry a stored secret elsewhere. */
-  private static boolean mayRetargetSecrets(SecurityContext securityContext, JsonPatch patch) {
+  /**
+   * Only a patch from a caller other than a bot that can rewrite the source config or the pipeline
+   * type can carry a stored secret elsewhere or change an app's configuration.
+   */
+  private boolean needsSourceConfigCheck(SecurityContext securityContext, JsonPatch patch) {
+    Set<String> patchedFields = JsonUtils.extractPatchedFields(patch);
     return (JsonPatchUtils.replacesWholeDocument(patch)
-            || JsonUtils.extractPatchedFields(patch).contains(SOURCE_CONFIG_FIELD)
+            || patchedFields.contains(SOURCE_CONFIG_FIELD)
+            || patchedFields.contains(PIPELINE_TYPE_FIELD)
             || JsonPatchUtils.readsFrom(patch, "/" + SOURCE_CONFIG_FIELD))
-        && !ConnectionSecretsGuard.readsStoredSecrets(securityContext);
+        && authorizer.shouldMaskPasswords(securityContext);
   }
 
-  private void requireSecretsReenteredOnRetarget(IngestionPipeline original, JsonPatch patch) {
-    // The caller reads the source's secrets masked; a copy or move out of it would place a stored
-    // one where it is served as stored.
-    if (JsonPatchUtils.readsFrom(patch, "/" + SOURCE_CONFIG_FIELD)) {
+  private void requireAcceptedPatch(
+      SecurityContext securityContext, IngestionPipeline original, JsonPatch patch) {
+    IngestionPipeline patched = JsonUtils.applyPatch(original, patch, IngestionPipeline.class);
+    IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
+        authorizer, securityContext, patched, original);
+    boolean readsStoredSecrets = ConnectionSecretsGuard.readsStoredSecrets(securityContext);
+    // The caller reads the source's secrets masked, and only bots read an application pipeline's
+    // configuration; a copy or move out of it would place a stored value where it is served.
+    boolean readsOnlyMaskedSource =
+        !readsStoredSecrets || PipelineType.APPLICATION.equals(original.getPipelineType());
+    if (readsOnlyMaskedSource && JsonPatchUtils.readsFrom(patch, "/" + SOURCE_CONFIG_FIELD)) {
       throw new BadRequestException(
           "A patch cannot copy or move a value out of the source config.");
     }
-    ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(
-        JsonUtils.applyPatch(original, patch, IngestionPipeline.class), original);
+    if (!readsStoredSecrets) {
+      ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(patched, original);
+    }
   }
 
   private PipelineServiceClientResponse deployPipelineInternal(
@@ -1731,6 +1754,42 @@ public class IngestionPipelineResource
   protected Optional<UnaryOperator<IngestionPipeline>> snapshotRedaction(
       SecurityContext securityContext) {
     return Optional.of(pipeline -> masked(securityContext, pipeline));
+  }
+
+  /** For a response that carries the pipeline as stored rather than as a read returns it. */
+  private UnaryOperator<IngestionPipeline> forCaller(SecurityContext securityContext) {
+    return pipeline -> IngestionPipelineSecrets.forCaller(authorizer, securityContext, pipeline);
+  }
+
+  @Override
+  public Response delete(
+      UriInfo uriInfo,
+      SecurityContext securityContext,
+      UUID id,
+      boolean recursive,
+      boolean hardDelete) {
+    return withRedactedEntity(
+        super.delete(uriInfo, securityContext, id, recursive, hardDelete),
+        forCaller(securityContext));
+  }
+
+  @Override
+  public Response deleteByName(
+      UriInfo uriInfo,
+      SecurityContext securityContext,
+      String name,
+      boolean recursive,
+      boolean hardDelete) {
+    return withRedactedEntity(
+        super.deleteByName(uriInfo, securityContext, name, recursive, hardDelete),
+        forCaller(securityContext));
+  }
+
+  @Override
+  public Response restoreEntity(
+      UriInfo uriInfo, SecurityContext securityContext, UUID id, boolean async) {
+    return withRedactedEntity(
+        super.restoreEntity(uriInfo, securityContext, id, async), forCaller(securityContext));
   }
 
   @Override

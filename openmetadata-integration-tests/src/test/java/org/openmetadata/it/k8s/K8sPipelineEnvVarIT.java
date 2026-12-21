@@ -27,8 +27,8 @@ import org.openmetadata.service.clients.pipeline.k8s.OMJob;
 
 /**
  * Integration test for K8s Pipeline environment variable flow.
- * Validates that ConfigMapKeyRef and other valueFrom sources are preserved
- * from K8sPipelineClient through CronOMJob/OMJob to pod creation.
+ * Validates that valueFrom sources (ConfigMapKeyRef, SecretKeyRef, FieldRef) are preserved
+ * through CronOMJob/OMJob serialization to pod creation.
  */
 class K8sPipelineEnvVarIT {
 
@@ -43,7 +43,7 @@ class K8sPipelineEnvVarIT {
 
   @Test
   void testCronOMJobPreservesConfigMapKeyRef() {
-    // Create env vars with ConfigMapKeyRef as K8sPipelineClient does
+    // Create env vars with a ConfigMapKeyRef
     V1EnvVar configEnvVar =
         new V1EnvVar()
             .name("config")
@@ -218,25 +218,6 @@ class K8sPipelineEnvVarIT {
     Map<String, Object> fieldRef = (Map<String, Object>) fieldValueFrom.get("fieldRef");
     assertNotNull(fieldRef, "FieldRef must be preserved");
     assertEquals("metadata.name", fieldRef.get("fieldPath"));
-  }
-
-  @Test
-  void testK8sPipelineClientCreatesConfigMapReference() {
-    // This test validates that the ConfigMapKeyRef is properly created
-    // in the env var structure when building a CronOMJob
-
-    V1EnvVar configEnvVar =
-        new V1EnvVar()
-            .name("config")
-            .valueFrom(
-                new V1EnvVarSource()
-                    .configMapKeyRef(
-                        new V1ConfigMapKeySelector().name(CONFIG_MAP_NAME).key("config")));
-
-    assertNotNull(configEnvVar.getValueFrom());
-    assertNotNull(configEnvVar.getValueFrom().getConfigMapKeyRef());
-    assertEquals(CONFIG_MAP_NAME, configEnvVar.getValueFrom().getConfigMapKeyRef().getName());
-    assertEquals("config", configEnvVar.getValueFrom().getConfigMapKeyRef().getKey());
   }
 
   private void verifyPodSpecEnvVars(Map<String, Object> omJobSpecMap, String podSpecKey) {
