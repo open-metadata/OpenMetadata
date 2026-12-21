@@ -132,10 +132,14 @@ class DashboardSnapshot:
         return next((item for item in self.entities(entity) if model_str(item.fullyQualifiedName) == fqn), None)
 
     def identities(self) -> dict[str, tuple[Any, Any]]:
-        """FQN -> (id, version) of every entity: a re-run over unchanged content must keep both, so
-        it neither recreated nor re-patched anything."""
+        """`<type>:<FQN>` -> (id, version) of every entity: a re-run over unchanged content must keep
+        both, so it neither recreated nor re-patched anything. The type is part of the key because a
+        dashboard and a chart can share an FQN (Metabase names both by independent numeric ids)."""
         return {
-            model_str(item.fullyQualifiedName): (item.id, item.version.root if item.version else None)
+            f"{type(item).__name__}:{model_str(item.fullyQualifiedName)}": (
+                item.id,
+                item.version.root if item.version else None,
+            )
             for item in (*self.dashboards, *self.charts, *self.datamodels)
         }
 
@@ -246,7 +250,7 @@ def catalog_unchanged(
     def check(snapshot: DashboardSnapshot) -> None:
         matches(snapshot)
         after = snapshot.identities()
-        changed = sorted(fqn for fqn in identities.keys() | after.keys() if identities.get(fqn) != after.get(fqn))
+        changed = sorted(key for key in identities.keys() | after.keys() if identities.get(key) != after.get(key))
         assert not changed, f"re-run recreated or re-versioned unchanged entities: {changed}"
 
     return check
