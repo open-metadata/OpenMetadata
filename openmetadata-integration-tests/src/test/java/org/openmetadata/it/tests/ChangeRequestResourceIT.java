@@ -41,7 +41,6 @@ import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.DatabaseTestFactory;
@@ -53,6 +52,7 @@ import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.ai.CreateAISkill;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
 import org.openmetadata.schema.api.data.CreateGlossary;
+import org.openmetadata.schema.api.domains.CreateDomain;
 import org.openmetadata.schema.api.governance.WithdrawChangeRequest;
 import org.openmetadata.schema.api.services.CreateMcpService;
 import org.openmetadata.schema.api.tasks.CreateTaskComment;
@@ -106,7 +106,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
                     new CreateAISkill()
                         .withName(ns.shortPrefix("concurrentReviews"))
                         .withInstructions("Review the documentation.")
-                        .withReviewers(List.of(SharedEntities.get().USER1_REF))));
+                        .withReviewers(List.of(user1().ref()))));
     final var submission =
         sendAsAdmin(
             "POST",
@@ -134,7 +134,8 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
     awaitApprovalTaskCount(skill.getFullyQualifiedName(), 2);
 
     final var page =
-        SdkClients.user1Client()
+        user1()
+            .client()
             .tasks()
             .listWithFilters(
                 Map.of(
@@ -196,7 +197,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
         "\"description\"",
         "",
         filterScopedTo(Entity.MCP_SERVER, server.getFullyQualifiedName()),
-        SharedEntities.get().USER1.getEntityReference());
+        user1().ref());
     final String patch =
         """
         [{"op":"add","path":"/description","value":"approved edit"},
@@ -239,7 +240,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
             .contains(secret));
     final Task task = awaitOpenApprovalTask(server.getFullyQualifiedName());
     assertFalse(taskPayloadJson(task.getId()).contains(secret));
-    resolveAs(SdkClients.user1Client(), task, "approve", TaskResolutionType.Approved, 1);
+    resolveAs(user1().client(), task, "approve", TaskResolutionType.Approved, 1);
     Awaitility.await("the MCP connection update is published")
         .atMost(Duration.ofSeconds(60))
         .until(
@@ -262,15 +263,14 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   private Glossary gated(TestNamespace ns) {
-    Glossary glossary =
-        gatedGlossaryOwnedBy(ns, "dn", SharedEntities.get().USER2.getEntityReference());
+    Glossary glossary = gatedGlossaryOwnedBy(ns, "dn", user2().ref(), user1().ref());
     deployHookWorkflow(ns, "\"description\"", "", filterScopedTo(glossary.getFullyQualifiedName()));
     return glossary;
   }
 
   private ChangeRequest stageAsUser2(Glossary glossary) {
     patchAs(
-        SdkClients.user2Client(),
+        user2().client(),
         glossary.getId(),
         "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"staged\"}]");
     return onlyPendingRequest(glossary.getId());
@@ -299,7 +299,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
   @Test
   void anUngatedDescriptionEditIsPreviewedWithItsOpsAndNothingIsSaved(TestNamespace ns)
       throws Exception {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, user1().ref());
 
     var preview =
         sendAsAdmin(
@@ -321,7 +321,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
 
   @Test
   void anUngatedDescriptionIsPreviewedAsThePatchSavesIt(TestNamespace ns) throws Exception {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, user1().ref());
     String patch =
         "[{\"op\":\"replace\",\"path\":\"/description\","
             + "\"value\":\"<a href=\\\"https://example.com\\\" target=\\\"_blank\\\">link</a>\"}]";
@@ -384,7 +384,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
   @Test
   void anUngatedEditBeyondDescriptiveMetadataIsPreviewedWithoutOps(TestNamespace ns)
       throws Exception {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, user1().ref());
 
     var preview =
         sendAsAdmin(
@@ -412,7 +412,6 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
   @ValueSource(strings = {"ungated", "gated"})
   void aPreviewIsRefusedToACallerWhoCannotMakeTheEdit(String gate, TestNamespace ns)
       throws Exception {
-    SharedEntities shared = SharedEntities.get();
     boolean gated = "gated".equals(gate);
     Glossary glossary;
     String patch;
@@ -425,8 +424,8 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
                   new CreateGlossary()
                       .withName(ns.prefix("previewAuth"))
                       .withDescription(PUBLISHED_DESCRIPTION)
-                      .withOwners(List.of(shared.USER2_REF))
-                      .withReviewers(List.of(shared.USER1_REF)));
+                      .withOwners(List.of(user2().ref()))
+                      .withReviewers(List.of(user1().ref())));
       deployEntityGate(
           SdkClients.adminClient(),
           "glossary",
@@ -434,12 +433,12 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
           List.of("description"));
       patch =
           "[{\"op\":\"add\",\"path\":\"/owners/0\",\"value\":{\"id\":\"%s\",\"type\":\"user\"}}]"
-              .formatted(shared.USER1.getId());
+              .formatted(user1().id());
     } else {
-      glossary = gatedGlossary(ns);
+      glossary = gatedGlossary(ns, user1().ref());
       patch = "[{\"op\":\"add\",\"path\":\"/displayName\",\"value\":\"previewed\"}]";
     }
-    String email = shared.USER3.getEmail();
+    String email = user3().user().getEmail();
     String consumer = JwtAuthProvider.tokenFor(email, email, new String[] {}, 600);
 
     var save =
@@ -460,9 +459,9 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
     assertEquals(403, save.statusCode(), "the caller must lack the edit for this test to mean it");
     assertEquals(403, preview.statusCode(), preview.body());
     if (gated) {
-      JsonNode allowed = preview(SdkClients.user2Client(), glossary, patch);
+      JsonNode allowed = preview(user2().client(), glossary, patch);
       assertFalse(allowed.get("requiresApproval").asBoolean(), "owners are not gated here");
-      JsonNode held = preview(SdkClients.user2Client(), glossary, descriptionPatch("gated"));
+      JsonNode held = preview(user2().client(), glossary, descriptionPatch("gated"));
       assertTrue(held.get("requiresApproval").asBoolean(), "description is gated here");
       assertEquals(0, changeRequestsOn(glossary).size(), "a preview never submits");
     }
@@ -475,7 +474,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
     Database database = DatabaseTestFactory.create(ns, service.getFullyQualifiedName());
     DatabaseSchema schema = DatabaseSchemaTestFactory.create(ns, database.getFullyQualifiedName());
     Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
-    String owner = SharedEntities.get().USER1.getId().toString();
+    String owner = user1().id().toString();
 
     JsonNode tags =
         previewThenSave(
@@ -556,16 +555,16 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
   void requesterAndReviewerSeeTheRequestButOthersDoNot(TestNamespace ns) {
     Glossary glossary = gated(ns);
     stageAsUser2(glossary);
-    assertEquals(1, visibleCount(SdkClients.user2Client(), glossary.getId()));
-    assertEquals(1, visibleCount(SdkClients.user1Client(), glossary.getId()));
-    assertEquals(0, visibleCount(SdkClients.user3Client(), glossary.getId()));
+    assertEquals(1, visibleCount(user2().client(), glossary.getId()));
+    assertEquals(1, visibleCount(user1().client(), glossary.getId()));
+    assertEquals(0, visibleCount(user3().client(), glossary.getId()));
   }
 
   @Test
   void anAssigneeOfTheReviewTaskSeesTheRequestButOthersDoNot(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns, "dn");
+    Glossary glossary = gatedGlossary(ns, "dn", user1().ref());
     String fqn = glossary.getFullyQualifiedName();
-    User assignee = SharedEntities.get().USER3;
+    User assignee = user3().user();
     deployWorkflowAssigning(
         ns,
         Entity.GLOSSARY,
@@ -578,10 +577,10 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
     Task task = awaitOpenApprovalTask(fqn);
     assertEquals(Set.of(assignee.getName()), taskAssigneeNames(fqn, task.getId()));
 
-    assertEquals(requestId, getAs(SdkClients.user3Client(), requestId).getId());
-    assertEquals(1, visibleCount(SdkClients.user3Client(), glossary.getId()));
-    assertThrows(ForbiddenException.class, () -> getAs(SdkClients.user2Client(), requestId));
-    assertEquals(0, visibleCount(SdkClients.user2Client(), glossary.getId()));
+    assertEquals(requestId, getAs(user3().client(), requestId).getId());
+    assertEquals(1, visibleCount(user3().client(), glossary.getId()));
+    assertThrows(ForbiddenException.class, () -> getAs(user2().client(), requestId));
+    assertEquals(0, visibleCount(user2().client(), glossary.getId()));
   }
 
   @Test
@@ -590,26 +589,23 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
     String fqn = glossary.getFullyQualifiedName();
     String staged = ns.prefix("staged-description");
     patchAs(
-        SdkClients.user2Client(),
+        user2().client(),
         glossary.getId(),
         "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"%s\"}]".formatted(staged));
     UUID requestId = onlyPendingRequest(glossary.getId()).getId();
     Task task = awaitOpenApprovalTask(fqn);
 
     for (OpenMetadataClient client :
-        List.of(SdkClients.adminClient(), SdkClients.user2Client(), SdkClients.user1Client())) {
+        List.of(SdkClients.adminClient(), user2().client(), user1().client())) {
       assertTrue(taskJsonAs(client, task.getId()).contains(staged));
       assertTrue(openEntityTasksJsonAs(client, fqn).contains(staged));
     }
-    String single = taskJsonAs(SdkClients.user3Client(), task.getId());
-    String listed = openEntityTasksJsonAs(SdkClients.user3Client(), fqn);
+    String single = taskJsonAs(user3().client(), task.getId());
+    String listed = openEntityTasksJsonAs(user3().client(), fqn);
     // A comment's response carries the whole task, so commenting is refused rather than redacted.
     assertThrows(
         ForbiddenException.class,
-        () ->
-            SdkClients.user3Client()
-                .tasks()
-                .addComment(task.getId().toString(), "Looks fine to me"));
+        () -> user3().client().tasks().addComment(task.getId().toString(), "Looks fine to me"));
     assertTrue(listed.contains(task.getId().toString()));
     for (String body : List.of(single, listed)) {
       assertFalse(body.contains(staged));
@@ -619,29 +615,34 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
 
   @Test
   void anAssigneeOfTheReviewTaskReadsItsRequestFieldsButOthersDoNot(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns, "dn");
+    Glossary glossary = gatedGlossary(ns, "dn", user1().ref());
     String fqn = glossary.getFullyQualifiedName();
     deployWorkflowAssigning(
-        ns,
-        Entity.GLOSSARY,
-        "\"description\"",
-        "",
-        filterScopedTo(fqn),
-        SharedEntities.get().USER3.getEntityReference());
+        ns, Entity.GLOSSARY, "\"description\"", "", filterScopedTo(fqn), user3().ref());
     String staged = ns.prefix("staged-description");
     patchDescription(glossary.getId(), staged);
     onlyPendingRequest(glossary.getId());
     Task task = awaitOpenApprovalTask(fqn);
 
-    assertTrue(taskJsonAs(SdkClients.user3Client(), task.getId()).contains(staged));
-    assertTrue(openEntityTasksJsonAs(SdkClients.user3Client(), fqn).contains(staged));
-    assertFalse(taskJsonAs(SdkClients.user2Client(), task.getId()).contains(staged));
-    assertFalse(openEntityTasksJsonAs(SdkClients.user2Client(), fqn).contains(staged));
+    assertTrue(taskJsonAs(user3().client(), task.getId()).contains(staged));
+    assertTrue(openEntityTasksJsonAs(user3().client(), fqn).contains(staged));
+    assertFalse(taskJsonAs(user2().client(), task.getId()).contains(staged));
+    assertFalse(openEntityTasksJsonAs(user2().client(), fqn).contains(staged));
   }
 
   @Test
   void theDomainTaskListCarriesTheRequestFieldsOnlyForThoseWhoMayViewTheRequest(TestNamespace ns) {
-    String domainFqn = SharedEntities.get().DOMAIN.getFullyQualifiedName();
+    String domainFqn =
+        ns.trackRoot(
+                Entity.DOMAIN,
+                SdkClients.adminClient()
+                    .domains()
+                    .create(
+                        new CreateDomain()
+                            .withName(ns.shortPrefix("taskDomain"))
+                            .withDescription("Domain whose task list the test reads")
+                            .withDomainType(CreateDomain.DomainType.AGGREGATE)))
+            .getFullyQualifiedName();
     Glossary glossary =
         ns.trackRoot(
             Entity.GLOSSARY,
@@ -651,20 +652,20 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
                     new CreateGlossary()
                         .withName(ns.shortPrefix("domainGlossary"))
                         .withDescription("Glossary in a domain")
-                        .withOwners(List.of(SharedEntities.get().USER2.getEntityReference()))
-                        .withReviewers(List.of(SharedEntities.get().USER1.getEntityReference()))
+                        .withOwners(List.of(user2().ref()))
+                        .withReviewers(List.of(user1().ref()))
                         .withDomains(List.of(domainFqn))));
     deployHookWorkflow(ns, "\"description\"", "", filterScopedTo(glossary.getFullyQualifiedName()));
     String staged = ns.prefix("staged-description");
     patchAs(
-        SdkClients.user2Client(),
+        user2().client(),
         glossary.getId(),
         "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"%s\"}]".formatted(staged));
     onlyPendingRequest(glossary.getId());
     awaitOpenApprovalTask(glossary.getFullyQualifiedName());
 
     assertTrue(domainTasksJsonAs(SdkClients.adminClient(), domainFqn).contains(staged));
-    assertFalse(domainTasksJsonAs(SdkClients.user3Client(), domainFqn).contains(staged));
+    assertFalse(domainTasksJsonAs(user3().client(), domainFqn).contains(staged));
   }
 
   private static String domainTasksJsonAs(OpenMetadataClient client, String domainFqn) {
@@ -701,7 +702,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
     Glossary glossary = gated(ns);
     ChangeRequest request = stageAsUser2(glossary);
     Task task = awaitOpenApprovalTask(glossary.getFullyQualifiedName());
-    ChangeRequest withdrawn = withdraw(SdkClients.user2Client(), request.getId(), 1);
+    ChangeRequest withdrawn = withdraw(user2().client(), request.getId(), 1);
     assertEquals(ChangeRequestStatus.WITHDRAWN, withdrawn.getStatus());
     assertEquals(PUBLISHED, descriptionOf(glossary.getId()));
     Awaitility.await("withdrawn request's task closed")
@@ -737,7 +738,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
   // no workflow to take it and fail, which keeps the request queued for the resume to redeliver.
   @Test
   void aChangeRequestSignalFindsNoListenerWhileItsWorkflowIsSuspended(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, user1().ref());
     WorkflowDefinition workflow =
         deployWorkflow(
             ns,
@@ -769,7 +770,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
     stageAsUser2(glossary);
     Task first = awaitOpenApprovalTask(glossary.getFullyQualifiedName());
     patchAs(
-        SdkClients.user2Client(),
+        user2().client(),
         glossary.getId(),
         "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"revised\"}]");
     WorkflowInstance run =
@@ -781,16 +782,14 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
   void onlyTheRequesterCanWithdraw(TestNamespace ns) {
     Glossary glossary = gated(ns);
     ChangeRequest request = stageAsUser2(glossary);
-    assertThrows(
-        ForbiddenException.class, () -> withdraw(SdkClients.user1Client(), request.getId(), 1));
+    assertThrows(ForbiddenException.class, () -> withdraw(user1().client(), request.getId(), 1));
   }
 
   @Test
   void withdrawingAMovedRevisionConflicts(TestNamespace ns) {
     Glossary glossary = gated(ns);
     ChangeRequest request = stageAsUser2(glossary);
-    assertThrows(
-        ConflictException.class, () -> withdraw(SdkClients.user2Client(), request.getId(), 2));
+    assertThrows(ConflictException.class, () -> withdraw(user2().client(), request.getId(), 2));
   }
 
   @Test
@@ -883,14 +882,14 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
     // The author (user2, also the owner here) sees their own open request over the open group.
     assertEquals(
         1,
-        visibleCount(SdkClients.user2Client(), entityId, "open"),
+        visibleCount(user2().client(), entityId, "open"),
         "the author sees their own open request");
     // A non-privileged viewer (user3, no request of its own, not owner or reviewer) sees nothing
     // over the open group: the visibility filter, applied over the whole open set, keeps other
     // users' requests hidden.
     assertEquals(
         0,
-        visibleCount(SdkClients.user3Client(), entityId, "open"),
+        visibleCount(user3().client(), entityId, "open"),
         "a non-privileged viewer sees no open requests");
     // The legacy unfiltered page is full of closed rows, so the open request is hidden without the
     // open group — the pre-fix behavior the indicator suffered from.
@@ -916,7 +915,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
         List.of(authorRequest),
         openIds(author, entityId, 1),
         "the author sees exactly their own open request");
-    assertEquals(2, openIds(SdkClients.user2Client(), entityId, 1).size(), "the owner sees both");
+    assertEquals(2, openIds(user2().client(), entityId, 1).size(), "the owner sees both");
   }
 
   private static OpenMetadataClient steward(TestNamespace ns, String base) {
@@ -973,14 +972,14 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
     WorkflowDefinition workflow =
         deployWorkflow(ns, Entity.STORED_PROCEDURE, INCLUDE_DESCRIPTION, "", holdsNothing);
 
-    assertTrue(enforcedEntityTypes(SdkClients.user2Client()).contains(Entity.STORED_PROCEDURE));
+    assertTrue(enforcedEntityTypes(user2().client()).contains(Entity.STORED_PROCEDURE));
 
     // A suspended workflow's requests stay open until it resumes, so its type stays listed.
     suspendWorkflow(workflow);
-    assertTrue(enforcedEntityTypes(SdkClients.user2Client()).contains(Entity.STORED_PROCEDURE));
+    assertTrue(enforcedEntityTypes(user2().client()).contains(Entity.STORED_PROCEDURE));
 
     SdkClients.adminClient().workflowDefinitions().delete(workflow.getId().toString());
-    assertFalse(enforcedEntityTypes(SdkClients.user2Client()).contains(Entity.STORED_PROCEDURE));
+    assertFalse(enforcedEntityTypes(user2().client()).contains(Entity.STORED_PROCEDURE));
   }
 
   private static List<String> enforcedEntityTypes(OpenMetadataClient client) {
@@ -1016,7 +1015,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
     JsonNode decisions = requestHistory(requestId, "decisions");
     assertEquals(1, decisions.size());
     assertEquals("Approve", decisions.get(0).get("decision").asText());
-    assertEquals(SharedEntities.get().USER1.getName(), decisions.get(0).get("decidedBy").asText());
+    assertEquals(user1().name(), decisions.get(0).get("decidedBy").asText());
 
     JsonNode events = requestHistory(requestId, "events");
     assertEquals(List.of("Submitted", "Revised", "Approved", "Applied"), eventTypes(events));
@@ -1034,14 +1033,14 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
         deployEntityGate(
             client, "glossary", glossary.getFullyQualifiedName(), List.of("description"));
 
-    JsonNode held = preview(SdkClients.user2Client(), glossary, descriptionPatch("previewed"));
+    JsonNode held = preview(user2().client(), glossary, descriptionPatch("previewed"));
     assertTrue(held.get("requiresApproval").asBoolean());
     assertEquals(workflowId, held.get("workflowDefinitionId").asText());
     assertEquals("description", held.get("ops").get(0).get("field").asText());
 
     JsonNode published =
         preview(
-            SdkClients.user2Client(),
+            user2().client(),
             glossary,
             "[{\"op\":\"replace\",\"path\":\"/displayName\",\"value\":\"previewed\"}]");
     assertFalse(published.get("requiresApproval").asBoolean());
@@ -1057,7 +1056,6 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
   @Test
   void test_taskReadsShowAPendingValueOnlyToWhoMaySeeItsChangeRequest(TestNamespace ns)
       throws Exception {
-    SharedEntities shared = SharedEntities.get();
     Glossary glossary =
         SdkClients.adminClient()
             .glossaries()
@@ -1065,7 +1063,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
                 new CreateGlossary()
                     .withName(ns.prefix("taskReadVisibility"))
                     .withDescription(PUBLISHED_DESCRIPTION)
-                    .withReviewers(List.of(shared.USER1_REF)));
+                    .withReviewers(List.of(user1().ref())));
     deployDescriptionGate(glossary, 1, true);
     Task task = awaitRequestTask(submitDescription(glossary, "held proposal"), glossary);
     String taskPath = "/v1/tasks/" + task.getId();
@@ -1075,7 +1073,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
 
     // USER3 neither made the edit nor owns, reviews or may resolve its task: it sees the task, as
     // every viewer of the glossary does, but not the proposed value.
-    OpenMetadataClient reader = SdkClients.user3Client();
+    OpenMetadataClient reader = user3().client();
     String readerTask = reader.getHttpClient().executeForString(HttpMethod.GET, taskPath, null);
     assertTrue(readerTask.contains(task.getId().toString()));
     assertFalse(readerTask.contains("held proposal"));
@@ -1108,7 +1106,7 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
     assertEquals(403, versionsRefused.getStatusCode(), versionsRefused.getMessage());
 
     // The requester and the reviewer the task is assigned to read the proposed value.
-    for (OpenMetadataClient allowed : List.of(SdkClients.user2Client(), SdkClients.user1Client())) {
+    for (OpenMetadataClient allowed : List.of(user2().client(), user1().client())) {
       assertTrue(
           allowed
               .getHttpClient()
@@ -1140,7 +1138,8 @@ class ChangeRequestResourceIT extends BaseWorkflowDefinitionIT {
             .executeForString(HttpMethod.GET, taskPath, null)
             .contains("held proposal"));
     assertTrue(
-        SdkClients.user2Client()
+        user2()
+            .client()
             .getHttpClient()
             .executeForString(HttpMethod.GET, taskPath, null)
             .contains("held proposal"));

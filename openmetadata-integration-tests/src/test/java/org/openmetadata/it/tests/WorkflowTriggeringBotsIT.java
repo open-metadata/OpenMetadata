@@ -34,12 +34,14 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
+import org.openmetadata.it.util.OwnedUser;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
@@ -73,6 +75,15 @@ import org.openmetadata.service.Entity;
     mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 class WorkflowTriggeringBotsIT {
+
+  // The test's own reviewer, who can do everything through a role of its own.
+  private OwnedUser reviewer;
+
+  @BeforeEach
+  void createReviewer(TestNamespace ns) {
+    reviewer = OwnedUser.createAllowAll(ns, "reviewer");
+  }
+
   private static final AtomicInteger SEQUENCE = new AtomicInteger();
   private static final String DEFAULT_MODE = "Default";
   private static final String ENFORCE_MODE = "Enforce";
@@ -83,7 +94,7 @@ class WorkflowTriggeringBotsIT {
 
   @Test
   void listedBotsEditIsHeldForApproval(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     TestBot bot = TestBot.create(ns, "held");
     deployWorkflow(ns, ENFORCE_MODE, glossary, List.of(bot.name()));
 
@@ -95,7 +106,7 @@ class WorkflowTriggeringBotsIT {
 
   @Test
   void everyBotAWorkflowListsHasItsEditHeld(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     TestBot first = TestBot.create(ns, "mfa");
     TestBot second = TestBot.create(ns, "mfb");
     deployWorkflow(ns, ENFORCE_MODE, glossary, List.of(first.name(), second.name()));
@@ -113,7 +124,7 @@ class WorkflowTriggeringBotsIT {
 
   @Test
   void unlistedBotsEditPublishesAsBefore(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     TestBot listed = TestBot.create(ns, "lst");
     TestBot other = TestBot.create(ns, "oth");
     deployWorkflow(ns, ENFORCE_MODE, glossary, List.of(listed.name()));
@@ -126,7 +137,7 @@ class WorkflowTriggeringBotsIT {
 
   @Test
   void listedBotsChangeStartsOnlyTheWorkflowThatListsIt(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     TestBot bot = TestBot.create(ns, "dfl");
     WorkflowDefinition listing = deployWorkflow(ns, DEFAULT_MODE, glossary, List.of(bot.name()));
     deployWorkflow(ns, DEFAULT_MODE, glossary, List.of());
@@ -144,7 +155,7 @@ class WorkflowTriggeringBotsIT {
 
   @Test
   void systemBotCannotBeListed(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     InvalidRequestException error =
         assertThrows(
             InvalidRequestException.class,
@@ -154,7 +165,7 @@ class WorkflowTriggeringBotsIT {
 
   @Test
   void applicationsBotCannotBeListed(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     String applicationBot = applicationBotName("SearchIndexingApplication");
     InvalidRequestException error =
         assertThrows(
@@ -165,7 +176,7 @@ class WorkflowTriggeringBotsIT {
 
   @Test
   void updateThatListsASystemBotIsRefused(TestNamespace ns) {
-    Glossary glossary = gatedGlossary(ns);
+    Glossary glossary = gatedGlossary(ns, reviewer.ref());
     WorkflowDefinition workflow = deployWorkflow(ns, DEFAULT_MODE, glossary, List.of());
     CreateWorkflowDefinition update =
         workflowRequest(workflow.getName(), DEFAULT_MODE, glossary, List.of("governance-bot"));

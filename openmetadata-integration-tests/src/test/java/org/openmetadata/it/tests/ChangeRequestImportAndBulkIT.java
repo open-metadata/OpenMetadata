@@ -48,7 +48,6 @@ import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.util.BulkApi;
 import org.openmetadata.it.util.SdkClients;
@@ -179,7 +178,6 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
   private CsvImportResult tableColumnCsvImportIsHeld(TestNamespace ns) throws Exception {
 
     OpenMetadataClient admin = SdkClients.adminClient();
-    SharedEntities shared = SharedEntities.get();
     DatabaseService service =
         admin.databaseServices().create(createDatabaseServiceRequest(ns.prefix("csvgate_svc")));
     Database database =
@@ -203,15 +201,14 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
                 new CreateTable()
                     .withName("csvgate_table")
                     .withDatabaseSchema(schema.getFullyQualifiedName())
-                    .withOwners(List.of(shared.USER2_REF, shared.USER3_REF))
+                    .withOwners(List.of(user2().ref(), user3().ref()))
                     .withColumns(
                         List.of(
                             new Column().withName("id").withDataType(ColumnDataType.INT),
                             new Column().withName("name").withDataType(ColumnDataType.STRING))));
     deployEntityGate(admin, "table", table.getFullyQualifiedName(), List.of());
 
-    String[] lines =
-        SdkClients.user2Client().tables().exportCsv(table.getFullyQualifiedName()).split("\n");
+    String[] lines = user2().client().tables().exportCsv(table.getFullyQualifiedName()).split("\n");
     String[] firstColumn = lines[1].split(",", -1);
     firstColumn[2] = "held column description";
     lines[1] = String.join(",", firstColumn);
@@ -219,16 +216,12 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
 
     CsvImportResult dryRun =
         JsonUtils.readValue(
-            SdkClients.user2Client()
-                .tables()
-                .importCsv(table.getFullyQualifiedName(), edited, true),
+            user2().client().tables().importCsv(table.getFullyQualifiedName(), edited, true),
             CsvImportResult.class);
 
     CsvImportResult result =
         JsonUtils.readValue(
-            SdkClients.user2Client()
-                .tables()
-                .importCsv(table.getFullyQualifiedName(), edited, false),
+            user2().client().tables().importCsv(table.getFullyQualifiedName(), edited, false),
             CsvImportResult.class);
     assertEquals(2, result.getNumberOfRowsPendingApproval(), result.getImportResultsCsv());
     assertEquals(0, result.getNumberOfRowsFailed());
@@ -282,7 +275,7 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
   // import does, and the governed one holds it for review.
   @Test
   void csvImportClearingGatedOwnersIsHeld(TestNamespace ns) throws Exception {
-    EntityReference owner = SharedEntities.get().USER2.getEntityReference();
+    EntityReference owner = user2().ref();
     Glossary glossary = plainGlossary(ns);
     GlossaryTerm ungoverned = ownedTerm(ns, glossary, "crfree", owner);
     GlossaryTerm governed = ownedTerm(ns, glossary, "crowned", owner);
@@ -339,7 +332,7 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
   @Test
   void bulkOverrideHoldsTheTagsItWouldReplace(TestNamespace ns) throws Exception {
     List<String> exclusive = createMutuallyExclusiveTags(ns);
-    String kept = SharedEntities.get().PERSONAL_DATA_TAG_LABEL.getTagFQN();
+    String kept = createTagLabels(ns).get(1).getTagFQN();
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
     CreateTable ungoverned = taggedTable(ns, schema, "crovfree", exclusive.get(0), kept);
     CreateTable governed = taggedTable(ns, schema, "crov", exclusive.get(0), kept);
@@ -386,11 +379,12 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
                         List.of(
                             new Column().withName("order_id").withDataType(ColumnDataType.BIGINT),
                             new Column().withName("amount").withDataType(ColumnDataType.DOUBLE)))
-                    .withOwners(List.of(SharedEntities.get().USER1.getEntityReference())));
+                    .withOwners(List.of(user1().ref())));
     deployHookWorkflowFor(
         ns, Entity.TABLE, "", "", filterScopedTo(Entity.TABLE, table.getFullyQualifiedName()));
-    String sensitive = SharedEntities.get().PII_SENSITIVE_TAG_LABEL.getTagFQN();
-    String personal = SharedEntities.get().PERSONAL_DATA_TAG_LABEL.getTagFQN();
+    List<TagLabel> labels = createTagLabels(ns);
+    String sensitive = labels.get(0).getTagFQN();
+    String personal = labels.get(1).getTagFQN();
 
     HttpResponse<String> amount = putColumnTag(table, "amount", sensitive);
     HttpResponse<String> orderId = putColumnTag(table, "order_id", personal);
@@ -516,7 +510,7 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
     return out.toString();
   }
 
-  private static CreateTable taggedTable(
+  private CreateTable taggedTable(
       TestNamespace ns, DatabaseSchema schema, String name, String... tagFqns) {
     CreateTable create =
         new CreateTable()
@@ -527,9 +521,7 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
     // The owner reviews a table's change requests; without one the review approves itself.
     SdkClients.adminClient()
         .tables()
-        .create(
-            JsonUtils.deepCopy(create, CreateTable.class)
-                .withOwners(List.of(SharedEntities.get().USER1.getEntityReference())));
+        .create(JsonUtils.deepCopy(create, CreateTable.class).withOwners(List.of(user1().ref())));
     return create;
   }
 
@@ -570,7 +562,7 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
 
   private BulkOperationResult domainAssignmentOfAGlossaryIsHeld(TestNamespace ns) {
 
-    Glossary glossary = gatedGlossary(ns, "dn");
+    Glossary glossary = gatedGlossary(ns, "dn", user1().ref());
     deployHookWorkflow(ns, "\"domains\"", "", filterScopedTo(glossary.getFullyQualifiedName()));
     Domain domain =
         ns.trackRoot(
@@ -654,7 +646,7 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
 
   @Test
   void bulkAssetWriteAnswersAcceptedOnlyWhenEveryAssetIsHeld(TestNamespace ns) throws Exception {
-    Glossary gated = gatedGlossary(ns, "dn");
+    Glossary gated = gatedGlossary(ns, "dn", user1().ref());
     Glossary ungated = plainGlossary(ns);
     deployHookWorkflow(ns, "\"domains\"", "", filterScopedTo(gated.getFullyQualifiedName()));
     String path = "/v1/domains/%s/assets/add".formatted(domain(ns).getName());
@@ -682,7 +674,7 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
 
   @Test
   void asyncTagAddReportsHeldAssetsWhenTheJobStarts(TestNamespace ns) throws Exception {
-    Glossary gated = gatedGlossary(ns, "tg");
+    Glossary gated = gatedGlossary(ns, "tg", user1().ref());
     deployHookWorkflow(ns, "\"tags\"", "", filterScopedTo(gated.getFullyQualifiedName()));
     Tag tag =
         new TagService(SdkClients.adminClient().getHttpClient())
@@ -707,8 +699,7 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
     DataProduct source = dataProduct(ns, domain, "crsrc");
     DataProduct target = dataProduct(ns, domain, "crdst");
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
-    Table held =
-        table(ns, schema, domain, "crheld", SharedEntities.get().USER1.getEntityReference());
+    Table held = table(ns, schema, domain, "crheld", user1().ref());
     Table downstream = table(ns, schema, domain, "crdown", null);
     admin.dataProducts().bulkAddAssets(source.getFullyQualifiedName(), assets(held));
     admin.dataProducts().bulkAddAssets(target.getFullyQualifiedName(), assets(downstream));
@@ -728,7 +719,7 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
         "\"dataProducts\"",
         "",
         filterScopedTo(Entity.TABLE, held.getFullyQualifiedName()),
-        SharedEntities.get().USER1.getEntityReference());
+        user1().ref());
 
     BulkOperationResult removal =
         admin.dataProducts().bulkRemoveAssets(source.getFullyQualifiedName(), assets(held));
@@ -741,7 +732,7 @@ class ChangeRequestImportAndBulkIT extends BaseWorkflowDefinitionIT {
             .pollInterval(Duration.ofSeconds(2))
             .until(() -> onlyPendingRequest(held.getId()), pending -> pending.getTaskId() != null);
     resolveAs(
-        SdkClients.user1Client(),
+        user1().client(),
         admin.tasks().get(request.getTaskId().toString()),
         "reject",
         TaskResolutionType.Rejected,

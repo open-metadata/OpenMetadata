@@ -64,7 +64,6 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.MlModelServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
@@ -377,9 +376,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     OpenMetadataException forbidden =
         assertThrows(
             OpenMetadataException.class,
-            () ->
-                executeWorkflowRequest(
-                    SdkClients.user3Client(), HttpMethod.POST, terminatePath, null));
+            () -> executeWorkflowRequest(user3().client(), HttpMethod.POST, terminatePath, null));
     assertEquals(403, forbidden.getStatusCode());
     assertEquals(processInstanceIds, processInstanceIdsForBusinessKey(workflowInstanceId));
 
@@ -2761,7 +2758,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
 
       // Use the predefined Data Consumer client - has View permissions but not Edit/Suspend
       // The JWT token for dataConsumerClient includes "DataConsumer" role
-      OpenMetadataClient testUserClient = SdkClients.user3Client();
+      OpenMetadataClient testUserClient = user3().client();
 
       // Try to suspend without proper authorization
       ForbiddenException exception =
@@ -2793,19 +2790,16 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   void test_reviewerChangeDoesNotOverwriteOwnerAssignedApprovalTask(
       String assignedTo, TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    SharedEntities shared = SharedEntities.get();
     assertWorkflowEventConsumerIsActive(client);
     boolean ownersAssigned = "owners".equals(assignedTo);
-    List<EntityReference> owners = ownersAssigned ? List.of(shared.USER1_REF) : List.of();
-    List<EntityReference> reviewers = List.of(shared.USER2_REF);
-    UUID assignee = ownersAssigned ? shared.USER1.getId() : shared.USER2.getId();
-    Set<UUID> neverAssignedBefore = ownersAssigned ? Set.of(shared.USER2.getId()) : Set.of();
+    List<EntityReference> owners = ownersAssigned ? List.of(user1().ref()) : List.of();
+    List<EntityReference> reviewers = List.of(user2().ref());
+    UUID assignee = ownersAssigned ? user1().id() : user2().id();
+    Set<UUID> neverAssignedBefore = ownersAssigned ? Set.of(user2().id()) : Set.of();
     List<EntityReference> newReviewers =
-        ownersAssigned ? List.of(shared.USER2_REF, shared.USER3_REF) : List.of(shared.USER3_REF);
+        ownersAssigned ? List.of(user2().ref(), user3().ref()) : List.of(user3().ref());
     Set<UUID> neverAssignedAfter =
-        ownersAssigned
-            ? Set.of(shared.USER2.getId(), shared.USER3.getId())
-            : Set.of(shared.USER3.getId());
+        ownersAssigned ? Set.of(user2().id(), user3().id()) : Set.of(user3().id());
 
     // The workflow admits only this classification's tags.
     Classification classification =
@@ -2901,8 +2895,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
                     .withReviewers(reviewers));
     assertNotNull(tag.getEntityStatus(), "Tag should have an entity status");
     assertEquals(
-        List.of(shared.USER2.getId()),
-        tag.getReviewers().stream().map(EntityReference::getId).toList());
+        List.of(user2().id()), tag.getReviewers().stream().map(EntityReference::getId).toList());
 
     UUID workflowId = UUID.fromString(created.get("id").asText());
     Task task = awaitOpenApprovalTaskOfWorkflow(client, tag.getFullyQualifiedName(), workflowId);
@@ -3178,7 +3171,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   @Test
   void test_closingApprovalTaskCancelsItsWorkflowRun(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    SharedEntities shared = SharedEntities.get();
     assertWorkflowEventConsumerIsActive(client);
     Classification classification =
         client
@@ -3213,9 +3205,8 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
                     .withName("closedTaskTag")
                     .withClassification(classification.getFullyQualifiedName())
                     .withDescription("Tag whose approval task is closed")
-                    .withOwners(List.of(shared.USER1_REF)));
-    Task task =
-        awaitOpenApprovalTaskAssignedTo(client, tag.getFullyQualifiedName(), shared.USER1.getId());
+                    .withOwners(List.of(user1().ref())));
+    Task task = awaitOpenApprovalTaskAssignedTo(client, tag.getFullyQualifiedName(), user1().id());
     String workflowInstanceId = task.getWorkflowInstanceId().toString();
     // The open task is visible before Flowable commits the run's process rows.
     await("the process of " + workflowInstanceId + " to be running")
@@ -3309,7 +3300,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   void test_closingTheApprovalTaskOfAPeriodicBatchEndsItsProcessesAndLetsTheRunFinish(
       TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    SharedEntities shared = SharedEntities.get();
     DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
     List<Table> tables =
         IntStream.range(0, 2)
@@ -3327,14 +3317,14 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
         client,
         workflowName,
         new BatchScope(Entity.TABLE, "databaseSchema.id", schema.getId()),
-        batchApprovalNodes(shared.USER1));
+        batchApprovalNodes(user1().user()));
     client.workflowDefinitions().trigger(workflowName);
     Task approval =
         await("the batch's approval task")
             .atMost(Duration.ofMinutes(2))
             .pollInterval(Duration.ofSeconds(1))
             .ignoreExceptions()
-            .until(() -> firstOpenApprovalTask(client, tables, shared.USER1), Objects::nonNull);
+            .until(() -> firstOpenApprovalTask(client, tables, user1().user()), Objects::nonNull);
     await("every entity's process waiting on the approval")
         .atMost(Duration.ofMinutes(1))
         .until(() -> flowableTaskCount(approval) == tables.size());
@@ -3375,7 +3365,6 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
       boolean statusChangeDuringReview, boolean closeTaskNamedByProcess, TestNamespace ns)
       throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
-    SharedEntities shared = SharedEntities.get();
     assertWorkflowEventConsumerIsActive(client);
     Classification classification =
         client
@@ -3430,8 +3419,8 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
                 // Both classifications carry the test's short prefix, so the filter admits only
                 // their tags.
                 ownEntitiesFilterJson(Entity.TAG, ns.shortPrefix() + "_"),
-                candidateApprovalNode("FirstApproval", shared.USER1),
-                candidateApprovalNode("SecondApproval", shared.USER1));
+                candidateApprovalNode("FirstApproval", user1().user()),
+                candidateApprovalNode("SecondApproval", user1().user()));
     trackWorkflowFromJson(
         MAPPER.readTree(
             executeWorkflowRequest(
@@ -3493,9 +3482,9 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
             sibling,
             new TaskResolution()
                 .withType(TaskResolutionType.Rejected)
-                .withResolvedBy(shared.USER1_REF)
+                .withResolvedBy(user1().ref())
                 .withResolvedAt(System.currentTimeMillis()),
-            shared.USER1.getName());
+            user1().name());
       }
       statusChange.get(1, TimeUnit.MINUTES);
     } else {
@@ -3506,7 +3495,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
         statusChangeDuringReview ? TaskEntityStatus.Rejected : TaskEntityStatus.Cancelled,
         decidedSibling.getStatus());
     if (statusChangeDuringReview) {
-      assertEquals(shared.USER1.getId(), decidedSibling.getResolution().getResolvedBy().getId());
+      assertEquals(user1().id(), decidedSibling.getResolution().getResolvedBy().getId());
     }
     assertEquals(
         TaskEntityStatus.Cancelled, client.tasks().get(closing.getId().toString()).getStatus());
@@ -3556,7 +3545,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
                 .withCategory(TaskCategory.Approval)
                 .withType(source.getType())
                 .withCreatedAt(now)
-                .withCreatedBy(SharedEntities.get().USER1_REF)
+                .withCreatedBy(user1().ref())
                 .withAbout(about)
                 .withAssignees(source.getAssignees())
                 .withWorkflowDefinitionId(source.getWorkflowDefinitionId())
@@ -3709,7 +3698,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
             new CreateTable()
                 .withName(name + "_table")
                 .withDatabaseSchema(schema.getFullyQualifiedName())
-                .withOwners(List.of(SharedEntities.get().USER2_REF))
+                .withOwners(List.of(user2().ref()))
                 .withTags(
                     List.of(
                         new TagLabel()
@@ -3783,7 +3772,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   @Test
   void test_patchingTheWorkflowGraphNeedsEditAll(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    OpenMetadataClient nonAdmin = SdkClients.user3Client();
+    OpenMetadataClient nonAdmin = user3().client();
     String workflowId =
         deployEntityGate(admin, "table", ns.prefix("graphPatchTable"), List.of("description"));
     String workflowPath = "%s/%s".formatted(BASE_PATH, workflowId);
@@ -6813,8 +6802,8 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   @Test
   void test_sameOwnerApprovesConsecutiveGates(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    OpenMetadataClient ownerClient = SdkClients.user1Client();
-    EntityReference owner = admin.users().getByName("shared_user1").getEntityReference();
+    OpenMetadataClient ownerClient = user1().client();
+    EntityReference owner = user1().ref();
     Domain domain = createOwnedDomain(admin, ns, owner);
     deployTwoOwnerGates(admin, ns, domain);
     patchDomainDescription(admin, domain, "Ready for review");
@@ -7021,8 +7010,8 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
 
   private void approvalOnlyWorkflowApprovesADomain(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    OpenMetadataClient ownerClient = SdkClients.user1Client();
-    EntityReference owner = admin.users().getByName("shared_user1").getEntityReference();
+    OpenMetadataClient ownerClient = user1().client();
+    EntityReference owner = user1().ref();
     // Domains have no default stage workflow, so this workflow's task is the only one opened.
     Domain domain =
         admin
@@ -7165,7 +7154,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   void test_approvedStatusRequestMovesTheAssetAndEndsItsOnboardingApproval(TestNamespace ns)
       throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    OpenMetadataClient ownerClient = user1().client();
     WorkflowDefinition playbook = deployDeprecateOnRequestPlaybook(admin, ns, "deprecateApproved");
     Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("deprecateApproved"));
     Task onboarding =
@@ -7173,7 +7162,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
 
     Task request = requestStatus(admin, domain, "Deprecated", "Replaced by a newer domain");
     assertEquals(
-        List.of("shared_user1"),
+        List.of(user1().name()),
         request.getAssignees().stream().map(EntityReference::getName).toList());
     ownerClient
         .tasks()
@@ -7200,7 +7189,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   void test_rejectedStatusRequestLeavesTheStageAndTheOnboardingApproval(TestNamespace ns)
       throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    OpenMetadataClient ownerClient = user1().client();
     WorkflowDefinition playbook = deployDeprecateOnRequestPlaybook(admin, ns, "deprecateRejected");
     Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("deprecateRejected"));
     Task onboarding =
@@ -7294,7 +7283,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   @Test
   void test_statusRequestIsDecidedAsRequested(TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    OpenMetadataClient ownerClient = user1().client();
     deployDeprecateOnRequestPlaybook(admin, ns, "decidedAsRequested");
     Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("decidedAsRequested"));
     Task request = requestStatus(admin, domain, "Deprecated", "No longer used");
@@ -7322,11 +7311,10 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     deployDeprecateOnRequestPlaybook(admin, ns, "requestedByOwner");
     Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("requestedByOwner"));
 
-    Task request =
-        requestStatus(SdkClients.user1Client(), domain, "Deprecated", "Moved to another domain");
+    Task request = requestStatus(user1().client(), domain, "Deprecated", "Moved to another domain");
 
     List<String> approvers = request.getAssignees().stream().map(EntityReference::getName).toList();
-    assertFalse(approvers.contains("shared_user1"));
+    assertFalse(approvers.contains(user1().name()));
     assertTrue(approvers.contains("admin"));
   }
 
@@ -7334,7 +7322,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   void test_aTransitionIsOfferedOnlyFromItsStagesAndMovesTheAssetBackOntoThePath(TestNamespace ns)
       throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    OpenMetadataClient ownerClient = user1().client();
     WorkflowDefinition playbook = deployDeprecateOnRequestPlaybook(admin, ns, "reopened");
     Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("reopened"));
     Task onboarding =
@@ -7415,7 +7403,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   void test_anApprovedRequestMovesTheAssetAndTheLifecycleCarriesOnAtOnce(TestNamespace ns)
       throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    OpenMetadataClient ownerClient = user1().client();
     deployPlaybook(
         admin,
         ns,
@@ -7440,7 +7428,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   void test_aStatusRequestIsRefusedOnceTheAssetHasMovedSinceItWasRaised(TestNamespace ns)
       throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    OpenMetadataClient ownerClient = user1().client();
     WorkflowDefinition playbook = deployDeprecateOnRequestPlaybook(admin, ns, "movedSince");
     Domain domain = domainOwnedByUser1(admin, ns.shortPrefix("movedSince"));
     Task onboarding =
@@ -7464,7 +7452,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   void test_aStatusRequestIsDecidedOnlyByTheApproversItsTransitionNames(TestNamespace ns)
       throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    EntityReference approver = admin.users().getByName("shared_user2").getEntityReference();
+    EntityReference approver = user2().ref();
     deployPlaybook(
         admin,
         ns,
@@ -7479,17 +7467,17 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
 
     // The owner may edit the domain but is not one of the transition's approvers.
     OpenMetadataException notAssigned =
-        assertThrows(
-            OpenMetadataException.class, () -> approveRequest(SdkClients.user1Client(), request));
+        assertThrows(OpenMetadataException.class, () -> approveRequest(user1().client(), request));
     assertEquals(403, notAssigned.getStatusCode());
 
     // Nor can the owner make themselves an approver: only an admin reassigns a status request.
-    EntityReference owner = admin.users().getByName("shared_user1").getEntityReference();
+    EntityReference owner = user1().ref();
     OpenMetadataException notReassignable =
         assertThrows(
             OpenMetadataException.class,
             () ->
-                SdkClients.user1Client()
+                user1()
+                    .client()
                     .tasks()
                     .patch(
                         request.getId(),
@@ -7501,7 +7489,8 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     assertEquals(400, notReassignable.getStatusCode());
     assertTrue(notReassignable.getMessage().contains("Only an admin can reassign"));
     BulkTaskOperationResult bulkAssign =
-        SdkClients.user1Client()
+        user1()
+            .client()
             .getHttpClient()
             .execute(
                 HttpMethod.POST,
@@ -7522,7 +7511,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
             .toList());
 
     // The named approver decides it without being able to edit the domain.
-    approveRequest(SdkClients.user2Client(), request);
+    approveRequest(user2().client(), request);
     awaitStage(admin, domain, EntityStatus.DEPRECATED);
   }
 
@@ -7617,7 +7606,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   void test_anApprovedRequestEndsTheOnboardingRunOfALifecycleChosenByAnUnloadedField(
       TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    OpenMetadataClient ownerClient = user1().client();
     // The lifecycle owns only domains that report childrenCount, a field the status write does not
     // load: the run it ends has to be found from a full read of the domain.
     String domainName = ns.shortPrefix("unloadedField");
@@ -7669,7 +7658,8 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
             .convertValue(request.getPayload(), Payload.class)
             .withAdditionalProperty("comment", "Keep it until the new domain is live");
 
-    SdkClients.user1Client()
+    user1()
+        .client()
         .tasks()
         .resolve(
             request.getId().toString(),
@@ -7730,7 +7720,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   void test_approvedRequestToAStageTheLifecycleFilterExcludesEndsItsOnboardingApproval(
       TestNamespace ns) throws Exception {
     OpenMetadataClient admin = SdkClients.adminClient();
-    OpenMetadataClient ownerClient = SdkClients.user1Client();
+    OpenMetadataClient ownerClient = user1().client();
     String domainName = ns.shortPrefix("deprecateFiltered");
     // The lifecycle stops applying to the domain once it is Deprecated.
     String filter =
@@ -7817,7 +7807,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
   }
 
   private Domain domainOwnedByUser1(OpenMetadataClient admin, String name) {
-    EntityReference owner = admin.users().getByName("shared_user1").getEntityReference();
+    EntityReference owner = user1().ref();
     return admin
         .domains()
         .create(
@@ -8392,7 +8382,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
                     .withName(domainName)
                     .withDomainType(CreateDomain.DomainType.AGGREGATE)
                     .withDescription("A domain whose approval is rejected")
-                    .withOwners(List.of(SharedEntities.get().USER2_REF)));
+                    .withOwners(List.of(user2().ref())));
     String fqn = domain.getFullyQualifiedName();
     Task first = awaitOpenApprovalTaskAssignedTo(client, fqn, approver.getId());
     approverClient
@@ -8410,7 +8400,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     assertEquals("Name a business owner first", asked.getRevision().getComment());
     assertEquals(approver.getName(), asked.getRevision().getRequestedBy());
     assertEquals(
-        List.of(SharedEntities.get().USER2.getId()),
+        List.of(user2().id()),
         revision.getAssignees().stream().map(EntityReference::getId).toList());
     assertTrue(listOrEmpty(revision.getAvailableTransitions()).isEmpty());
 
@@ -9629,7 +9619,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
                 new CreateGlossary()
                     .withName(ns.prefix("upsertGate"))
                     .withDescription("glossary")
-                    .withReviewers(List.of(SharedEntities.get().USER1_REF)));
+                    .withReviewers(List.of(user1().ref())));
     GlossaryTerm term =
         client
             .glossaryTerms()
@@ -9664,7 +9654,7 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     Task gateTask =
         awaitOpenApprovalTaskOf(
             client, term.getFullyQualifiedName(), UUID.fromString(hookWorkflowId));
-    assertTrue(assigneeIds(gateTask).contains(SharedEntities.get().USER1.getId()));
+    assertTrue(assigneeIds(gateTask).contains(user1().id()));
     assertEquals(
         published, client.glossaryTerms().get(term.getId().toString(), "").getDescription());
     JsonNode request = onlyChangeRequest(client, term.getId());

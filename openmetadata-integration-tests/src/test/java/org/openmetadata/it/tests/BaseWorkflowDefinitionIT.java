@@ -44,11 +44,13 @@ import org.flowable.engine.RuntimeService;
 import org.flowable.engine.runtime.ProcessInstance;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
-import org.openmetadata.it.bootstrap.SharedEntities;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.OwnedUser;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
+import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.classification.CreateClassification;
 import org.openmetadata.schema.api.classification.CreateTag;
@@ -108,6 +110,7 @@ import org.slf4j.LoggerFactory;
  * deploy their own gates: the workflows a test creates are tracked and hard deleted after it, and
  * the helpers deploy, trigger and inspect workflow runs and the change requests they hold.
  */
+@ExtendWith(TestNamespaceExtension.class)
 abstract class BaseWorkflowDefinitionIT {
 
   static final ObjectMapper MAPPER =
@@ -152,6 +155,39 @@ abstract class BaseWorkflowDefinitionIT {
 
   // Track workflows created in each test for targeted cleanup
   final ConcurrentHashMap<String, String> createdWorkflows = new ConcurrentHashMap<>();
+
+  // The test's own users, created on first use in its namespace. USER1 can do everything through
+  // a role of its own; USER2 and USER3 have no role.
+  private TestNamespace userNamespace;
+  private OwnedUser user1;
+  private OwnedUser user2;
+  private OwnedUser user3;
+
+  @BeforeEach
+  void bindUserNamespace(TestNamespace ns) {
+    userNamespace = ns;
+  }
+
+  synchronized OwnedUser user1() {
+    if (user1 == null) {
+      user1 = OwnedUser.createAllowAll(userNamespace, "user1");
+    }
+    return user1;
+  }
+
+  synchronized OwnedUser user2() {
+    if (user2 == null) {
+      user2 = OwnedUser.create(userNamespace, "user2");
+    }
+    return user2;
+  }
+
+  synchronized OwnedUser user3() {
+    if (user3 == null) {
+      user3 = OwnedUser.create(userNamespace, "user3");
+    }
+    return user3;
+  }
 
   @BeforeEach
   void resetWorkflowTracking() {
@@ -331,7 +367,7 @@ abstract class BaseWorkflowDefinitionIT {
                       .withName("%s%d".formatted(tagStem, i))
                       .withClassification(classification.getFullyQualifiedName())
                       .withDescription(descriptions.get(i))
-                      .withOwners(List.of(SharedEntities.get().USER1_REF))));
+                      .withOwners(List.of(user1().ref()))));
     }
     tags.forEach(
         tag ->
@@ -716,7 +752,8 @@ abstract class BaseWorkflowDefinitionIT {
   }
 
   void approve(Task task) {
-    SdkClients.user1Client()
+    user1()
+        .client()
         .tasks()
         .resolve(
             task.getId().toString(),
@@ -950,7 +987,6 @@ abstract class BaseWorkflowDefinitionIT {
 
   // Owned by USER2 (requester) and USER3 (another editor), reviewed by USER1.
   Glossary createReviewedGlossary(TestNamespace ns, String tag) {
-    SharedEntities shared = SharedEntities.get();
     return SdkClients.adminClient()
         .glossaries()
         .create(
@@ -958,8 +994,8 @@ abstract class BaseWorkflowDefinitionIT {
                 .withName(ns.prefix(tag))
                 .withDisplayName("published name")
                 .withDescription(PUBLISHED_DESCRIPTION)
-                .withOwners(List.of(shared.USER2_REF, shared.USER3_REF))
-                .withReviewers(List.of(shared.USER1_REF)));
+                .withOwners(List.of(user2().ref(), user3().ref()))
+                .withReviewers(List.of(user1().ref())));
   }
 
   static GlossaryTerm createTerm(Glossary glossary, GlossaryTerm parent, String name) {
@@ -1111,7 +1147,6 @@ abstract class BaseWorkflowDefinitionIT {
   }
 
   Table gatedTable(OpenMetadataClient admin, TestNamespace ns, String name) throws Exception {
-    SharedEntities shared = SharedEntities.get();
     DatabaseService service =
         admin.databaseServices().create(createDatabaseServiceRequest(ns.prefix(name + "_svc")));
     Database database =
@@ -1135,7 +1170,7 @@ abstract class BaseWorkflowDefinitionIT {
                 new CreateTable()
                     .withName(name + "_table")
                     .withDatabaseSchema(schema.getFullyQualifiedName())
-                    .withOwners(List.of(shared.USER2_REF, shared.USER3_REF))
+                    .withOwners(List.of(user2().ref(), user3().ref()))
                     .withColumns(
                         List.of(new Column().withName("id").withDataType(ColumnDataType.INT))));
     deployEntityGate(admin, "table", table.getFullyQualifiedName(), List.of());
@@ -1352,9 +1387,8 @@ abstract class BaseWorkflowDefinitionIT {
   // USER2 requests; USER1 reviews, joined by USER3 when two reviewers must agree.
   Glossary partialDecisionGlossary(
       TestNamespace ns, String tag, int threshold, List<String> include) throws Exception {
-    SharedEntities shared = SharedEntities.get();
     List<EntityReference> reviewers =
-        threshold > 1 ? List.of(shared.USER1_REF, shared.USER3_REF) : List.of(shared.USER1_REF);
+        threshold > 1 ? List.of(user1().ref(), user3().ref()) : List.of(user1().ref());
     Glossary glossary =
         SdkClients.adminClient()
             .glossaries()
@@ -1363,7 +1397,7 @@ abstract class BaseWorkflowDefinitionIT {
                     .withName(ns.prefix(tag))
                     .withDisplayName("published name")
                     .withDescription(PUBLISHED_DESCRIPTION)
-                    .withOwners(List.of(shared.USER2_REF))
+                    .withOwners(List.of(user2().ref()))
                     .withReviewers(reviewers));
     ObjectNode workflow = partialDecisionWorkflow(glossary, threshold, include);
     createWorkflow(workflow, workflow.get("name").asText());
@@ -1521,7 +1555,7 @@ abstract class BaseWorkflowDefinitionIT {
 
   // USER1 reviews the task's revision change by change.
   void resolveChanges(Task task, TaskResolutionType resolution, ChangeDecision... changes) {
-    resolveChanges(SdkClients.user1Client(), task, resolution, changes);
+    resolveChanges(user1().client(), task, resolution, changes);
   }
 
   void resolveChanges(
@@ -1539,7 +1573,7 @@ abstract class BaseWorkflowDefinitionIT {
                 .withChangeDecisions(List.of(changes)));
   }
 
-  static DataProduct reviewedDataProduct(OpenMetadataClient admin, TestNamespace ns, String tag) {
+  DataProduct reviewedDataProduct(OpenMetadataClient admin, TestNamespace ns, String tag) {
     Domain domain =
         admin
             .domains()
@@ -1555,7 +1589,7 @@ abstract class BaseWorkflowDefinitionIT {
                 .withName(ns.prefix(tag + "Product"))
                 .withDescription("Data product whose ports are gated")
                 .withDomains(List.of(domain.getFullyQualifiedName()))
-                .withReviewers(List.of(SharedEntities.get().USER1_REF)));
+                .withReviewers(List.of(user1().ref())));
   }
 
   Glossary reviewedGlossary(TestNamespace ns, String tag) throws Exception {
@@ -1580,9 +1614,7 @@ abstract class BaseWorkflowDefinitionIT {
 
   // USER2 edits; the edit is held and the pending change request id comes back in the response.
   String submit(Glossary glossary, String opsJson) throws Exception {
-    return pendingRequestId(
-        patchEntityAs(SdkClients.user2Client(), glossary, opsJson),
-        SharedEntities.get().USER2.getName());
+    return pendingRequestId(patchEntityAs(user2().client(), glossary, opsJson), user2().name());
   }
 
   String submitDescription(Glossary glossary, String value) throws Exception {
