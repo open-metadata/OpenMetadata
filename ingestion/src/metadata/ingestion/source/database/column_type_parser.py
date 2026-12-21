@@ -24,10 +24,15 @@ from metadata.ingestion.source import sqa_types
 
 
 def create_sqlalchemy_type(name: str):
+    # Reflection passes typmod arguments to dialect type constructors, e.g.
+    # GEOMETRY("Point", "4326") for geometry(Point,4326) during
+    # MetaData.reflect(). These placeholder types carry no state, so accept
+    # and ignore whatever the dialect hands over.
     sqlalchemy_type = type(
         name,
         (TypeEngine,),
         {
+            "__init__": lambda self, *args, **kwargs: None,
             "__repr__": lambda self: f"{name}()",
         },
     )
@@ -41,6 +46,9 @@ NUMERIC_TYPES_SUPPORTING_PRECISION = {
     "FLOAT",
     "DECIMAL",
 }
+
+# Fixed-point types whose scale defaults to 0 when only a precision is declared, e.g. NUMERIC(19)
+EXACT_NUMERIC_TYPES = {"NUMBER", "NUMERIC", "DECIMAL"}
 
 
 class ColumnTypeParser:
@@ -232,6 +240,7 @@ class ColumnTypeParser:
         "GRAPHIC": "CHAR",
         "VARGRAPHIC": "VARCHAR",
         "LONGVARGRAPHIC": "VARCHAR",
+        "LONG VARGRAPHIC": "VARCHAR",
         "DBCLOB": "CLOB",
         "DECFLOAT": "DOUBLE",
         "CHARACTER": "CHAR",
@@ -352,7 +361,10 @@ class ColumnTypeParser:
         data_type = re.sub(r"\s+", " ", data_type.lower().strip())
         # Spaces inside multi-word type names (double precision, interval day to
         # second) are significant for the type lookup, so only drop the spaces
-        # around structural punctuation.
+        # around structural punctuation here. Struct field names delete their
+        # spaces again below, as before, so child names and FQNs do not change;
+        # preserving spaced child names is a separate change. The display string
+        # keeps spaces inside names, so it can differ from the child names.
         data_type = re.sub(r"\s*([<,:(\[{])\s*", r"\1", data_type)
         data_type = re.sub(r"\s*([>)\]}])", r"\1", data_type)
         if data_type.startswith("array<"):
@@ -411,6 +423,9 @@ class ColumnTypeParser:
                 if field_name[-1] != "`":
                     raise ValueError(f"'`' should be the last char, but got: {stuct_type}")
                 field_name = field_name[1:-1]
+            # Keep the historical child name: spaces deleted (zip code -> zipcode),
+            # so nested child FQNs are unchanged by the multi-word type fix above.
+            field_name = field_name.replace(" ", "")
             field_type = ColumnTypeParser._parse_datatype_string(field_type_string)
             field_type["name"] = field_name
             columns.append(field_type)
@@ -494,7 +509,7 @@ class ColumnTypeParser:
         return parts
 
     @staticmethod
-    def check_col_precision(datatype: str, col_raw_type: object) -> tuple[str, str] | None:
+    def check_col_precision(datatype: str, col_raw_type: object) -> tuple[str, ...] | None:
         """
         Method retuerns the precision details of column if available
         """

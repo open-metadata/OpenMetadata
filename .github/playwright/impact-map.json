@@ -405,10 +405,12 @@
       ],
       "specs": [
         "playwright/e2e/Features/Tasks/**/*.spec.ts",
+        "playwright/e2e/Features/Tasks.spec.ts",
         "playwright/e2e/Pages/Task*.spec.ts",
         "playwright/e2e/Features/FeedEditorDuplicateId.spec.ts",
         "playwright/e2e/Features/Markdown.spec.ts",
         "playwright/e2e/Features/BlockEditor*.spec.ts",
+        "playwright/e2e/Features/Announcements/**/*.spec.ts",
         "playwright/e2e/Features/AIMode/EntityActivityFeed.spec.ts",
         "playwright/e2e/Features/AIMode/Inbox*.spec.ts"
       ]
@@ -802,6 +804,7 @@
       ],
       "projects": ["chromium"],
       "specs": [
+        "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Features/Tasks/TaskCustomFormWorkflow.spec.ts"
       ]
     },
@@ -923,7 +926,6 @@
         "playwright/e2e/Flow/*Search*.spec.ts",
         "playwright/e2e/Search/**/*.spec.ts",
         "playwright/e2e/Features/SearchSeparation/**/*.spec.ts",
-        "playwright/e2e/**/*AfterReindex.spec.ts",
         "playwright/e2e/Pages/Glossary.spec.ts"
       ]
     },
@@ -1143,7 +1145,8 @@
       "projects": ["chromium", "Basic", "GlobalSettings"],
       "specs": [
         "playwright/e2e/Features/SettingsNavigationPage.spec.ts",
-        "playwright/e2e/Flow/LineageSettings.spec.ts"
+        "playwright/e2e/Flow/LineageSettings.spec.ts",
+        "playwright/e2e/Pages/TaskFormSettings.spec.ts"
       ]
     },
     {
@@ -1244,8 +1247,7 @@
       "specs": [
         "playwright/e2e/Features/ColumnBulkOperations.spec.ts",
         "playwright/e2e/Pages/ExploreTree.spec.ts",
-        "playwright/e2e/Pages/LearningResources.spec.ts",
-        "playwright/e2e/Pages/Lineage/LineageFilters.spec.ts"
+        "playwright/e2e/Pages/LearningResources.spec.ts"
       ]
     },
     {
@@ -1729,6 +1731,38 @@
       ]
     },
     {
+      "_comment": "System announcements: Settings > Notifications > Announcements (list, form, routed pages) and its AI-mode settings-modal section.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/components/platform/settings/announcements/**",
+        "openmetadata-ui/src/main/resources/ui/src/pages/platform/settings/SystemAnnouncementsPage/**",
+        "openmetadata-ui/src/main/resources/ui/src/pages/platform/settings/SystemAnnouncementFormPage/**",
+        "openmetadata-ui/src/main/resources/ui/src/hooks/platform/useSystemAnnouncements*",
+        "openmetadata-ui/src/main/resources/ui/src/utils/platform/systemAnnouncements.utils*",
+        "openmetadata-ui/src/main/resources/ui/src/constants/platform/systemAnnouncements.constants.ts",
+        "openmetadata-ui/src/main/resources/ui/src/components/discovery/personal-space/Profile/tabs/notification/nativeNotificationSections.ts",
+        "openmetadata-ui-core-components/src/main/resources/ui/icons-custom/announcement-colored.svg",
+        "openmetadata-ui-core-components/src/main/resources/ui/src/icons/AnnouncementColored.tsx"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts"
+      ]
+    },
+    {
+      "_comment": "Announcement pieces shared by system announcements and asset announcements: the REST client, the add/edit modal and its date field, and the drawer list with its delete dialog.",
+      "sources": [
+        "openmetadata-ui/src/main/resources/ui/src/rest/announcementsAPI.ts",
+        "openmetadata-ui/src/main/resources/ui/src/components/Modals/AnnouncementModal/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/Announcement/**",
+        "openmetadata-ui/src/main/resources/ui/src/components/common/AnnouncementsWidget/**",
+        "openmetadata-ui/src/main/resources/ui/src/utils/AnnouncementsUtils.ts"
+      ],
+      "projects": ["chromium"],
+      "specs": [
+        "playwright/e2e/Features/Announcements/SystemAnnouncements.spec.ts"
+      ]
+    },
+    {
       "_comment": "The server's announcement repository and resource decide who may write announcements, so a change to them runs every spec that creates one through the server. No projects: each spec runs in the projects it belongs to.",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AnnouncementRepository.java",
@@ -1738,7 +1772,8 @@
         "playwright/e2e/Pages/Entity.spec.ts",
         "playwright/e2e/Pages/ServiceEntity.spec.ts",
         "playwright/e2e/Pages/Domains.spec.ts",
-        "playwright/e2e/Features/AIMode/ConnectionServiceDetails.spec.ts"
+        "playwright/e2e/Features/AIMode/ConnectionServiceDetails.spec.ts",
+        "playwright/e2e/Features/Announcements/*.spec.ts"
       ]
     },
     {
@@ -1849,6 +1884,7 @@
         "playwright/e2e/Pages/HealthCheck.spec.ts",
         "playwright/e2e/Pages/LogsViewer.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
+        "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts"
       ]
     },
@@ -2061,7 +2097,7 @@
       ]
     },
     {
-      "_comment": "The product tour: its engine, the Classic tour's steps and recorded fixtures, the request mock that serves them, the page code it loads up front, the recording tools, and the pages carrying its data-tour-step markers. ProductTour.spec.ts walks the tour, closes it early, follows Back/Forward and a reload, and fails on any tour page request that reaches the server; WelcomeScreen.spec.ts starts the tour from the welcome screen.",
+      "_comment": "The product tour: its engine, the Classic tour's steps and recorded fixtures, the request mock that serves them, the page code it loads up front, the recording tools, and the pages carrying its data-tour-step markers. WelcomeScreen.spec.ts starts the tour from the welcome screen.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/product-tour/**",
         "openmetadata-ui/src/main/resources/ui/src/constants/product-tour/**",
@@ -2085,10 +2121,7 @@
         "openmetadata-ui/src/main/resources/ui/src/components/MyData/HomeLandingPage/useDismissedAnnouncements.ts"
       ],
       "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Flow/ProductTour.spec.ts",
-        "playwright/e2e/Features/WelcomeScreen.spec.ts"
-      ]
+      "specs": ["playwright/e2e/Features/WelcomeScreen.spec.ts"]
     },
     {
       "sources": [
@@ -2219,25 +2252,14 @@
       ]
     },
     {
-      "_comment": "The lineage seed behind LineageDataClass: LineageFilters.spec.ts reads its entities and edges. The helper also writes shared-infra.json, which most specs read through ParentResolver, so it is listed under sharedInfrastructure as well.",
-      "sources": [
-        "openmetadata-ui/src/main/resources/ui/playwright/e2e/lineage-data.helper.ts"
-      ],
-      "projects": ["chromium"],
-      "specs": ["playwright/e2e/Pages/Lineage/LineageFilters.spec.ts"]
-    },
-    {
       "_comment": "The lineage UI types (nodes, edges, lineage responses). Only the lineage pages and their specs read them.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/interface/lineage.interface.ts"
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Pages/Lineage/DataAssetLineage.spec.ts",
         "playwright/e2e/Pages/Lineage/LineageControls.spec.ts",
-        "playwright/e2e/Pages/Lineage/LineageFilters.spec.ts",
-        "playwright/e2e/Pages/Lineage/LineageInteraction.spec.ts",
-        "playwright/e2e/Pages/Lineage/LineageTempTables.spec.ts"
+        "playwright/e2e/Pages/Lineage/LineageInteraction.spec.ts"
       ]
     },
     {

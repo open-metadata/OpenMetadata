@@ -98,7 +98,7 @@ const KeyColumnsField = ({
   const { contains } = useFilter({ sensitivity: 'base' });
 
   return (
-    <div className="table-constraint-form-container tw:relative tw:mb-5 tw:rounded-[10px] tw:border tw:border-secondary tw:bg-secondary tw:p-5 tw:last:mb-0">
+    <div className="tw:relative tw:mb-5 tw:rounded-xl tw:border tw:border-secondary tw:bg-secondary tw:p-5 tw:last:mb-0">
       <FormField control={form.control} name={name}>
         {({ field }) => {
           const values = field.value ?? [];
@@ -167,7 +167,7 @@ const ForeignKeyRow = ({
   });
 
   return (
-    <div className="table-constraint-form-container tw:relative tw:mb-5 tw:rounded-[10px] tw:border tw:border-secondary tw:bg-secondary tw:p-5 tw:last:mb-0 tw:flex tw:flex-col tw:gap-4">
+    <div className="tw:relative tw:mb-5 tw:rounded-xl tw:border tw:border-secondary tw:bg-secondary tw:p-5 tw:last:mb-0 tw:flex tw:flex-col tw:gap-4">
       <FormField
         control={form.control}
         name={`foreignConstraints.${index}.columns`}
@@ -469,7 +469,7 @@ const TableConstraintsModal = ({
       })}
       onCancel={onClose}>
       <HookForm
-        className="table-constraint-form tw:flex tw:flex-col tw:gap-4"
+        className="tw:flex tw:flex-col tw:gap-4"
         form={form}
         onSubmit={form.handleSubmit(handleSubmit)}>
         <FormField control={form.control} name="constraintType">

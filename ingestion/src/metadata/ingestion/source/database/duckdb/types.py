@@ -144,8 +144,8 @@ FieldNames = list[tuple[str, "FieldNames | None"]]
 def struct_field_names(type_string: str) -> FieldNames | None:
     """STRUCT field names as DuckDB spells them, nested the way ``ColumnTypeParser`` nests children.
 
-    The shared parser lowercases field names (``"Zip Code"`` becomes ``zip code``);
-    these names restore the original spelling. An array carries its element's fields, because
+    The shared parser lowercases and drops spaces from field names (``"Zip Code"`` becomes
+    ``zipcode``); these names restore them. An array carries its element's fields, because
     the parser lifts the children of ``array<struct<...>>`` onto the array column.
     """
     type_string = type_string.strip()
@@ -205,6 +205,7 @@ def sqla_type_for(data_type: str) -> TypeEngine:
         return sa_types.TIMESTAMP(timezone=True)
     precision = ColumnTypeParser.check_col_precision(base, om_type)
     if precision:
-        scale = int(precision[1]) if len(precision) > 1 else None
-        return sa_types.NUMERIC(precision=int(precision[0]), scale=scale)
+        precision_value, *scale_value = precision
+        scale = int(scale_value[0]) if scale_value else None
+        return sa_types.NUMERIC(precision=int(precision_value), scale=scale)
     return _SQLA_TYPES.get(base, sa_types.VARCHAR)()

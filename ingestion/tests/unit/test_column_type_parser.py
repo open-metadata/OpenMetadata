@@ -18,10 +18,16 @@ import os
 from unittest import TestCase
 
 import pytest
+from sqlalchemy import Column, Integer, MetaData, Table
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.schema import CreateTable
 
 from metadata.generated.schema.entity.data.table import DataType
 from metadata.ingestion.source.dashboard.superset.mixin import SupersetSourceMixin
-from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
+from metadata.ingestion.source.database.column_type_parser import (
+    ColumnTypeParser,
+    create_sqlalchemy_type,
+)
 from metadata.utils.datalake.datalake_utils import GenericDataFrameColumnParser
 
 COLUMN_TYPE_PARSE = [
@@ -261,6 +267,8 @@ class TestDecimalPrecisionContract:
         ("array<interval year to month>", "ARRAY"),
         ("struct<field1:interval day to second>", "STRUCT"),
         ("struct<a:double precision,b:character varying(10)>", "STRUCT"),
+        ("long vargraphic", "VARCHAR"),
+        ("double\tprecision", "DOUBLE"),
     ],
 )
 def test_multiword_type_names_are_not_unknown(type_string, expected):
@@ -272,12 +280,12 @@ def test_multiword_type_names_are_not_unknown(type_string, expected):
         assert all(child["dataType"] != "UNKNOWN" for child in parsed["children"])
 
 
-def test_multiword_struct_children_exact_types_and_spaced_names():
+def test_multiword_struct_children_exact_types_and_unchanged_child_names():
     parsed = ColumnTypeParser._parse_datatype_string(
         "struct<first name:double precision,code:character varying(10),at:timestamp with time zone>"
     )
     assert [(c["name"], c["dataType"]) for c in parsed["children"]] == [
-        ("first name", "DOUBLE"),
+        ("firstname", "DOUBLE"),
         ("code", "VARCHAR"),
         ("at", "TIMESTAMP"),
     ]
@@ -291,8 +299,97 @@ def test_multiword_struct_children_exact_types_and_spaced_names():
         ("map<string, double precision>", "MAP"),
         ("decimal (10, 2)", "DECIMAL"),
         ("array< int >", "ARRAY"),
-        ("double\tprecision", "DOUBLE"),
     ],
 )
 def test_spaced_type_strings_keep_old_results(type_string, expected):
     assert ColumnTypeParser._parse_datatype_string(type_string)["dataType"] == expected
+
+
+def test_create_sqlalchemy_type_repr_ignores_reflection_arguments():
+    """MetaData.reflect passes typmod args, e.g. GEOMETRY("Point", "4326") for
+    geometry(Point,4326); the placeholder type must accept and ignore them (#40870).
+    """
+    geometry = create_sqlalchemy_type("GEOMETRY")
+
+    assert repr(geometry()) == "GEOMETRY()"
+    assert repr(geometry("Point", "4326")) == "GEOMETRY()"
+    assert repr(geometry("Point", "4326", collation="default")) == "GEOMETRY()"
+
+
+def test_create_sqlalchemy_type_reflects_geometry_with_typmod():
+    geometry = create_sqlalchemy_type("GEOMETRY")
+    dialect = postgresql.dialect()
+    dialect.ischema_names = {**dialect.ischema_names, "geometry": geometry}
+
+    reflected = dialect._reflect_type(  # pylint: disable=protected-access
+        format_type="geometry(Point,4326)",
+        domains={},
+        enums={},
+        type_description="column b.g",
+        collation="C",
+    )
+
+    assert isinstance(reflected, geometry)
+
+
+def test_create_sqlalchemy_type_reflects_geometry_array_with_typmod():
+    geometry = create_sqlalchemy_type("GEOMETRY")
+    dialect = postgresql.dialect()
+    dialect.ischema_names = {**dialect.ischema_names, "geometry": geometry}
+
+    reflected = dialect._reflect_type(  # pylint: disable=protected-access
+        format_type="geometry(Point,4326)[]",
+        domains={},
+        enums={},
+        type_description="column b.g",
+        collation=None,
+    )
+
+    assert isinstance(reflected.item_type, geometry)
+
+
+def test_create_sqlalchemy_type_renders_in_ddl():
+    geometry = create_sqlalchemy_type("GEOMETRY")
+    table = Table(
+        "b",
+        MetaData(),
+        Column("id", Integer),
+        Column("g", geometry("Point", "4326")),
+        schema="public",
+    )
+
+    assert "g GEOMETRY" in str(CreateTable(table))
+
+
+def test_struct_child_names_keep_old_space_stripping():
+    # Split scope: only the type lookup keeps spaces. Child names (and so
+    # nested FQNs) stay exactly as before this fix, nested and in arrays.
+    parsed = ColumnTypeParser._parse_datatype_string(
+        "struct<zip code:varchar,outer field:struct<inner field:double precision>>"
+    )
+    assert [(c["name"], c["dataType"]) for c in parsed["children"]] == [
+        ("zipcode", "VARCHAR"),
+        ("outerfield", "STRUCT"),
+    ]
+    nested = parsed["children"][1]["children"]
+    assert [(c["name"], c["dataType"]) for c in nested] == [("innerfield", "DOUBLE")]
+
+    array_parsed = ColumnTypeParser._parse_datatype_string("array<struct<zip code:int>>")
+    assert [(c["name"], c["dataType"]) for c in array_parsed["children"]] == [("zipcode", "INT")]
+
+    quoted = ColumnTypeParser._parse_datatype_string("struct<`zip code`:int>")
+    assert quoted["children"][0]["name"] == "zipcode"
+
+    # The display string keeps the source spacing even though child names do not.
+    assert parsed["dataTypeDisplay"] == ("struct<zip code:varchar,outer field:struct<inner field:double precision>>")
+
+    array_multiword = ColumnTypeParser._parse_datatype_string(
+        "array<struct<zip code:double precision,at:interval day to second>>"
+    )
+    assert [(c["name"], c["dataType"]) for c in array_multiword["children"]] == [
+        ("zipcode", "DOUBLE"),
+        ("at", "INTERVAL"),
+    ]
+
+    spaced = ColumnTypeParser._parse_datatype_string("struct<a : int, b : string>")
+    assert [c["name"] for c in spaced["children"]] == ["a", "b"]

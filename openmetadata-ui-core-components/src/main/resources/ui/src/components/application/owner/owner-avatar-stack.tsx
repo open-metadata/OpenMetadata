@@ -16,6 +16,7 @@ import { OwnerChip } from './owner-chip';
 import type { OwnerAvatarStackProps } from './owner.types';
 
 export const OwnerAvatarStack = ({
+  variant,
   owners,
   avatarSize = 24,
   maxVisibleOwners = 3,
@@ -39,6 +40,7 @@ export const OwnerAvatarStack = ({
           isCompactView={false}
           owner={owners[0]}
           ownerDisplayName={ownerDisplayName}
+          variant={variant}
         />
       </div>
     );
@@ -59,6 +61,7 @@ export const OwnerAvatarStack = ({
             key={owner.id}
             owner={owner}
             ownerDisplayName={ownerDisplayName}
+            variant={variant}
           />
         ))}
       </div>
@@ -74,6 +77,7 @@ export const OwnerAvatarStack = ({
       ownerDisplayName={ownerDisplayName}
       owners={owners}
       showOverflowHeadings={showOverflowHeadings}
+      variant={variant}
     />
   );
 };

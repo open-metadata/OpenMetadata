@@ -9,6 +9,7 @@ import static org.openmetadata.service.governance.workflows.WorkflowEventConsume
 import static org.openmetadata.service.governance.workflows.WorkflowHandler.getProcessDefinitionKeyFromId;
 
 import java.util.Optional;
+import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.exception.ExceptionUtils;
 import org.flowable.common.engine.api.delegate.Expression;
@@ -18,10 +19,14 @@ import org.flowable.engine.delegate.JavaDelegate;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.AIAssetApprovalWorkflow;
 import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
+import org.openmetadata.service.governance.workflows.Workflow;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler;
 import org.openmetadata.service.governance.workflows.WorkflowVariableHandler.InputNamespaces;
+import org.openmetadata.service.governance.workflows.elements.nodes.userTask.CreateTask;
 import org.openmetadata.service.governance.workflows.metadata.MetadataCollectionService;
+import org.openmetadata.service.jdbi3.AISkillRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.util.EntityFieldUtils;
@@ -43,7 +48,7 @@ public class SetEntityAttributeImpl implements JavaDelegate {
           new BatchEntities.NodeExecution(
               batchExecutionExpr, execution, varHandler, inputNamespaces),
           entityLink -> setEntityField(entityOf(entityLink), entityLink, update),
-          () -> setRelatedEntityField(varHandler, inputNamespaces, update));
+          () -> setRelatedEntityField(execution, varHandler, inputNamespaces, update));
     } catch (BpmnError batchFailure) {
       // Raised by a batch the action failed on entirely, after it recorded the per-entity summary
       // and the first cause in global_exception.
@@ -57,14 +62,51 @@ public class SetEntityAttributeImpl implements JavaDelegate {
   }
 
   private static void setRelatedEntityField(
-      WorkflowVariableHandler varHandler, InputNamespaces inputNamespaces, FieldUpdate update) {
+      DelegateExecution execution,
+      WorkflowVariableHandler varHandler,
+      InputNamespaces inputNamespaces,
+      FieldUpdate update) {
     String relatedEntityValue =
         (String)
             varHandler.getNamespacedVariable(
                 inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE), RELATED_ENTITY_VARIABLE);
     MessageParser.EntityLink entityLink = MessageParser.EntityLink.parse(relatedEntityValue);
-    setEntityField(
-        varHandler.getRelatedEntity(entityLink, "*", Include.ALL), relatedEntityValue, update);
+    if (Entity.AI_SKILL.equals(entityLink.getEntityType())
+        && EntityStatusWorkflows.isStageField(update.fieldName())
+        && AIAssetApprovalWorkflow.isRegistryDecision(
+            getProcessDefinitionKeyFromId(execution.getProcessDefinitionId()),
+            update.fieldValue())) {
+      AIAssetApprovalWorkflow.requireSkillReview(
+          varHandler, inputNamespaces.namespaceFor(UPDATED_BY_VARIABLE), update.fieldValue());
+      completeSkillReview(varHandler, update);
+    } else {
+      final var entity = varHandler.getRelatedEntity(entityLink, "*", Include.ALL);
+      final var previousStatus = entity.getEntityStatus();
+      setEntityField(entity, relatedEntityValue, update);
+      if (EntityStatusWorkflows.isStageField(update.fieldName())
+          && Entity.getEntityRepository(entityLink.getEntityType())
+              .endsStatusReview(previousStatus, entity.getEntityStatus())) {
+        CreateTask.supersedePriorEventApprovals(execution, entity.getEntityReference());
+      }
+    }
+  }
+
+  private static void completeSkillReview(WorkflowVariableHandler variables, FieldUpdate update) {
+    final Object id =
+        variables.getNamespacedVariable(GLOBAL_NAMESPACE, Workflow.RELATED_ENTITY_ID_VARIABLE);
+    final Object version =
+        variables.getNamespacedVariable(GLOBAL_NAMESPACE, Workflow.TRIGGERING_VERSION_VARIABLE);
+    if (id != null && version instanceof Number revision && update.actualUser() != null) {
+      final AISkillRepository skills =
+          (AISkillRepository) Entity.getEntityRepository(Entity.AI_SKILL);
+      skills
+          .completePackageReview(
+              UUID.fromString(id.toString()),
+              revision.doubleValue(),
+              EntityFieldUtils.parseEntityStatus(update.fieldValue()),
+              update.actualUser())
+          .ifPresent(skill -> closeRevisionsOutsideStage(skill, update.fieldValue()));
+    }
   }
 
   private FieldUpdate fieldUpdate(
