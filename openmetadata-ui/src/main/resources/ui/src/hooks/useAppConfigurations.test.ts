@@ -115,13 +115,30 @@ describe('useAppConfigurations', () => {
     expect(getNLPEnabledStatus).toHaveBeenCalledTimes(1);
   });
 
-  it('applies the saved natural-language search choice', () => {
+  it('applies the saved natural-language search choice', async () => {
     usePersistentStorage.setState({
       preferences: { aaron: { isNLPActive: true } as UserPreferences },
     });
 
     renderHook(() => useAppConfigurations());
 
-    expect(useSearchStore.getState().isNLPActive).toBe(true);
+    await waitFor(() =>
+      expect(useSearchStore.getState().isNLPActive).toBe(true)
+    );
+  });
+
+  it('ignores a saved natural-language search choice when the server has it off', async () => {
+    (getNLPEnabledStatus as jest.Mock).mockResolvedValue(false);
+    usePersistentStorage.setState({
+      preferences: { aaron: { isNLPActive: true } as UserPreferences },
+    });
+
+    renderHook(() => useAppConfigurations());
+
+    await waitFor(() =>
+      expect(useSearchStore.getState().isNLPInitialized).toBe(true)
+    );
+
+    expect(useSearchStore.getState().isNLPActive).toBe(false);
   });
 });

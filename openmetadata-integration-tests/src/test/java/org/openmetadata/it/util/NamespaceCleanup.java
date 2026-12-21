@@ -99,6 +99,7 @@ public final class NamespaceCleanup {
           Map.entry(Entity.DOMAIN, "domains"),
           Map.entry(Entity.AI_SKILL, "aiSkills"),
           Map.entry(Entity.AI_APPLICATION, "aiApplications"),
+          Map.entry(Entity.AI_GOVERNANCE_FRAMEWORK, "aiGovernanceFrameworks"),
           Map.entry(Entity.LLM_MODEL, "llmModels"),
           Map.entry(Entity.MCP_SERVER, "mcpServers"),
           Map.entry(Entity.PROMPT_TEMPLATE, "promptTemplates"),
@@ -122,6 +123,7 @@ public final class NamespaceCleanup {
       Set.of(
           Entity.CONTEXT_MEMORY,
           Entity.AI_SKILL,
+          Entity.AI_GOVERNANCE_FRAMEWORK,
           Entity.CONTEXT_FILE,
           Entity.ONTOLOGY_CHANGE_SET,
           Entity.METRIC_GROUP,
