@@ -1,4 +1,4 @@
-package org.openmetadata.service.jdbi3;
+package org.openmetadata.it.tests.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -25,7 +25,6 @@ import org.flowable.engine.ProcessEngines;
 import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import org.openmetadata.it.tests.ontology.OntologyTestDatabase;
 import org.openmetadata.it.util.ScratchDatabase;
 import org.openmetadata.it.util.TestLane;
 import org.openmetadata.schema.entity.data.Ontology;
@@ -50,6 +49,11 @@ import org.openmetadata.service.governance.workflows.OntologyReviewReconciler;
 import org.openmetadata.service.governance.workflows.OntologyWorkflowDecision;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.WorkflowHandler.TaskResolutionOutcome;
+import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
+import org.openmetadata.service.jdbi3.OntologyReleaseRepository;
+import org.openmetadata.service.jdbi3.OntologyRepository;
+import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.OntologyReview;
 import org.openmetadata.service.tasks.TaskReviewVotes;

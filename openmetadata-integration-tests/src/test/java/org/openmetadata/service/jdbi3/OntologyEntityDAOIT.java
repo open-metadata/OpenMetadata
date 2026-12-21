@@ -43,6 +43,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.openmetadata.it.tests.ontology.OntologyReviewFixture;
 import org.openmetadata.it.util.JdbiSqlLoggerRegistry;
 import org.openmetadata.it.util.ScratchDatabase;
 import org.openmetadata.it.util.SdkClients;
