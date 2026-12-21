@@ -243,8 +243,8 @@ def get_all_table_ddls(self, connection, query, schema_name, **kw):  # pylint: d
     """
     Method to fetch ddl of all available tables
     """
-    self.all_table_ddls: dict[tuple[str, str], str] = {}
-    self.current_db: str = schema_name
+    self.all_table_ddls = {}
+    self.current_db = schema_name
     try:
         reflection_options = {name: kw[name] for name in self.dialect.reflection_options if name in kw}
         meta = _reflect_schema(self, connection, schema_name, reflection_options)
