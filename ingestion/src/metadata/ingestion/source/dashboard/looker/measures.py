@@ -95,6 +95,8 @@ _TRUTHY_LOOKML_FLAGS = {"yes", "true"}
 # through the type map the column builder already uses so the two never disagree.
 _TIME_DATA_TYPES = {DataType.DATE, DataType.TIME, DataType.DATETIME, DataType.TIMESTAMP}
 
+measure_references = field_references
+
 
 class MeasureCandidate(NamedTuple):
     """One LookML measure, normalized away from whichever source produced it.
