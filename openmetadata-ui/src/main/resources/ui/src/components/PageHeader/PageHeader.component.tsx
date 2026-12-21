@@ -11,24 +11,18 @@
  *  limitations under the License.
  */
 
-import { Badge, Box, Typography } from '@openmetadata/ui-core-components';
+import { Box, Typography } from '@openmetadata/ui-core-components';
 
-import { useTranslation } from 'react-i18next';
 import { LearningIcon } from '../Learning/LearningIcon/LearningIcon.component';
 import './page-header.less';
 import { HeaderProps } from './PageHeader.interface';
 
 const PageHeader = ({
   data: { header, subHeader },
-  titleProps,
-  subHeaderProps,
-  isBeta,
   badge,
   learningPageId,
   title,
 }: HeaderProps) => {
-  const { t } = useTranslation();
-
   return (
     <div className="page-header-container" data-testid="page-header-container">
       <Box
@@ -44,30 +38,15 @@ const PageHeader = ({
           className="heading m-b-0"
           data-testid="heading"
           size="text-md"
-          weight="semibold"
-          {...titleProps}>
+          weight="semibold">
           {header}
-
-          {isBeta && (
-            <Badge
-              className="service-beta-page-header m-l-sm"
-              color="brand"
-              data-testid="beta-badge"
-              size="sm">
-              {t('label.beta')}
-            </Badge>
-          )}
         </Typography>
         {badge}
         {learningPageId && (
           <LearningIcon pageId={learningPageId} title={title} />
         )}
       </Box>
-      <Typography
-        as="p"
-        className="sub-heading"
-        data-testid="sub-heading"
-        {...subHeaderProps}>
+      <Typography as="p" className="sub-heading" data-testid="sub-heading">
         {subHeader}
       </Typography>
     </div>
