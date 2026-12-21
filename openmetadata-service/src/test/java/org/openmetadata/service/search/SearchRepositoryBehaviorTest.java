@@ -108,6 +108,7 @@ import org.openmetadata.schema.entity.classification.Tag;
 import org.openmetadata.schema.entity.context.ContextMemory;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.entity.data.APIEndpoint;
+import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Pipeline;
 import org.openmetadata.schema.entity.data.PipelineStatus;
@@ -3884,18 +3885,26 @@ class SearchRepositoryBehaviorTest {
       verify(queue)
           .deleteClaimed(record.getEntityId(), record.getEntityFqn(), record.getClaimToken());
     }
-    assertEquals(hasDescendants ? 1 : 0, reconciles.get());
+    // The own document of the database is written by one run, its descendants by another.
+    assertEquals(2, reconciles.get());
     verify(queue, never()).enqueue(any(), any(), any(), any());
   }
 
-  /** A replay with nothing to reconcile leaves the row for the retry worker to complete. */
+  /**
+   * A replay with nothing to reconcile, and no own document to write because no level above the
+   * service reconciles it, leaves the row for the retry worker to complete. */
   @Test
-  void aReplayWithNoDescendantToWriteQueuesNoReconcile() throws Exception {
+  void aReplayOfAServiceWithNoDescendantToWriteQueuesNoReconcile() throws Exception {
     final SearchRepository repo =
         newRepository(
-            Map.of(Entity.DATABASE, DATABASE_MAPPING, Entity.TABLE, TABLE_MAPPING), CLUSTER);
+            Map.of(
+                Entity.DATABASE_SERVICE,
+                DATABASE_SERVICE_MAPPING,
+                Entity.DATABASE,
+                DATABASE_MAPPING),
+            CLUSTER);
     final UUID databaseId = UUID.randomUUID();
-    final EntityInterface<?> database = mockEntity(Entity.DATABASE, databaseId, "db");
+    final EntityInterface<?> database = mockEntity(Entity.DATABASE_SERVICE, databaseId, "db");
     final RecordedClaim claim = new RecordedClaim();
 
     final boolean queued;
@@ -3904,7 +3913,11 @@ class SearchRepositoryBehaviorTest {
           .when(
               () ->
                   Entity.getEntity(
-                      eq(Entity.DATABASE), eq(databaseId), anyString(), eq(Include.ALL), eq(false)))
+                      eq(Entity.DATABASE_SERVICE),
+                      eq(databaseId),
+                      anyString(),
+                      eq(Include.ALL),
+                      eq(false)))
           .thenReturn(database);
       queued = repo.propagateEntityAfterRetry(database, ownersAdded(), claim);
     }
@@ -4301,6 +4314,97 @@ class SearchRepositoryBehaviorTest {
     assertEquals(1, claim.finished.get());
     assertEquals(
         List.of(ownerB.getId().toString()), columns.ownerIds(), "the column documents' owners");
+  }
+
+  /**
+   * A schema moved to another domain is replayed from the retry queue. A reconcile page of its
+   * database that read the schema before the move can write after the replay's reindex, so the
+   * replay writes the schema's own document from a read of the schema too.
+   */
+  @Test
+  void aReplayOfASchemaDomainChangeWritesTheSchemasOwnDocument() throws Exception {
+    final SearchRepository repo =
+        newRepository(Map.of(Entity.DATABASE_SCHEMA, DATABASE_SCHEMA_MAPPING), "cluster");
+    runReconcilesInline(repo);
+    final DatabaseSchema schema =
+        spy(
+            new DatabaseSchema()
+                .withId(UUID.randomUUID())
+                .withName("s")
+                .withFullyQualifiedName(DATABASE_FQN + ".s")
+                .withUpdatedAt(TABLE_CHANGED));
+
+    final boolean queued = replayDomainChange(repo, schema, Entity.DATABASE_SCHEMA);
+
+    assertTrue(queued, "the row waits for the reconcile");
+    verifyOwnDocumentWritten(schema.getId());
+  }
+
+  /**
+   * An entity with no descendants has nothing else to reconcile: its replay writes its own
+   * document only.
+   */
+  @Test
+  void aReplayOfALeafDomainChangeWritesItsOwnDocument() throws Exception {
+    final IndexMapping endpointMapping =
+        IndexMapping.builder()
+            .indexName("api_endpoint_search_index")
+            .alias("apiEndpoint")
+            .childAliases(List.of())
+            .indexMappingFile("/elasticsearch/%s/api_endpoint_index_mapping.json")
+            .build();
+    final SearchRepository repo = newRepository(Map.of(Entity.API_ENDPOINT, endpointMapping), "c");
+    runReconcilesInline(repo);
+    final APIEndpoint endpoint =
+        spy(
+            new APIEndpoint()
+                .withId(UUID.randomUUID())
+                .withName("e")
+                .withFullyQualifiedName("svc.collection.e")
+                .withUpdatedAt(TABLE_CHANGED));
+
+    final boolean queued = replayDomainChange(repo, endpoint, Entity.API_ENDPOINT);
+
+    assertTrue(queued, "the row waits for the reconcile");
+    verifyOwnDocumentWritten(endpoint.getId());
+  }
+
+  private boolean replayDomainChange(
+      final SearchRepository repo, final EntityInterface<?> entity, final String entityType)
+      throws Exception {
+    doReturn(
+            new EntityReference()
+                .withId(entity.getId())
+                .withType(entityType)
+                .withFullyQualifiedName(entity.getFullyQualifiedName()))
+        .when(entity)
+        .getEntityReference();
+    doReturn(List.of(entity))
+        .when(Entity.getEntityRepository(entityType))
+        .get(isNull(), anyList(), isNull(), eq(Include.ALL));
+    final ChangeDescription domainsOnly =
+        changeDescription(
+            List.of(), List.of(new FieldChange().withName(Entity.FIELD_DOMAINS)), List.of());
+    final RecordedClaim claim = new RecordedClaim();
+    final UUID id = entity.getId();
+
+    final boolean queued;
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class, Mockito.CALLS_REAL_METHODS)) {
+      entities
+          .when(
+              () ->
+                  Entity.getEntity(eq(entityType), eq(id), anyString(), eq(Include.ALL), eq(false)))
+          .thenReturn(entity);
+      queued = repo.propagateEntityAfterRetry(entity, domainsOnly, claim);
+    }
+    assertEquals(1, claim.finished.get());
+    return queued;
+  }
+
+  @SuppressWarnings("unchecked")
+  private void verifyOwnDocumentWritten(final UUID id) throws IOException {
+    verify(searchClient)
+        .updateChildren(anyList(), eq("_id"), eq(List.of(id.toString())), any(Pair.class));
   }
 
   private void runReconcilesInline(final SearchRepository repo) throws Exception {

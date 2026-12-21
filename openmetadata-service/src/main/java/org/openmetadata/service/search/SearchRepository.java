@@ -3374,12 +3374,17 @@ public class SearchRepository {
       final EntityInterface<?> parent, final InheritedReferenceReconciler.ReplayClaim claim) {
     final String entityType = parent.getEntityReference().getType();
     final String fqn = parent.getFullyQualifiedName();
+    // A reconciled type's own document is written too: a page of a level above that read it before
+    // a move that leaves its updatedAt can write the older domain after the replay's reindex.
+    final boolean writesOwn =
+        InheritedReferenceListPropagation.isReconciled(entityType)
+            || writesOwnColumns(entityType, Set.of());
     final Set<String> fields =
-        InheritedReferenceListPropagation.hasDescendants(entityType) && fqn != null
+        (InheritedReferenceListPropagation.hasDescendants(entityType) || writesOwn) && fqn != null
             ? InheritedReferenceListPropagation.referenceFields(
                 entityType, referenceListFields(entityType))
             : Set.of();
-    final UUID own = writesOwnColumns(entityType, Set.of()) ? parent.getId() : null;
+    final UUID own = writesOwn ? parent.getId() : null;
     return !fields.isEmpty()
         && inheritedReferences.schedule(
             new InheritedReferenceReconciler.Reconcile(
