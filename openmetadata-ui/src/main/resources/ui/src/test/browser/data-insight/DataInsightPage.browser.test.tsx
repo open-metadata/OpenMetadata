@@ -288,7 +288,10 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
       await userEvent.click(
         page.getByRole('option', { name: chartLabel, exact: true })
       );
-      await userEvent.fill(page.getByTestId('displayName'), displayName);
+      // An unnamed KPI leaves the optional field untouched, as a user would.
+      if (displayName) {
+        await userEvent.fill(page.getByTestId('displayName'), displayName);
+      }
       await userEvent.fill(
         page.getByRole('spinbutton', { name: 'Metric Value' }),
         '100'
