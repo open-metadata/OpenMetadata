@@ -99,6 +99,16 @@ jest.mock('../../../../hooks/currentUserStore/useCurrentUserStore', () => ({
     setPreference: mockSetPreference,
   }),
   useSetCurrentUserPreference: () => mockSetPreference,
+  usePersistentStorage: (
+    selector: (state: {
+      preferences: Record<string, { isNLPActive?: boolean }>;
+    }) => unknown
+  ) =>
+    selector({
+      preferences: mockCurrentUser.name
+        ? { [mockCurrentUser.name]: { isNLPActive: mockPersistedNLPActive } }
+        : {},
+    }),
 }));
 
 jest.mock('../../../../hooks/useApplicationStore', () => ({

@@ -12,9 +12,10 @@
  */
 import { useCallback, useEffect } from 'react';
 import {
-  useCurrentUserPreferences,
+  usePersistentStorage,
   useSetCurrentUserPreference,
 } from './currentUserStore/useCurrentUserStore';
+import { useApplicationStore } from './useApplicationStore';
 import { useSearchStore } from './useSearchStore';
 
 /**
@@ -28,9 +29,12 @@ export const useNlqSearchToggle = () => {
   const setNLPActive = useSearchStore((state) => state.setNLPActive);
   const initNLP = useSearchStore((state) => state.initNLP);
   const setPreference = useSetCurrentUserPreference();
-  const {
-    preferences: { isNLPActive: savedNLPActive },
-  } = useCurrentUserPreferences();
+  const userName = useApplicationStore((state) => state.currentUser?.name);
+  // A narrow selector: the navbar mounts this hook, and a whole-preferences
+  // subscription would re-render it on every unrelated preference write.
+  const savedNLPActive = usePersistentStorage((state) =>
+    userName ? state.preferences[userName]?.isNLPActive : undefined
+  );
 
   useEffect(() => {
     initNLP();
