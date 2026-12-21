@@ -4143,7 +4143,9 @@ public class SearchRepository {
    * their access fields again from the entity, which the database now reads with the new name. The
    * chunks are listed from the chunk index, since only they still hold the old name. Scheduled after
    * the rename commits; one that cannot run is queued for the renamed entity, and its replay
-   * schedules it again.
+   * schedules it again. A domain's rename also lists the domains whose own name is the old one or
+   * below it, whose chunks the filter matches by that name, so they take the new one whether or not
+   * their embedding is written again.
    */
   public void refreshChunkAccessAfterRename(
       String entityType, UUID id, String oldFqn, String newFqn) {
@@ -4172,7 +4174,7 @@ public class SearchRepository {
                         .withNewValue(newFqn)));
     final ChildChunkAccessRefresh.Refresh refresh =
         ChildChunkAccessRefresh.Refresh.ofHeldNames(
-            List.of(new ChildChunkAccessRefresh.HeldName(fields, renamed.fqn())),
+            heldNamesAfterRename(renamed, fields),
             claim.failedOr(() -> renamed.requeue(QUEUED_RENAME_SUFFIX, renaming)),
             claim.completed(),
             claim.releasedOr(() -> renamed.requeue(QUEUED_RENAME_SUFFIX, renaming)));
@@ -4182,6 +4184,20 @@ public class SearchRepository {
         renamed.idOrNull(),
         newFqn,
         renamed.entityType());
+  }
+
+  private static List<ChildChunkAccessRefresh.HeldName> heldNamesAfterRename(
+      QueuedUnder renamed, List<String> fields) {
+    final ChildChunkAccessRefresh.HeldName holders =
+        new ChildChunkAccessRefresh.HeldName(fields, renamed.fqn());
+    return Entity.DOMAIN.equals(renamed.entityType())
+        ? List.of(holders, domainsNamedAtOrBelow(renamed.fqn()))
+        : List.of(holders);
+  }
+
+  private static ChildChunkAccessRefresh.HeldName domainsNamedAtOrBelow(String fqn) {
+    return new ChildChunkAccessRefresh.HeldName(
+        List.of(VectorDocBuilder.OWN_NAME_FIELD), fqn, true, List.of(Entity.DOMAIN));
   }
 
   /**
@@ -4361,7 +4377,8 @@ public class SearchRepository {
    * After a domain rename, the sub-domains and data products below it have new names of their
    * own, which their own chunks carry and the access filter reads on their documents. Their chunks
    * are written again as an update of theirs writes them, on their lanes after the rename commits;
-   * a name is part of the embedded text, so this embeds them again.
+   * a name is part of the embedded text, so this embeds them again. A failed embedding leaves the
+   * text stale but not the sub-domains' names, which the rename's chunk access refresh writes.
    */
   public void rewriteChunksOfRenamed(String entityType, List<UUID> ids) {
     if (!ids.isEmpty() && vectorEmbeddingHandler != null && isVectorEmbeddingEnabled()) {

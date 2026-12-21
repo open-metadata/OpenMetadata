@@ -13,7 +13,7 @@
   its change); v6 2026-12-21 (the holder listing refreshes the chunk index first; a replaced or
   dropped column counts as a column-tag change; a queued rename or delete row keeps its claim
   until its refresh ends and renews it meanwhile; the exclusions of reviewers, a re-created name
-  and a sub-domain's rewrite stated)
+  and a sub-domain's rewrite stated); v7 2026-12-22 (see the amendment)
 - **Deciders:** Search and vector search maintainers
 - **Guard:** `VectorChunkParentChangeIT` (both engine pairs: schema, sub-domains at two levels
   and their data products, data product move, domain / tag / classification / glossary-term
@@ -265,3 +265,12 @@ chunks of a table with an owner of its own.
   covered.
 - Revisit if chunks gain a marker that tells an inherited value from a child's own: an
   update-by-query on the chunk index would then be cheaper than reading each child.
+
+## Amendment
+
+v7 2026-12-22: a domain's own name is now an access field of its chunks, and a domain rename's
+refresh also lists the domains named at or below the old name, so a renamed sub-domain's chunks
+take the new name through this refresh and its retries, whether or not they are embedded again
+(ADR:2026-12-22-a-domain-rename-restamps-the-own-names-of-the-domains-below-it). The consequence
+that a sub-domain's failed embedding leaves the old name on its chunks no longer holds for the
+name; it still holds for the embedded text.

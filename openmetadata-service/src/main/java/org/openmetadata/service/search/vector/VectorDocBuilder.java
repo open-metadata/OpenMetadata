@@ -33,6 +33,7 @@ import org.openmetadata.schema.entity.data.Metric;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.entity.domains.DataProduct;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
@@ -92,6 +93,13 @@ public class VectorDocBuilder {
           POLICY_TAGS,
           TIER + "." + TAG_FQN,
           CERTIFICATION + "." + TAG_LABEL + "." + TAG_FQN);
+
+  /**
+   * The chunk field that holds an entity's own name. It is an access field of a domain's chunks
+   * only: the access filter matches a domain's chunks by it, and a rename of a domain above it
+   * changes it.
+   */
+  public static final String OWN_NAME_FIELD = FULLY_QUALIFIED_NAME;
 
   /** The chunk field, as a dotted path, that holds the ids of an entity's reviewers. */
   public static final String REVIEWER_ID_FIELD = REVIEWERS + "." + ID;
@@ -458,7 +466,7 @@ public class VectorDocBuilder {
    * current when the fingerprint says so. A field the entity has no value for maps to null, so
    * writing these over a stored chunk also clears a value the entity no longer has. Inherited
    * owners, domains and tags are the entity's own once its repository resolved them, so a child
-   * with a value of its own keeps it.
+   * with a value of its own keeps it. A domain's own name is one of them; no other entity's is.
    */
   public static Map<String, Object> accessFields(EntityInterface<?> entity) {
     String tier = extractTierLabel(entity);
@@ -478,6 +486,9 @@ public class VectorDocBuilder {
     fields.put(POLICY_TAGS, nullIfEmpty(SearchIndexUtils.policyTagFqns(entity)));
     if (entity instanceof ContextFile file) {
       fields.putAll(ContextMemoryIndex.shareConfigFields(file.getShareConfig()));
+    }
+    if (entity instanceof Domain domain) {
+      fields.put(OWN_NAME_FIELD, domain.getFullyQualifiedName());
     }
     fields.put(ACCESS_FINGERPRINT_FIELD, computeAccessFingerprint(entity));
     return fields;
@@ -788,7 +799,8 @@ public class VectorDocBuilder {
    * Hash of every RBAC-relevant metadata field materialized onto a chunk document, tracked
    * separately from the text embedding {@code fingerprint} so revoking a reviewer, changing an
    * owner/domain, or tagging a child column/task/schema field triggers a zero-embedding {@code
-   * RESTAMP} instead of leaving stale authorization metadata on v9 chunks.
+   * RESTAMP} instead of leaving stale authorization metadata on v9 chunks. A domain's own name is
+   * covered too, so the chunks of a sub-domain renamed with its parent are rewritten.
    */
   public static String computeAccessFingerprint(EntityInterface<?> entity) {
     EntityReference ref = entity.getEntityReference();
@@ -814,6 +826,9 @@ public class VectorDocBuilder {
         .append(sortedPolicyTagFqns(entity));
     if (entity instanceof ContextFile file) {
       sb.append(shareConfigPart(ContextMemoryIndex.shareConfigFields(file.getShareConfig())));
+    }
+    if (entity instanceof Domain domain) {
+      sb.append('|').append(stringOrEmpty(domain.getFullyQualifiedName()));
     }
     return TextChunkManager.computeFingerprint(sb.toString());
   }

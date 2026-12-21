@@ -32,6 +32,7 @@ import org.openmetadata.schema.entity.data.ContextFile;
 import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.type.AssetCertification;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
@@ -927,6 +928,33 @@ class VectorDocBuilderTest {
         valuesAt(writtenWithReviewer, VectorDocBuilder.REVIEWER_ID_FIELD));
   }
 
+  /**
+   * The access filter matches a domain's chunks by the domain's own name, which a rename of a domain
+   * above it changes. The name is an access field of a domain's chunks, so the rewrite writes it;
+   * the chunks of other entities keep their own name out of it.
+   */
+  @Test
+  void aDomainsOwnNameIsAnAccessFieldOfItsChunksAndNoOtherEntitysIs() {
+    final UUID id = UUID.randomUUID();
+    final Domain before =
+        new Domain().withId(id).withName("Emea").withFullyQualifiedName("Sales.Emea");
+    final Domain after =
+        new Domain().withId(id).withName("Emea").withFullyQualifiedName("Revenue.Emea");
+    final Table table = accessBaseTable();
+    final Table renamedTable = accessBaseTable().withFullyQualifiedName("mysql.shop.public.sales");
+
+    assertEquals(
+        List.of("Revenue.Emea"),
+        valuesAt(JsonUtils.valueToTree(VectorDocBuilder.accessFields(after)), OWN_NAME_FIELD));
+    assertNotEquals(
+        VectorDocBuilder.computeAccessFingerprint(before),
+        VectorDocBuilder.computeAccessFingerprint(after));
+    assertFalse(VectorDocBuilder.accessFields(table).containsKey(OWN_NAME_FIELD));
+    assertEquals(
+        VectorDocBuilder.computeAccessFingerprint(table),
+        VectorDocBuilder.computeAccessFingerprint(renamedTable));
+  }
+
   /** The text values at a dotted path, through objects and arrays alike. */
   private static List<String> valuesAt(JsonNode node, String path) {
     List<JsonNode> level = List.of(node);
@@ -964,6 +992,7 @@ class VectorDocBuilderTest {
     assertEquals(MemoryVisibility.SHARED.value(), access.get("visibility"));
   }
 
+  private static final String OWN_NAME_FIELD = "fullyQualifiedName";
   private static final UUID ACCESS_BASE_ID = UUID.randomUUID();
   private static final UUID ACCESS_BASE_SERVICE_ID = UUID.randomUUID();
 
