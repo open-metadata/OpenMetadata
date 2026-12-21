@@ -2235,6 +2235,12 @@ public class UserRepository extends EntityRepository<User> {
     /** Set once this update drops an unassigned own default; see dropUnassignedDefaultPersona. */
     private boolean droppedUnassignedDefault;
 
+    /**
+     * True while session consolidation replays the pre-session version. That pass is not a request:
+     * it neither unassigns a default nor lets a dropped default into the comparison.
+     */
+    private boolean replayingSession;
+
     public UserUpdater(User original, User updated, Operation operation) {
       super(original, updated, operation);
       EntityReference readDefault = original.getDefaultPersona();
@@ -2276,6 +2282,7 @@ public class UserRepository extends EntityRepository<User> {
     @Transaction
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      replayingSession = consolidatingChanges;
       // LowerCase Email
       updated.setEmail(original.getEmail().toLowerCase());
       // The server records these on login and on each request, and a PUT body never carries them,
@@ -2539,7 +2546,8 @@ public class UserRepository extends EntityRepository<User> {
     private boolean shouldDropUnassignedDefault(
         final EntityReference ownDefault, final List<EntityReference> unassigned) {
       final EntityReference requested = updated.getDefaultPersona();
-      return ownDefault != null
+      return !replayingSession
+          && ownDefault != null
           && (requested == null || requested.getId().equals(ownDefault.getId()))
           && containsPersona(unassigned, ownDefault)
           && !containsPersona(getInheritedPersonas(updated), ownDefault);
@@ -2548,7 +2556,9 @@ public class UserRepository extends EntityRepository<User> {
     @Override
     protected boolean shouldCompare(final String fieldName) {
       return super.shouldCompare(fieldName)
-          || (droppedUnassignedDefault && DEFAULT_PERSONA_FIELD.equals(fieldName));
+          || (droppedUnassignedDefault
+              && !replayingSession
+              && DEFAULT_PERSONA_FIELD.equals(fieldName));
     }
 
     private static boolean containsPersona(
