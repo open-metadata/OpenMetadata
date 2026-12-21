@@ -930,22 +930,6 @@ export const selectDomainFromNavbar = async (
   await expect(domainDropdown).toContainText(searchTerm);
 };
 
-export const verifyDescriptionRequiresScroll = async (
-  container: Locator,
-  page: Page
-) => {
-  const lateContent = container.getByText(LONG_DESCRIPTION_END_TEXT);
-
-  await expect(lateContent).toBeAttached();
-  await expect(lateContent).not.toBeInViewport();
-
-  await lateContent.scrollIntoViewIfNeeded();
-  // eslint-disable-next-line playwright/no-wait-for-timeout -- scroll animation settling time
-  await page.waitForTimeout(300);
-
-  await expect(lateContent).toBeInViewport();
-};
-
 export const verifyEndOfDescriptionReachable = async (
   container: Locator,
   page: Page

@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { Page } from '@playwright/test';
-import { migratedTo } from '../../constant/migration';
 import { ApiEndpointClass } from '../../support/entity/ApiEndpointClass';
 import { ContainerClass } from '../../support/entity/ContainerClass';
 import { DashboardClass } from '../../support/entity/DashboardClass';
@@ -34,16 +33,6 @@ import { redirectToHomePage } from '../../utils/common';
 import { pickEntityMatrix } from '../../utils/entityMatrix';
 
 const user = new UserClass();
-
-/**
- * The persona's follow and un-follow on the page is in its contract
- * (`EntityDataSteward.*`); the home page's following widget is in
- * EntityFollowWidget, and the search the widget reads EntityPageSearchIT's.
- */
-const FOLLOW_FLOW = migratedTo.split(
-  'src/test/browser/entity-matrix/EntityFollowWidget.browser.test.tsx',
-  'EntityPageSearchIT#followedAssetIsInItsFollowersSearchUntilUnfollowed'
-);
 
 const entities = [
   ApiEndpointClass,
@@ -114,7 +103,7 @@ pickEntityMatrix(__filename, entities, [TableClass]).forEach((EntityClass) => {
       await entity.visitEntityPage(page);
     });
 
-    test(`Follow & Un-follow entity`, FOLLOW_FLOW, async ({ page }) => {
+    test(`Follow & Un-follow entity`, async ({ page }) => {
       test.slow(true);
 
       const entityName =
