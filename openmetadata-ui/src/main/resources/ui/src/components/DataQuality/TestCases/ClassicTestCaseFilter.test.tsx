@@ -81,6 +81,33 @@ describe('ClassicTestCaseFilter', () => {
     expect(onChange).toHaveBeenCalledWith('Accuracy');
   });
 
+  it('shows only the picked label in a searchable filter, not its supporting text', async () => {
+    const user = userEvent.setup({ advanceTimers: jest.advanceTimersByTime });
+    render(
+      <ControlledFilter
+        filter={{
+          ...descriptor,
+          key: 'serviceName',
+          label: 'Service',
+          controlType: 'select',
+          searchable: true,
+          options: [
+            {
+              value: 'mysql_prod',
+              label: 'mysql_prod',
+              subLabel: 'mysql_prod.fqn',
+            },
+          ],
+        }}
+      />
+    );
+    const input = screen.getByRole('combobox', { name: 'Service' });
+    await user.click(input);
+    await user.click(await screen.findByRole('option', { name: /mysql_prod/ }));
+
+    expect(input).toHaveValue('mysql_prod');
+  });
+
   it('renders a non-searchable descriptor as a plain select regardless of its key', () => {
     render(
       <ClassicTestCaseFilter
