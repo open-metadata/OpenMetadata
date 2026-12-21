@@ -15,7 +15,6 @@ package org.openmetadata.service.governance.workflows;
 
 import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 
-import com.google.common.util.concurrent.Striped;
 import jakarta.ws.rs.BadRequestException;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -26,7 +25,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.locks.Lock;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import org.openmetadata.schema.EntityInterface;
@@ -46,6 +44,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.jdbi3.UserRepository;
 import org.openmetadata.service.util.EntityUtil;
 
@@ -63,32 +62,23 @@ public final class StatusUpdateTasks {
   private static final LifecycleTransitionApproval OWNERS_APPROVE =
       new LifecycleTransitionApproval().withAssignees(Set.of(LifecycleApproverGroup.OWNERS));
 
-  // A per-JVM lock; a multi-server deployment can still race two requests raised on
-  // different servers in the same instant — move to a DB uniqueness constraint if that shows up.
-  private static final Striped<Lock> RAISING = Striped.lock(64);
-
   private StatusUpdateTasks() {}
 
   /**
-   * Creates the task while holding the asset's lock when it is a status request, so two requests
-   * raised at once cannot both pass the one-open-request check before either is stored.
+   * Creates the task in one unit of work with the asset's row locked when it is a status request,
+   * so two requests raised at once, on any server, cannot both pass the one-open-request check
+   * before either is stored.
    */
   public static <T> T raising(Task task, Supplier<T> create) {
     final boolean isRequest =
         task.getType() == TaskEntityType.StatusUpdate && task.getAbout() != null;
-    final T created;
-    if (isRequest) {
-      final Lock raising = RAISING.get(task.getAbout().getId());
-      raising.lock();
-      try {
-        created = create.get();
-      } finally {
-        raising.unlock();
-      }
-    } else {
-      created = create.get();
-    }
-    return created;
+    return isRequest
+        ? UnitOfWork.run(
+            () -> {
+              WorkflowUnit.lockSubject(task.getAbout());
+              return create.get();
+            })
+        : create.get();
   }
 
   /** Checks a new request against the asset's lifecycle and assigns it to the exit's approvers. */

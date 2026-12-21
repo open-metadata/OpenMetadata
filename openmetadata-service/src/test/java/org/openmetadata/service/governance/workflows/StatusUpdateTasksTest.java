@@ -23,15 +23,12 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mockStatic;
 
 import jakarta.ws.rs.BadRequestException;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.atomic.AtomicInteger;
-import java.util.stream.IntStream;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,6 +42,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 
 class StatusUpdateTasksTest {
   private static final EntityReference ANA = user("ana");
@@ -148,34 +146,30 @@ class StatusUpdateTasksTest {
   }
 
   @Test
-  void requestsOnOneAssetAreRaisedOneAtATime() {
+  void aRequestIsCreatedInOneUnitWithItsAssetLockedFirst() {
     Task requestOnTerm = request("Deprecated").withAbout(TERM_REF);
-    AtomicInteger inside = new AtomicInteger();
-    AtomicInteger mostInside = new AtomicInteger();
-    ExecutorService pool = Executors.newFixedThreadPool(8);
-    try {
-      CompletableFuture.allOf(
-              IntStream.range(0, 8)
-                  .mapToObj(
-                      i ->
-                          CompletableFuture.runAsync(
-                              () ->
-                                  StatusUpdateTasks.raising(
-                                      requestOnTerm,
-                                      () -> {
-                                        mostInside.accumulateAndGet(
-                                            inside.incrementAndGet(), Math::max);
-                                        Thread.onSpinWait();
-                                        return inside.decrementAndGet();
-                                      }),
-                              pool))
-                  .toArray(CompletableFuture[]::new))
-          .join();
-    } finally {
-      pool.shutdown();
+    List<String> steps = new ArrayList<>();
+    try (MockedStatic<UnitOfWork> units = mockStatic(UnitOfWork.class);
+        MockedStatic<WorkflowUnit> locks = mockStatic(WorkflowUnit.class)) {
+      units
+          .when(() -> UnitOfWork.run(any(Supplier.class)))
+          .thenAnswer(
+              call -> {
+                steps.add("unit");
+                return call.<Supplier<?>>getArgument(0).get();
+              });
+      locks
+          .when(() -> WorkflowUnit.lockSubject(TERM_REF))
+          .thenAnswer(
+              call -> {
+                steps.add("lock");
+                return null;
+              });
+
+      StatusUpdateTasks.raising(requestOnTerm, () -> steps.add("create"));
     }
 
-    assertEquals(1, mostInside.get());
+    assertEquals(List.of("unit", "lock", "create"), steps);
   }
 
   @Test
