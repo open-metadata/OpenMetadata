@@ -23,6 +23,7 @@ import org.openmetadata.service.migration.utils.v220.DisplayNameSortKeys;
 import org.openmetadata.service.migration.utils.v220.FileColumnSearchSettingsMigration;
 import org.openmetadata.service.migration.utils.v220.LLMModelTypeBackfill;
 import org.openmetadata.service.migration.utils.v220.McpServerConnectionMaskMigration;
+import org.openmetadata.service.migration.utils.v220.MigratedIncidentStateIdMerge;
 import org.openmetadata.service.migration.utils.v220.OntologyShapePolicyRules;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 import org.openmetadata.service.migration.utils.v220.RbacPreferencesMigration;
@@ -82,5 +83,10 @@ public class Migration extends MigrationProcessImpl {
         getVersion(),
         DisplayNameSortKeys.STEP_NAME,
         () -> DisplayNameSortKeys.addOnPostgres(handle));
+    runOnce(
+        migrationDAO,
+        getVersion(),
+        MigratedIncidentStateIdMerge.STEP_NAME,
+        () -> MigratedIncidentStateIdMerge.migrate(handle, POSTGRES));
   }
 }

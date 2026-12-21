@@ -71,9 +71,9 @@ import org.openmetadata.service.tasks.IncidentWorkflowStages;
  *       work is wrapped in try/catch and errors are logged at WARN level.
  * </ul>
  *
- * <p><b>Limitation:</b> Historical TCRS records (pre-migration) have random UUIDs as their
- * {@code stateId} that don't correspond to any Task. No backfill is performed; old and new
- * records coexist in the time series without interfering.
+ * <p>Records written before the task-first model have random {@code stateId}s. For an incident
+ * migrated from a legacy thread, the 2.2.0 migration moves them onto its task's id, so every
+ * incident keeps one stateId (ADR:2026-12-21-an-incident-stateid-is-its-task-id).
  */
 @Slf4j
 public final class IncidentTcrsSyncHandler {
