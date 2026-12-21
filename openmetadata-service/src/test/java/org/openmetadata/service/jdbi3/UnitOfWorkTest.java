@@ -13,6 +13,7 @@
 package org.openmetadata.service.jdbi3;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -357,6 +358,44 @@ class UnitOfWorkTest {
 
     assertEquals(1, runs.get());
     verify(connection).setSavepoint(anyString());
+  }
+
+  @Test
+  void aReplayedAttemptHoldsNoRowFromTheAttemptBefore() {
+    List<Boolean> heldAtStart = new ArrayList<>();
+    AtomicInteger attempts = new AtomicInteger();
+
+    UnitOfWork.run(
+        () -> {
+          UnitOfWork unit = UnitOfWork.current().orElseThrow();
+          heldAtStart.add(unit.holds("task:1"));
+          unit.hold("task:1");
+          if (attempts.incrementAndGet() == 1) {
+            throw new IllegalStateException(deadlock());
+          }
+        });
+
+    assertEquals(List.of(false, false), heldAtStart, "the rolled-back attempt released its locks");
+  }
+
+  @Test
+  void aFailedStepNoLongerHoldsTheRowsItLocked() {
+    UnitOfWork.run(
+        () -> {
+          UnitOfWork unit = UnitOfWork.current().orElseThrow();
+          unit.hold("glossaryTerm:1");
+          assertThrows(
+              IllegalStateException.class,
+              () ->
+                  unit.savepoint(
+                      () -> {
+                        unit.hold("task:1");
+                        throw new IllegalStateException("a step's write failed");
+                      }));
+
+          assertTrue(unit.holds("glossaryTerm:1"));
+          assertFalse(unit.holds("task:1"), "Postgres releases them with the savepoint");
+        });
   }
 
   private static SQLException deadlock() {

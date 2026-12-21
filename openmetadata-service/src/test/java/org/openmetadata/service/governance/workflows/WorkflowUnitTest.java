@@ -1,0 +1,171 @@
+/*
+ *  Copyright 2026 Collate
+ *  Licensed under the Apache License, Version 2.0 (the "License");
+ *  you may not use this file except in compliance with the License.
+ *  You may obtain a copy of the License at
+ *  http://www.apache.org/licenses/LICENSE-2.0
+ *  Unless required by applicable law or agreed to in writing, software
+ *  distributed under the License is distributed on an "AS IS" BASIS,
+ *  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ *  See the License for the specific language governing permissions and
+ *  limitations under the License.
+ */
+
+package org.openmetadata.service.governance.workflows;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import java.util.function.Supplier;
+import org.junit.jupiter.api.Test;
+import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.TaskEntityStatus;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.TaskStateConflictException;
+import org.openmetadata.service.jdbi3.UnitOfWork;
+import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
+
+class WorkflowUnitTest {
+  private static final UUID TASK = UUID.fromString("00000000-0000-0000-0000-000000000011");
+  private static final UUID TERM = UUID.fromString("00000000-0000-0000-0000-00000000000b");
+
+  private final RecordingRows rows = new RecordingRows();
+  private final FakeUnits units = new FakeUnits();
+  private final WorkflowUnit workflowUnit = new WorkflowUnit(units, rows);
+
+  @Test
+  void aTaskLockOutsideAUnitOpensOneAndLocksTheSubjectBeforeTheTask() {
+    storedTask(TaskEntityStatus.Open);
+
+    boolean ran = workflowUnit.task(TASK, null).ifUndecided(task -> {});
+
+    assertTrue(ran);
+    assertEquals(1, units.opened, "a request's task lock is bounded by the unit's lock wait");
+    assertEquals(
+        List.of("lock glossaryTerm [%s]".formatted(TERM), "lock task [%s]".formatted(TASK)),
+        rows.statements);
+  }
+
+  @Test
+  void aTaskLockInsideAUnitJoinsIt() {
+    storedTask(TaskEntityStatus.Open);
+    units.open = RecordingRows.unitHolding();
+
+    workflowUnit.task(TASK, null).ifUndecided(task -> {});
+
+    assertEquals(0, units.opened);
+  }
+
+  @Test
+  void aDecidedTaskKeepsItsDecision() {
+    storedTask(TaskEntityStatus.Approved);
+    List<Task> closed = new ArrayList<>();
+
+    assertFalse(workflowUnit.task(TASK, null).ifUndecided(closed::add));
+    assertTrue(closed.isEmpty());
+  }
+
+  @Test
+  void anUndecidedTaskIsHandedOverAsCommittedNow() {
+    Task stored = storedTask(TaskEntityStatus.InProgress);
+    List<Task> closed = new ArrayList<>();
+
+    workflowUnit.task(TASK, null).ifUndecided(closed::add);
+
+    assertEquals(List.of(stored), closed);
+  }
+
+  @Test
+  void aResolutionWorksOnTheTaskAsTheCallerReadIt() {
+    storedTask(TaskEntityStatus.Approved);
+    Task asRead = task(TaskEntityStatus.Approved).withDescription("with its relations");
+
+    Task resolved = workflowUnit.task(TASK, asRead).requireUndecided(task -> task);
+
+    assertSame(asRead, resolved, "an approved data access task still takes its grant decision");
+  }
+
+  @Test
+  void aResolutionOfATaskCancelledSinceItWasReadIsRefused() {
+    storedTask(TaskEntityStatus.Cancelled);
+    Task asRead = task(TaskEntityStatus.Open);
+
+    assertThrows(
+        TaskStateConflictException.class,
+        () -> workflowUnit.task(TASK, asRead).requireUndecided(task -> task));
+  }
+
+  @Test
+  void aResolutionOfATaskMovedOnSinceItWasReadIsRefused() {
+    storedTask(TaskEntityStatus.Granted);
+    Task asRead = task(TaskEntityStatus.Approved);
+
+    assertThrows(
+        TaskStateConflictException.class,
+        () -> workflowUnit.task(TASK, asRead).requireUndecided(task -> task));
+  }
+
+  @Test
+  void aSubjectIsLockedOnlyInsideAUnit() {
+    EntityLink link = new EntityLink(Entity.GLOSSARY_TERM, "glossary.term");
+
+    assertThrows(IllegalStateException.class, () -> workflowUnit.subject(link, "owners"));
+    assertTrue(rows.statements.isEmpty());
+
+    units.open = RecordingRows.unitHolding();
+    String read = workflowUnit.subject(link, "owners");
+
+    assertEquals("glossary.term", read);
+    assertEquals(
+        List.of(
+            "lock glossaryTerm [%s]".formatted(rows.subjectOf(link).getId()), "read glossary.term"),
+        rows.statements);
+  }
+
+  private Task storedTask(TaskEntityStatus status) {
+    Task stored = task(status);
+    rows.tasks.put(TASK, stored);
+    rows.subjects.put(TASK, new EntityReference().withType(Entity.GLOSSARY_TERM).withId(TERM));
+    return stored;
+  }
+
+  private static Task task(TaskEntityStatus status) {
+    return new Task().withId(TASK).withStatus(status);
+  }
+
+  /** Joins the unit the test opened, or opens one for the call as UnitOfWork.run does. */
+  private static final class FakeUnits implements Units {
+    UnitOfWork open;
+    int opened;
+
+    @Override
+    public Optional<UnitOfWork> current() {
+      return Optional.ofNullable(open);
+    }
+
+    @Override
+    public <T> T run(Supplier<T> body) {
+      T result;
+      if (open == null) {
+        opened++;
+        open = RecordingRows.unitHolding();
+        try {
+          result = body.get();
+        } finally {
+          open = null;
+        }
+      } else {
+        result = body.get();
+      }
+      return result;
+    }
+  }
+}

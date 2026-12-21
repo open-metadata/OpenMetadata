@@ -16,9 +16,12 @@ package org.openmetadata.service.jdbi3;
 import io.micrometer.core.instrument.Metrics;
 import java.sql.SQLException;
 import java.time.Duration;
+import java.util.HashSet;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.jdbi.v3.core.Handle;
@@ -57,6 +60,7 @@ public final class UnitOfWork {
 
   private final DeadlockRetry.Budget budget = DeadlockRetry.forCurrentPool();
   private final AfterCommitEffects effects = new AfterCommitEffects();
+  private final Set<String> heldRows = new HashSet<>();
   private Handle handle;
   private CollectionDAO dao;
   private Throwable rollbackCause;
@@ -104,6 +108,19 @@ public final class UnitOfWork {
     rollbackCause = cause;
   }
 
+  /** Records {@code row} as locked by this unit's transaction; false when it already was. */
+  public boolean hold(final String row) {
+    return heldRows.add(row);
+  }
+
+  public boolean holds(final String row) {
+    return heldRows.contains(row);
+  }
+
+  public boolean holdsAny(final Predicate<String> rows) {
+    return heldRows.stream().anyMatch(rows);
+  }
+
   /** Runs {@code effect} once this unit commits, never when it rolls back. */
   public void afterCommit(final Runnable effect) {
     PostCommitActionQueue.runOrDefer(effect);
@@ -113,11 +130,13 @@ public final class UnitOfWork {
    * Runs {@code step} in a savepoint, for a caller that catches its failure and carries on. A
    * failure undoes the step's rows and the effects it queued, and the transaction stays usable
    * (Postgres aborts it otherwise). A failure that rolled back the whole transaction (a MySQL
-   * deadlock) leaves no savepoint, and the unit still fails the attempt.
+   * deadlock) leaves no savepoint, and the unit still fails the attempt. The rows the step locked
+   * count as no longer held: Postgres releases them with the savepoint.
    */
   public <T> T savepoint(final Supplier<T> step) {
     final String name = "om_step_" + SAVEPOINT_IDS.incrementAndGet();
     final AfterCommitEffects.Mark mark = effects.mark();
+    final Set<String> heldBefore = Set.copyOf(heldRows);
     handle.savepoint(name);
     final T result;
     try {
@@ -127,6 +146,7 @@ public final class UnitOfWork {
         rollBackRows(name, failure);
       } finally {
         effects.rollbackTo(mark);
+        heldRows.retainAll(heldBefore);
       }
       throw failure;
     }
@@ -167,6 +187,7 @@ public final class UnitOfWork {
     dao = attemptDao;
     handle = attemptDao.getHandle();
     rollbackCause = null;
+    heldRows.clear();
     effects.reopenForAttempt();
     if (DatasourceConfig.getConnectionType() == ConnectionType.POSTGRES) {
       handle.execute("SET LOCAL lock_timeout = '" + budget.lockWait().toMillis() + "ms'");

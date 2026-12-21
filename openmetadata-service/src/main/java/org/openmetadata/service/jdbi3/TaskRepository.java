@@ -1021,8 +1021,13 @@ public class TaskRepository extends EntityRepository<Task> {
   }
 
   private EntityReference getAboutEntity(Task task) {
+    return subjectOf(task.getId());
+  }
+
+  /** The entity the task is about, or null; it never changes, so it is safe to read before a lock. */
+  public EntityReference subjectOf(UUID taskId) {
     List<EntityReference> refs =
-        findFromRecordsByRelationship(task.getId(), Entity.TASK, Relationship.MENTIONED_IN);
+        findFromRecordsByRelationship(taskId, Entity.TASK, Relationship.MENTIONED_IN);
     return nullOrEmpty(refs) ? null : refs.get(0);
   }
 
