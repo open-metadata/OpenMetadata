@@ -44,7 +44,9 @@ test('the suppressions baseline matches its recorded state exactly', () => {
   // Known gap: counts are per file+rule, so swapping one violation for another
   // of the same rule in the same file stays invisible here.
   const EXPECTED = {
-    'om-playwright/justified-rule-disable': 3,
+    // Deleting the Governance tests migrated to browser tests that change nothing
+    // removes the Domains.spec.ts whitespace check's disable, 1 more.
+    'om-playwright/justified-rule-disable': 2,
     // The merged fixes target named elements in replyAnnouncement,
     // DomainFilterQueryFilter, ActivityFeed, and SearchExport; the core
     // Popover/Dropdown migration also removed a positional locator.

@@ -208,8 +208,6 @@
         "playwright/e2e/Pages/Glossary*.spec.ts",
         "playwright/e2e/Pages/Tag*.spec.ts",
         "playwright/e2e/Pages/EditClassification.spec.ts",
-        "playwright/e2e/Pages/ClassificationConditionalRendering.spec.ts",
-        "playwright/e2e/Features/Classification*.spec.ts",
         "playwright/e2e/VersionPages/ClassificationVersionPage.spec.ts"
       ]
     },
@@ -1453,7 +1451,6 @@
       "specs": [
         "playwright/e2e/Pages/Tag.spec.ts",
         "playwright/e2e/Pages/Tags.spec.ts",
-        "playwright/e2e/Pages/ClassificationConditionalRendering.spec.ts",
         "playwright/e2e/Features/TagsSuggestion.spec.ts"
       ]
     },
@@ -1645,8 +1642,7 @@
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Pages/Tags.spec.ts",
-        "playwright/e2e/Pages/Tag.spec.ts",
-        "playwright/e2e/Pages/ClassificationConditionalRendering.spec.ts"
+        "playwright/e2e/Pages/Tag.spec.ts"
       ]
     },
     {

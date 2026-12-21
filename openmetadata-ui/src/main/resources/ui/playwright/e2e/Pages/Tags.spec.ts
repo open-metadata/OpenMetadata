@@ -11,7 +11,6 @@
  *  limitations under the License.
  */
 import { Page, Response } from '@playwright/test';
-import { migratedTo } from '../../constant/migration';
 import { SidebarItem } from '../../constant/sidebar';
 import { DatabaseSchemaClass } from '../../support/entity/DatabaseSchemaClass';
 import { EntityTypeEndpoint } from '../../support/entity/Entity.interface';
@@ -535,80 +534,6 @@ test('Classification Page', async ({ page }) => {
     ).not.toBeVisible();
   });
 });
-
-test(
-  'Verify system classification term counts',
-  migratedTo.split(
-    'src/test/browser/tags/ClassificationPage.browser.test.tsx',
-    'ClassificationResourceIT#list_withTermCount_countsTheSeededSystemTags'
-  ),
-  async ({ page }) => {
-    const classificationsResponse = page.waitForResponse(
-      (response) =>
-        response.url().includes('/api/v1/classifications') &&
-        response.url().includes('fields=termCount')
-    );
-
-    const getTags = page.waitForResponse('/api/v1/tags*');
-    await sidebarClick(page, SidebarItem.TAGS);
-    await getTags;
-
-    await classificationsResponse;
-
-    await expect(
-      page.getByTestId('side-panel-classification').filter({ visible: true })
-    ).not.toHaveCount(0);
-
-    // Get all classification elements
-    const classificationElements = await page
-      .locator('[data-testid="side-panel-classification"]')
-      .all();
-
-    // Find and verify Tier classification
-    let tierFound = false;
-    let piiFound = false;
-
-    for (const element of classificationElements) {
-      const text = await element.textContent();
-      const filterCountText = await element
-        .getByTestId('filter-count')
-        .textContent();
-      const filterCount = parseInt(filterCountText?.trim() || '0', 10);
-      if (text?.includes('Tier') && filterCount > 0) {
-        tierFound = true;
-      }
-      if (text?.includes('PII') && filterCount > 0) {
-        piiFound = true;
-      }
-    }
-
-    expect(tierFound).toBeTruthy();
-    expect(piiFound).toBeTruthy();
-
-    // Alternative: verify specific classifications have the expected count
-    const tierElement = page
-      .locator('[data-testid="side-panel-classification"]')
-      .filter({ hasText: 'Tier' });
-
-    const tierCountText = await tierElement
-      .getByTestId('filter-count')
-      .textContent();
-    const tierCount = parseInt(tierCountText?.trim() || '0');
-
-    expect(tierCount).toBeGreaterThanOrEqual(5);
-
-    const piiElement = page
-      .locator('[data-testid="side-panel-classification"]')
-      .filter({ hasText: 'PII' });
-
-    const piiCountText = await piiElement
-      .getByTestId('filter-count')
-      .textContent();
-    const piiCount = parseInt(piiCountText?.trim() || '0');
-
-    expect(piiCount).toBeGreaterThanOrEqual(3);
-  }
-);
 
 test('Verify Owner Add Delete', async ({ page }) => {
   await classification1.visitPage(page);
