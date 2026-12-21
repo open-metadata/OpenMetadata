@@ -73,6 +73,27 @@ describe('NavigationEditor.utils', () => {
 
       expect(moveNavNode(input, 'a', 'zzz', 'before')).toBe(input);
     });
+
+    it('rejects an "on" drop onto a nested node', () => {
+      const input = tree();
+
+      expect(moveNavNode(input, 'a', 'b1', 'on')).toBe(input);
+    });
+
+    it('rejects nesting a group into another node', () => {
+      const input = tree();
+
+      expect(moveNavNode(input, 'b', 'c', 'on')).toBe(input);
+    });
+
+    it('rejects dropping a group beside a nested node', () => {
+      const input = [
+        ...tree(),
+        { key: 'd', title: 'd', children: [{ key: 'd1', title: 'd1' }] },
+      ];
+
+      expect(moveNavNode(input, 'd', 'b1', 'before')).toBe(input);
+    });
   });
 
   describe('moveNavNodeToRoot', () => {

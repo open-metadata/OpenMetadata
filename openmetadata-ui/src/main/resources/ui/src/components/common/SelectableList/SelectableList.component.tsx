@@ -327,17 +327,20 @@ export const SelectableList = ({
               itemKey="id"
               onScroll={onScroll}>
               {(item, index) => (
-                <li key={item.id}>
+                <li
+                  className={classNames(
+                    'selectable-list-item',
+                    'tw:flex tw:items-center tw:rounded-md tw:hover:bg-primary_hover',
+                    {
+                      'tw:bg-active active': checkActiveSelectedItem(item),
+                    }
+                  )}
+                  key={item.id}>
                   <button
                     className={classNames(
-                      'selectable-list-item',
-                      'tw:flex tw:w-full tw:items-center tw:justify-between tw:px-2 tw:py-2 tw:rounded-md tw:cursor-pointer tw:select-none tw:border-0 tw:text-left',
-                      'tw:hover:bg-primary_hover',
-                      'tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring',
-                      {
-                        'tw:bg-active active': checkActiveSelectedItem(item),
-                        'tw:bg-transparent': !checkActiveSelectedItem(item),
-                      }
+                      'tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:justify-between tw:px-2 tw:py-2 tw:rounded-md',
+                      'tw:cursor-pointer tw:select-none tw:border-0 tw:bg-transparent tw:text-left',
+                      'tw:focus-visible:outline-2 tw:focus-visible:outline-focus-ring'
                     )}
                     data-testid="owner-option"
                     type="button"
@@ -363,22 +366,23 @@ export const SelectableList = ({
                         </span>
                       )}
                     </div>
-                    <div className="tw:flex tw:items-center tw:shrink-0 tw:ml-2">
-                      {multiSelect ? (
+                    {multiSelect && (
+                      <div className="tw:flex tw:items-center tw:shrink-0 tw:ml-2">
                         <CheckboxBase
                           isSelected={checkActiveSelectedItem(item)}
                           size="sm"
                         />
-                      ) : (
-                        checkActiveSelectedItem(item) && (
-                          <RemoveIcon
-                            removeIconTooltipLabel={removeIconTooltipLabel}
-                            removeOwner={handleRemoveClick}
-                          />
-                        )
-                      )}
-                    </div>
+                      </div>
+                    )}
                   </button>
+                  {!multiSelect && checkActiveSelectedItem(item) && (
+                    <div className="tw:flex tw:items-center tw:shrink-0 tw:px-2">
+                      <RemoveIcon
+                        removeIconTooltipLabel={removeIconTooltipLabel}
+                        removeOwner={handleRemoveClick}
+                      />
+                    </div>
+                  )}
                 </li>
               )}
             </VirtualList>

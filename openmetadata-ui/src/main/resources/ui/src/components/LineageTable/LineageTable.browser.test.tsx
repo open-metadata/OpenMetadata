@@ -32,7 +32,13 @@ import { EntityExportModalProvider } from '../Entity/EntityExportModalProvider/E
 
 const ORDERS = lineageTable(1, 'orders_mart', {
   domains: [
-    { name: 'PW_Domain_1', displayName: 'PW Domain 1', type: 'domain' },
+    {
+      id: '00000000-0000-4000-8000-0000000000d1',
+      name: 'PW_Domain_1',
+      fullyQualifiedName: 'PW_Domain_1',
+      displayName: 'PW Domain 1',
+      type: 'domain',
+    },
   ],
   ownerDisplayName: ['Aaron Johnson'],
   tags: [{ tagFQN: 'PII.Sensitive' }, { tagFQN: 'Tier.Tier1' }],
@@ -59,7 +65,13 @@ const EVENTS: LineageDoc = {
     type: 'messagingService',
   },
   domains: [
-    { name: 'PW_Domain_2', displayName: 'PW Domain 2', type: 'domain' },
+    {
+      id: '00000000-0000-4000-8000-0000000000d2',
+      name: 'PW_Domain_2',
+      fullyQualifiedName: 'PW_Domain_2',
+      displayName: 'PW Domain 2',
+      type: 'domain',
+    },
   ],
   ownerDisplayName: ['Bea Lin'],
   tags: [{ tagFQN: 'Tier.Tier3' }],

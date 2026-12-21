@@ -107,6 +107,33 @@ describe('TableConstraints', () => {
     );
   });
 
+  it('keys every constraint uniquely, even repeated ones or columns holding commas', () => {
+    const consoleError = jest.spyOn(console, 'error').mockImplementation();
+    mockGenericContextProps = {
+      ...mockGenericContextProps,
+      data: {
+        tableConstraints: [
+          { constraintType: ConstraintType.Unique, columns: ['a,b'] },
+          { constraintType: ConstraintType.Unique, columns: ['a', 'b'] },
+          { constraintType: ConstraintType.Unique, columns: ['a', 'b'] },
+        ],
+      } as Table,
+    };
+
+    render(<TableConstraints renderAsExpandableCard={false} />);
+
+    expect(
+      screen.getAllByTestId(`${ConstraintType.Unique}-container`)
+    ).toHaveLength(3);
+    expect(consoleError).not.toHaveBeenCalledWith(
+      expect.stringContaining('same key'),
+      expect.anything(),
+      expect.anything()
+    );
+
+    consoleError.mockRestore();
+  });
+
   it('shows the edit-constraint button when EditAll is granted and constraints exist', () => {
     mockGenericContextProps = {
       ...mockGenericContextProps,

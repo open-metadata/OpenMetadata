@@ -12,6 +12,14 @@
 
 from unittest.mock import MagicMock, patch
 
+from requests import Response, Session
+
+from metadata.generated.schema.entity.services.connections.pipeline.nifi.clientCertificateAuth import (
+    NifiClientCertificateAuth,
+)
+from metadata.generated.schema.entity.services.connections.pipeline.nifiConnection import (
+    NifiConnection as NifiConnectionConfig,
+)
 from metadata.ingestion.connections.connection import BaseConnection
 from metadata.ingestion.source.pipeline.nifi.connection import NifiConnection
 
@@ -38,3 +46,32 @@ def test_test_connection_runs_steps():
         result = conn.test_connection(metadata=MagicMock())
 
     assert result is mock_step.return_value
+
+
+def test_certificate_auth_lists_process_groups_on_nifi_2():
+    host = "https://nifi.example.com"
+    conn = NifiConnection(
+        NifiConnectionConfig(
+            hostPort=host,
+            nifiConfig=NifiClientCertificateAuth(
+                certificateAuthorityPath="ca.pem",
+                clientCertificatePath="client.pem",
+                clientkeyPath="client.key",
+            ),
+        )
+    )
+    responses = {
+        f"{host}/nifi-api/resources": b'{"resources":[{"identifier":"/process-groups/demo"}]}',
+        f"{host}/nifi-api/flow/process-groups/demo": b'{"processGroupFlow":{"id":"demo"}}',
+    }
+
+    def request(method, url, **kwargs):
+        response = Response()
+        response.url = str(url)
+        body = responses.get(response.url) if method == "GET" else None
+        response.status_code = 200 if body else 404
+        response._content = body or b"Not Found"
+        return response
+
+    with patch.object(Session, "request", side_effect=request):
+        assert list(conn.client.list_process_groups()) == [{"processGroupFlow": {"id": "demo"}}]

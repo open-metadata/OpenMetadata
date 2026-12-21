@@ -37,6 +37,7 @@ FETCH_DASHBOARDS = """
 select
 	d.id, 
 	d.dashboard_title, 
+	d.description,
 	d.position_json,
     	d.published,
 	au.email 
@@ -52,6 +53,7 @@ FETCH_PUBLISHED_DASHBOARDS = """
 select
 	d.id, 
 	d.dashboard_title, 
+	d.description,
 	d.position_json,
     	d.published,
 	au.email 

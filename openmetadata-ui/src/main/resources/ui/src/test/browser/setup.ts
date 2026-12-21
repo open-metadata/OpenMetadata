@@ -24,6 +24,7 @@ import { useSearchStore } from '../../hooks/useSearchStore';
 import { resetSettingsHashForTests } from '../../hooks/useSettingsHash';
 import { queryClient } from '../../queryClient';
 import '../../styles/globalStyles';
+import { invalidateBootstrapRequest } from '../../utils/BootstrapRequestCache';
 import i18next from '../../utils/i18next/LocalUtil';
 import { swTokenStorage } from '../../utils/SwTokenStorage';
 import { recordImpact } from './impact';
@@ -156,6 +157,9 @@ afterEach(async () => {
     // The app's singleton query client caches permissions under
     // permissionQueryKeys; a test signed in as another persona would read them.
     queryClient.clear();
+    // Settings are cached for the page load, and every test runs in the same
+    // page: the next test would read this test's settings instead of its own.
+    invalidateBootstrapRequest();
     // Toasts queue as module state whether or not a ToastProvider is mounted;
     // left over, they show in the next test that mounts one, over its rows.
     toastQueue.clear();

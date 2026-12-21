@@ -131,6 +131,7 @@ describe('NotificationFeedCard', () => {
       screen.getByText(/assigned-you-a-new-task-lowercase/i)
     ).toBeInTheDocument();
     expect(screen.getByText('#1 Glossary Approval')).toBeInTheDocument();
+    expect(screen.getAllByTestId('link')).toHaveLength(1);
     expect(mockGetTaskDetailPathFromTask).toHaveBeenCalledWith(mockTaskEntity);
   });
 
@@ -154,6 +155,10 @@ describe('NotificationFeedCard', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('knowledgePage')).toBeInTheDocument();
     expect(screen.getByText('SACHIN')).toBeInTheDocument();
+    expect(screen.getAllByTestId('link')).toHaveLength(1);
+    expect(screen.getByTestId('notification-link-SACHIN')).toHaveTextContent(
+      'SACHIN'
+    );
     expect(mockPrepareFeedLink).toHaveBeenCalledWith(
       'knowledgePage',
       'Article_sQDEeTK6',
