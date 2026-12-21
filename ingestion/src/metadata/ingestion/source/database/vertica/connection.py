@@ -15,6 +15,7 @@ Source connection handler
 
 from copy import deepcopy
 from typing import Any
+from urllib.parse import urlsplit
 
 from sqlalchemy.engine import Engine
 
@@ -66,8 +67,15 @@ class VerticaConnection(BaseConnection[VerticaConnectionConfig, Engine]):
         # The engine's own connect_args reader; it also resolves secret references
         # in both options and arguments, which is why it runs before the options read.
         arguments = get_connection_args_common(connection)
-        host, _, port = (connection.hostPort or "").partition(":")
-        if not host or (port and not port.isdecimal()):
+        host_port = connection.hostPort or ""
+        try:
+            # Reads a bracketed IPv6 "[::1]:5433" the way the ingestion engine's URL does.
+            address = urlsplit(f"//{host_port}")
+            host, port = address.hostname, address.port
+        except ValueError:
+            host, port = None, None
+        # urlsplit would quietly drop credentials typed into hostPort ("user:pw@host").
+        if not host or "@" in host_port:
             # Not a ValueError: BaseTableParameter._get_service_connection_config
             # catches that and silently falls back to the rendered URL.
             raise SourceConnectionException(
@@ -79,7 +87,7 @@ class VerticaConnection(BaseConnection[VerticaConnectionConfig, Engine]):
             **arguments,
             "driver": "vertica",
             "host": host,
-            "port": int(port) if port else DEFAULT_VERTICA_PORT,
+            "port": DEFAULT_VERTICA_PORT if port is None else port,
             "user": connection.username,
             "password": connection.password.get_secret_value() if connection.password else None,
             "database": connection.database,

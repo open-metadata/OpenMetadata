@@ -85,6 +85,18 @@ class TestVerticaConnectionDict:
         assert connection_dict["port"] == DEFAULT_VERTICA_PORT
 
     @pytest.mark.parametrize(
+        "host_port, host, port",
+        [
+            ("[::1]:5433", "::1", 5433),
+            ("[fd00::5]", "fd00::5", DEFAULT_VERTICA_PORT),
+        ],
+    )
+    def test_bracketed_ipv6_host_port(self, host_port: str, host: str, port: int):
+        connection_dict = VerticaConnection(_config(hostPort=host_port)).get_connection_dict()
+
+        assert (connection_dict["host"], connection_dict["port"]) == (host, port)
+
+    @pytest.mark.parametrize(
         "bad_host_port",
         [
             None,
@@ -92,7 +104,9 @@ class TestVerticaConnectionDict:
             ":5433",
             "vertica.corp.local:not-a-port",
             "vertica.corp.local:\u00b2",
-            "[::1]:5433",
+            "vertica.corp.local:70000",
+            "[::1",
+            "::1",
             "user:topsecret@vertica.corp.local:5433",
         ],
     )
