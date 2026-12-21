@@ -12,30 +12,13 @@
 Databricks lineage module
 """
 
-from metadata.ingestion.source.database.databricks.queries import (
-    DATABRICKS_SQL_STATEMENT,
-)
 from metadata.ingestion.source.database.databricks.query_parser import (
     DatabricksQueryParserSource,
 )
 from metadata.ingestion.source.database.lineage_source import LineageSource
-from metadata.utils.logger import ingestion_logger
-
-logger = ingestion_logger()
 
 
 class DatabricksLineageSource(DatabricksQueryParserSource, LineageSource):
     """
-    Databricks Lineage Legacy Source
-    """
-
-    sql_stmt = DATABRICKS_SQL_STATEMENT
-
-    filters = """
-        AND (
-            lower(statement_text) LIKE '%%create%%select%%'
-            OR lower(statement_text) LIKE '%%insert%%into%%select%%'
-            OR lower(statement_text) LIKE '%%update%%'
-            OR lower(statement_text) LIKE '%%merge%%'
-        )
+    Databricks Lineage Legacy Source. Query text is never read, so query lineage yields nothing.
     """

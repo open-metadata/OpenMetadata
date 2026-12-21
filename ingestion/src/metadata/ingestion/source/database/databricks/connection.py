@@ -395,7 +395,7 @@ class DatabricksChecks:
 class DatabricksApiConnection(
     BaseConnection[DatabricksConnectionConfig | UnityCatalogConnectionConfig, DatabricksClient]
 ):
-    """Owns the Databricks REST client (Jobs, query-history, and lineage APIs):
+    """Owns the Databricks REST client (Jobs, SCIM, pipeline and lineage APIs):
     a separate lifetime from the SQL engine, shared by the databricks and Unity
     Catalog sources."""
 
