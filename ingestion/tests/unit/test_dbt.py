@@ -65,15 +65,14 @@ from metadata.ingestion.source.database.dbt.dbt_utils import (
     format_domain_reference,
     format_entity_reference,
     format_validation_error_message,
-    generate_entity_link,
     get_corrected_name,
     get_data_model_path,
     get_dbt_compiled_query,
     get_dbt_raw_query,
     get_dbt_test_case_fqn,
     get_dbt_test_primary_table_fqn,
-    get_manifest_column_name,
     get_snapshot_effective_schema_and_database,
+    resolve_dbt_test_target,
     validate_custom_property_value,
     validate_date_time_format,
     validate_email_format,
@@ -93,6 +92,12 @@ logger = ingestion_logger()
 
 DBT_TEST_UNIQUE_ID = "test.jaffle_shop.not_null_orders_order_id.cf6c17daed"
 DBT_TEST_TABLE_FQN = "snowflake.jaffle_shop.public.orders"
+
+
+def _resolve_test_link(dbt_test):
+    metadata = MagicMock(spec=OpenMetadata)
+    metadata.get_by_name.return_value = None
+    return resolve_dbt_test_target(dbt_test, metadata).entity_link
 
 
 def _run_result_payload(status, message, completed_at, unique_id=DBT_TEST_UNIQUE_ID, failures=None):
@@ -677,11 +682,8 @@ class DbtUnitTest(TestCase):
             "upstream": ["local_redshift_dbt2.dev.dbt_jaffle.stg_customers"],
             "results": "",
         }
-        result = generate_entity_link(dbt_test=dbt_test)
-        self.assertListEqual(
-            ["<#E::table::local_redshift_dbt2.dev.dbt_jaffle.stg_customers::columns::order_id>"],
-            result,
-        )
+        result = _resolve_test_link(dbt_test)
+        assert result == "<#E::table::local_redshift_dbt2.dev.dbt_jaffle.stg_customers::columns::order_id>"
 
     def test_dbt_generate_entity_link_with_column(self):
         _, dbt_objects = self.get_dbt_object_files(mock_manifest=MOCK_SAMPLE_MANIFEST_TEST_NODE)
@@ -691,9 +693,9 @@ class DbtUnitTest(TestCase):
             "upstream": ["local_redshift_dbt2.dev.dbt_jaffle.stg_customers"],
             "results": "",
         }
-        result = generate_entity_link(dbt_test=dbt_test)
-        self.assertTrue(len(result) > 0)
-        self.assertIn("::columns::order_id>", result[0])
+        result = _resolve_test_link(dbt_test)
+        assert result is not None
+        self.assertIn("::columns::order_id>", result)
 
     def test_dbt_generate_entity_link_without_column(self):
         _, dbt_objects = self.get_dbt_object_files(mock_manifest=MOCK_SAMPLE_MANIFEST_TEST_NODE)
@@ -708,10 +710,10 @@ class DbtUnitTest(TestCase):
             "upstream": ["local_redshift_dbt2.dev.dbt_jaffle.stg_customers"],
             "results": "",
         }
-        result = generate_entity_link(dbt_test=dbt_test)
-        self.assertTrue(len(result) > 0)
-        self.assertNotIn("::columns::", result[0])
-        self.assertIn("<#E::table::local_redshift_dbt2.dev.dbt_jaffle.stg_customers>", result[0])
+        result = _resolve_test_link(dbt_test)
+        assert result is not None
+        self.assertNotIn("::columns::", result)
+        self.assertIn("<#E::table::local_redshift_dbt2.dev.dbt_jaffle.stg_customers>", result)
 
     def test_dbt_generate_entity_link_column_from_test_metadata_kwargs(self):
         _, dbt_objects = self.get_dbt_object_files(mock_manifest=MOCK_SAMPLE_MANIFEST_TEST_NODE)
@@ -723,11 +725,8 @@ class DbtUnitTest(TestCase):
             "upstream": ["local_redshift_dbt2.dev.dbt_jaffle.stg_customers"],
             "results": "",
         }
-        result = generate_entity_link(dbt_test=dbt_test)
-        self.assertListEqual(
-            ["<#E::table::local_redshift_dbt2.dev.dbt_jaffle.stg_customers::columns::order_id>"],
-            result,
-        )
+        result = _resolve_test_link(dbt_test)
+        assert result == "<#E::table::local_redshift_dbt2.dev.dbt_jaffle.stg_customers::columns::order_id>"
 
     def _get_relationships_test_node(self):
         _, dbt_objects = self.get_dbt_object_files(mock_manifest=MOCK_SAMPLE_MANIFEST_VERSIONLESS)
@@ -746,11 +745,8 @@ class DbtUnitTest(TestCase):
             "upstream_by_name": {"customers": "svc.db.sch.CUSTOMERS", "orders": "svc.db.sch.ORDERS"},
             "results": "",
         }
-        result = generate_entity_link(dbt_test=dbt_test)
-        self.assertListEqual(
-            ["<#E::table::svc.db.sch.ORDERS::columns::customer_id>"],
-            result,
-        )
+        result = _resolve_test_link(dbt_test)
+        assert result == "<#E::table::svc.db.sch.ORDERS::columns::customer_id>"
 
     def test_dbt_relationships_test_excludes_referenced_table_without_name_map(self):
         """Without a name map the `to:` table must still be excluded rather than
@@ -761,11 +757,8 @@ class DbtUnitTest(TestCase):
             "upstream": ["svc.db.sch.CUSTOMERS", "svc.db.sch.ORDERS"],
             "results": "",
         }
-        result = generate_entity_link(dbt_test=dbt_test)
-        self.assertListEqual(
-            ["<#E::table::svc.db.sch.ORDERS::columns::customer_id>"],
-            result,
-        )
+        result = _resolve_test_link(dbt_test)
+        assert result == "<#E::table::svc.db.sch.ORDERS::columns::customer_id>"
 
     def test_dbt_relationships_test_resolves_child_table_by_name(self):
         manifest_node = self._get_relationships_test_node()
@@ -775,11 +768,8 @@ class DbtUnitTest(TestCase):
             "upstream_by_name": {"customers": "svc.db.sch.customers", "orders": "svc.db.sch.orders"},
             "results": "",
         }
-        result = generate_entity_link(dbt_test=dbt_test)
-        self.assertListEqual(
-            ["<#E::table::svc.db.sch.orders::columns::customer_id>"],
-            result,
-        )
+        result = _resolve_test_link(dbt_test)
+        assert result == "<#E::table::svc.db.sch.orders::columns::customer_id>"
 
     def test_dbt_test_primary_table_fqn_single_upstream(self):
         _, dbt_objects = self.get_dbt_object_files(mock_manifest=MOCK_SAMPLE_MANIFEST_TEST_NODE)
@@ -817,7 +807,7 @@ class DbtUnitTest(TestCase):
             "results": "",
         }
         assert get_dbt_test_primary_table_fqn(dbt_test) is None
-        assert generate_entity_link(dbt_test=dbt_test) == []
+        assert _resolve_test_link(dbt_test) is None
 
     def test_dbt_relationships_test_skipped_when_tested_table_is_ambiguous(self):
         """An unresolved tested model with several non-`to:` candidates (e.g. an ephemeral
@@ -831,7 +821,7 @@ class DbtUnitTest(TestCase):
             "results": "",
         }
         assert get_dbt_test_primary_table_fqn(dbt_test) is None
-        assert generate_entity_link(dbt_test=dbt_test) == []
+        assert _resolve_test_link(dbt_test) is None
 
     def test_dbt_relationships_test_skipped_when_referenced_table_is_unidentifiable(self):
         """When the `to:` table cannot be identified (its name matches two upstreams), it
@@ -848,7 +838,7 @@ class DbtUnitTest(TestCase):
             "results": "",
         }
         assert get_dbt_test_primary_table_fqn(dbt_test) is None
-        assert generate_entity_link(dbt_test=dbt_test) == []
+        assert _resolve_test_link(dbt_test) is None
 
     def test_build_upstream_name_map_marks_duplicate_names_ambiguous(self):
         """A model and a source table can share a dbt name; the bare name must not
@@ -916,8 +906,11 @@ class DbtUnitTest(TestCase):
         )
 
     def test_get_manifest_column_name(self):
+        def column_path(node):
+            return resolve_dbt_test_target({"manifest_node": node}, MagicMock(spec=OpenMetadata)).column_path
+
         self.assertEqual(
-            get_manifest_column_name(
+            column_path(
                 SimpleNamespace(
                     column_name=None,
                     test_metadata=SimpleNamespace(kwargs={"column_name": "MY_COLUMN"}),
@@ -926,7 +919,7 @@ class DbtUnitTest(TestCase):
             "MY_COLUMN",
         )
         self.assertEqual(
-            get_manifest_column_name(
+            column_path(
                 SimpleNamespace(
                     column_name="top",
                     test_metadata=SimpleNamespace(kwargs={"column_name": "kw"}),
@@ -934,12 +927,12 @@ class DbtUnitTest(TestCase):
             ),
             "top",
         )
-        self.assertIsNone(get_manifest_column_name(SimpleNamespace(column_name=None)))
+        self.assertIsNone(column_path(SimpleNamespace(column_name=None)))
         # SQL expressions in kwargs (e.g. Redshift's || concatenation operator)
         # must not be used as column identifiers — they contain characters that
         # are forbidden by the entityLink Pydantic pattern.
         self.assertIsNone(
-            get_manifest_column_name(
+            column_path(
                 SimpleNamespace(
                     column_name=None,
                     test_metadata=SimpleNamespace(kwargs={"column_name": "date || '-' || order_id"}),
@@ -948,7 +941,7 @@ class DbtUnitTest(TestCase):
         )
         # Verify other forbidden chars (<, >) are also filtered
         self.assertIsNone(
-            get_manifest_column_name(
+            column_path(
                 SimpleNamespace(
                     column_name=None,
                     test_metadata=SimpleNamespace(kwargs={"column_name": "col<value>"}),
@@ -968,7 +961,7 @@ class DbtUnitTest(TestCase):
                 SimpleNamespace(column_name=expression),
                 SimpleNamespace(column_name=None, test_metadata=SimpleNamespace(kwargs={"column_name": expression})),
             ):
-                assert get_manifest_column_name(node) is None
+                assert column_path(node) is None
         # Backtick quoting is SQL syntax, so it resolves to the name OpenMetadata stores
         for column, expected in (
             ("`limit`", "limit"),
@@ -983,7 +976,7 @@ class DbtUnitTest(TestCase):
                 SimpleNamespace(column_name=column),
                 SimpleNamespace(column_name=None, test_metadata=SimpleNamespace(kwargs={"column_name": column})),
             ):
-                assert get_manifest_column_name(node) == expected
+                assert column_path(node) == expected
 
     def test_dbt_compiled_query(self):
         expected_query = "sample customers compile code"
@@ -2945,13 +2938,8 @@ class DbtUnitTest(TestCase):
             ],
             "results": "",
         }
-        result = generate_entity_link(dbt_test=dbt_test)
-        # Should return only one entity link (for the primary table)
-        self.assertEqual(len(result), 1, "Should only create one entity link for primary table")
-        # Link should be to the primary table extracted from kwargs['model']
-        self.assertIn("un_rueckerstattungen_medis_base", result[0])
-        self.assertIn("::columns::PersonNr>", result[0])
-        self.assertNotIn("un_person_base", result[0])
+        result = _resolve_test_link(dbt_test)
+        assert result == f"<#E::table::{dbt_test['upstream'][0]}::columns::{manifest_node.column_name}>"
 
         # Test case 2: Verify kwargs['model'] path works with REVERSED upstream order
         # This proves the fix is order-independent (the bug in #24636)
@@ -2963,16 +2951,8 @@ class DbtUnitTest(TestCase):
             ],
             "results": "",
         }
-        result_reversed = generate_entity_link(dbt_test=dbt_test_reversed)
-        # Should still return the primary table, proving kwargs['model'] extraction works
-        self.assertEqual(
-            len(result_reversed),
-            1,
-            "Should return primary table regardless of upstream order",
-        )
-        self.assertIn("un_rueckerstattungen_medis_base", result_reversed[0])
-        self.assertIn("::columns::PersonNr>", result_reversed[0])
-        self.assertNotIn("un_person_base", result_reversed[0])
+        result_reversed = _resolve_test_link(dbt_test_reversed)
+        assert result_reversed == result
 
         # Test case 3: Fallback to first upstream when kwargs['model'] is unavailable
         # This tests the fallback path (lines 720-722)
@@ -2987,10 +2967,10 @@ class DbtUnitTest(TestCase):
             ],
             "results": "",
         }
-        result_fallback = generate_entity_link(dbt_test=dbt_test_fallback)
-        # Should fall back to first upstream since model pattern doesn't match
-        self.assertEqual(len(result_fallback), 1)
-        self.assertIn("un_abrechnungsposition_cur", result_fallback[0])
+        result_fallback = _resolve_test_link(dbt_test_fallback)
+        assert result_fallback == (
+            f"<#E::table::{dbt_test_fallback['upstream'][0]}::columns::{manifest_node_fallback.column_name}>"
+        )
 
 
 class TestDownloadDbtFiles(TestCase):
@@ -4813,13 +4793,37 @@ class TestDbtTestOnMissingColumn:
                 Column(name='a"b', dataType=DataType.STRING),
                 Column(name="order total", dataType=DataType.INT),
                 Column(name="order-id", dataType=DataType.INT),
+                Column(
+                    name="a::b", fullyQualifiedName=f"{self.TABLE_FQN}.a__reserved__colon__b", dataType=DataType.INT
+                ),
+                Column(name="a|b", fullyQualifiedName=f"{self.TABLE_FQN}.a|b", dataType=DataType.INT),
+                Column(
+                    name="address.order-id",
+                    fullyQualifiedName=f'{self.TABLE_FQN}."address.order-id"',
+                    dataType=DataType.INT,
+                ),
+                Column(
+                    name="total.amount-usd",
+                    fullyQualifiedName=f'{self.TABLE_FQN}."total.amount-usd"',
+                    dataType=DataType.INT,
+                ),
                 Column(name="a`b`c", dataType=DataType.STRING),
                 Column(
-                    name="ADDRESS",
+                    name="address",
                     dataType=DataType.STRUCT,
                     children=[
                         Column(name="CITY", dataType=DataType.STRING),
+                        Column(
+                            name="order-id",
+                            dataType=DataType.INT,
+                            fullyQualifiedName=f"{self.TABLE_FQN}.address.order-id",
+                        ),
                         Column(name='a"b.c', dataType=DataType.STRING),
+                        Column(
+                            name="city.name",
+                            dataType=DataType.STRUCT,
+                            children=[Column(name="order-id", dataType=DataType.INT)],
+                        ),
                     ],
                 ),
             ],
@@ -4880,6 +4884,13 @@ class TestDbtTestOnMissingColumn:
             ('JSON_VALUE(attributes, "$.uid")', None),
             ("order total", "order total"),
             ("order-id", "order-id"),
+            ("a::b", "a__reserved__colon__b"),
+            ("a|b", None),
+            ('"a::b"', '"a__reserved__colon__b"'),
+            ("address.`city.name`.order-id", 'address."city.name".order-id'),
+            ("address.order-id", "address.order-id"),
+            ('"address.order-id"', '"address.order-id"'),
+            ("total.amount-usd", '"total.amount-usd"'),
             ('"a`b`c"', '"a`b`c"'),
             ('address.`a"b.c`', 'address."a__reserved__quote__b.c"'),
         ],
@@ -4889,6 +4900,13 @@ class TestDbtTestOnMissingColumn:
             "sql_expression",
             "column_with_space",
             "column_with_hyphen",
+            "column_with_reserved_separator",
+            "column_with_unencodable_separator",
+            "quoted_column_with_reserved_separator",
+            "nested_path_with_quoted_and_irregular_segments",
+            "nested_column_with_hyphen",
+            "literal_column_sharing_nested_path",
+            "unquoted_literal_column_with_dot",
             "column_with_literal_backticks",
             "nested_column_with_double_quote_and_dot",
         ],
@@ -4912,6 +4930,36 @@ class TestDbtTestOnMissingColumn:
         assert (
             source.metadata.add_test_case_results.call_args.kwargs["test_case_fqn"] == f"{case_owner_fqn}.{test_name}"
         )
+        assert source.status.failures == []
+        assert source.status.warnings == []
+
+    def test_legacy_case_keeps_its_entity_link_and_result_fqn(self):
+        from metadata.generated.schema.tests.testCase import TestCase as TestCaseEntity
+
+        catalog = self._table()
+        source = self._source(catalog)
+        dbt_test = self._dbt_test("total.amount-usd")
+        test_name = "not_null_orders"
+        dbt_test[DbtCommonEnum.MANIFEST_NODE.value].name = test_name
+        legacy_link = f"<#E::table::{self.TABLE_FQN}::columns::total.amount-usd>"
+        legacy_fqn = f"{self.TABLE_FQN}.total.amount-usd.{test_name}"
+        existing_case = SimpleNamespace(entityLink=SimpleNamespace(root=legacy_link))
+
+        def get_by_name(entity, fqn, **_):
+            if entity is Table:
+                return catalog
+            if entity is TestCaseEntity and fqn == legacy_fqn:
+                return existing_case
+            return None
+
+        source.metadata.get_by_name.side_effect = get_by_name
+
+        [definition] = source.create_dbt_tests_definition(dbt_test)
+        assert list(source.create_dbt_test_case(dbt_test)) == []
+        source.add_dbt_test_result(dbt_test)
+
+        assert definition.right.entityType == EntityType.COLUMN
+        assert source.metadata.add_test_case_results.call_args.kwargs["test_case_fqn"] == legacy_fqn
         assert source.status.failures == []
         assert source.status.warnings == []
 
@@ -5153,7 +5201,7 @@ class TestAddDbtSourceFreshnessResults:
         assert dbt_test[DbtCommonEnum.MANIFEST_NODE.value].name == "orders_freshness"
 
         # and the entity link the test case is created from now resolves
-        assert generate_entity_link(dbt_test) == ["<#E::table::snowflake_svc.RAW_DB.RAW.orders>"]
+        assert _resolve_test_link(dbt_test) == "<#E::table::snowflake_svc.RAW_DB.RAW.orders>"
 
         source.add_dbt_test_result(dbt_test)
 
@@ -5214,7 +5262,7 @@ class TestAddDbtSourceFreshnessResults:
         dbt_test = self._add_source_and_get_test(source, manifest_node, sources)
 
         assert dbt_test[DbtCommonEnum.UPSTREAM.value] == ["actual_svc.RAW_DB.RAW.orders"]
-        assert generate_entity_link(dbt_test) == ["<#E::table::actual_svc.RAW_DB.RAW.orders>"]
+        assert _resolve_test_link(dbt_test) == "<#E::table::actual_svc.RAW_DB.RAW.orders>"
 
         source.add_dbt_test_result(dbt_test)
 
@@ -6433,7 +6481,7 @@ class TestDbtSourceIdentifiers:
             "orders": None,
         }
         assert get_dbt_test_primary_table_fqn(test) == self.PHYSICAL_FQN
-        assert generate_entity_link(test) == [f"<#E::table::{self.PHYSICAL_FQN}>"]
+        assert _resolve_test_link(test) == f"<#E::table::{self.PHYSICAL_FQN}>"
 
     def test_ephemeral_model_keeps_the_physical_source_upstream(self):
         source = self._source(self.PHYSICAL_FQN, self.MODEL_FQN)
@@ -6466,7 +6514,7 @@ class TestDbtSourceIdentifiers:
         assert self.PHYSICAL_FQN in links
         assert freshness[DbtCommonEnum.UPSTREAM.value] == [self.PHYSICAL_FQN]
         assert freshness[DbtCommonEnum.MANIFEST_NODE.value].name == "orders_freshness"
-        assert generate_entity_link(freshness) == [f"<#E::table::{self.PHYSICAL_FQN}>"]
+        assert _resolve_test_link(freshness) == f"<#E::table::{self.PHYSICAL_FQN}>"
 
     def test_freshness_reuses_the_source_table_lookup(self):
         """Issue #38288: a freshness result costs no extra search for its source table."""

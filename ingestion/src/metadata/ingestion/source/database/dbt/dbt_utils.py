@@ -14,21 +14,22 @@ DBT utils methods.
 
 import re
 import traceback
-from collections.abc import Callable
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from metadata.generated.schema.entity.data.metric import MetricType
-from metadata.generated.schema.entity.data.table import Table
+from metadata.generated.schema.entity.data.table import Column, Table
 from metadata.generated.schema.entity.domains.domain import Domain
 from metadata.generated.schema.entity.teams.team import Team
 from metadata.generated.schema.entity.teams.user import User
+from metadata.generated.schema.tests.testCase import TestCase
 from metadata.generated.schema.tests.testDefinition import EntityType
 from metadata.generated.schema.tests.testSuite import TestSuite
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.ingestion.models.custom_basemodel_validation import replace_separators
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
+from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.source.database.dbt.constants import (
     DBT_SQL_LANGUAGE,
     NONE_KEYWORDS_LIST,
@@ -37,7 +38,7 @@ from metadata.ingestion.source.database.dbt.constants import (
     DbtTestSuccessEnum,
     RawQueriesEnum,
 )
-from metadata.ingestion.source.database.dbt.models import SnapshotNodeLocation, UpstreamNode
+from metadata.ingestion.source.database.dbt.models import DbtTestTarget, SnapshotNodeLocation, UpstreamNode
 from metadata.utils import entity_link, fqn
 from metadata.utils.logger import ingestion_logger
 
@@ -660,41 +661,30 @@ def create_test_case_parameter_values(dbt_test):
     return None
 
 
-# Subset of characters that are forbidden in entityLink column-name segments by
-# the Pydantic pattern
-#   (?u)^<#E::\w+::(?:[^:<>|]|:[^:<>|])+(?:::(?:[^:<>|]|:[^:<>|])+)*>$.
-# The full pattern also treats unescaped ':' as reserved, but we intentionally
-# do not include ':' here because it may appear in valid identifiers and is
-# correctly handled (escaped) by the entity_link utilities when building the
-# final entityLink string.  When test_metadata.kwargs["column_name"] contains
-# any of these characters it typically means dbt is referencing a SQL expression
-# (e.g. "date || '-' || order_id") rather than a real column identifier.
-# Returning None in that case causes the test case to be created at table level,
-# which is semantically more accurate than pointing to a column that does not
-# actually exist in the table.
+# Raw entity-link names cannot contain these delimiters.
 _ENTITY_LINK_FORBIDDEN_CHARS = frozenset("|<>")
 
 # Match whole path segments so SQL quotes inside an identifier stay literal.
 _COLUMN_SEGMENT = r'`[^`]+`|"[^"]+"|[\w$#]+'
-_COLUMN_SEGMENT_PATTERN = re.compile(_COLUMN_SEGMENT)
+_QUOTED_COLUMN_SEGMENT = re.compile(r'(^|\.)(`[^`]+`|"[^"]+")(?=\.|$)')
 _COLUMN_REFERENCE_PATTERN = re.compile(rf"(?:{_COLUMN_SEGMENT})(?:\.(?:{_COLUMN_SEGMENT}))*")
 
 
-def get_manifest_column_name(manifest_node, *, column_exists: Callable[[str], bool] | None = None) -> str | None:
+def get_manifest_column_name(manifest_node) -> str | None:
     column_name = getattr(manifest_node, "column_name", None)
     if not column_name:
         kwargs = getattr(getattr(manifest_node, "test_metadata", None), "kwargs", None)
         column_name = kwargs.get("column_name") if isinstance(kwargs, dict) else None
-    if not column_name or any(c in column_name for c in _ENTITY_LINK_FORBIDDEN_CHARS):
-        return None
-    if not _COLUMN_REFERENCE_PATTERN.fullmatch(column_name):
-        return column_name if column_exists and column_exists(column_name) else None
-    return _COLUMN_SEGMENT_PATTERN.sub(
-        lambda match: (
-            fqn.quote_name(replace_separators(match.group()[1:-1])) if match.group().startswith("`") else match.group()
-        ),
-        column_name,
-    )
+    return column_name
+
+
+def _normalize_column_quotes(column_name: str) -> str:
+    def normalize(match: re.Match[str]) -> str:
+        separator, segment = match.groups()
+        name = replace_separators(segment[1:-1])
+        return separator + (fqn.quote_name(name) if segment.startswith("`") else f'"{name}"')
+
+    return _QUOTED_COLUMN_SEGMENT.sub(normalize, column_name)
 
 
 def get_dbt_test_definition_name(manifest_node, entity_type: EntityType) -> str:
@@ -857,6 +847,14 @@ def get_dbt_test_primary_table_fqn(dbt_test) -> str | None:
     if not primary_table_fqn:
         primary_table_fqn = _resolve_without_model(upstream_list, upstream_by_name, kwargs)
 
+    if not primary_table_fqn and upstream_list:
+        model_reference = _extract_dbt_reference(kwargs.get("model"))
+        logger.warning(
+            "Skipping dbt test [%s]: its model [%s] could not be resolved among upstreams %s",
+            getattr(manifest_node, "name", None),
+            model_reference[1] if model_reference else None,
+            upstream_list,
+        )
     return primary_table_fqn
 
 
@@ -874,35 +872,89 @@ def is_compiled_only_result(dbt_test_result) -> bool:
     return not dbt_test_result.message and dbt_test_result.status.value == DbtTestSuccessEnum.SUCCESS.value
 
 
-def generate_entity_link(dbt_test):
-    """
-    Method returns entity link for dbt test cases.
-    """
-    primary_table_fqn = get_dbt_test_primary_table_fqn(dbt_test)
-    if not primary_table_fqn:
-        if dbt_test.get(DbtCommonEnum.UPSTREAM.value):
-            manifest_node = dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value)
-            model_reference = _extract_dbt_reference(_get_test_kwargs(manifest_node).get("model"))
-            logger.warning(
-                "Skipping dbt test [%s]: the table of its model [%s] could not be identified among"
-                " its upstreams %s in OpenMetadata (missing, filtered out, or ambiguous); it is"
-                " never attached to the table it references",
-                getattr(manifest_node, "name", None),
-                model_reference[1] if model_reference else None,
-                dbt_test.get(DbtCommonEnum.UPSTREAM.value),
-            )
-        return []
-
-    if DbtCommonEnum.RESOLVED_COLUMN_NAME.value in dbt_test:
-        column_name = dbt_test[DbtCommonEnum.RESOLVED_COLUMN_NAME.value]
-    else:
-        column_name = get_manifest_column_name(dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value))
-    return [get_dbt_test_entity_link(primary_table_fqn, column_name)]
+def _stored_column_path(table_fqn: str, column: Column, supplied_path: str, depth: int) -> str:
+    prefix = f"{table_fqn}."
+    stored_fqn = model_str(column.fullyQualifiedName) if column.fullyQualifiedName else ""
+    if stored_fqn.startswith(prefix):
+        return stored_fqn.removeprefix(prefix)
+    segments = (
+        [fqn.unquote_name(segment) for segment in fqn.split_raw_name(supplied_path)]
+        if depth
+        else [model_str(column.name)]
+    )
+    return ".".join(fqn.quote_name(replace_separators(segment)) for segment in segments)
 
 
-def get_dbt_test_entity_link(table_fqn: str, column_name: str | None) -> str:
-    """Entity link of a dbt test case on the given table or column."""
-    return entity_link.get_entity_link(Table, fqn=table_fqn, column_name=column_name)
+def _find_legacy_test_case(
+    metadata: OpenMetadata, table: Table, column: Column, column_name: str, test_name: str
+) -> TestCase | None:
+    if any(char in column_name for char in _ENTITY_LINK_FORBIDDEN_CHARS) or not all(
+        fqn.is_valid_entity_name(fqn.unquote_name(segment)) for segment in fqn.split_raw_name(column_name)
+    ):
+        return None
+
+    table_fqn = model_str(table.fullyQualifiedName)
+    link = entity_link.get_entity_link(Table, fqn=table_fqn, column_name=column_name)
+    test_case = metadata.get_by_name(
+        TestCase, get_dbt_test_case_fqn(link, test_name), fields=["testDefinition,testSuite"]
+    )
+    if test_case and test_case.entityLink:
+        stored_link = model_str(test_case.entityLink)
+        if entity_link.get_table_fqn(stored_link) == table_fqn:
+            stored_path = entity_link.get_column_name_or_none(stored_link)
+            if entity_link.resolve_column_path(table, stored_path)[0] is column:
+                return test_case
+    return None
+
+
+def resolve_dbt_test_target(dbt_test: dict, metadata: OpenMetadata) -> DbtTestTarget:
+    """Resolve and retain one test target for all stages processing this dbt record."""
+    key = DbtCommonEnum.TEST_TARGET.value
+    if key in dbt_test:
+        return dbt_test[key]
+
+    manifest_node = dbt_test.get(DbtCommonEnum.MANIFEST_NODE.value)
+    table_fqn = get_dbt_test_primary_table_fqn(dbt_test)
+    column_name = get_manifest_column_name(manifest_node)
+    candidate_path = (
+        _normalize_column_quotes(column_name)
+        if column_name and "<" not in column_name and "|" not in column_name
+        else None
+    )
+    column_path = None
+    if column_name and candidate_path and _COLUMN_REFERENCE_PATTERN.fullmatch(column_name):
+        column_path = candidate_path
+
+    existing_case = None
+    column_verified = False
+    if table_fqn and column_name and candidate_path and column_path is None:
+        table = metadata.get_by_name(Table, table_fqn)
+        if table and table.columns:
+            column, depth = entity_link.resolve_column_path(table, candidate_path)
+            if column is None and candidate_path != column_name:
+                candidate_path = column_name
+                column, depth = entity_link.resolve_column_path(table, candidate_path)
+            if column:
+                column_verified = True
+                column_path = _stored_column_path(table_fqn, column, candidate_path, depth)
+                test_name = getattr(manifest_node, "name", None)
+                if column_path != column_name and test_name:
+                    existing_case = _find_legacy_test_case(metadata, table, column, column_name, test_name)
+
+    link = None
+    if existing_case:
+        link = model_str(existing_case.entityLink)
+    elif table_fqn:
+        link = entity_link.get_entity_link(Table, fqn=table_fqn, column_name=column_path)
+    target = DbtTestTarget(
+        table_fqn=table_fqn,
+        column_path=column_path,
+        entity_link=link,
+        column_verified=column_verified,
+        existing_case=existing_case,
+    )
+    dbt_test[key] = target
+    return target
 
 
 def get_dbt_test_case_fqn(test_entity_link: str, test_case_name: str) -> str:
