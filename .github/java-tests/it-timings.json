@@ -1,5 +1,5 @@
 {
-  "_comment": "Per-class IT elapsed seconds for select_java_it_shard.py, per CI profile: the median of each class's recent nightly samples, refreshed by refresh_java_it_timings.py. The nightly keeps the live copy on the ci/java-it-timing branch; this checked-in copy is the fallback. classes is the slowest profile's value, for a profile with no measurements. model calibrates the shard estimate (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).",
+  "_comment": "Per-class IT elapsed seconds for select_java_it_shard.py, per CI profile: the median of each class's recent nightly samples, refreshed by refresh_java_it_timings.py. The nightly keeps the live copy in the Actions cache; this checked-in copy is the fallback. classes is the slowest profile's value, for a profile with no measurements. model calibrates the shard estimate (ADR:2026-12-20-java-it-shard-counts-follow-a-time-budget-and-refreshed-timings).",
   "model": {
     "startup_seconds": 240.0,
     "parallel_overlap": 5.6

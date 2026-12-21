@@ -30,8 +30,8 @@ on:
         description: Pre-built integration-test runtime artifact name from integration-test-build
         required: true
         type: string
-      timings_sha:
-        description: Commit of ci/java-it-timing every profile of the run plans from; empty uses the checked-in timings
+      timings_key:
+        description: Actions cache key of the timings every profile of the run plans from; empty uses the checked-in timings
         required: false
         type: string
         default: ''
@@ -60,25 +60,30 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      # The caller pins one ci/java-it-timing commit for the run. A failed fetch fails the plan
+      # The caller pins one timings cache entry for the run. A failed restore fails the plan
       # rather than falling back, because a fallback in one profile only would split the run's
       # runners from different data and could exceed the cap.
-      - name: Fetch the run's timings
+      - name: Restore the run's timings
+        if: ${{ inputs.timings_key != '' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: .java-it-timings
+          key: ${{ inputs.timings_key }}
+          fail-on-cache-miss: true
+      - name: Check the run's timings
         env:
-          TIMINGS_SHA: ${{ inputs.timings_sha }}
+          TIMINGS_KEY: ${{ inputs.timings_key }}
         run: |
           timings="$RUNNER_TEMP/it-timings.json"
-          if [[ -z "$TIMINGS_SHA" ]]; then
-            echo "::warning::ci/java-it-timing unavailable; planning uses the checked-in timings."
+          if [[ -z "$TIMINGS_KEY" ]]; then
+            echo "::warning::No refreshed timings in the cache; planning uses the checked-in timings."
             exit 0
           fi
-          git fetch --depth=1 --no-tags origin "$TIMINGS_SHA"
-          git show "$TIMINGS_SHA:it-timings.json" > "$timings"
-          if jq -e '(.profiles | length > 0) and (.model | type == "object")' "$timings" >/dev/null; then
-            echo "Using ci/java-it-timing @ ${TIMINGS_SHA:0:10}"
+          if jq -e '(.profiles | length > 0) and (.model | type == "object")' .java-it-timings/it-timings.json >/dev/null; then
+            cp .java-it-timings/it-timings.json "$timings"
+            echo "Using timings cache entry $TIMINGS_KEY"
           else
-            rm -f "$timings"
-            echo "::warning::ci/java-it-timing @ ${TIMINGS_SHA:0:10} is malformed; planning uses the checked-in timings."
+            echo "::warning::Timings cache entry $TIMINGS_KEY is malformed; planning uses the checked-in timings."
           fi
       - name: Plan shards
         id: plan
