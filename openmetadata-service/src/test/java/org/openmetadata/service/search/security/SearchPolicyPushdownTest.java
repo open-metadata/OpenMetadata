@@ -7,15 +7,19 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilder;
 import org.openmetadata.service.search.elasticsearch.queries.ElasticQueryBuilderFactory;
@@ -260,6 +264,28 @@ class SearchPolicyPushdownTest {
 
     assertEquals(1, countOccurrences(json, FQN_PREFIX_STORED), json);
     assertEquals(1, countOccurrences(json, FQN_PREFIX_LOWER), json);
+    assertTrue(
+        prefixSiblingGroups(json).stream()
+            .anyMatch(
+                g -> !g.insideMustNot() && g.values().containsAll(List.of("Finance.", "finance."))),
+        "Stored and lowercased prefixes must be alternatives of one OR: " + json);
+  }
+
+  @Test
+  void vectorTargetDenyOnDomainExcludesSubdomainChunksByStoredAndLowercasedPrefix() {
+    String json = domainPrefixJson("Finance", true, Rule.Effect.DENY);
+
+    assertEquals(1, countOccurrences(json, FQN_PREFIX_STORED), json);
+    assertEquals(1, countOccurrences(json, FQN_PREFIX_LOWER), json);
+    List<PrefixGroup> groups = prefixSiblingGroups(json);
+    assertTrue(
+        groups.stream()
+            .anyMatch(
+                g -> g.insideMustNot() && g.values().containsAll(List.of("Finance.", "finance."))),
+        "Both prefixes must sit in the OR inside the negated clause: " + json);
+    assertTrue(
+        groups.stream().noneMatch(g -> !g.insideMustNot() && g.values().contains("Finance.")),
+        "The stored prefix must not be outside the negated clause: " + json);
   }
 
   @Test
@@ -278,6 +304,44 @@ class SearchPolicyPushdownTest {
   }
 
   private static String domainPrefixJson(String domainName, boolean vector) {
+    return domainPrefixJson(domainName, vector, Rule.Effect.ALLOW);
+  }
+
+  private record PrefixGroup(boolean insideMustNot, List<String> values) {}
+
+  private static List<PrefixGroup> prefixSiblingGroups(String json) {
+    List<PrefixGroup> groups = new ArrayList<>();
+    collectPrefixGroups(JsonUtils.readTree(json), false, groups);
+    return groups;
+  }
+
+  private static void collectPrefixGroups(
+      JsonNode node, boolean insideMustNot, List<PrefixGroup> out) {
+    if (node.isObject()) {
+      node.fields()
+          .forEachRemaining(
+              e -> {
+                boolean inside = insideMustNot || "must_not".equals(e.getKey());
+                if ("should".equals(e.getKey()) && e.getValue().isArray()) {
+                  List<String> values = new ArrayList<>();
+                  e.getValue()
+                      .forEach(
+                          c -> {
+                            JsonNode v = c.path("prefix").path("fullyQualifiedName").path("value");
+                            if (v.isTextual()) {
+                              values.add(v.asText());
+                            }
+                          });
+                  out.add(new PrefixGroup(inside, values));
+                }
+                collectPrefixGroups(e.getValue(), inside, out);
+              });
+    } else if (node.isArray()) {
+      node.forEach(c -> collectPrefixGroups(c, insideMustNot, out));
+    }
+  }
+
+  private static String domainPrefixJson(String domainName, boolean vector, Rule.Effect effect) {
     EntityReference domain =
         new EntityReference()
             .withId(UUID.randomUUID())
@@ -285,9 +349,11 @@ class SearchPolicyPushdownTest {
             .withName(domainName)
             .withFullyQualifiedName(domainName);
     SubjectContext subject =
-        subjectWithDomainAndRules(domain, List.of(rule(Rule.Effect.ALLOW, "hasDomain()")));
+        subjectWithDomainAndRules(domain, List.of(rule(effect, "hasDomain()")));
     SearchPolicyPushdown.Target target =
-        vector ? SearchPolicyPushdown.Target.VECTOR_INDEX : SearchPolicyPushdown.Target.ENTITY_INDEX;
+        vector
+            ? SearchPolicyPushdown.Target.VECTOR_INDEX
+            : SearchPolicyPushdown.Target.ENTITY_INDEX;
     RBACConditionEvaluator evaluator =
         new RBACConditionEvaluator(
             new OpenSearchQueryBuilderFactory(),
@@ -299,7 +365,7 @@ class SearchPolicyPushdownTest {
   }
 
   private static int countOccurrences(String haystack, String needle) {
-    return haystack.split(java.util.regex.Pattern.quote(needle), -1).length - 1;
+    return haystack.split(Pattern.quote(needle), -1).length - 1;
   }
 
   @Test

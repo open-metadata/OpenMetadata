@@ -437,6 +437,8 @@ public final class SearchPolicyPushdown implements PolicyPushdown<OMQueryBuilder
       domainEntityMatches.add(
           queryBuilderFactory.prefixQuery(FQN_FIELD, prefix.toLowerCase(Locale.ROOT)));
       // Chunk documents on the vector aliases keep fullyQualifiedName as written (no normalizer).
+      // The lowercased clause above stays because the same aliases also hold the normalized domain
+      // documents, which only that form matches.
       if (target == Target.VECTOR_INDEX && !prefix.equals(prefix.toLowerCase(Locale.ROOT))) {
         domainEntityMatches.add(queryBuilderFactory.prefixQuery(FQN_FIELD, prefix));
       }
