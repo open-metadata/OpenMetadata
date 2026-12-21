@@ -1462,19 +1462,14 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
 
     UUID pipelineId = pipeline.getId();
 
-    // Query entity_extension table for pipeline observability data
-    // The extension key pattern is: table.pipelineObservability.{pipelineFqn}
-    String extensionKey = "table.pipelineObservability." + pipelineFqn;
-
     List<TableObservabilityData> tableObservabilityList = new ArrayList<>();
 
     try {
       LOG.info(
           "Retrieving pipeline observability data for pipeline: {} ({})", pipelineId, pipelineFqn);
 
-      // Query entity_extension table for all entries that match the extension key
       List<CollectionDAO.ExtensionWithIdAndSchemaObject> records =
-          daoCollection.entityExtensionDAO().getExtensionsByPrefixBatch(extensionKey);
+          getObservabilityRecords(pipelineFqn);
 
       // Group records by table ID
       Map<UUID, List<CollectionDAO.ExtensionWithIdAndSchemaObject>> recordsByTableId =
@@ -1499,61 +1494,59 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
           List<org.openmetadata.schema.type.PipelineObservability> observabilityData =
               new ArrayList<>();
           for (CollectionDAO.ExtensionWithIdAndSchemaObject record : tableRecords) {
-            if (record.getExtension().equals(extensionKey)) {
-              org.openmetadata.schema.type.PipelineObservability observability =
-                  JsonUtils.readValue(
-                      record.getJson(), org.openmetadata.schema.type.PipelineObservability.class);
+            org.openmetadata.schema.type.PipelineObservability observability =
+                JsonUtils.readValue(
+                    record.getJson(), org.openmetadata.schema.type.PipelineObservability.class);
 
-              // Calculate and set average runtime
-              if (observability.getPipeline() != null) {
-                Double avgRuntime =
-                    calculateAverageRuntime(observability.getPipeline().getFullyQualifiedName());
-                observability.setAverageRunTime(avgRuntime);
+            // Calculate and set average runtime
+            if (observability.getPipeline() != null) {
+              Double avgRuntime =
+                  calculateAverageRuntime(observability.getPipeline().getFullyQualifiedName());
+              observability.setAverageRunTime(avgRuntime);
+            }
+
+            // Apply filters
+            boolean matchesFilter = true;
+
+            // Filter by status
+            if (status != null && !status.isEmpty() && observability.getLastRunStatus() != null) {
+              matchesFilter =
+                  observability.getLastRunStatus().value().equalsIgnoreCase(status.trim());
+            }
+
+            // Filter by service type
+            if (matchesFilter
+                && serviceType != null
+                && !serviceType.isEmpty()
+                && observability.getPipeline() != null) {
+              Pipeline relatedPipeline =
+                  findByName(observability.getPipeline().getFullyQualifiedName(), NON_DELETED);
+              if (relatedPipeline != null
+                  && relatedPipeline.getServiceType() != null
+                  && !relatedPipeline
+                      .getServiceType()
+                      .value()
+                      .equalsIgnoreCase(serviceType.trim())) {
+                matchesFilter = false;
               }
+            }
 
-              // Apply filters
-              boolean matchesFilter = true;
-
-              // Filter by status
-              if (status != null && !status.isEmpty() && observability.getLastRunStatus() != null) {
-                matchesFilter =
-                    observability.getLastRunStatus().value().equalsIgnoreCase(status.trim());
+            // Filter by time range (using lastRunTime)
+            if (matchesFilter && observability.getLastRunTime() != null) {
+              if (startTs != null && observability.getLastRunTime() < startTs) {
+                matchesFilter = false;
               }
-
-              // Filter by service type
-              if (matchesFilter
-                  && serviceType != null
-                  && !serviceType.isEmpty()
-                  && observability.getPipeline() != null) {
-                Pipeline relatedPipeline =
-                    findByName(observability.getPipeline().getFullyQualifiedName(), NON_DELETED);
-                if (relatedPipeline != null
-                    && relatedPipeline.getServiceType() != null
-                    && !relatedPipeline
-                        .getServiceType()
-                        .value()
-                        .equalsIgnoreCase(serviceType.trim())) {
-                  matchesFilter = false;
-                }
+              if (endTs != null && observability.getLastRunTime() > endTs) {
+                matchesFilter = false;
               }
+            }
 
-              // Filter by time range (using lastRunTime)
-              if (matchesFilter && observability.getLastRunTime() != null) {
-                if (startTs != null && observability.getLastRunTime() < startTs) {
-                  matchesFilter = false;
-                }
-                if (endTs != null && observability.getLastRunTime() > endTs) {
-                  matchesFilter = false;
-                }
-              }
-
-              // Add if matches all filters
-              if (matchesFilter) {
-                observabilityData.add(observability);
-                // Apply limit per table
-                if (observabilityData.size() >= limit) {
-                  break;
-                }
+            // Add if matches all filters
+            if (matchesFilter) {
+              observabilityData.add(observability);
+              // Apply limit per table
+              if (observabilityData.size() >= limit) {
+                break;
               }
             }
           }
@@ -2040,31 +2033,6 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
       LOG.warn(
           "Failed to calculate average runtime for pipeline {}: {}", pipelineFqn, e.getMessage());
       return null;
-    }
-  }
-
-  private int getImpactedAssetsCount(String pipelineFqn) {
-    if (nullOrEmpty(pipelineFqn)) {
-      return 0;
-    }
-
-    try {
-      String extensionKey = "table.pipelineObservability." + pipelineFqn;
-      List<CollectionDAO.ExtensionWithIdAndSchemaObject> records =
-          daoCollection.entityExtensionDAO().getExtensionsByPrefixBatch(extensionKey);
-
-      // Count unique table IDs
-      Set<String> uniqueTableIds = new HashSet<>();
-      for (CollectionDAO.ExtensionWithIdAndSchemaObject record : records) {
-        uniqueTableIds.add(record.getId());
-      }
-
-      return uniqueTableIds.size();
-
-    } catch (Exception e) {
-      LOG.error(
-          "Failed to get impacted assets count for pipeline '{}': {}", pipelineFqn, e.getMessage());
-      return 0;
     }
   }
 
@@ -2677,15 +2645,28 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     return "";
   }
 
+  /**
+   * Tables store one observability record per pipeline under the exact key {@code
+   * table.pipelineObservability.<pipelineFqn>}. An equality match uses the extension index on both
+   * engines; a LIKE prefix match cannot use it on PostgreSQL with a non-C collation and scans the
+   * whole entity_extension table, and also matches pipelines whose FQN extends this one.
+   */
+  private List<CollectionDAO.ExtensionWithIdAndSchemaObject> getObservabilityRecords(
+      String pipelineFqn) {
+    return daoCollection
+        .entityExtensionDAO()
+        .getAllWithExtension(
+            TableRepository.TABLE_PIPELINE_OBSERVABILITY_EXTENSION + "." + pipelineFqn);
+  }
+
   private List<String> getImpactedAssetsFqns(String pipelineFqn) {
     if (nullOrEmpty(pipelineFqn)) {
       return Collections.emptyList();
     }
 
     try {
-      String extensionKey = "table.pipelineObservability." + pipelineFqn;
       List<CollectionDAO.ExtensionWithIdAndSchemaObject> records =
-          daoCollection.entityExtensionDAO().getExtensionsByPrefixBatch(extensionKey);
+          getObservabilityRecords(pipelineFqn);
 
       // Get unique table IDs
       Set<String> uniqueTableIds = new HashSet<>();

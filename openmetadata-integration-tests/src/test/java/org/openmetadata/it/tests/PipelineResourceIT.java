@@ -1,5 +1,6 @@
 package org.openmetadata.it.tests;
 
+import static java.util.stream.Collectors.toMap;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -7,12 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -23,6 +28,7 @@ import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
+import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreatePipeline;
@@ -39,12 +45,15 @@ import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntitiesEdge;
 import org.openmetadata.schema.type.EntityHistory;
+import org.openmetadata.schema.type.PipelineObservability;
+import org.openmetadata.schema.type.PipelineSummary;
 import org.openmetadata.schema.type.Status;
 import org.openmetadata.schema.type.StatusType;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.type.Task;
 import org.openmetadata.schema.type.api.BulkOperationResult;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.models.ListParams;
 import org.openmetadata.sdk.models.ListResponse;
@@ -1423,6 +1432,51 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     assertNotNull(updatedPipeline.getPipelineStatus());
     assertEquals(StatusType.Successful, updatedPipeline.getPipelineStatus().getExecutionStatus());
     assertEquals(pipelineStatus.getTimestamp(), updatedPipeline.getPipelineStatus().getTimestamp());
+  }
+
+  /** A table observed by pipeline {@code x_10} is not an impacted asset of pipeline {@code x_1}. */
+  @Test
+  void get_pipelineSummaries_impactedAssetsMatchTheExactPipeline_200_OK(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
+    final String baseName = ns.prefix("observed");
+    final Pipeline observedPipeline = createPipelineNamed(service, baseName + "_10");
+    final Pipeline namesakePrefix = createPipelineNamed(service, baseName + "_1");
+    final DatabaseSchema schema =
+        DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+    final Table table = TableTestFactory.createSimple(ns, schema.getFullyQualifiedName());
+    client
+        .tables()
+        .addPipelineObservability(
+            table.getId(),
+            List.of(
+                new PipelineObservability().withPipeline(observedPipeline.getEntityReference())));
+
+    final String response =
+        client
+            .getHttpClient()
+            .executeForString(
+                HttpMethod.GET,
+                "/v1/pipelines/summary?limit=10&service="
+                    + URLEncoder.encode(service.getName(), StandardCharsets.UTF_8)
+                    + "&search="
+                    + URLEncoder.encode(baseName + "_1", StandardCharsets.UTF_8),
+                null);
+    final Map<String, Integer> impactedAssetsByPipeline =
+        JsonUtils.readValue(response, new TypeReference<ResultList<PipelineSummary>>() {})
+            .getData()
+            .stream()
+            .collect(
+                toMap(PipelineSummary::getPipelineName, PipelineSummary::getImpactedAssetsCount));
+
+    assertEquals(
+        Map.of(observedPipeline.getName(), 1, namesakePrefix.getName(), 0),
+        impactedAssetsByPipeline);
+  }
+
+  private Pipeline createPipelineNamed(PipelineService service, String name) {
+    return createEntity(
+        new CreatePipeline().withName(name).withService(service.getFullyQualifiedName()));
   }
 
   // ===================================================================

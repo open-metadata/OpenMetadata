@@ -1663,6 +1663,14 @@ public interface CollectionDAO {
     @SqlQuery(
         "SELECT id, extension, json, jsonschema "
             + "FROM entity_extension "
+            + "WHERE extension = :extension "
+            + "ORDER BY id")
+    @RegisterRowMapper(ExtensionWithIdAndSchemaRowMapper.class)
+    List<ExtensionWithIdAndSchemaObject> getAllWithExtension(@Bind("extension") String extension);
+
+    @SqlQuery(
+        "SELECT id, extension, json, jsonschema "
+            + "FROM entity_extension "
             + "WHERE extension LIKE :extension "
             + "ORDER BY id, extension")
     @RegisterRowMapper(ExtensionWithIdAndSchemaRowMapper.class)
