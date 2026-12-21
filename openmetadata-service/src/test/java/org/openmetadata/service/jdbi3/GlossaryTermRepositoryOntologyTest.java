@@ -268,10 +268,7 @@ class GlossaryTermRepositoryOntologyTest {
 
     var legacyPairedEdge =
         GlossaryTermRepository.toOntologySemanticEdge(
-            stored,
-            legacySwappedMetadata,
-            relationshipType("produces", "producedBy"),
-            true);
+            stored, legacySwappedMetadata, relationshipType("produces", "producedBy"), true);
     assertTrue(legacyPairedEdge.isPresent());
     assertEquals(authoredTarget, legacyPairedEdge.orElseThrow().getFrom());
     assertEquals(authoredSource, legacyPairedEdge.orElseThrow().getTo());
