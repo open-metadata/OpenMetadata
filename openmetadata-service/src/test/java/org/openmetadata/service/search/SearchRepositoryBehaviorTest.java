@@ -61,6 +61,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Predicate;
 import org.apache.commons.lang3.tuple.ImmutablePair;
 import org.apache.commons.lang3.tuple.Pair;
@@ -1915,21 +1916,28 @@ class SearchRepositoryBehaviorTest {
 
   /**
    * The domains and data products below a renamed domain have new names of their own; their chunks
-   * are written again on their lanes once the rename commits.
+   * are written again on their lanes once the rename commits, from the entities as the database
+   * reads them.
    */
   @Test
   void theDomainsBelowARenamedDomainHaveTheirChunksWrittenAgainOnceItCommits() throws Exception {
+    final VectorEmbeddingHandler handler = mock(VectorEmbeddingHandler.class);
+    setPrivateField(repository, "vectorEmbeddingHandler", handler);
     vectorSearchOn(repository);
-    setPrivateField(repository, "vectorEmbeddingHandler", mock(VectorEmbeddingHandler.class));
     final EntityLifecycleEventDispatcher dispatcher = mock(EntityLifecycleEventDispatcher.class);
     final UUID subDomain = UUID.randomUUID();
+    final EntityReference subDomainReference =
+        new EntityReference().withId(subDomain).withType(Entity.DOMAIN);
+    final EntityInterface<?> loaded = mockEntity(Entity.DOMAIN, subDomain, "finance.payroll");
+    final SearchRepository spied = spy(repository);
+    doReturn(List.of(loaded)).when(spied).loadForChunkRewrite(Entity.DOMAIN, List.of(subDomain));
 
     try (MockedStatic<EntityLifecycleEventDispatcher> dispatchers =
         mockStatic(EntityLifecycleEventDispatcher.class)) {
       dispatchers.when(EntityLifecycleEventDispatcher::getInstance).thenReturn(dispatcher);
       SearchRepository.beginSearchWriteDeferral();
       try {
-        repository.rewriteChunksOfRenamed(Entity.DOMAIN, List.of(subDomain));
+        spied.rewriteChunksOfRenamed(Entity.DOMAIN, List.of(subDomain));
         verifyNoInteractions(dispatcher);
         SearchRepository.drainSearchWriteDeferred()
             .forEach(SearchRepository.DeferredSearchWrite::run);
@@ -1938,11 +1946,14 @@ class SearchRepositoryBehaviorTest {
       }
     }
 
+    final ArgumentCaptor<Consumer<List<EntityReference>>> work =
+        ArgumentCaptor.forClass(Consumer.class);
     verify(dispatcher)
         .submitInEntityOrder(
-            eq(List.of(new EntityReference().withId(subDomain).withType(Entity.DOMAIN))),
-            eq("rewriteChunksOfRenamed"),
-            any());
+            eq(List.of(subDomainReference)), eq("rewriteChunksOfRenamed"), work.capture());
+    verifyNoInteractions(handler);
+    work.getValue().accept(List.of(subDomainReference));
+    verify(handler).updateEmbedding(loaded);
   }
 
   /** A rename whose refresh could not run is queued for the renamed entity, and replayed. */

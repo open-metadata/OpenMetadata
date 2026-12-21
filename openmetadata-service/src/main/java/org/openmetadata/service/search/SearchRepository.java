@@ -4280,7 +4280,7 @@ public class SearchRepository {
     }
   }
 
-  private static void submitChunkRewrites(
+  private void submitChunkRewrites(
       VectorEmbeddingHandler handler, String entityType, List<UUID> ids) {
     for (int start = 0; start < ids.size(); start += RENAMED_CHUNK_PAGE) {
       final List<EntityReference> page =
@@ -4292,10 +4292,14 @@ public class SearchRepository {
               page,
               "rewriteChunksOfRenamed",
               lane ->
-                  ChildChunkAccessRefresh.loadWithInheritedFields(
+                  loadForChunkRewrite(
                           entityType, lane.stream().map(EntityReference::getId).toList())
                       .forEach(handler::updateEmbedding));
     }
+  }
+
+  List<? extends EntityInterface<?>> loadForChunkRewrite(String entityType, List<UUID> ids) {
+    return ChildChunkAccessRefresh.loadWithInheritedFields(entityType, ids);
   }
 
   private ChildChunkAccessRefresh.Children domainDataProducts(String domainId) {
