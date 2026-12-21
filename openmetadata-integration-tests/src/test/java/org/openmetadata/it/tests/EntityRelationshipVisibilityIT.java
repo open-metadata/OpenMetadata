@@ -104,12 +104,14 @@ class EntityRelationshipVisibilityIT {
             RestrictedCallers.impersonating(ns, impersonated));
 
     List<Caller> unrestricted = List.of(RestrictedCallers.ordinary(ns), RestrictedCallers.admin());
-    whileSearchEnforced(
-        true,
-        () -> {
-          limited.forEach(caller -> assertRestricted(caller, f));
-          unrestricted.forEach(caller -> assertSeesEverything(caller, f));
-        });
+    for (boolean enforced : List.of(true, false)) {
+      whileSearchEnforced(
+          enforced,
+          () -> {
+            limited.forEach(caller -> assertRestricted(caller, f, enforced));
+            unrestricted.forEach(caller -> assertSeesEverything(caller, f));
+          });
+    }
   }
 
   @Test
@@ -118,12 +120,14 @@ class EntityRelationshipVisibilityIT {
     EntityReference owner = restricted.getEntityReference();
     Fixture f = fixture(ns, x -> x, create -> create.withOwners(List.of(owner)));
 
-    whileSearchEnforced(
-        true,
-        () -> {
-          assertRestricted(RestrictedCallers.of(restricted), f);
-          assertSeesEverything(RestrictedCallers.admin(), f);
-        });
+    for (boolean enforced : List.of(true, false)) {
+      whileSearchEnforced(
+          enforced,
+          () -> {
+            assertRestricted(RestrictedCallers.of(restricted), f, enforced);
+            assertSeesEverything(RestrictedCallers.admin(), f);
+          });
+    }
   }
 
   @Test
@@ -137,18 +141,19 @@ class EntityRelationshipVisibilityIT {
             create -> create.withDomains(List.of(other.getFullyQualifiedName())),
             create -> create.withDomains(List.of(own.getFullyQualifiedName())));
 
-    whileSearchEnforced(
-        true,
-        () -> {
-          assertRestricted(RestrictedCallers.of(restricted), f);
-          assertSeesEverything(RestrictedCallers.admin(), f);
-        });
+    for (boolean enforced : List.of(true, false)) {
+      whileSearchEnforced(
+          enforced,
+          () -> {
+            assertRestricted(RestrictedCallers.of(restricted), f, enforced);
+            assertSeesEverything(RestrictedCallers.admin(), f);
+          });
+    }
   }
 
   /**
-   * Tables the caller may not view sort ahead of those it may, so a page counted over every table
-   * of the schema would come back empty and a client paging up to the total would stop early. With
-   * Search enforced, the pages and the total count only the tables the caller may view. With it
+   * Tables the caller may not view sort ahead of those it may, so the test fails if the pages or
+   * the total count them. With Search enforced, the pages and the total count only the tables the caller may view. With it
    * off, the caller's search reaches every table, as {@code /v1/search/query} does: the total
    * counts them all, the tables it may not view are still left out, and paging up to the total
    * still reaches every table it may view.
@@ -255,7 +260,7 @@ class EntityRelationshipVisibilityIT {
   }
 
   /** The graph an admin gets, which shows the fixture is indexed and what the others are cut from. */
-  private void assertRestricted(Caller caller, Fixture f) {
+  private void assertRestricted(Caller caller, Fixture f, boolean searchEnforced) {
     String label = caller.label();
     Caller admin = RestrictedCallers.admin();
     for (String route : List.of("", "/Upstream", "/Downstream")) {
@@ -282,7 +287,9 @@ class EntityRelationshipVisibilityIT {
         .isEqualTo(edgesAmong(everything.path("data"), kept));
     assertThat(schema.path("paging").path("total").asInt())
         .as(label)
-        .isEqualTo(everything.path("paging").path("total").asInt() - f.deniedTables().size());
+        .isEqualTo(
+            everything.path("paging").path("total").asInt()
+                - (searchEnforced ? f.deniedTables().size() : 0));
     assertNothingDeniedIsNamed(label, schema, f);
   }
 

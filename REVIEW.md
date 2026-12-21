@@ -141,8 +141,8 @@ self-review. They answer "is the change worth it?", which the per-finding list d
   - totals: compute `total` after RBAC filtering, or it reveals how many hits were hidden. That
     includes counts a separate query computes, and the entity-count pages those counts describe are
     cut from the same filtered set, so those pages and their counts agree. A paged search puts the
-    caller's search access in its query (`AccessScope.forUser`), so the offset, the page and the
-    total count the same rows; a total cut page by page changes between pages and ends paging early;
+    caller's search access in its query (`AccessScope.forUser`, which follows the Search
+    enforcement setting), so the offset, the page and the total count the same rows; a total cut page by page changes between pages and ends paging early;
   - background jobs: `ImpersonationContext` is a thread-local and is not copied into jobs.
 - **A returned document is decided by what it names, not only by whether it may be returned.** A
   search hit, lineage node or other stored document can carry other assets inside it: an
