@@ -35,8 +35,6 @@ class DatabricksQueryParserSource(QueryParserSource, ABC):
     Databricks base for Usage and Lineage
     """
 
-    filters: str
-
     @classmethod
     def create(cls, config_dict, metadata: OpenMetadata, pipeline_name: str | None = None):
         """Create class instance"""
@@ -45,20 +43,6 @@ class DatabricksQueryParserSource(QueryParserSource, ABC):
         if not isinstance(connection, DatabricksConnection):
             raise InvalidSourceException(f"Expected DatabricksConnection, but got {connection}")
         return cls(config, metadata)
-
-    def get_sql_statement(self, start_time, end_time):
-        """
-        returns sql statement to fetch query logs.
-
-        Override if we have specific parameters
-        """
-        return self.sql_stmt.format(
-            start_time=start_time,
-            end_time=end_time,
-            filters=self.get_filters(),
-            result_limit=self.source_config.resultLimit,  # pyright: ignore[reportAttributeAccessIssue]
-            query_history=self.service_connection.queryHistoryTable,
-        )
 
     def get_table_query(self) -> Iterator[TableQuery]:
         """
