@@ -38,6 +38,7 @@ export const useAppConfigurations = () => {
   const { setSavedLineageConfig } = useLineageStore();
   const initNLP = useSearchStore((state) => state.initNLP);
   const setNLPActive = useSearchStore((state) => state.setNLPActive);
+  const isNLPEnabled = useSearchStore((state) => state.isNLPEnabled);
   const userName = useApplicationStore((state) => state.currentUser?.name);
   // A selector, not useCurrentUserPreferences: the app shells call this hook,
   // and the whole-store subscription would re-render them on every preference
@@ -52,11 +53,11 @@ export const useAppConfigurations = () => {
     }
   }, [currentUserId, initNLP]);
 
+  // A saved "on" outlives the server setting; restoring it while the server
+  // has natural-language search off would show AI suggestions with no toggle.
   useEffect(() => {
-    if (savedNLPActive !== undefined) {
-      setNLPActive(savedNLPActive);
-    }
-  }, [savedNLPActive, setNLPActive]);
+    setNLPActive(isNLPEnabled && savedNLPActive === true);
+  }, [isNLPEnabled, savedNLPActive, setNLPActive]);
 
   useEffect(() => {
     if (!currentUserId) {

@@ -100,6 +100,9 @@ class SupersetAPISource(SupersetSourceMixin):
             dashboard_request = CreateDashboardRequest(
                 name=EntityName(str(dashboard_details.id)),
                 displayName=dashboard_details.dashboard_title,
+                # Superset 7+ returns description on the dashboard API;
+                # older versions omit it and ingest without one.
+                description=Markdown(dashboard_details.description) if dashboard_details.description else None,
                 sourceUrl=SourceUrl(f"{clean_uri(self.service_connection.hostPort)}{dashboard_details.url}"),
                 charts=[
                     FullyQualifiedEntityName(
