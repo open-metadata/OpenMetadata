@@ -15,6 +15,7 @@ package org.openmetadata.operator.controller;
 
 import io.fabric8.kubernetes.api.model.Pod;
 import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientException;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
 import io.javaoperatorsdk.operator.api.reconciler.ControllerConfiguration;
 import io.javaoperatorsdk.operator.api.reconciler.ErrorStatusUpdateControl;
@@ -169,21 +170,21 @@ public class OMJobReconciler implements Reconciler<OMJobResource> {
     if (existingMainPod.isPresent()) {
       result = adoptMainPod(omJob, existingMainPod.get());
     } else if (isPastStartingDeadline(omJob, Instant.now())) {
-      result = failMissedStartDeadline(omJob);
+      result = failMissedStartDeadlineUnlessStarted(omJob);
     } else {
       result = startMainPod(omJob);
     }
     return result;
   }
 
-  private UpdateControl<OMJobResource> adoptMainPod(OMJobResource omJob, Pod mainPod) {
+  private UpdateControl<OMJobResource> adoptMainPod(final OMJobResource omJob, final Pod mainPod) {
     LOG.info("Main pod already exists, transitioning to RUNNING");
     omJob.getStatus().transitionTo(OMJobPhase.RUNNING, "Main pod found");
     omJob.getStatus().setMainPodName(mainPod.getMetadata().getName());
     return UpdateControl.patchStatus(omJob).rescheduleAfter(pollingInterval);
   }
 
-  private UpdateControl<OMJobResource> startMainPod(OMJobResource omJob) {
+  private UpdateControl<OMJobResource> startMainPod(final OMJobResource omJob) {
     UpdateControl<OMJobResource> result;
     try {
       // Create main pod (idempotent operation - returns existing pod if it exists)
@@ -212,11 +213,34 @@ public class OMJobReconciler implements Reconciler<OMJobResource> {
   }
 
   /**
+   * The label lookup reads a failed request as "no pod", so an OMJob whose main pod was created
+   * just before an operator restart could look unstarted. Before failing it, look the main pod up
+   * by the name it is always created with, and retry later if Kubernetes can't answer.
+   */
+  private UpdateControl<OMJobResource> failMissedStartDeadlineUnlessStarted(
+      final OMJobResource omJob) {
+    UpdateControl<OMJobResource> result;
+    try {
+      final Optional<Pod> mainPod = podManager.findMainPodByName(omJob);
+      result =
+          mainPod.isPresent() ? adoptMainPod(omJob, mainPod.get()) : failMissedStartDeadline(omJob);
+    } catch (KubernetesClientException e) {
+      LOG.warn(
+          "OMJob {} is past its starting deadline, but its main pod could not be looked up;"
+              + " retrying",
+          omJob.getMetadata().getName(),
+          e);
+      result = UpdateControl.<OMJobResource>noUpdate().rescheduleAfter(pollingInterval);
+    }
+    return result;
+  }
+
+  /**
    * After an operator outage every OMJob created meanwhile would start at once, hours late and
    * mostly redundant. One first handled past its deadline fails without creating any pod, the
    * exit handler included, so recovery does not become a burst of pods either.
    */
-  private UpdateControl<OMJobResource> failMissedStartDeadline(OMJobResource omJob) {
+  private UpdateControl<OMJobResource> failMissedStartDeadline(final OMJobResource omJob) {
     final String message =
         String.format(
             MESSAGE_MISSED_START_DEADLINE,

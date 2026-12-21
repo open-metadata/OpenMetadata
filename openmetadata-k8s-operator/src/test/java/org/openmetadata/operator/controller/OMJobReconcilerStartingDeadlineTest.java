@@ -21,9 +21,13 @@ import static org.openmetadata.operator.controller.OMJobReconciler.REASON_MISSED
 import static org.openmetadata.operator.fixtures.ServerShapedOMJobs.NAMESPACE;
 import static org.openmetadata.operator.fixtures.ServerShapedOMJobs.serverShapedOMJob;
 
+import io.fabric8.kubernetes.client.ConfigBuilder;
+import io.fabric8.kubernetes.client.KubernetesClient;
+import io.fabric8.kubernetes.client.KubernetesClientBuilder;
 import io.javaoperatorsdk.operator.api.reconciler.Context;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -122,6 +126,54 @@ class OMJobReconcilerStartingDeadlineTest {
 
     assertEquals(OMJobPhase.RUNNING, omJob.getStatus().getPhase());
     assertEquals(List.of(), kubernetes.events(NAMESPACE, REASON_MISSED_START_DEADLINE));
+  }
+
+  @Test
+  void lateOMJobWhoseUnlabelledMainPodExistsKeepsRunning() {
+    final OMJobResource omJob = pendingOMJob(DEADLINE_SECONDS, Instant.now().minusSeconds(3600));
+    final String podName =
+        new PodManager(kubernetes.client()).createMainPod(omJob).getMetadata().getName();
+    kubernetes
+        .client()
+        .pods()
+        .inNamespace(NAMESPACE)
+        .withName(podName)
+        .edit(
+            pod -> {
+              pod.getMetadata().setLabels(Map.of());
+              return pod;
+            });
+
+    reconciler.reconcile(omJob, context);
+
+    assertEquals(OMJobPhase.RUNNING, omJob.getStatus().getPhase());
+    assertEquals(podName, omJob.getStatus().getMainPodName());
+  }
+
+  @Test
+  @SuppressWarnings("unchecked")
+  void lateOMJobIsRetriedWhenItsPodsCannotBeLookedUp() {
+    final OMJobResource omJob = pendingOMJob(DEADLINE_SECONDS, Instant.now().minusSeconds(3600));
+    final OMJobPhase phaseBefore = omJob.getStatus() == null ? null : omJob.getStatus().getPhase();
+    try (KubernetesClient unreachable =
+        new KubernetesClientBuilder()
+            .withConfig(
+                new ConfigBuilder()
+                    .withMasterUrl("http://127.0.0.1:1")
+                    .withRequestTimeout(500)
+                    .withConnectionTimeout(500)
+                    .withRequestRetryBackoffLimit(0)
+                    .build())
+            .build()) {
+      final Context<OMJobResource> unreachableContext = mock(Context.class);
+      when(unreachableContext.getClient()).thenReturn(unreachable);
+
+      new OMJobReconciler(new OperatorConfig()).reconcile(omJob, unreachableContext);
+    }
+
+    assertTrue(
+        omJob.getStatus() == null || omJob.getStatus().getPhase() != OMJobPhase.FAILED,
+        "an OMJob whose pods could not be looked up is retried, not failed: was " + phaseBefore);
   }
 
   @Test

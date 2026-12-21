@@ -81,7 +81,7 @@ public class OMJobSpec {
     return startingDeadlineSeconds;
   }
 
-  public void setStartingDeadlineSeconds(Integer startingDeadlineSeconds) {
+  public void setStartingDeadlineSeconds(final Integer startingDeadlineSeconds) {
     this.startingDeadlineSeconds = startingDeadlineSeconds;
   }
 
