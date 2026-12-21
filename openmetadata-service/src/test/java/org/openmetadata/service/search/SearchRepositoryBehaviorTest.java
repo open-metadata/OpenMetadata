@@ -1341,6 +1341,39 @@ class SearchRepositoryBehaviorTest {
     return fields.stream().map(FieldChange::getName).toList();
   }
 
+  /**
+   * A database error while checking one table of a bulk flush for test cases must not drop the
+   * tables after it: they are still refreshed, and the failed one is queued for a retry.
+   */
+  @Test
+  void aFailedTestCaseCheckInABulkFlushLeavesTheRestOfTheBatchRefreshed() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final UUID failingId = UUID.randomUUID();
+    final UUID otherId = UUID.randomUUID();
+    final EntityInterface<?> failing = mockEntity(Entity.TABLE, failingId, "orders");
+    final EntityInterface<?> other = mockEntity(Entity.TABLE, otherId, "payments");
+    final ChangeDescription columnTags =
+        changeDescription(
+            List.of(), List.of(new FieldChange().withName("columns.id.tags")), List.of());
+    when(failing.getChangeDescription()).thenReturn(columnTags);
+    when(other.getChangeDescription()).thenReturn(columnTags);
+    final SearchRepository spied = spy(repository);
+    doThrow(new IllegalStateException("connection lost")).when(spied).tableHasTestCases(failingId);
+    doReturn(true).when(spied).tableHasTestCases(otherId);
+    doNothing().when(spied).queueDependentChunkAccessRetry(any(), any());
+
+    spied.propagateEntitiesAfterBulkFlush(List.of(failing, other));
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(otherId.toString(), scheduled.getValue().children().getFirst().parentId());
+    verify(spied).queueDependentChunkAccessRetry(eq(failing), any(IllegalStateException.class));
+    verify(spied, never()).queueDependentChunkAccessRetry(eq(other), any());
+  }
+
   /** A table without test cases has no test-case chunks to refresh, so none are listed. */
   @Test
   void aColumnTagChangeOfATableWithoutTestCasesSchedulesNothing() throws Exception {

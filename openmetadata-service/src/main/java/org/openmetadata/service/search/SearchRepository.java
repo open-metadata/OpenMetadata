@@ -3145,7 +3145,7 @@ public class SearchRepository {
     }
   }
 
-  private void propagateEntitiesAfterBulkFlush(Iterable<EntityInterface<?>> entities) {
+  void propagateEntitiesAfterBulkFlush(Iterable<EntityInterface<?>> entities) {
     int candidates = 0;
     int propagated = 0;
     long startTime = System.currentTimeMillis();
@@ -3164,7 +3164,7 @@ public class SearchRepository {
           !isNullOrEmptyChangeDescription(incrementalChangeDescription)
               ? incrementalChangeDescription
               : entity.getChangeDescription();
-      refreshDependentChunkAccess(entityType, entity, changeDescription);
+      refreshDependentChunkAccessOrRetry(entityType, entity, changeDescription);
 
       if (!requiresPropagation(changeDescription, entityType, entity)) {
         continue;
@@ -3191,6 +3191,26 @@ public class SearchRepository {
           propagated,
           System.currentTimeMillis() - startTime);
     }
+  }
+
+  // One entity's failed check, such as a database error reading its test cases, must not end the
+  // batch: the entities after it still propagate, and this one is replayed from the retry queue.
+  private void refreshDependentChunkAccessOrRetry(
+      String entityType, EntityInterface<?> entity, ChangeDescription changeDescription) {
+    try {
+      refreshDependentChunkAccess(entityType, entity, changeDescription);
+    } catch (Exception e) {
+      LOG.error(
+          "Could not refresh the dependent chunks of entity {} of type {}; queued for retry",
+          entity.getId(),
+          entityType,
+          e);
+      queueDependentChunkAccessRetry(entity, e);
+    }
+  }
+
+  void queueDependentChunkAccessRetry(EntityInterface<?> entity, Exception failure) {
+    enqueueEntityRetry(entity, "refreshDependentChunkAccess", failure);
   }
 
   /**
