@@ -104,6 +104,7 @@ import TaskActionCommentModal from './TaskActionCommentModal';
 import TaskActivityTimeline from './TaskActivityTimeline';
 import TaskAgentEvidence from './TaskAgentEvidence';
 import TaskAssetCard from './TaskAssetCard';
+import { isNewerTask } from '../../../../../utils/TaskListPureUtils';
 import TaskDetailHeader from './TaskDetailHeader';
 import TaskDetailSkeleton from './TaskDetailSkeleton';
 import TaskDetailSummary from './TaskDetailSummary';
@@ -484,6 +485,16 @@ const TaskDetailPanel: React.FC<TaskDetailPanelProps> = ({
   useEffect(() => {
     loadTask();
   }, [loadTask]);
+
+  // Another surface can change the task while it is open here (the incident
+  // page header assigns or acknowledges it). A newer copy handed in reloads the
+  // full record, so the actions shown match the workflow's stage.
+  const hasNewerFallback = isNewerTask(fallbackTask, loadedTask);
+  useEffect(() => {
+    if (hasNewerFallback && !isSyncingTransitions) {
+      loadTask();
+    }
+  }, [hasNewerFallback, isSyncingTransitions, loadTask]);
 
   // The endpoint evaluates policy conditions (isTaskFiler) against this task, so
   // a requester who is also an assignee resolves false on their own request.

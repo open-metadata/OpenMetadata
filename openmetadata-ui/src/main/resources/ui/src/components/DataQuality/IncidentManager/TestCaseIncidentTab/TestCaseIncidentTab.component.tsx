@@ -16,6 +16,7 @@ import {
   Check,
   TotalOccurrences,
 } from '@openmetadata/ui-core-components/icons';
+import { AxiosError } from 'axios';
 import classNames from 'classnames';
 import { first, isEmpty } from 'lodash';
 import {
@@ -243,8 +244,9 @@ const TestCaseIncidentTab = () => {
       if (latest) {
         addStatuses([latest]);
       }
-    } catch {
-      // The header keeps its last status; the panel already shows the change.
+    } catch (error) {
+      // The header keeps its last status, so say the change did not reach it.
+      showErrorToast(error as AxiosError);
     }
   };
 

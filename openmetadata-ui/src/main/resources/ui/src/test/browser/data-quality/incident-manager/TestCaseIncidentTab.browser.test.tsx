@@ -171,6 +171,7 @@ const serveIncidentTransitions = (tasks: TaskServer) => {
       const task = {
         ...current,
         status: transition?.targetTaskStatus ?? current.status,
+        updatedAt: (current.updatedAt ?? 0) + 1,
         availableTransitions: [],
       };
       tasks.add(task);
@@ -328,6 +329,58 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
     await expect
       .element(page.getByTestId(`inbox-task-${STATE_ID}`))
       .toBeVisible();
+  });
+
+  test('an Ack from the page header reaches the open task panel', async () => {
+    let bodies: ResolveTask[] = [];
+    const newStatus = statusRecord(0, TestCaseResolutionStatusTypes.New);
+    const ackStatus = statusRecord(1, TestCaseResolutionStatusTypes.ACK);
+    await openIncidentTab((server) => {
+      bodies = serveIncidentTransitions(server);
+      worker.use(
+        http.get(
+          '/api/v1/dataQuality/testCases/testCaseIncidentStatus/stateId/:stateId',
+          () => {
+            const statuses = bodies.length
+              ? [ackStatus, newStatus]
+              : [newStatus];
+
+            return HttpResponse.json({
+              data: statuses,
+              paging: { total: statuses.length },
+            });
+          }
+        )
+      );
+    });
+
+    await expect
+      .element(panel().getByTestId('task-transition-ack'))
+      .toBeVisible();
+
+    // The status modal lists users for its assignee picker.
+    worker.use(
+      http.get('/api/v1/users', () =>
+        HttpResponse.json({ data: [], paging: { total: 0 } })
+      )
+    );
+    await userEvent.click(page.getByTestId('edit-resolution-icon'));
+    await userEvent.click(
+      page.getByTestId('test-case-resolution-status-type').getByRole('button')
+    );
+    await userEvent.click(
+      page.getByRole('option', { name: 'Ack', exact: true })
+    );
+    await userEvent.click(page.getByRole('button', { name: 'Save' }));
+
+    await expect.poll(() => bodies).toHaveLength(1);
+    expect(bodies[0]).toMatchObject({ transitionId: 'ack' });
+    await expect
+      .element(page.getByTestId(`${TEST_CASE.name}-status`))
+      .toHaveTextContent('Ack');
+    await expect
+      .element(panel().getByTestId('task-transition-ack'))
+      .not.toBeInTheDocument();
   });
 
   test('the resolved incident stays selected when the closed list is already loaded', async () => {

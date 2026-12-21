@@ -28,3 +28,9 @@ export const taskToSelect = (
 
   return keepsSelection ? undefined : taskList[0];
 };
+
+/** True when `candidate` is a later write of the task than `current`. */
+export const isNewerTask = (
+  candidate: Task | undefined,
+  current: Task | undefined
+): boolean => (candidate?.updatedAt ?? 0) > (current?.updatedAt ?? 0);

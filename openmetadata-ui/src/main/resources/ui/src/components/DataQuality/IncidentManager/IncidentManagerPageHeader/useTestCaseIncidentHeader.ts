@@ -143,7 +143,8 @@ export const useTestCaseIncidentHeader = ({
   const { fetchUpdatedTask } = useFeedActions();
   const incidentTaskId = incidentTask?.id;
   const incidentStateId = getIncidentStateId(incidentTask ?? undefined);
-  // Read only: the incident tab's task view loads the history.
+  // Read only: the history reaches this cache through addStatuses, from this
+  // hook's own transitions and the incident tab's.
   const { statuses: testCaseResolutionStatus, addStatuses } =
     useIncidentHistory(incidentStateId, false);
 
