@@ -137,17 +137,19 @@ def test_maps_source_column_to_looker_field(looker_source: LookerSource) -> None
     ]
 
 
+@pytest.mark.parametrize("group_type", ["type: time", ""], ids=["typed", "untyped"])
 @pytest.mark.parametrize("reference", ["${published_date}", "${published_date::date}"])
 def test_time_group_and_dimension_with_the_same_name_have_distinct_columns(
     looker_source: LookerSource,
     reference: str,
+    group_type: str,
 ) -> None:
     view = _parse_view(
         f"""
 view: orders {{
   dimension: published {{ type: date sql: {reference} ;; }}
   dimension_group: published {{
-    type: time
+    {group_type}
     timeframes: [date, month]
     sql: ${{TABLE}}.published_at ;;
   }}

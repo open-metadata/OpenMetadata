@@ -1,7 +1,7 @@
 # Looker time groups use generated field names for columns and lineage
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-01 (initial) · v2 2026-12-21 (lineage matches field names only; typed references)
+- **Revisions:** v1 2026-12-01 (initial) · v2 2026-12-21 (lineage matches field names only; typed references; untyped groups are time groups)
 - **Deciders:** Looker connector contributors (open-metadata/OpenMetadata#39496)
 - **Guard:** `ingestion/tests/unit/topology/dashboard/test_looker_column_lineage.py`,
   `ingestion/tests/unit/topology/dashboard/test_looker_measures.py`
@@ -39,3 +39,7 @@ the view → Explore edge.
   `DashboardServiceSource._get_data_model_column_fqn` is unchanged for other connectors.
 - A typed reference `${field::date}` resolves to `field`, the same as `${field}`, for both view
   column lineage and measure references.
+- A dimension group without `type` is expanded as a time group. Looker's reference lists `time`,
+  `duration` and `custom_calendar` without stating a default; duration and custom-calendar groups
+  cannot work without their own parameters (`sql_start`/`sql_end`, `based_on_calendar`), so `time` is
+  the only reading that produces valid fields. A refinement that omits `type` keeps its base group's.

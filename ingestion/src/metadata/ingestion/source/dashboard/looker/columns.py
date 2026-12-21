@@ -169,7 +169,8 @@ def _(model: LookmlModelExplore) -> list[LookmlModelExploreField]:
 def _(model: LookMlView) -> list[LookMlField]:
     fields = list(model.dimensions or [])
     for group in model.dimension_groups or []:
-        if group.type != "time":
+        # Duration and custom-calendar groups need their own parameters, so an untyped group is a time group.
+        if group.type not in (None, "time"):
             fields.append(group)
             continue
         for timeframe in dict.fromkeys(group.timeframes or DEFAULT_TIMEFRAMES):
