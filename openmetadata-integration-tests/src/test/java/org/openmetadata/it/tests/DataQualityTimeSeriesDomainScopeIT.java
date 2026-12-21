@@ -27,7 +27,6 @@ import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceAccessMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
-import org.openmetadata.it.bootstrap.SharedEntities;
 import org.openmetadata.it.util.RbacPreferencesFixture;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.SharedResourceLocks;
@@ -37,6 +36,8 @@ import org.openmetadata.schema.api.data.CreateDatabase;
 import org.openmetadata.schema.api.data.CreateDatabaseSchema;
 import org.openmetadata.schema.api.data.CreateTable;
 import org.openmetadata.schema.api.domains.CreateDomain;
+import org.openmetadata.schema.api.services.CreateDatabaseService;
+import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.api.teams.CreateTeam;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestCase;
@@ -47,9 +48,12 @@ import org.openmetadata.schema.entity.data.Database;
 import org.openmetadata.schema.entity.data.DatabaseSchema;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.domains.Domain;
+import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.Team;
 import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.schema.services.connections.database.MysqlConnection;
+import org.openmetadata.schema.services.connections.database.common.basicAuth;
 import org.openmetadata.schema.tests.TestCase;
 import org.openmetadata.schema.tests.TestDefinition;
 import org.openmetadata.schema.tests.TestPlatform;
@@ -431,18 +435,38 @@ public class DataQualityTimeSeriesDomainScopeIT {
   }
 
   /**
-   * Creating a test case creates a test suite named after the table's FQN, so the database and
-   * schema get short names to keep that name inside its column.
+   * Creating a test case creates a test suite named after the table's FQN, so the service,
+   * database and schema get short names to keep that name inside its column.
    */
   private DatabaseSchema createShortNamedSchema(
       final OpenMetadataClient admin, final String prefix, final Deque<Runnable> cleanup) {
+    final DatabaseService service =
+        admin
+            .databaseServices()
+            .create(
+                new CreateDatabaseService()
+                    .withName(prefix + "_svc")
+                    .withServiceType(CreateDatabaseService.DatabaseServiceType.Mysql)
+                    .withConnection(
+                        new DatabaseConnection()
+                            .withConfig(
+                                new MysqlConnection()
+                                    .withHostPort("localhost:3306")
+                                    .withUsername("test")
+                                    .withAuthType(new basicAuth().withPassword("test")))));
+    cleanup.push(
+        () ->
+            admin
+                .databaseServices()
+                .delete(
+                    service.getId().toString(), Map.of("recursive", "true", "hardDelete", "true")));
     final Database database =
         admin
             .databases()
             .create(
                 new CreateDatabase()
                     .withName(prefix + "_db")
-                    .withService(SharedEntities.get().MYSQL_SERVICE.getFullyQualifiedName()));
+                    .withService(service.getFullyQualifiedName()));
     cleanup.push(
         () ->
             admin
