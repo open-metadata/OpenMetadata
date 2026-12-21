@@ -1,4 +1,4 @@
-package org.openmetadata.service.jdbi3;
+package org.openmetadata.it.tests.ontology;
 
 import java.net.URI;
 import java.util.UUID;
@@ -14,6 +14,8 @@ import org.openmetadata.schema.type.TaskResolution;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.ontology.OntologyReview;
 
 /**
@@ -21,8 +23,8 @@ import org.openmetadata.service.ontology.OntologyReview;
  * stores one: {@code about} lives in a relationship row, not in the task JSON. Every row is the
  * fixture's own, under the ontology name it is given.
  */
-record OntologyReviewFixture(TaskRepository tasks, Task task, UUID ontologyId) {
-  static OntologyReviewFixture create(
+public record OntologyReviewFixture(TaskRepository tasks, Task task, UUID ontologyId) {
+  public static OntologyReviewFixture create(
       TaskRepository tasks, String ontologyName, UUID workflowDefinitionId) {
     UUID taskId = UUID.randomUUID();
     String name = "Review" + taskId;
@@ -82,7 +84,7 @@ record OntologyReviewFixture(TaskRepository tasks, Task task, UUID ontologyId) {
     return new OntologyReviewFixture(tasks, task, root.getId());
   }
 
-  Task cancel() {
+  public Task cancel() {
     return tasks
         .update(
             null,
@@ -95,7 +97,7 @@ record OntologyReviewFixture(TaskRepository tasks, Task task, UUID ontologyId) {
   }
 
   /** Deletes every row {@link #create} stored, so the live database keeps none of them. */
-  void delete() {
+  public void delete() {
     CollectionDAO dao = Entity.getCollectionDAO();
     UUID releaseId = task.getAbout().getId();
     dao.relationshipDAO()
@@ -111,11 +113,11 @@ record OntologyReviewFixture(TaskRepository tasks, Task task, UUID ontologyId) {
     dao.ontologyEntityDAO().delete(dao.ontologyEntityDAO().getTableName(), ontologyId);
   }
 
-  OntologyRelease definition() {
+  public OntologyRelease definition() {
     return Entity.getCollectionDAO().ontologyReleaseDAO().findEntityById(task.getAbout().getId());
   }
 
-  Task storedTask() {
+  public Task storedTask() {
     return Entity.getCollectionDAO().taskDAO().findEntityById(task.getId());
   }
 }

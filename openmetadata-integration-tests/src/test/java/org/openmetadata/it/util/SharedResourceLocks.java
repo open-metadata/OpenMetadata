@@ -12,10 +12,6 @@ public final class SharedResourceLocks {
   public static final String TABLE_COLUMN_CUSTOM_PROPERTIES = "customProperties:tableColumn";
   public static final String TOPIC_FIELD_CUSTOM_PROPERTIES = "customProperties:topicField";
 
-  /** The 2.1.0 custom-property reference migration scans the whole shared database. */
-  public static final String CUSTOM_PROPERTY_REFERENCE_MIGRATION =
-      "migration:customPropertyReferences";
-
   /**
    * Native-ontology imports and the hard deletes that clean them up deadlock one another on
    * MySQL's shared definition tables when they overlap, more often than the deadlock retry absorbs.
@@ -40,21 +36,11 @@ public final class SharedResourceLocks {
   /** An alert reconcile round repairs the job and trigger of every alert on the server. */
   public static final String ALERT_RECONCILER = "alertReconciler";
 
-  /**
-   * The 2.1.0 webhook secrets data steps rewrite every alert, user and team row in legacy form, and
-   * encrypt again the endpoint of every alert, also one the server stored encrypted. A class whose
-   * alerts send while it runs holds this for reading.
-   */
-  public static final String WEBHOOK_SECRETS_MIGRATION = "migration:webhookSecrets";
-
   /** The shared Data Insights snapshot streams, their aliases and the capture checkpoints. */
   public static final String DATA_INSIGHTS_STREAMS = "dataInsightsStreams";
 
   /** Whether MCP answers at all: the MCP app and the MCP configuration setting. */
   public static final String MCP_AVAILABILITY = "mcpAvailability";
-
-  /** The policies attached to the seeded DataSteward role. */
-  public static final String DATA_STEWARD_ROLE_POLICIES = "role:DataSteward:policies";
 
   /** The seeded Data Consumer SPARQL grant and the latest RdfIndexApp run that gate agent SPARQL. */
   public static final String RDF_AGENT_SPARQL_ACCESS = "rdfAgentSparqlAccess";

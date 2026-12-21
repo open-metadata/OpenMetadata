@@ -2,6 +2,11 @@ package org.openmetadata.it.tests.alerts;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.openmetadata.it.tests.alerts.WebhookSecretsMigrationIT.ALERTS;
+import static org.openmetadata.it.tests.alerts.WebhookSecretsMigrationIT.readJson;
+import static org.openmetadata.it.tests.alerts.WebhookSecretsMigrationIT.runAlertStep;
+import static org.openmetadata.it.tests.alerts.WebhookSecretsMigrationIT.withMigrationTables;
+import static org.openmetadata.it.tests.alerts.WebhookSecretsMigrationIT.writeJson;
 import static org.openmetadata.schema.entity.events.SubscriptionDestination.SubscriptionType.WEBHOOK;
 
 import java.net.URLDecoder;
@@ -10,13 +15,12 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import org.junit.jupiter.api.Tag;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.openmetadata.common.utils.CommonUtil;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.TestLane;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
@@ -27,17 +31,15 @@ import org.openmetadata.schema.entity.events.ArgumentsInput;
 import org.openmetadata.schema.entity.events.Effect;
 import org.openmetadata.schema.entity.events.EventSubscription;
 import org.openmetadata.schema.entity.events.SubscriptionDestination;
+import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.fernet.Fernet;
-import org.openmetadata.service.jdbi3.locator.ConnectionType;
-import org.openmetadata.service.migration.utils.v210.WebhookSecretsMigration;
 
 /**
- * Webhook credentials stored before the 2.1.0 data step keep sending after it. The step rewrites
- * every alert row on the server still in legacy form, and other tests write such rows behind the
- * server to test how an edit treats them, so it cannot run beside them.
+ * Webhook credentials stored before the 2.1.0 data step keep sending after it. The step runs on a
+ * scratch copy of this test's alert row, and the row it writes goes back to the server, which sends
+ * from it.
  */
-@Tag(TestLane.SERIAL)
 @ExtendWith(TestNamespaceExtension.class)
 class WebhookSecretsUpgradeKeepsSendingIT {
   private static final String TABLE_FQN = "golden_service.golden_db.golden_schema.orders";
@@ -83,10 +85,8 @@ class WebhookSecretsUpgradeKeepsSendingIT {
                           receiver,
                           Fernet.getInstance().encrypt(uniqueClientId()),
                           Fernet.getInstance().encrypt(OLD_CLIENT_SECRET)))));
-      AlertFixtures.writeBehindTheServer(alert);
 
-      runTheUpgradeStep(ns);
-      EventSubscription upgraded = AlertFixtures.stored(alert.getId());
+      EventSubscription upgraded = AlertFixtures.writeBehindTheServer(upgradedOnScratch(alert));
       DirectTick.runUntilPast(upgraded, FixtureEvents.insert(FixtureEvents.tableEvents()));
 
       List<RecordingReceiver.Received> sends = receiver.received();
@@ -179,30 +179,16 @@ class WebhookSecretsUpgradeKeepsSendingIT {
     return AlertFixtures.stored(id);
   }
 
-  // The 2.1.0 alert step under a version of the test's own, whose marker it removes afterwards.
-  private static void runTheUpgradeStep(TestNamespace ns) {
-    String version = "2.1.0-webhooksecretsit" + ns.shortPrefix();
-    try {
-      TestSuiteBootstrap.getJdbi()
-          .useHandle(
-              handle ->
-                  WebhookSecretsMigration.encryptAlertDestinationSecrets(
-                      handle, version, dialect()));
-    } finally {
-      TestSuiteBootstrap.getJdbi()
-          .useHandle(
-              handle ->
-                  handle
-                      .createUpdate(
-                          "DELETE FROM SERVER_MIGRATION_SQL_LOGS WHERE version = :version")
-                      .bind("version", version)
-                      .execute());
-    }
-  }
-
-  private static ConnectionType dialect() {
-    return "mysql".equalsIgnoreCase(System.getProperty("databaseType", "postgres"))
-        ? ConnectionType.MYSQL
-        : ConnectionType.POSTGRES;
+  // The 2.1.0 alert step, run on a scratch copy of the alert's row given its legacy destinations.
+  private static EventSubscription upgradedOnScratch(EventSubscription legacy) {
+    AtomicReference<String> upgraded = new AtomicReference<>();
+    withMigrationTables(
+        handle -> {
+          ScratchTables.copyRows(handle, ALERTS, "id", List.of(legacy.getId().toString()));
+          writeJson(handle, ALERTS, legacy.getId(), JsonUtils.pojoToJson(legacy));
+          runAlertStep(handle);
+          upgraded.set(readJson(handle, ALERTS, legacy.getId()));
+        });
+    return JsonUtils.readValue(upgraded.get(), EventSubscription.class);
   }
 }

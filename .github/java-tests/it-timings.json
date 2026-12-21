@@ -865,9 +865,9 @@
         "org.openmetadata.service.jdbi3.FqnKeyedRowCleanupMySqlIT": 0.53,
         "org.openmetadata.service.jdbi3.IncidentGroupTrendSqlIT": 15.84,
         "org.openmetadata.service.jdbi3.McpGrantRevocationSqlIT": 2.55,
-        "org.openmetadata.service.jdbi3.OntologyBindingAssetRefreshIT": 6.63,
+        "org.openmetadata.it.tests.ontology.OntologyBindingAssetRefreshIT": 6.63,
         "org.openmetadata.service.jdbi3.OntologyEntityDAOIT": 22.39,
-        "org.openmetadata.service.jdbi3.OntologyReviewWorkflowIT": 9.15,
+        "org.openmetadata.it.tests.ontology.OntologyReviewWorkflowIT": 9.15,
         "org.openmetadata.service.jdbi3.OntologyServedBindingsStorageIT": 2.12,
         "org.openmetadata.service.jdbi3.OntologyWorkingStateIT": 9.54,
         "org.openmetadata.service.jdbi3.PipelineStatusPaginationSqlIT": 3.95,
@@ -6859,7 +6859,7 @@
           ],
           "seen": "50619653302"
         },
-        "org.openmetadata.service.jdbi3.OntologyBindingAssetRefreshIT": {
+        "org.openmetadata.it.tests.ontology.OntologyBindingAssetRefreshIT": {
           "seconds": [
             6.89,
             6.37
@@ -6873,7 +6873,7 @@
           ],
           "seen": "50619653302"
         },
-        "org.openmetadata.service.jdbi3.OntologyReviewWorkflowIT": {
+        "org.openmetadata.it.tests.ontology.OntologyReviewWorkflowIT": {
           "seconds": [
             7.66,
             10.64
@@ -7914,9 +7914,9 @@
         "org.openmetadata.service.jdbi3.FqnKeyedRowCleanupMySqlIT": 0.04,
         "org.openmetadata.service.jdbi3.IncidentGroupTrendSqlIT": 14.57,
         "org.openmetadata.service.jdbi3.McpGrantRevocationSqlIT": 4.98,
-        "org.openmetadata.service.jdbi3.OntologyBindingAssetRefreshIT": 6.29,
+        "org.openmetadata.it.tests.ontology.OntologyBindingAssetRefreshIT": 6.29,
         "org.openmetadata.service.jdbi3.OntologyEntityDAOIT": 19.93,
-        "org.openmetadata.service.jdbi3.OntologyReviewWorkflowIT": 7.89,
+        "org.openmetadata.it.tests.ontology.OntologyReviewWorkflowIT": 7.89,
         "org.openmetadata.service.jdbi3.OntologyServedBindingsStorageIT": 3.95,
         "org.openmetadata.service.jdbi3.OntologyWorkingStateIT": 9.57,
         "org.openmetadata.service.jdbi3.PipelineStatusPaginationSqlIT": 3.76,
@@ -13908,7 +13908,7 @@
           ],
           "seen": "50619653302"
         },
-        "org.openmetadata.service.jdbi3.OntologyBindingAssetRefreshIT": {
+        "org.openmetadata.it.tests.ontology.OntologyBindingAssetRefreshIT": {
           "seconds": [
             7.1,
             5.48
@@ -13922,7 +13922,7 @@
           ],
           "seen": "50619653302"
         },
-        "org.openmetadata.service.jdbi3.OntologyReviewWorkflowIT": {
+        "org.openmetadata.it.tests.ontology.OntologyReviewWorkflowIT": {
           "seconds": [
             8.6,
             7.18
@@ -14959,9 +14959,9 @@
     "org.openmetadata.service.jdbi3.FqnKeyedRowCleanupMySqlIT": 0.53,
     "org.openmetadata.service.jdbi3.IncidentGroupTrendSqlIT": 15.84,
     "org.openmetadata.service.jdbi3.McpGrantRevocationSqlIT": 4.98,
-    "org.openmetadata.service.jdbi3.OntologyBindingAssetRefreshIT": 6.63,
+    "org.openmetadata.it.tests.ontology.OntologyBindingAssetRefreshIT": 6.63,
     "org.openmetadata.service.jdbi3.OntologyEntityDAOIT": 22.39,
-    "org.openmetadata.service.jdbi3.OntologyReviewWorkflowIT": 9.15,
+    "org.openmetadata.it.tests.ontology.OntologyReviewWorkflowIT": 9.15,
     "org.openmetadata.service.jdbi3.OntologyServedBindingsStorageIT": 3.95,
     "org.openmetadata.service.jdbi3.OntologyWorkingStateIT": 9.57,
     "org.openmetadata.service.jdbi3.PipelineStatusPaginationSqlIT": 3.95,

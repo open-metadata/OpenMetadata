@@ -13,19 +13,21 @@ import org.jdbi.v3.core.statement.PreparedBatch;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.ScratchDatabase;
 import org.openmetadata.service.migration.utils.IdBatches;
 
 /**
  * Walks real tables across {@link IdBatches#BATCH_SIZE} page boundaries on the suite's engine.
  *
- * <p>Each test seeds its own scratch table, so no entity table and no other test is touched. Ids
+ * <p>Each test seeds a table in its own scratch database, so no entity table and no other test is
+ * touched. Ids
  * are real UUID strings; the assertions never compare an order computed in Java, because what has
  * to hold is that the engine's own {@code >} and {@code ORDER BY} agree under its collation, so
  * every id is handed to the step exactly once.
  */
 @Execution(ExecutionMode.CONCURRENT)
 class IdBatchesIT {
+  private static final String TABLE = "id_batches";
 
   @Test
   void walksEveryIdOnceAcrossBatchBoundaries() {
@@ -44,18 +46,14 @@ class IdBatchesIT {
   }
 
   private List<List<String>> walkScratchTable(final int rows) {
-    final String table = "id_batches_it_" + UUID.randomUUID().toString().substring(0, 8);
-    return TestSuiteBootstrap.getJdbi()
-        .withHandle(
-            handle -> {
-              handle.execute("CREATE TABLE " + table + " (id VARCHAR(36) NOT NULL PRIMARY KEY)");
-              try {
-                seed(handle, table, rows);
-                return IdBatches.fold(handle, table, new ArrayList<List<String>>(), this::collect);
-              } finally {
-                handle.execute("DROP TABLE " + table);
-              }
-            });
+    final List<List<String>> batches = new ArrayList<>();
+    ScratchDatabase.withDatabase(
+        handle -> {
+          handle.execute("CREATE TABLE " + TABLE + " (id VARCHAR(36) NOT NULL PRIMARY KEY)");
+          seed(handle, TABLE, rows);
+          IdBatches.fold(handle, TABLE, batches, this::collect);
+        });
+    return batches;
   }
 
   private void seed(final Handle handle, final String table, final int rows) {

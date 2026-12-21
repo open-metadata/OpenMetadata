@@ -8,12 +8,12 @@ import java.net.URI;
 import java.util.Comparator;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -37,11 +37,14 @@ import org.openmetadata.service.migration.utils.v210.MicroStrategyChartRename;
  * MicroStrategy charts were named {@code <pageKey><vizKey>}, which repeats across dossiers, so two
  * dossiers could share one chart. The 2.1.0 migration renames each chart after its dashboard's
  * dossier id and keeps what users added; a shared chart is copied for every other dashboard.
+ *
+ * <p>The step lists the services to rename from a scratch database holding only this test's service
+ * row. It renames and copies that service's charts through the server's own DAO and repositories,
+ * so the server serves the result; it touches no other service.
  */
-// Sequential: renameAll sweeps every MicroStrategy service in the database.
-@Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 class MicroStrategyChartRenameMigrationIT {
+  private static final String SERVICES = "dashboard_service_entity";
   private static final String FIELDS = "owners,followers,tags,dashboards";
   private static final String DESCRIPTION = "Written by hand";
   private static final String TAG = "PII.Sensitive";
@@ -63,7 +66,7 @@ class MicroStrategyChartRenameMigrationIT {
     Dashboard keeper = byId.get(0);
     Dashboard other = byId.get(1);
 
-    assertEquals(3, renameAll(), "two renamed in place, one copy of the shared chart");
+    assertEquals(3, renameAll(service), "two renamed in place, one copy of the shared chart");
 
     Chart renamedOwn = getChart(service, first.getName() + "_K53W64");
     assertEquals(own.getId(), renamedOwn.getId());
@@ -84,7 +87,7 @@ class MicroStrategyChartRenameMigrationIT {
     assertThrows(
         OpenMetadataException.class,
         () -> SdkClients.adminClient().charts().getByName(fqn(service, "K53W63")));
-    assertEquals(0, renameAll(), "a renamed chart needs nothing on a second run");
+    assertEquals(0, renameAll(service), "a renamed chart needs nothing on a second run");
   }
 
   @Test
@@ -93,16 +96,22 @@ class MicroStrategyChartRenameMigrationIT {
     Chart chart = createChart(service, "K53W63", null);
     createDashboard(service, dossierId(), chart);
 
-    renameAll();
+    renameAll(service);
 
     assertEquals(
         "K53W63", SdkClients.adminClient().charts().get(chart.getId().toString()).getName());
   }
 
-  private static int renameAll() {
-    return TestSuiteBootstrap.getJdbi()
-        .withHandle(
-            handle -> MicroStrategyChartRename.renameAll(handle, Entity.getCollectionDAO()));
+  /** The step, listing services from a scratch copy of {@code service}'s row alone. */
+  private static int renameAll(DashboardService service) {
+    AtomicInteger changed = new AtomicInteger();
+    ScratchDatabase.withDatabase(
+        handle -> {
+          ScratchTables.create(handle, SERVICES);
+          ScratchTables.copyRows(handle, SERVICES, "id", List.of(service.getId().toString()));
+          changed.set(MicroStrategyChartRename.renameAll(handle, Entity.getCollectionDAO()));
+        });
+    return changed.get();
   }
 
   private static void assertKeepsUserMetadata(Chart chart) {

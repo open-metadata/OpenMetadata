@@ -1,4 +1,4 @@
-package org.openmetadata.service.jdbi3;
+package org.openmetadata.it.tests.ontology;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -34,6 +34,9 @@ import org.openmetadata.schema.type.OntologyConceptType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.OntologyConceptBindingDAO.StoredBinding;
+import org.openmetadata.service.jdbi3.OntologyConceptBindingStore;
+import org.openmetadata.service.jdbi3.OntologyConceptRepository;
+import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.ontology.OntologyConceptBindingService;
 import org.openmetadata.service.rdf.RdfLiveWrite;
@@ -149,7 +152,7 @@ class OntologyBindingAssetRefreshIT {
             bind(customer, TOPIC, OntologyBindingAssetType.TOPIC, List.of());
             submitted.clear();
 
-            fixture.concepts.entitySpecificCleanup(customer);
+            new ConceptCleanup().run(customer);
 
             assertEquals(
                 List.of(
@@ -195,5 +198,15 @@ class OntologyBindingAssetRefreshIT {
                 null,
                 null,
                 null));
+  }
+
+  /**
+   * The concept repository's hard-delete cleanup hook, run on its own without the rest of a delete.
+   * Built inside the scratch registry, it reads and writes the scratch database.
+   */
+  private static final class ConceptCleanup extends OntologyConceptRepository {
+    void run(OntologyConcept concept) {
+      entitySpecificCleanup(concept);
+    }
   }
 }

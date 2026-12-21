@@ -15,15 +15,12 @@ import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.ResourceAccessMode;
-import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.openmetadata.it.auth.JwtAuthProvider;
 import org.openmetadata.it.factories.GlossaryTermTestFactory;
 import org.openmetadata.it.factories.GlossaryTestFactory;
 import org.openmetadata.it.util.SdkClients;
-import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.it.util.TestRequestScope;
@@ -327,9 +324,6 @@ class IndependentOntologyAuthorizationIT extends BaseOntologyApprovalIT {
   }
 
   @Test
-  @ResourceLock(
-      value = SharedResourceLocks.DATA_STEWARD_ROLE_POLICIES,
-      mode = ResourceAccessMode.READ)
   void dataStewardEditsOntologyContentButNotGlossaryScope(final TestNamespace ns) throws Exception {
     final User steward = createUser(ns, "steward", "DataSteward");
     final Ontology ontology = createOntologyWith(ns, "stewardEdits", List.of(), List.of());
