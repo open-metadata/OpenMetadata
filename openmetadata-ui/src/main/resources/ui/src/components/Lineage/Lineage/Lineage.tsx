@@ -19,6 +19,7 @@ import {
   ReactNode,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -588,15 +589,29 @@ export const Lineage = ({
 
   const [entityFqn, setEntityFqn] = useState<string>(entityFqnProp);
 
-  // Seed the store from the URL before children mount so the first fetch already carries the saved range.
-  useState(() => {
+  // The URL range is read on mount and used until the store is seeded with it, so the
+  // first fetch already carries the saved range. Seeding happens in a layout effect
+  // (before paint) because writing the store during render updates its other
+  // subscribers mid-render. Children mount only once it is seeded, because they
+  // fetch on mount from the store (LineageTable in impact analysis).
+  const [urlTimeFilter, setUrlTimeFilter] = useState<
+    LineageTimeRange | undefined
+  >(() => {
     const searchData = new URLSearchParams(location.search);
-    useLineageStore.getState().setTimeFilter({
+
+    return {
       endTime: parseEpochParam(searchData.get(LINEAGE_END_TIME_PARAM)),
       startTime: parseEpochParam(searchData.get(LINEAGE_START_TIME_PARAM)),
-    });
+    };
   });
-  const timeFilter = useLineageStore((s) => s.timeFilter);
+  useLayoutEffect(() => {
+    if (urlTimeFilter) {
+      useLineageStore.getState().setTimeFilter(urlTimeFilter);
+      setUrlTimeFilter(undefined);
+    }
+  }, [urlTimeFilter]);
+  const storeTimeFilter = useLineageStore((s) => s.timeFilter);
+  const timeFilter = urlTimeFilter ?? storeTimeFilter;
 
   const locationSearchRef = useRef(location.search);
   locationSearchRef.current = location.search;
@@ -2333,7 +2348,7 @@ export const Lineage = ({
         })}
         ref={fullScreenRef}
         style={fullScreenBounds}>
-        {children}
+        {urlTimeFilter ? null : children}
         <LineageOverlays handlers={overlayHandlers} />
       </div>
     </LineageHandlersContext.Provider>

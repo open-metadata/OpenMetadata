@@ -37,6 +37,8 @@ import java.util.stream.Stream;
 import java.util.stream.StreamSupport;
 import org.awaitility.Awaitility;
 import org.awaitility.core.ConditionTimeoutException;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
@@ -51,6 +53,7 @@ import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.UserTestFactory;
 import org.openmetadata.it.util.ApiAssertions;
 import org.openmetadata.it.util.EntityRulesUtil;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.RdfTestUtils;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
@@ -189,6 +192,28 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     supportsDataContract = true;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("TableResourceIT");
+  private static volatile DatabaseSchema sharedSchema;
+
+  @BeforeAll
+  static void createSharedSchema() {
+    final DatabaseService service = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+    sharedSchema = DatabaseSchemaTestFactory.createSimple(CLASS_NAMESPACE, service);
+  }
+
+  @AfterAll
+  static void deleteSharedSchema() {
+    sharedSchema = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseSchema resolveSchema(TestNamespace ns) {
+    DatabaseSchema schema = sharedSchema;
+    return schema != null && ns.belongsTo(TableResourceIT.class)
+        ? schema
+        : DatabaseSchemaTestFactory.createSimple(ns, DatabaseServiceTestFactory.createPostgres(ns));
+  }
+
   private DatabaseSchema lastCreatedSchema;
   private Table lastCreatedTable;
 
@@ -234,13 +259,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
   @Override
   protected CreateTable createMinimalRequest(TestNamespace ns) {
-    DatabaseSchema schema;
-    if (lastCreatedSchema != null) {
-      schema = lastCreatedSchema;
-    } else {
-      DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-      schema = DatabaseSchemaTestFactory.createSimple(ns, service);
-    }
+    DatabaseSchema schema = lastCreatedSchema != null ? lastCreatedSchema : resolveSchema(ns);
 
     CreateTable request = new CreateTable();
     request.setName(ns.prefix("table"));
@@ -280,8 +299,7 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
 
   @Override
   protected CreateTable createRequest(String name, TestNamespace ns) {
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns, service);
+    DatabaseSchema schema = lastCreatedSchema != null ? lastCreatedSchema : resolveSchema(ns);
 
     CreateTable request = new CreateTable();
     request.setName(name);

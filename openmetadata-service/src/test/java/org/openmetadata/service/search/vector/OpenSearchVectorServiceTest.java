@@ -53,6 +53,20 @@ import os.org.opensearch.client.opensearch.generic.Response;
 class OpenSearchVectorServiceTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
+  private static final String COMPLETE_VECTOR_PAGE =
+      """
+      {
+        "timed_out": false,
+        "_shards": {"failed": 0},
+        "hits": {
+          "total": {"value": 1},
+          "hits": [
+            {"_id": "c1", "_score": 0.9, "_source": {"parentId": "p1", "chunkIndex": 0}}
+          ]
+        }
+      }
+      """;
+
   @Test
   void contentChangesReembedWhileFilterAndMappingChangesRestampStoredVectors() {
     ContextMemory memory = refreshableMemory();
@@ -640,6 +654,78 @@ class OpenSearchVectorServiceTest {
     assertEquals(1, results.hits.size());
     assertTrue(results.hits.get(0).containsKey("_score"), "Result should contain _score field");
     assertEquals(0.85, (double) results.hits.get(0).get("_score"), 0.001);
+  }
+
+  @Test
+  void completeSearchOmitsPartialAfterAnIncompleteSearch() throws IOException {
+    mockOpenSearchResponses(
+        COMPLETE_VECTOR_PAGE.replace("\"timed_out\": false", "\"timed_out\": true"),
+        COMPLETE_VECTOR_PAGE);
+
+    assertEquals(
+        Boolean.TRUE, vectorService.search("test query", Map.of(), 10, 0, 100, 0.0).getPartial());
+    DTOs.VectorSearchResponse complete =
+        vectorService.search("test query", Map.of(), 10, 0, 100, 0.0);
+
+    assertNull(complete.getPartial());
+    assertFalse(MAPPER.valueToTree(complete).has("partial"));
+  }
+
+  @Test
+  void timedOutSearchReportsPartialAndKeepsItsHits() throws IOException {
+    mockOpenSearchResponses(
+        COMPLETE_VECTOR_PAGE,
+        COMPLETE_VECTOR_PAGE.replace("\"timed_out\": false", "\"timed_out\": true"));
+
+    DTOs.VectorSearchResponse complete =
+        vectorService.search("test query", Map.of(), 10, 0, 100, 0.0);
+    DTOs.VectorSearchResponse timedOut =
+        vectorService.search("test query", Map.of(), 10, 0, 100, 0.0);
+
+    assertEquals(Boolean.TRUE, timedOut.getPartial());
+    assertEquals(complete.hits, timedOut.hits);
+    assertEquals(complete.totalHits, timedOut.totalHits);
+    assertEquals(complete.hasMore, timedOut.hasMore);
+  }
+
+  @Test
+  void searchWithAFailedShardReportsPartial() throws IOException {
+    mockOpenSearchResponse(COMPLETE_VECTOR_PAGE.replace("\"failed\": 0", "\"failed\": 1"));
+
+    DTOs.VectorSearchResponse response =
+        vectorService.search("test query", Map.of(), 10, 0, 100, 0.0);
+
+    assertEquals(Boolean.TRUE, response.getPartial());
+  }
+
+  @Test
+  void failedShardOnARefillPageReportsPartial() throws IOException {
+    String firstPage = COMPLETE_VECTOR_PAGE.replace("\"value\": 1", "\"value\": 2");
+    String refillPage =
+        firstPage.replace("\"failed\": 0", "\"failed\": 1").replace("\"p1\"", "\"p2\"");
+    mockOpenSearchResponses(firstPage, refillPage);
+
+    DTOs.VectorSearchResponse response =
+        vectorService.search("test query", Map.of(), 2, 0, 100, 0.0);
+
+    assertEquals(Boolean.TRUE, response.getPartial());
+    assertEquals(
+        List.of("p1", "p2"), response.hits.stream().map(hit -> hit.get("parentId")).toList());
+  }
+
+  @Test
+  void failedShardOnTheFirstPageStillReportsPartialAfterACompleteRefill() throws IOException {
+    String completePage = COMPLETE_VECTOR_PAGE.replace("\"value\": 1", "\"value\": 2");
+    mockOpenSearchResponses(
+        completePage.replace("\"failed\": 0", "\"failed\": 1"),
+        completePage.replace("\"p1\"", "\"p2\""));
+
+    DTOs.VectorSearchResponse response =
+        vectorService.search("test query", Map.of(), 2, 0, 100, 0.0);
+
+    assertEquals(Boolean.TRUE, response.getPartial());
+    assertEquals(
+        List.of("p1", "p2"), response.hits.stream().map(hit -> hit.get("parentId")).toList());
   }
 
   @Test

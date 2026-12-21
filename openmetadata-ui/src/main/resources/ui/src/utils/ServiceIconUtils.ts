@@ -69,6 +69,7 @@ import rill from '../assets/img/service-icon-rill.webp';
 import salesforce from '../assets/img/service-icon-salesforce.webp';
 import saperp from '../assets/img/service-icon-sap-erp.webp';
 import saphana from '../assets/img/service-icon-sap-hana.webp';
+import saps4hana from '../assets/img/service-icon-saps4hana.webp';
 import sas from '../assets/img/service-icon-sas.webp';
 import sftp from '../assets/img/service-icon-sftp.webp';
 import singlestore from '../assets/img/service-icon-singlestore.webp';
@@ -181,6 +182,7 @@ const SERVICE_ICON_LOADERS: Record<string, string> = {
   salesforce: salesforce,
   data360: data360,
   saphana: saphana,
+  saps4hanaapplication: saps4hana,
   saperp: saperp,
   pinotdb: pinot,
   datalake: datalake,
