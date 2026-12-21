@@ -1669,7 +1669,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
                 metadata.getId(),
                 () -> Objects.requireNonNullElseGet(relation.getId(), UUID::randomUUID)))
         .withCreatedBy(Objects.requireNonNullElse(metadata.getCreatedBy(), relation.getCreatedBy()))
-        .withCreatedAt(Objects.requireNonNullElse(metadata.getCreatedAt(), relation.getCreatedAt()));
+        .withCreatedAt(
+            Objects.requireNonNullElse(metadata.getCreatedAt(), relation.getCreatedAt()));
   }
 
   private static void applyRestoredIdentity(
