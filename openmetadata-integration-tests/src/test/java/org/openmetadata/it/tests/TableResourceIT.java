@@ -9514,6 +9514,69 @@ public class TableResourceIT extends BaseEntityIT<Table, CreateTable> {
     return SdkClients.ingestionBotClient().tables().create(request);
   }
 
+  /**
+   * My Data's "Yours" and "Following" lists come from the search index: a nested {@code owners.id}
+   * term on {@code dataAsset} and a flat {@code followers} term on {@code all}, as
+   * useOwnedAndFollowed sends them. A table owned by one user and followed by another is found by
+   * each user's query and not by the other's.
+   */
+  @Test
+  void test_myDataSearchFindsOwnedAndFollowedTables(TestNamespace ns) throws Exception {
+    CreateTable request = createMinimalRequest(ns).withOwners(List.of(testUser1Ref()));
+    Table table = createEntity(request);
+    UUID owner = testUser1().getId();
+    UUID follower = testUser2().getId();
+    SdkClients.adminClient()
+        .getHttpClient()
+        .execute(
+            HttpMethod.PUT, "/v1/tables/" + table.getId() + "/followers", follower, JsonNode.class);
+
+    Awaitility.await("My Data search finds the owned and followed table")
+        .atMost(Duration.ofSeconds(60))
+        .pollInterval(Duration.ofMillis(500))
+        .untilAsserted(
+            () -> {
+              assertTrue(myDataHit("dataAsset", ownedBy(owner), table), "Yours lists the table");
+              assertTrue(myDataHit("all", followedBy(follower), table), "Following lists it");
+            });
+    assertFalse(myDataHit("dataAsset", ownedBy(follower), table), "The follower does not own it");
+    assertFalse(myDataHit("all", followedBy(owner), table), "The owner does not follow it");
+  }
+
+  // Shared users own and follow many assets; the ids clause keeps paging from hiding this one.
+  private static String ownedBy(UUID userId) {
+    return "{\"nested\":{\"path\":\"owners\",\"query\":{\"term\":{\"owners.id\":\""
+        + userId
+        + "\"}}}}";
+  }
+
+  private static String followedBy(UUID userId) {
+    return "{\"term\":{\"followers\":\"" + userId + "\"}}";
+  }
+
+  private static boolean myDataHit(String index, String userClause, Table table) throws Exception {
+    String filter =
+        "{\"query\":{\"bool\":{\"must\":["
+            + userClause
+            + ",{\"ids\":{\"values\":[\""
+            + table.getId()
+            + "\"]}}]}}}";
+    JsonNode hits =
+        new ObjectMapper()
+            .readTree(
+                SdkClients.adminClient()
+                    .search()
+                    .query("*")
+                    .index(index)
+                    .queryFilter(filter)
+                    .size(10)
+                    .execute())
+            .path("hits")
+            .path("hits");
+    return StreamSupport.stream(hits.spliterator(), false)
+        .anyMatch(hit -> table.getId().toString().equals(hit.path("_source").path("id").asText()));
+  }
+
   private Table patchAsAdmin(Table table, String patchJson) throws Exception {
     JsonNode patch = new ObjectMapper().readTree(patchJson);
     return SdkClients.adminClient().tables().patch(table.getId(), patch);
