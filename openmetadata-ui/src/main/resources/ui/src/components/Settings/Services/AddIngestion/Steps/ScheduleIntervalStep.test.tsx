@@ -18,31 +18,15 @@ import { LOADING_STATE } from '../../../../../enums/common.enum';
 import { ScheduleIntervalHandle } from './ScheduleInterval.types';
 import ScheduleIntervalStep from './ScheduleIntervalStep';
 
-jest.mock('../../../../../utils/date-time/DateTimeUtils', () => ({
-  getBrowserTimezone: jest.fn().mockReturnValue('Europe/Tallinn'),
-}));
-
 jest.mock('./ScheduleInterval', () =>
   jest
     .fn()
     .mockImplementation(
-      ({
-        value,
-        onChange,
-        disabled,
-        onValidityChange,
-        timezone,
-        onTimezoneChange,
-      }) => (
+      ({ value, onChange, disabled, onValidityChange, timezone }) => (
         <div data-testid="schedule-interval">
           <span data-testid="cron-value">{value ?? 'UNDEFINED'}</span>
           <span data-testid="cron-disabled">{String(Boolean(disabled))}</span>
           <span data-testid="timezone-value">{timezone ?? 'UNDEFINED'}</span>
-          <button
-            data-testid="set-timezone-btn"
-            onClick={() => onTimezoneChange?.('Asia/Tokyo')}>
-            tokyo
-          </button>
           <button
             data-testid="set-weekly-btn"
             onClick={() => onChange?.('0 0 * * 0')}>
@@ -134,39 +118,47 @@ describe('ScheduleIntervalStep', () => {
 
     expect(mockOnDeploy).toHaveBeenCalledWith({
       cron: DEFAULT_SCHEDULE_CRON_DAILY,
-      timezone: 'Europe/Tallinn',
+      timezone: undefined,
       retries: 3,
       raiseOnError: false,
     });
   });
 
-  it('should seed a new schedule with the browser timezone and submit the one picked', async () => {
+  it('should show a new schedule in UTC and submit no zone, leaving the server default', async () => {
     const ref = createRef<ScheduleIntervalHandle>();
     renderStep({}, ref);
 
-    expect(screen.getByTestId('timezone-value')).toHaveTextContent(
-      'Europe/Tallinn'
-    );
-
-    fireEvent.click(screen.getByTestId('set-timezone-btn'));
+    expect(screen.getByTestId('timezone-value')).toHaveTextContent('UTC');
 
     await act(async () => {
       ref.current?.submit();
     });
 
     expect(mockOnDeploy).toHaveBeenCalledWith(
-      expect.objectContaining({ timezone: 'Asia/Tokyo' })
+      expect.objectContaining({ timezone: undefined })
     );
   });
 
-  it('should keep the saved pipeline timezone in edit mode', () => {
-    renderStep({
-      isEditMode: true,
-      initialData: { cron: '0 0 * * *', timezone: 'America/New_York' },
-    });
+  it('should show and resubmit the saved pipeline timezone in edit mode', async () => {
+    const ref = createRef<ScheduleIntervalHandle>();
+    renderStep(
+      {
+        isEditMode: true,
+        initialData: { cron: '0 0 * * *', timezone: 'America/New_York' },
+      },
+      ref
+    );
 
     expect(screen.getByTestId('timezone-value')).toHaveTextContent(
       'America/New_York'
+    );
+
+    await act(async () => {
+      ref.current?.submit();
+    });
+
+    expect(mockOnDeploy).toHaveBeenCalledWith(
+      expect.objectContaining({ timezone: 'America/New_York' })
     );
   });
 
@@ -185,7 +177,7 @@ describe('ScheduleIntervalStep', () => {
 
     expect(mockOnDeploy).toHaveBeenCalledWith({
       cron: DEFAULT_SCHEDULE_CRON_DAILY,
-      timezone: 'Europe/Tallinn',
+      timezone: undefined,
       retries: 0,
       raiseOnError: true,
     });
@@ -203,7 +195,7 @@ describe('ScheduleIntervalStep', () => {
 
     expect(mockOnDeploy).toHaveBeenCalledWith({
       cron: undefined,
-      timezone: 'Europe/Tallinn',
+      timezone: undefined,
       retries: 0,
       raiseOnError: true,
     });

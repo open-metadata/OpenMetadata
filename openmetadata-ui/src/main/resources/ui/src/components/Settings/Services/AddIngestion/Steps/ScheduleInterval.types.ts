@@ -30,13 +30,10 @@ export interface ScheduleIntervalProps {
    */
   onValidityChange?: (isValid: boolean) => void;
   /**
-   * IANA zone the cron runs in. The timezone picker renders only when
-   * onTimezoneChange is provided, so callers that store no zone are unchanged.
-   * Clearing the picker reports `undefined`, which hands the schedule back to
-   * the server default.
+   * IANA zone the cron runs in, shown after the schedule preview as a UTC
+   * offset. Display only: the zone is not editable here.
    */
   timezone?: string;
-  onTimezoneChange?: (timezone?: string) => void;
 }
 
 export interface WorkflowExtraConfig {

@@ -30,7 +30,6 @@ import {
 } from '../../utils/common';
 import {
   selectOnDemandSchedule,
-  selectScheduleTimezone,
   selectScheduleType,
 } from '../../utils/scheduleInterval';
 import { settingClick } from '../../utils/sidebar';
@@ -291,10 +290,16 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         await expect(configDialog).not.toBeVisible();
       });
 
-      await test.step('Schedule the application in a timezone', async () => {
+      await test.step('Schedule the application, its zone shown and not editable', async () => {
         await page.click('[data-testid="edit-button"]');
         await selectScheduleType(page);
-        await selectScheduleTimezone(page, 'Asia/Tokyo');
+
+        await expect(page.getByTestId('timezone-select')).toHaveCount(0);
+        await expect(
+          page
+            .getByTestId('update-schedule-modal')
+            .getByTestId('schedule-description')
+        ).toHaveText(/\(UTC[+-]\d{2}:\d{2}\)$/);
 
         const deployResponse = page.waitForResponse(
           (response) =>
@@ -308,13 +313,12 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
           .click();
         const savedApp = await (await deployResponse).json();
 
-        expect(savedApp.appSchedule.timezone).toBe('Asia/Tokyo');
+        expect(savedApp.appSchedule.cronExpression).toBeTruthy();
 
         await toastNotification(page, 'Schedule saved successfully');
 
-        // Tokyo has no daylight saving, so its offset is always +09:00.
         await expect(page.getByTestId('cron-string')).toHaveText(
-          /\(UTC\+09:00\)$/
+          /\(UTC[+-]\d{2}:\d{2}\)$/
         );
       });
 

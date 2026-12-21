@@ -211,23 +211,6 @@ export const getUtcOffsetLabel = (timezone?: string): string => {
 export const withScheduleTimezone = (text: string, timezone?: string) =>
   text && timezone ? `${text} (${getUtcOffsetLabel(timezone)})` : text;
 
-/** The viewer's IANA zone, the natural default for a new schedule. */
-export const getBrowserTimezone = (): string =>
-  Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-
-// Intl.supportedValuesOf is ES2022, above the lib target, and absent in older
-// browsers: the list then holds only UTC and the zone already saved.
-export const getTimezoneOptions = (current?: string): string[] => {
-  const intl = Intl as unknown as {
-    supportedValuesOf?: (key: 'timeZone') => string[];
-  };
-  const zones = intl.supportedValuesOf?.('timeZone') ?? [];
-
-  return Array.from(
-    new Set(['UTC', ...zones, ...(current ? [current] : [])])
-  ).sort((a, b) => a.localeCompare(b));
-};
-
 /**
  * @param timeStamp EPOCH millis
  * @returns Formatted date with timezone

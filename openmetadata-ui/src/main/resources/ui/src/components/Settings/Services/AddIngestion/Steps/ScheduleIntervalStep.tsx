@@ -31,12 +31,12 @@ import {
 } from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
+import { DEFAULT_PIPELINE_TIMEZONE } from '../../../../../constants/Schedular.constants';
 import { LOADING_STATE } from '../../../../../enums/common.enum';
 import {
   cronValidator,
   getDefaultScheduleValue,
 } from '../../../../../utils/CronExpressionUtils';
-import { getBrowserTimezone } from '../../../../../utils/date-time/DateTimeUtils';
 import ScheduleInterval from './ScheduleInterval';
 import {
   IngestionExtraConfig,
@@ -118,17 +118,14 @@ const ScheduleIntervalStep = forwardRef<
             includePeriodOptions,
             allowNoSchedule: true,
           }),
-      timezone: initialData?.timezone ?? getBrowserTimezone(),
+      // A new pipeline sends no zone, so the server stores its default (UTC);
+      // an existing one keeps the zone it was saved with.
+      timezone: initialData?.timezone,
       retries: initialData?.retries ?? 0,
       raiseOnError: initialData?.raiseOnError ?? true,
     },
   });
   const timezone = form.watch('timezone');
-
-  const handleTimezoneChange = useCallback(
-    (value?: string) => form.setValue('timezone', value, { shouldDirty: true }),
-    [form]
-  );
 
   // The scheduler renders its own inline message for an unusable custom cron,
   // so this only has to stop the submit - hence a message-less `false` below.
@@ -206,10 +203,9 @@ const ScheduleIntervalStep = forwardRef<
               disabled={disabled}
               entity={t('label.ingestion')}
               includePeriodOptions={includePeriodOptions}
-              timezone={timezone}
+              timezone={timezone ?? DEFAULT_PIPELINE_TIMEZONE}
               value={field.value || undefined}
               onChange={(cron) => field.onChange(cron ?? '')}
-              onTimezoneChange={handleTimezoneChange}
               onValidityChange={handleSchedulerValidityChange}
             />
             {fieldState.error?.message && (

@@ -42,6 +42,11 @@ import { AppRunsHistoryRef } from '../AppRunsHistory/AppRunsHistory.interface';
 import { AppScheduleProps } from './AppScheduleProps.interface';
 import { useAppScheduleOptions } from './useAppScheduleOptions';
 
+// An app with no stored zone runs in the server's, which is UTC on the
+// deployments we ship.
+const getScheduleZone = (appSchedule?: App['appSchedule']) =>
+  getAppScheduleTimezone(appSchedule) ?? DEFAULT_PIPELINE_TIMEZONE;
+
 // The schedule read-out is self-contained; keeping it out of AppSchedule keeps
 // that component's branching down to the action buttons it actually owns.
 const AppScheduleSummary = ({
@@ -52,10 +57,7 @@ const AppScheduleSummary = ({
   cronString: string;
 }) => {
   const { t } = useTranslation();
-  // An app with no stored zone runs in the server's, which is UTC on the
-  // deployments we ship.
-  const timezone =
-    getAppScheduleTimezone(appSchedule) ?? DEFAULT_PIPELINE_TIMEZONE;
+  const timezone = getScheduleZone(appSchedule);
 
   if (!appSchedule) {
     return null;
@@ -167,7 +169,6 @@ const AppSchedule = ({
   const [isLoading, setIsLoading] = useState(true);
   const [isSaveLoading, setIsSaveLoading] = useState(false);
   const [scheduleValue, setScheduleValue] = useState<string>();
-  const [timezoneValue, setTimezoneValue] = useState<string>();
   const [isScheduleValid, setIsScheduleValid] = useState(true);
   const isAppDisabled = disabled || Boolean(appData.deleted);
 
@@ -235,16 +236,18 @@ const AppSchedule = ({
 
   const onDialogOpen = () => {
     setScheduleValue(getAppCronExpression(appData.appSchedule));
-    // An app without a stored zone runs at the server default; it stays unset
-    // unless the user picks a zone, so saving the dialog unchanged cannot move it.
-    setTimezoneValue(getAppScheduleTimezone(appData.appSchedule));
     setIsScheduleValid(true);
     setShowModal(true);
   };
 
   const onDialogSave = async () => {
     setIsSaveLoading(true);
-    await onSave(scheduleValue ?? '', timezoneValue);
+    // The zone is not editable: saving sends back the stored one, so an app
+    // without a stored zone keeps running at the server default.
+    await onSave(
+      scheduleValue ?? '',
+      getAppScheduleTimezone(appData.appSchedule)
+    );
     setIsSaveLoading(false);
     setShowModal(false);
   };
@@ -353,10 +356,9 @@ const AppSchedule = ({
               <ScheduleInterval
                 defaultSchedule={defaultCron}
                 includePeriodOptions={initialOptions}
-                timezone={timezoneValue}
+                timezone={getScheduleZone(appData.appSchedule)}
                 value={scheduleValue}
                 onChange={setScheduleValue}
-                onTimezoneChange={setTimezoneValue}
                 onValidityChange={setIsScheduleValid}
               />
             </Dialog.Content>
