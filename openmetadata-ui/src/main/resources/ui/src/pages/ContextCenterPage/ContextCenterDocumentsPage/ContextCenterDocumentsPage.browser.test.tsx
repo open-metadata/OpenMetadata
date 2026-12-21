@@ -471,6 +471,7 @@ describe('Context Center documents in AI mode', suiteTimeout(90_000), () => {
     await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
 
     const pageLists = pages.lists.length;
+    const fileLists = sent.fileLists.length;
     await userEvent.click(
       page
         .getByTestId('context-center-header')
@@ -483,7 +484,7 @@ describe('Context Center documents in AI mode', suiteTimeout(90_000), () => {
     await expect
       .element(page.getByTestId('context-center-dashboard-page'))
       .toBeVisible();
-    expect(sent.fileLists.length).toBeGreaterThan(0);
+    await expect.poll(() => sent.fileLists.length).toBeGreaterThan(fileLists);
     await expect.poll(() => pages.lists.length).toBeGreaterThan(pageLists);
 
     await networkIdle();

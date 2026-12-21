@@ -194,6 +194,9 @@ const serveDashboard = ({
     http.get(`${MEMORIES_API}/name/:name`, ({ params }) =>
       found(memoryServer.memories, (memory) => memory.name === params.name)
     ),
+    http.get(`${PAGES_API}/name/:fqn`, ({ params }) =>
+      found(pages, (stored) => stored.fullyQualifiedName === params.fqn)
+    ),
     http.get(`${MEMORIES_API}/extractedApproval`, () =>
       HttpResponse.json({ approved: 0, needsDecision: [] })
     ),
