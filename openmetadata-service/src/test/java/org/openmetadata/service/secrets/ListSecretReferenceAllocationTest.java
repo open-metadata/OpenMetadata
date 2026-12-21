@@ -109,11 +109,13 @@ class ListSecretReferenceAllocationTest {
 
   private SecretsManager originalManager;
   private List<Key> originalKeys;
+  private Map<String, Class<? extends EntityInterface<?>>> originalEntityClasses;
 
   @BeforeEach
   void setUp() {
     originalManager = SecretsManagerFactory.getSecretsManager();
     originalKeys = Fernet.getInstance().getCachedKeys();
+    originalEntityClasses = new HashMap<>(EntityInterface.ENTITY_TYPE_TO_CLASS_MAP);
     Fernet.getInstance().setFernetKey(FERNET_KEY);
   }
 
@@ -127,6 +129,9 @@ class ListSecretReferenceAllocationTest {
                 : originalKeys.stream().map(Key::serialise).collect(Collectors.joining(",")));
     Entity.cleanup();
     Entity.setCollectionDAO(null);
+    // registerEntity also writes the JVM-wide class registry, which Entity.cleanup() keeps.
+    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.clear();
+    EntityInterface.ENTITY_TYPE_TO_CLASS_MAP.putAll(originalEntityClasses);
   }
 
   @Test

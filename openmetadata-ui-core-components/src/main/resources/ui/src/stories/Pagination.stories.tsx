@@ -10,7 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { useState } from 'react';
 import {
   PaginationButtonGroup,
@@ -130,6 +130,22 @@ export const CardWithControls: StoryObj = {
           total={totalPages}
           onPageChange={setPage}
           onPageSizeChange={setPageSize}
+        />
+      </div>
+    );
+  },
+};
+
+export const CardWithControlsNoPageSize: StoryObj = {
+  render: () => {
+    const [page, setPage] = useState(1);
+
+    return (
+      <div style={{ width: 632 }}>
+        <PaginationCardWithControls
+          page={page}
+          total={5}
+          onPageChange={setPage}
         />
       </div>
     );

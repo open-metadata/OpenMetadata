@@ -59,6 +59,7 @@ export const AppMicrosoftTeamsColored: FC<Props> = ({
       <mask
         height={13}
         id="app-microsoft-teams-colored_i"
+        mask-type="alpha"
         maskUnits="userSpaceOnUse"
         width={7}
         x={13}

@@ -220,6 +220,7 @@ def lint(session):
             "prepare_classification_models.py",
             "python_ci.py",
             "python_tools.py",
+            "airflow_runtime.py",
         )
     )
     sources.extend(str(ROOT / ".github/scripts" / name) for name in ("tests/test_python_ci.py",))
@@ -397,7 +398,20 @@ def cli_e2e(session):
         test = INGESTION_ROOT / "tests/cli_e2e_v2" / connector
         report = f"v2-{connector}"
         pytest_args.extend(["-v", "--e2e-contract-check"])
-        workers = {"bigquery": "6", "snowflake": "4"}.get(connector)
+        workers = {
+            "bigquery": "6",
+            "snowflake": "4",
+            "redshift": "4",
+            "metabase": "4",
+            "redash": "4",
+            "powerbi": "2",
+            "dbt_redshift": "4",
+            # dbt Cloud runs at most five jobs at once on the account.
+            "dbt_cloud": "4",
+            "datalake_s3": "4",
+            "athena": "4",
+            "quicksight": "4",
+        }.get(connector)
         if workers:
             pytest_args.extend(["-n", workers])
     if not connector.replace("_", "").isalnum() or not (test.is_dir() if args.suite == "v2" else test.is_file()):

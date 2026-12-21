@@ -46,6 +46,7 @@ import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.GovernanceApprovalRegistry;
+import org.openmetadata.service.governance.workflows.WorkflowInstanceListener;
 import org.openmetadata.service.governance.workflows.elements.triggers.EventBasedEntityTrigger;
 import org.openmetadata.service.governance.workflows.elements.triggers.WorkflowTriggerFilters;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -125,6 +126,31 @@ class FilterEntityImplTest {
   }
 
   @Test
+  void lifecycleRestart_firesOnTheStageChangeItsExcludeListSkips() {
+    givenEntity(glossary().withChangeDescription(changeOf("entityStatus")));
+    exclude("entityStatus");
+    when(execution.getVariable("global_lifecycleRestart")).thenReturn(true);
+
+    delegate.execute(execution);
+
+    assertTrue(
+        passesFilter(),
+        "A lifecycle restarted after an approved request runs on the stage the request set");
+  }
+
+  @Test
+  void lifecycleRestart_stillHonoursTheEntityFilter() {
+    givenEntity(glossary().withChangeDescription(changeOf("entityStatus")));
+    exclude("entityStatus");
+    when(execution.getVariable("global_lifecycleRestart")).thenReturn(true);
+    when(filterExpr.getValue(execution)).thenReturn(Map.of("glossary", "{\"!=\":[1,0]}"));
+
+    delegate.execute(execution);
+
+    assertFalse(passesFilter(), "The entity filter still excludes the entity on a restart");
+  }
+
+  @Test
   void eventPath_nonExcludedField_fires() {
     givenEntity(glossary().withChangeDescription(changeOf("tags")));
     exclude("description");
@@ -132,6 +158,17 @@ class FilterEntityImplTest {
     delegate.execute(execution);
 
     assertTrue(passesFilter(), "A change to a non-excluded field must fire");
+  }
+
+  @Test
+  void eventPath_runThatStartedWhileItsWorkflowWasSuspended_doesNotFireAfterAResume() {
+    givenEntity(glossary().withChangeDescription(changeOf("tags")));
+    exclude("description");
+    when(execution.getVariable(WorkflowInstanceListener.SUSPENDED_START_VARIABLE)).thenReturn(true);
+
+    delegate.execute(execution);
+
+    assertFalse(passesFilter(), "A suspended start stays stopped even if the workflow resumed");
   }
 
   @Test

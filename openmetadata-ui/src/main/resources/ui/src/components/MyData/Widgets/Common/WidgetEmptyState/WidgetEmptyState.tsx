@@ -12,7 +12,7 @@
  */
 
 import { Box, Button } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database } from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { ReactElement, ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -77,7 +77,7 @@ const WidgetEmptyState = ({
           data-testid="no-data-placeholder"
           description={description}
           footer={actionButton}
-          icon={icon ?? <Database01 />}
+          icon={icon ?? <Database />}
           title={title}
         />
       </div>

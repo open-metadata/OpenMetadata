@@ -171,7 +171,9 @@ public final class OntologyPropertyRules {
       final String field = dataOnlyField(property);
       if (field != null) {
         return new Violation(
-            field, "Only data properties can define enum values, units or identifier intent");
+            field,
+            "Only data properties can define enum values, units, identifier intent or display-name"
+                + " intent");
       }
     }
     if (unit != null && (unit.isBlank() || unit.length() > MAX_UNIT_LENGTH)) {
@@ -194,7 +196,10 @@ public final class OntologyPropertyRules {
     if (property.getUnit() != null) {
       return "unit";
     }
-    return Boolean.TRUE.equals(property.getIsIdentifier()) ? "isIdentifier" : null;
+    if (Boolean.TRUE.equals(property.getIsIdentifier())) {
+      return "isIdentifier";
+    }
+    return Boolean.TRUE.equals(property.getIsDisplayName()) ? "isDisplayName" : null;
   }
 
   private static Violation literal(final OntologyLiteral literal) {

@@ -18,6 +18,8 @@ import { worker } from '../msw';
  * way they do against a real backend:
  * - list endpoints: EntityRepository cursor paging, paging.after / paging.before
  *   are opaque strings and either is absent at the matching end;
+ * - search-backed list endpoints (`.../search/list`): ResultList offset paging,
+ *   paging.offset / paging.limit / paging.total;
  * - /search/query: Elasticsearch hits with from/size and hits.total.value.
  */
 
@@ -40,6 +42,16 @@ export const cursorPage = <T>(items: T[], url: URL) => {
       ...(start > 0 ? { before: encodeCursor(start) } : {}),
       ...(end < items.length ? { after: encodeCursor(end) } : {}),
     },
+  };
+};
+
+export const offsetPage = <T>(items: T[], url: URL) => {
+  const offset = Number(url.searchParams.get('offset') ?? 0);
+  const limit = Number(url.searchParams.get('limit') ?? 10);
+
+  return {
+    data: items.slice(offset, offset + limit),
+    paging: { offset, limit, total: items.length },
   };
 };
 
@@ -75,6 +87,36 @@ export const searchPage = <T>(items: T[], url: URL) => {
 
 export type RecordedCall = URL;
 
+interface Labelled {
+  name?: string;
+  displayName?: string;
+}
+
+const shownLabel = (item: unknown) => {
+  const { name = '', displayName } = item as Labelled;
+
+  return (displayName?.trim() || name).toLowerCase();
+};
+
+/**
+ * The list endpoints' `sortBy=displayName` order: the label shown (display
+ * name, else name), ties broken on name. Without it the items keep their order.
+ */
+const inRequestedOrder = <T>(items: T[], url: URL) => {
+  if (url.searchParams.get('sortBy') !== 'displayName') {
+    return items;
+  }
+  const sorted = [...items].sort(
+    (a, b) =>
+      shownLabel(a).localeCompare(shownLabel(b)) ||
+      ((a as Labelled).name ?? '').localeCompare((b as Labelled).name ?? '')
+  );
+
+  return url.searchParams.get('sortOrder') === 'desc'
+    ? sorted.reverse()
+    : sorted;
+};
+
 /** GET handler that serves a cursor-paged list and records every request. */
 export const serveList = <T>(
   path: string,
@@ -89,7 +131,7 @@ export const serveList = <T>(
         calls.push(url);
       }
 
-      return HttpResponse.json(cursorPage(items, url));
+      return HttpResponse.json(cursorPage(inRequestedOrder(items, url), url));
     })
   );
 

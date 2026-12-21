@@ -17,7 +17,11 @@ import org.openmetadata.service.util.RestUtil;
 /** Maintains derived working references inside the definition writer's SQL transaction. */
 final class OntologyReferenceIndex {
   private static final Set<String> SOURCE_TYPES =
-      Set.of(Entity.ONTOLOGY_CONCEPT, Entity.ONTOLOGY_PROPERTY, Entity.ONTOLOGY_AXIOM);
+      Set.of(
+          Entity.ONTOLOGY_CONCEPT,
+          Entity.ONTOLOGY_PROPERTY,
+          Entity.ONTOLOGY_AXIOM,
+          Entity.ONTOLOGY_SHAPE);
   private final OntologyReferenceDAO dao;
 
   OntologyReferenceIndex(final CollectionDAO dao) {

@@ -60,6 +60,22 @@ export interface PaginatedListSpec<T> {
   hasPageSizeSelector?: boolean;
   /** Pages with a fixed size ignore ?pageSize; the limit they send. */
   fixedPageSize?: number;
+  /**
+   * Selects one row of the list. Defaults to the `data-row-key` rows that
+   * TableV2 and AntD tables emit; the core Table emits no row key.
+   */
+  rowSelector?: string;
+  /**
+   * The header of a sortable column. Unless sortsOnServer, it sorts the
+   * loaded page in the browser (a `getColumnSorter` column). Items must be
+   * listed in that column's ascending order.
+   */
+  sortColumn?: string;
+  /**
+   * The sortColumn pages on the server (`useNameSort`): each click refetches
+   * page 1 with `sortBy=displayName&sortOrder=…`, and clearing drops both.
+   */
+  sortsOnServer?: boolean;
 }
 
 const urlOf = (route: string, params: Record<string, string>) =>
@@ -83,7 +99,7 @@ export const describePaginatedList = <T>(spec: PaginatedListSpec<T>) => {
   const rows = () =>
     Array.from(
       (spec.scope?.().element() ?? document).querySelectorAll(
-        'tbody tr[data-row-key]'
+        spec.rowSelector ?? 'tbody tr[data-row-key]'
       )
     );
 
@@ -94,9 +110,12 @@ export const describePaginatedList = <T>(spec: PaginatedListSpec<T>) => {
     cursorValue: encodeCursor(pageSize),
   };
 
-  const mount = async (params: Record<string, string>) => {
+  const mount = async (
+    params: Record<string, string>,
+    listed: T[] = spec.items
+  ) => {
     spec.setup?.();
-    const list = serveList(spec.listPath, spec.items, spec.isPageRequest);
+    const list = serveList(spec.listPath, listed, spec.isPageRequest);
     // Search hits come back in reverse, so a page still showing the plain
     // list (or the previous page) cannot pass for showing the results.
     const search = spec.search ? serveSearch(spec.search.index, hits) : [];
@@ -207,6 +226,106 @@ export const describePaginatedList = <T>(spec: PaginatedListSpec<T>) => {
       });
     }
 
+    if (spec.sortColumn && !spec.sortsOnServer) {
+      const sortColumn = spec.sortColumn;
+
+      test(`sorting by ${sortColumn} orders the page ascending, descending, then as served`, async () => {
+        // Page 1 is served rotated, so the served, ascending and descending
+        // orders all differ: 5..14 then 0..4.
+        const pageOne = spec.items.slice(0, pageSize);
+        const rotated = [...pageOne.slice(5), ...pageOne.slice(0, 5)];
+        const { list } = await mount(base, [
+          ...rotated,
+          ...spec.items.slice(pageSize),
+        ]);
+        const header = within().getByRole('columnheader', {
+          name: new RegExp(`^${sortColumn}`),
+        });
+        const labels = (rowItems: T[]) => rowItems.map(spec.itemLabel);
+        const shown = () =>
+          rows().map(
+            (row) =>
+              labels(pageOne).find((l) => row.textContent?.includes(l)) ?? ''
+          );
+        const ascending = labels(pageOne);
+
+        await expect.poll(shown).toEqual(labels(rotated));
+        await networkIdle();
+        const served = list.length;
+
+        await userEvent.click(header);
+
+        await expect.element(header).toHaveAttribute('aria-sort', 'ascending');
+        await expect.poll(shown).toEqual(ascending);
+
+        await userEvent.click(header);
+
+        await expect.element(header).toHaveAttribute('aria-sort', 'descending');
+        await expect.poll(shown).toEqual([...ascending].reverse());
+
+        await userEvent.click(header);
+
+        await expect
+          .element(header)
+          .not.toHaveAttribute('aria-sort', /cending/);
+        await expect.poll(shown).toEqual(labels(rotated));
+        // The sort is applied to the loaded page; nothing is refetched. Wait
+        // for the network to settle so a late refetch would be counted.
+        await networkIdle();
+        expect(list.length).toBe(served);
+      });
+    }
+
+    if (spec.sortColumn && spec.sortsOnServer) {
+      const sortColumn = spec.sortColumn;
+
+      test(`sorting by ${sortColumn} refetches page 1 ascending, descending, then as served`, async () => {
+        // Served rotated, so the served order differs from either sort.
+        const rotated = [...spec.items.slice(5), ...spec.items.slice(0, 5)];
+        const { list } = await mount(base, rotated);
+        const header = within().getByRole('columnheader', {
+          name: new RegExp(`^${sortColumn}`),
+        });
+        const labels = (rowItems: T[]) => rowItems.map(spec.itemLabel);
+        const all = labels(spec.items);
+        const shown = () =>
+          rows().map(
+            (row) => all.find((l) => row.textContent?.includes(l)) ?? ''
+          );
+        const requested = () => {
+          const { searchParams } = last(list);
+
+          return [
+            searchParams.get('sortBy'),
+            searchParams.get('sortOrder'),
+            searchParams.get('after'),
+          ];
+        };
+
+        await expect.poll(shown).toEqual(labels(rotated.slice(0, pageSize)));
+
+        await userEvent.click(header);
+
+        await expect.element(header).toHaveAttribute('aria-sort', 'ascending');
+        await expect.poll(requested).toEqual(['displayName', 'asc', null]);
+        await expect.poll(shown).toEqual(all.slice(0, pageSize));
+
+        await userEvent.click(header);
+
+        await expect.element(header).toHaveAttribute('aria-sort', 'descending');
+        await expect.poll(requested).toEqual(['displayName', 'desc', null]);
+        await expect.poll(shown).toEqual([...all].reverse().slice(0, pageSize));
+
+        await userEvent.click(header);
+
+        await expect
+          .element(header)
+          .not.toHaveAttribute('aria-sort', /cending/);
+        await expect.poll(requested).toEqual([null, null, null]);
+        await expect.poll(shown).toEqual(labels(rotated.slice(0, pageSize)));
+      });
+    }
+
     if (spec.search) {
       const { urlParam, term } = spec.search;
 
@@ -230,6 +349,10 @@ export const describePaginatedList = <T>(spec: PaginatedListSpec<T>) => {
         await expect.element(indicator()).toHaveTextContent(/1\s*of\s*\d+/);
         await expect.element(previous()).toBeDisabled();
         await expect.element(within().getByText(hitLabel(0))).toBeVisible();
+        // The list's page-2 rows are gone, not kept beside the hits.
+        await expect
+          .element(within().getByText(label(pageSize)))
+          .not.toBeInTheDocument();
 
         await userEvent.click(next());
 

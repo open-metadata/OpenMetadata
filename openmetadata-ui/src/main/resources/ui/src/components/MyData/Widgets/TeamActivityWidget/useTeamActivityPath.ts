@@ -13,8 +13,8 @@
 
 import { EntityTabs } from '../../../../enums/entity.enum';
 import { useApplicationStore } from '../../../../hooks/useApplicationStore';
-import { useIsAiMode } from '../../../../hooks/useAppMode';
 import { getUserPath } from '../../../../utils/RouterUtils';
+import { isAiShell } from '../../../../utils/SettingsModalLinkUtils';
 import { INBOX_MY_ASSETS_ACTIVITY_PATH } from '../../../discovery/personal-space/personalSpace.constants';
 
 /**
@@ -22,7 +22,7 @@ import { INBOX_MY_ASSETS_ACTIVITY_PATH } from '../../../discovery/personal-space
  * `my-feed` the card reads), or Classic's profile Activity tab.
  */
 export const useTeamActivityPath = (): string => {
-  const isAiMode = useIsAiMode();
+  const isAiMode = isAiShell();
   const userName = useApplicationStore(
     (state) => state.currentUser?.name ?? ''
   );

@@ -13,6 +13,7 @@
     "current-page": "Aktuell sida",
     "date-range-picker": "Väljare för datumintervall",
     "delete": "Radera",
+    "deleted": "Borttagen",
     "edit": "Redigera",
     "edit-assignees": "Redigera tilldelade",
     "expand-navigation-menu": "Utöka navigeringsmeny",
@@ -20,8 +21,10 @@
     "hidden-breadcrumbs": "Dold navigering",
     "inherited": "Ärvd",
     "loading": "Läser in…",
+    "next": "Nästa",
     "next-page": "Gå till nästa sida",
     "no-data-found": "Ingen data hittades",
+    "no-entity-found": "Inga {{entity}} hittades",
     "none-selected": "Inga valda",
     "ok": "Okej",
     "open-menu": "Öppna meny",
@@ -29,6 +32,7 @@
     "page": "Sida",
     "pagination": "Sidnumrering",
     "pagination-navigation": "Navigering för sidnumrering",
+    "previous": "Föregående",
     "previous-page": "Gå till föregående sida",
     "records": "Poster",
     "remove": "Ta bort",
@@ -43,6 +47,10 @@
     "show-count-more": "Visa {{count}} till",
     "show-hidden-breadcrumbs": "Visa dold navigering",
     "today": "Idag",
-    "tree-select": "Trädval"
+    "tree-select": "Trädval",
+    "view-more": "Visa mer"
+  },
+  "message": {
+    "no-access-to-asset": "Du har inte åtkomst till den här tillgången"
   }
 }

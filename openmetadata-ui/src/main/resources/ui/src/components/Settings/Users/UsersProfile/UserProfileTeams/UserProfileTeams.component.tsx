@@ -20,10 +20,10 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  CloseCircleFilled,
+  Check,
   Edit01,
-  Save,
   Teams,
+  XClose,
 } from '@openmetadata/ui-core-components/icons';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -153,7 +153,7 @@ const UserProfileTeams = ({
                     <ButtonUtility
                       color="primary"
                       data-testid="teams-edit-close-btn"
-                      icon={CloseCircleFilled}
+                      icon={XClose}
                       size="sm"
                       tooltip={t('label.cancel')}
                       onClick={handleCloseEditTeam}
@@ -161,7 +161,7 @@ const UserProfileTeams = ({
                     <ButtonUtility
                       color="primary"
                       data-testid="teams-edit-save-btn"
-                      icon={Save}
+                      icon={Check}
                       isLoading={isLoading}
                       size="sm"
                       tooltip={t('label.save')}

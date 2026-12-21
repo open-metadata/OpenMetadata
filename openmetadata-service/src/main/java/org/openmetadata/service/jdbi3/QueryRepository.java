@@ -50,6 +50,9 @@ import org.openmetadata.service.util.RestUtil;
 
 @Slf4j
 public class QueryRepository extends EntityRepository<Query> {
+  private static final List<StoredParentReference<Query>> STORED_PARENT_REFERENCES =
+      List.of(new StoredParentReference<>(Query::getService, Query::setService));
+
   private static final String QUERY_USED_IN_FIELD = "queryUsedIn";
   private static final String QUERY_USERS_FIELD = "users";
   private static final String QUERY_PATCH_FIELDS = "users,query,queryUsedIn,processedLineage";
@@ -82,7 +85,7 @@ public class QueryRepository extends EntityRepository<Query> {
    * naming the memories this Query supports still exist: a Query has no soft delete.
    */
   @Override
-  protected void preDelete(Query query, String deletedBy) {
+  protected void preDelete(Query query, String deletedBy, boolean hardDelete) {
     MemoryEvidenceHolds.inCatalog().holdMemoriesSupportedBy(query);
   }
 
@@ -658,5 +661,10 @@ public class QueryRepository extends EntityRepository<Query> {
             }
           });
     }
+  }
+
+  @Override
+  protected List<StoredParentReference<Query>> getStoredParentReferences() {
+    return STORED_PARENT_REFERENCES;
   }
 }

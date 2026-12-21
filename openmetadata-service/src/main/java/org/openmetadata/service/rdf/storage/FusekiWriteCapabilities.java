@@ -32,7 +32,8 @@ import org.apache.jena.atlas.web.HttpException;
  * upload budget and write deadline apply. The extension also advertises {@code
  * tdb2:unionDefaultGraph}, but {@link UnionDefaultGraphProbe} observes it directly instead.
  */
-record FusekiWriteCapabilities(long timeoutMillis, long maxBytes, List<String> missingGuarantees) {
+record FusekiWriteCapabilities(
+    long timeoutMillis, long maxBytes, List<String> missingGuarantees, int policyAstVersion) {
   static final String REQUEST_ID = "Fuseki-Request-Id";
   static final String ALLOW = "Allow";
   static final String DEADLINE = "X-OpenMetadata-Write-Timeout-Ms";
@@ -40,6 +41,10 @@ record FusekiWriteCapabilities(long timeoutMillis, long maxBytes, List<String> m
   static final String UNION = "X-OpenMetadata-Union-Default-Graph";
   static final String QUERY = "X-OpenMetadata-Query-Timeout-Ms";
   static final String UPDATE = "X-OpenMetadata-Update-Timeout-Ms";
+  static final String POLICY_AST = "X-OpenMetadata-Policy-Ast";
+
+  /** The Policy AST protocol version that adds {@code OWNER_IN_TEAM}. */
+  static final int OWNER_IN_TEAM_VERSION = 2;
 
   private static final String REJECTED_CREDENTIALS =
       "Fuseki rejected the RDF credentials for %s (HTTP 401): check rdf.username and rdf.password";
@@ -61,6 +66,7 @@ record FusekiWriteCapabilities(long timeoutMillis, long maxBytes, List<String> m
 
   private static final long NOT_ADVERTISED = Long.MAX_VALUE;
   private static final Pattern POSITIVE_LONG = Pattern.compile("[1-9]\\d{0,17}");
+  private static final Pattern POSITIVE_VERSION = Pattern.compile("[1-9]\\d{0,8}");
   private static final Predicate<String> IS_POSITIVE =
       value -> POSITIVE_LONG.matcher(value).matches();
 
@@ -86,10 +92,24 @@ record FusekiWriteCapabilities(long timeoutMillis, long maxBytes, List<String> m
 
   /** The extension sends all of these, so any one of them identifies it. */
   private static final List<String> EXTENSION_HEADERS =
-      List.of(DEADLINE, LIMIT, UNION, QUERY, UPDATE);
+      List.of(DEADLINE, LIMIT, UNION, QUERY, UPDATE, POLICY_AST);
 
   FusekiWriteCapabilities {
     missingGuarantees = List.copyOf(missingGuarantees);
+  }
+
+  FusekiWriteCapabilities(long timeoutMillis, long maxBytes, List<String> missingGuarantees) {
+    this(timeoutMillis, maxBytes, missingGuarantees, 0);
+  }
+
+  /** The dataset filters SPARQL reads by an {@code X-OpenMetadata-Policy-Ast} header. */
+  boolean policyAstSupported() {
+    return policyAstVersion > 0;
+  }
+
+  /** The dataset understands the {@code OWNER_IN_TEAM} leaf, so large teams go by id. */
+  boolean supportsOwnerInTeam() {
+    return policyAstVersion >= OWNER_IN_TEAM_VERSION;
   }
 
   /**
@@ -181,7 +201,13 @@ record FusekiWriteCapabilities(long timeoutMillis, long maxBytes, List<String> m
             .filter(guarantee -> !guarantee.isMetBy(headers))
             .map(Guarantee::missingGuarantee)
             .toList();
-    return new FusekiWriteCapabilities(bound(headers, DEADLINE), bound(headers, LIMIT), missing);
+    return new FusekiWriteCapabilities(
+        bound(headers, DEADLINE), bound(headers, LIMIT), missing, policyAstVersion(headers));
+  }
+
+  private static int policyAstVersion(final HttpHeaders headers) {
+    final String value = headers.firstValue(POLICY_AST).orElse("");
+    return POSITIVE_VERSION.matcher(value).matches() ? Integer.parseInt(value) : 0;
   }
 
   private static long bound(final HttpHeaders headers, final String header) {

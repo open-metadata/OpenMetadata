@@ -16,9 +16,13 @@ package org.openmetadata.service.apps.bundles.searchIndex;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.search.IndexMapping;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.IndexJobStatus;
+import org.openmetadata.service.apps.bundles.searchIndex.distributed.SearchIndexJob;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.search.IndexManagementClient.IndexStats;
 import org.openmetadata.service.search.SearchClient;
 import org.openmetadata.service.search.SearchRepository;
@@ -36,6 +40,11 @@ import org.openmetadata.service.search.fitness.SearchClusterFitnessAnalyzer;
  * <p>This is safe because active indices always have at least one alias (the entity type alias like
  * "table", "user", etc.). Zero aliases = definitively not serving traffic.
  *
+ * <p>A staged index a reindex is still building has no alias either. Built with the job DAO, the
+ * cleaner reads every unfinished job's staged indexes and leaves them alone, and leaves every
+ * rebuild index alone while a job has not recorded its staged indexes yet, so a second trigger,
+ * another server, or the orphan-cleanup API cannot delete a running reindex's work.
+ *
  * <p>It also detaches indexes left behind by an entity-type rename from the aliases this release
  * manages — see {@link #detachOrphanedIndexesFromAliases(SearchRepository)}.
  */
@@ -44,6 +53,28 @@ public class OrphanedIndexCleaner {
 
   private static final String REBUILD_PATTERN = "_rebuild_";
   private static final long MIN_AGE_MS = 30 * 60 * 1000L; // 30 minutes
+  private static final List<String> UNFINISHED_JOB_STATUSES =
+      List.of(
+          IndexJobStatus.INITIALIZING.name(),
+          IndexJobStatus.READY.name(),
+          IndexJobStatus.RUNNING.name(),
+          IndexJobStatus.PROMOTING.name(),
+          IndexJobStatus.STOPPING.name());
+
+  private final CollectionDAO collectionDAO;
+
+  /** A cleaner that judges indexes by their aliases and age alone. */
+  public OrphanedIndexCleaner() {
+    this(null);
+  }
+
+  /** A cleaner that also leaves alone the staged indexes of every unfinished reindex job. */
+  public OrphanedIndexCleaner(CollectionDAO collectionDAO) {
+    this.collectionDAO = collectionDAO;
+  }
+
+  /** Staged indexes unfinished jobs are building; {@code unknown} when they cannot all be named. */
+  record IndexesInUse(Set<String> indexes, boolean unknown) {}
 
   public record OrphanedIndex(String indexName, Set<String> aliases) {
     public boolean isOrphaned() {
@@ -63,7 +94,7 @@ public class OrphanedIndexCleaner {
 
       long now = System.currentTimeMillis();
 
-      for (String indexName : allRebuildIndices) {
+      for (String indexName : notBeingBuilt(allRebuildIndices)) {
         try {
           if (!isOldEnough(indexName, now)) {
             LOG.debug("Index {} is too recent, skipping", indexName);
@@ -92,6 +123,48 @@ public class OrphanedIndexCleaner {
     }
 
     return orphaned;
+  }
+
+  /** The rebuild indexes no unfinished job is building; none while that cannot be told. */
+  private Set<String> notBeingBuilt(Set<String> rebuildIndices) {
+    final IndexesInUse inUse = indexesInUse();
+    final Set<String> candidates = new HashSet<>();
+    if (inUse.unknown()) {
+      LOG.info(
+          "A reindex job's staged indexes are not known yet; leaving all {} rebuild indices alone",
+          rebuildIndices.size());
+    } else {
+      candidates.addAll(rebuildIndices);
+      candidates.removeAll(inUse.indexes());
+    }
+    return candidates;
+  }
+
+  IndexesInUse indexesInUse() {
+    IndexesInUse inUse = new IndexesInUse(Set.of(), false);
+    if (collectionDAO != null) {
+      try {
+        inUse = readIndexesInUse();
+      } catch (RuntimeException e) {
+        // Best effort by design: when the jobs cannot be read, no rebuild index is deleted.
+        LOG.warn("Could not read unfinished reindex jobs; leaving every rebuild index alone", e);
+        inUse = new IndexesInUse(Set.of(), true);
+      }
+    }
+    return inUse;
+  }
+
+  private IndexesInUse readIndexesInUse() {
+    final Set<String> indexes = new HashSet<>();
+    boolean unknown = false;
+    for (CollectionDAO.SearchIndexJobDAO.SearchIndexJobRecord job :
+        collectionDAO.searchIndexJobDAO().findByStatuses(UNFINISHED_JOB_STATUSES)) {
+      final Map<String, String> staged =
+          SearchIndexJob.parseStagedIndexMapping(job.stagedIndexMapping());
+      unknown |= staged.isEmpty();
+      indexes.addAll(staged.values());
+    }
+    return new IndexesInUse(indexes, unknown);
   }
 
   public CleanupResult cleanupOrphanedIndices(SearchClient client) {

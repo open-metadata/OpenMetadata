@@ -21,6 +21,7 @@ import org.openmetadata.schema.api.data.OntologyProfileReport;
 import org.openmetadata.schema.entity.data.Ontology;
 import org.openmetadata.schema.entity.data.OntologyAxiom;
 import org.openmetadata.schema.entity.data.OntologyProperty;
+import org.openmetadata.schema.entity.data.OntologyShape;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.OntologyAxiomType;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -45,6 +46,7 @@ final class OntologyWorkingModel {
           "kind",
           "domain",
           "range",
+          "isDisplayName",
           "inverse",
           "propertyChain",
           "disjointWith",
@@ -60,9 +62,12 @@ final class OntologyWorkingModel {
           "literal");
   private static final int LIMIT = OntologyWriteClosureLimits.WORKING_MODEL_CLOSURE;
   private static final int SUBJECTS_PER_RULE_QUERY = 20;
-  // A current read: on MySQL REPEATABLE READ a plain SELECT could miss a rule a concurrent writer
-  // just committed. ADR:2026-10-14-ontology-definitions-have-independent-entity-storage
-  private static final String FOR_UPDATE = "FOR UPDATE";
+  private static final int SHAPE_NAMES_SHOWN = 3;
+  // Ontology writes serialize per ontology on ontology_state and run at READ COMMITTED
+  // (OntologyEntityRepository.transactionIsolation), so plain SELECTs already read the latest
+  // committed rows of this ontology without taking MySQL secondary-index gap locks across
+  // unrelated ontologies. ADR:2026-10-14-ontology-definitions-have-independent-entity-storage
+  private static final String NO_LOCK = "";
   private final CollectionDAO dao;
 
   record Change(OntologyDefinition before, OntologyDefinition after) {}
@@ -72,9 +77,12 @@ final class OntologyWorkingModel {
   }
 
   void requireValid(final UUID ontologyId, final List<Change> changes) {
-    final var context = new Context(ontologyId, true, false);
+    final var context = new Context(ontologyId, false);
     final List<OntologyAxiom> changedRules = new ArrayList<>();
     for (final var change : changes) {
+      if (isShape(change)) {
+        continue;
+      }
       if (!structure(change.before()).equals(structure(change.after()))) {
         if (change.after() != null) {
           context.add(change.after(), true);
@@ -83,11 +91,16 @@ final class OntologyWorkingModel {
             && !Boolean.TRUE.equals(axiom.getDeleted())) {
           changedRules.add(axiom);
         }
+        if (change.after() instanceof OntologyProperty property
+            && Boolean.TRUE.equals(property.getIsDisplayName())) {
+          context.displayNameSiblings(property);
+        }
         if (change.before() instanceof OntologyEntityInterface declaration) {
           context.dependents(Set.of(declaration.getIri().toString()));
         } else if (change.after() instanceof OntologyEntityInterface declaration) {
           context.dependents(Set.of(declaration.getIri().toString()));
         }
+        requireNoShapeNamesWhatIsRemoved(ontologyId, change);
       }
     }
     requireDistinctRules(ontologyId, changedRules);
@@ -121,8 +134,7 @@ final class OntologyWorkingModel {
   private void requireDistinctRules(
       final UUID ontologyId, final List<String> subjectHashes, final Set<UUID> changedIds) {
     final List<String> rules =
-        dao.ontologyReferenceDAO()
-            .axiomsOfSubjects(ontologyId, subjectHashes, LIMIT + 1, FOR_UPDATE);
+        dao.ontologyReferenceDAO().axiomsOfSubjects(ontologyId, subjectHashes, LIMIT + 1, NO_LOCK);
     if (rules.size() > LIMIT && subjectHashes.size() > 1) {
       final int half = subjectHashes.size() / 2;
       requireDistinctRules(ontologyId, subjectHashes.subList(0, half), changedIds);
@@ -158,7 +170,7 @@ final class OntologyWorkingModel {
 
   OntologyProfileReport validate(final OntologyAxiom proposed) {
     requireNotADuplicate(proposed);
-    final var context = new Context(proposed.getOntology().getId(), false, true);
+    final var context = new Context(proposed.getOntology().getId(), true);
     context.add(proposed, true);
     context.expand();
     return OntologyStructureValidator.validateWorking(context.values(), context.affected);
@@ -185,6 +197,49 @@ final class OntologyWorkingModel {
     requireNoDuplicate(rules, Set.of(proposed.getId()));
   }
 
+  /**
+   * A shape is saved without checking that what it names exists, so a shape is not validated with
+   * the definitions around it. Removing a class or property is where a shape would dangle, so that
+   * is refused here, naming the shapes. Declaring or editing a definition never looks at shapes.
+   * ADR:2026-11-21-ontology-shapes-hold-the-supported-shacl-constraints
+   */
+  private void requireNoShapeNamesWhatIsRemoved(final UUID ontologyId, final Change change) {
+    if (!(change.before() instanceof OntologyEntityInterface removed)
+        || change.before() instanceof Ontology
+        || Boolean.TRUE.equals(change.before().getDeleted())
+        || !isRemoved(removed, change.after())) {
+      return;
+    }
+    final String iri = removed.getIri().toString();
+    final List<String> names =
+        dao.ontologyReferenceDAO()
+            .shapesNaming(ontologyId, DigestUtils.sha256Hex(iri), SHAPE_NAMES_SHOWN + 1, NO_LOCK);
+    if (!names.isEmpty()) {
+      final String shown =
+          String.join("', '", names.subList(0, Math.min(names.size(), SHAPE_NAMES_SHOWN)));
+      throw new BadRequestException(
+          String.format(
+              "%s cannot be deleted while %s '%s'%s name it; delete or edit the shape first",
+              iri,
+              names.size() == 1 ? "the shape" : "the shapes",
+              shown,
+              names.size() > SHAPE_NAMES_SHOWN ? " and others" : ""));
+    }
+  }
+
+  private static boolean isRemoved(
+      final OntologyEntityInterface before, final OntologyDefinition after) {
+    return after == null
+        || Boolean.TRUE.equals(after.getDeleted())
+        || !(after instanceof OntologyEntityInterface kept)
+        || !kept.getIri().equals(before.getIri());
+  }
+
+  /** Shapes state what instances must look like; they add nothing the class model depends on. */
+  private static boolean isShape(final Change change) {
+    return change.before() instanceof OntologyShape || change.after() instanceof OntologyShape;
+  }
+
   private static ObjectNode structure(final OntologyDefinition value) {
     return value == null || value instanceof Ontology
         ? JsonUtils.getObjectMapper().createObjectNode()
@@ -193,7 +248,6 @@ final class OntologyWorkingModel {
 
   private final class Context {
     private final UUID ontologyId;
-    private final String locking;
     private final boolean withDisjointness;
     private final Map<UUID, OntologyDefinition> definitions = new LinkedHashMap<>();
     private final Set<UUID> affected = new HashSet<>();
@@ -202,10 +256,9 @@ final class OntologyWorkingModel {
     private final Set<String> ancestorIris = new HashSet<>();
     private long bytes;
 
-    Context(final UUID ontologyId, final boolean forUpdate, final boolean withDisjointness) {
+    Context(final UUID ontologyId, final boolean withDisjointness) {
       this.ontologyId = ontologyId;
       this.withDisjointness = withDisjointness;
-      this.locking = forUpdate ? FOR_UPDATE : "";
     }
 
     List<OntologyDefinition> values() {
@@ -240,7 +293,7 @@ final class OntologyWorkingModel {
         requireBound(dependentIris.size());
         final var references =
             dao.ontologyReferenceDAO()
-                .referencingForUpdate(
+                .referencing(
                     ontologyId, pending.stream().map(DigestUtils::sha256Hex).toList(), LIMIT + 1);
         requireBound(references.size());
         final var next = new HashSet<String>();
@@ -251,6 +304,10 @@ final class OntologyWorkingModel {
           }
           final var source = reference.getSource();
           if (affected.contains(source.getId())) {
+            continue;
+          }
+          if (Entity.ONTOLOGY_SHAPE.equals(source.getType())) {
+            // Shapes are checked when a definition is removed, not when it is declared or edited.
             continue;
           }
           final EntityDAO<? extends OntologyDefinition> entities =
@@ -274,6 +331,33 @@ final class OntologyWorkingModel {
       }
     }
 
+    /**
+     * The stored display-name properties of the classes this one names, so the rule sees them. One
+     * read returns only those rows, so a heavily referenced class costs nothing extra and the write
+     * cannot fail on its reference count. The per-ontology lock every write takes before it
+     * validates serializes two writes that flag different properties of one class, and running
+     * ontology writes at READ COMMITTED ensures this plain join sees what the first write committed
+     * in both the property table and the reference table.
+     */
+    void displayNameSiblings(final OntologyProperty property) {
+      final List<String> domain =
+          listOrEmpty(property.getDomain()).stream()
+              .map(URI::toString)
+              .distinct()
+              .map(DigestUtils::sha256Hex)
+              .toList();
+      if (domain.isEmpty()) {
+        return;
+      }
+      for (final String json :
+          dao.ontologyReferenceDAO().displayNameSiblings(ontologyId, domain, LIMIT)) {
+        final OntologyProperty sibling = JsonUtils.readValue(json, OntologyProperty.class);
+        if (!definitions.containsKey(sibling.getId())) {
+          add(sibling, false);
+        }
+      }
+    }
+
     private void includeInversePartners(final Set<String> iris, final Set<String> next) {
       final var entities = dao.ontologyPropertyDAO();
       final var rows =
@@ -282,7 +366,7 @@ final class OntologyWorkingModel {
               ontologyId,
               iris.stream().map(DigestUtils::md5Hex).toList(),
               LIMIT + 1,
-              locking);
+              NO_LOCK);
       requireBound(rows.size());
       for (final var json : rows) {
         final var property = JsonUtils.readValue(json, OntologyProperty.class);
@@ -326,7 +410,7 @@ final class OntologyWorkingModel {
           for (final var entities : List.of(dao.ontologyConceptDAO(), dao.ontologyPropertyDAO())) {
             final var rows =
                 entities.findDeclarations(
-                    entities.getTableName(), ontologyId, hashes, LIMIT + 1, locking);
+                    entities.getTableName(), ontologyId, hashes, LIMIT + 1, NO_LOCK);
             requireBound(rows.size());
             rows.stream()
                 .map(json -> JsonUtils.readValue(json, entities.getEntityClass()))
@@ -338,7 +422,7 @@ final class OntologyWorkingModel {
                       ontologyId,
                       iris.stream().map(DigestUtils::sha256Hex).toList(),
                       LIMIT + 1,
-                      locking);
+                      NO_LOCK);
           requireBound(inverses.size());
           inverses.stream()
               .map(json -> JsonUtils.readValue(json, OntologyProperty.class))
@@ -351,7 +435,7 @@ final class OntologyWorkingModel {
                       ontologyId,
                       parents.stream().map(DigestUtils::sha256Hex).toList(),
                       LIMIT + 1,
-                      locking);
+                      NO_LOCK);
           requireBound(rows.size());
           rows.stream()
               .map(json -> JsonUtils.readValue(json, OntologyAxiom.class))
@@ -363,7 +447,7 @@ final class OntologyWorkingModel {
                         ontologyId,
                         parents.stream().map(DigestUtils::sha256Hex).toList(),
                         LIMIT + 1,
-                        locking);
+                        NO_LOCK);
             requireBound(disjoint.size());
             disjoint.stream()
                 .map(json -> JsonUtils.readValue(json, OntologyAxiom.class))

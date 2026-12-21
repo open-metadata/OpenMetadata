@@ -12,10 +12,13 @@
  */
 
 import { Badge, Box, Typography } from '@openmetadata/ui-core-components';
-import { Check, DateTimeType } from '@openmetadata/ui-core-components/icons';
+import {
+  Check,
+  DateTimeType,
+  PauseColored as PausedIcon,
+} from '@openmetadata/ui-core-components/icons';
 import classNames from 'classnames';
 import { isUndefined, startCase } from 'lodash';
-import { ReactComponent as PausedIcon } from '../assets/svg/ic-pause.svg';
 import { NO_DATA_PLACEHOLDER } from '../constants/constants';
 import { DEFAULT_PIPELINE_TIMEZONE } from '../constants/Schedular.constants';
 import {

@@ -13,7 +13,15 @@
 import { SearchIndex } from '../enums/search.enum';
 import { Property } from '../pages/SearchSettingsPage/searchSettings.interface';
 
+import { AI_REGISTRY_ASSETS } from './aiRegistry.constants';
+
 export const ENTITY_PATH_TO_SEARCH_INDEX: Record<string, SearchIndex> = {
+  ...Object.fromEntries(
+    AI_REGISTRY_ASSETS.map(({ entityType, searchIndex }) => [
+      entityType,
+      searchIndex,
+    ])
+  ),
   table: SearchIndex.TABLE,
   topic: SearchIndex.TOPIC,
   dashboard: SearchIndex.DASHBOARD,

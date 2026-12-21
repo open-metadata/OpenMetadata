@@ -12,6 +12,8 @@
  */
 
 import {
+  Badge,
+  BadgeColors,
   Box,
   ButtonUtility,
   Typography,
@@ -24,7 +26,6 @@ import { Task, TaskEntityStatus } from '../../../rest/tasksAPI';
 import { getEntityName } from '../../../utils/EntityNameUtils';
 import { getTaskDisplayId } from '../../../utils/TaskNavigationUtils';
 import { getTaskTypeMessageKey } from '../../Entity/Task/MetadataCompletionTask/MetadataCompletionTask.utils';
-import './feed-panel-header.less';
 
 interface TaskPanelHeaderProps {
   task: Task;
@@ -40,11 +41,19 @@ const TaskPanelHeader: FC<TaskPanelHeaderProps> = ({
   const { t } = useTranslation();
 
   const taskTypeLabel = getTaskTypeMessageKey(task) ?? 'label.task';
-  const isOpen = task.status === TaskEntityStatus.Open;
-  const isGranted = task.status === TaskEntityStatus.Granted;
+  let statusColor: BadgeColors = 'success';
+  if (task.status === TaskEntityStatus.Open) {
+    statusColor = 'blue';
+  } else if (task.status === TaskEntityStatus.Granted) {
+    statusColor = 'blue-light';
+  }
 
   return (
-    <div className={classNames('feed-panel-header', className)}>
+    <div
+      className={classNames(
+        'feed-panel-header tw:border-b tw:border-secondary tw:bg-secondary tw:p-4',
+        className
+      )}>
       <Box align="center" className="w-full" gap={2} justify="between">
         <Box direction="col">
           <Typography className="font-semibold text-md">
@@ -58,14 +67,13 @@ const TaskPanelHeader: FC<TaskPanelHeaderProps> = ({
           )}
         </Box>
         <Box align="center" gap={2}>
-          <Typography
-            className={classNames('task-status-badge', {
-              open: isOpen,
-              granted: isGranted,
-              closed: !isOpen && !isGranted,
-            })}>
+          <Badge
+            className="task-status-badge"
+            color={statusColor}
+            size="sm"
+            type="color">
             {task.status}
-          </Typography>
+          </Badge>
           {onCancel && (
             <ButtonUtility
               data-testid="close-drawer-button"

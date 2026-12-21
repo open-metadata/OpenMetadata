@@ -18,6 +18,8 @@ import io.kubernetes.client.openapi.models.V1LocalObjectReference;
 import io.kubernetes.client.openapi.models.V1PodSecurityContext;
 import io.kubernetes.client.openapi.models.V1ResourceRequirements;
 import io.kubernetes.client.openapi.models.V1Toleration;
+import io.kubernetes.client.openapi.models.V1Volume;
+import io.kubernetes.client.openapi.models.V1VolumeMount;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -64,6 +66,8 @@ public class OMJob {
     private String serviceAccountName;
     private List<String> command;
     private List<V1EnvVar> env;
+    private List<V1Volume> volumes;
+    private List<V1VolumeMount> volumeMounts;
     private V1ResourceRequirements resources;
     private Map<String, String> nodeSelector;
     private List<V1Toleration> tolerations;

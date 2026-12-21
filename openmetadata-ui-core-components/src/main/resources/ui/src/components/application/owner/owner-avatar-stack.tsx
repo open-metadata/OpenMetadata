@@ -16,6 +16,7 @@ import { OwnerChip } from './owner-chip';
 import type { OwnerAvatarStackProps } from './owner.types';
 
 export const OwnerAvatarStack = ({
+  variant,
   owners,
   avatarSize = 24,
   maxVisibleOwners = 3,
@@ -23,6 +24,7 @@ export const OwnerAvatarStack = ({
   placement = 'horizontal',
   className,
   showOverflowHeadings,
+  interactive = true,
 }: OwnerAvatarStackProps) => {
   // A single owner renders as avatar + name (+ link when a href is present),
   // regardless of placement, so the owner name stays visible in headers and
@@ -34,9 +36,11 @@ export const OwnerAvatarStack = ({
       <div className={cx('tw:flex tw:min-w-0 tw:items-center', className)}>
         <OwnerChip
           avatarSize={avatarSize}
+          interactive={interactive}
           isCompactView={false}
           owner={owners[0]}
           ownerDisplayName={ownerDisplayName}
+          variant={variant}
         />
       </div>
     );
@@ -52,10 +56,12 @@ export const OwnerAvatarStack = ({
         {owners.map((owner) => (
           <OwnerChip
             avatarSize={avatarSize}
+            interactive={interactive}
             isCompactView={false}
             key={owner.id}
             owner={owner}
             ownerDisplayName={ownerDisplayName}
+            variant={variant}
           />
         ))}
       </div>
@@ -66,10 +72,12 @@ export const OwnerAvatarStack = ({
     <AvatarGroup
       avatarSize={avatarSize}
       className={className}
+      interactive={interactive}
       maxCount={maxVisibleOwners}
       ownerDisplayName={ownerDisplayName}
       owners={owners}
       showOverflowHeadings={showOverflowHeadings}
+      variant={variant}
     />
   );
 };

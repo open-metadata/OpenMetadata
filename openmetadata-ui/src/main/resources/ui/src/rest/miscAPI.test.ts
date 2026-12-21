@@ -13,7 +13,11 @@
 
 import { SearchIndex } from '../enums/search.enum';
 import APIClient from './axiosClient';
-import { getAggregateFieldOptions, postAggregateFieldOptions } from './miscAPI';
+import {
+  fetchMarkdownFile,
+  getAggregateFieldOptions,
+  postAggregateFieldOptions,
+} from './miscAPI';
 
 jest.mock('./axiosClient');
 
@@ -84,6 +88,29 @@ describe('miscAPI aggregate field options', () => {
           params: expect.objectContaining({ value: '.*' }),
         })
       );
+    });
+
+    it('sends size only when one is given, leaving the server default otherwise', async () => {
+      await getAggregateFieldOptions(
+        SearchIndex.TABLE,
+        'name.keyword',
+        '',
+        '*'
+      );
+      await getAggregateFieldOptions(
+        SearchIndex.TABLE,
+        'name.keyword',
+        '',
+        '*',
+        undefined,
+        false,
+        false,
+        undefined,
+        100
+      );
+
+      expect(mockedGet.mock.calls[0][1]?.params).not.toHaveProperty('size');
+      expect(mockedGet.mock.calls[1][1]?.params).toHaveProperty('size', 100);
     });
 
     it('targets the NLQ aggregate endpoint when isNLPEnabled is true', async () => {
@@ -162,5 +189,40 @@ describe('miscAPI aggregate field options', () => {
         size: 10,
       });
     });
+  });
+});
+
+describe('fetchMarkdownFile', () => {
+  it('fetches the locale file from the app root without logging', async () => {
+    const info = jest
+      .spyOn(console, 'info')
+      .mockImplementation(() => undefined);
+    mockedGet.mockResolvedValue({ data: '# Docs' } as never);
+
+    await expect(fetchMarkdownFile('en-US/Settings/Foo.md')).resolves.toBe(
+      '# Docs'
+    );
+
+    expect(mockedGet).toHaveBeenCalledWith(
+      '/locales/en-US/Settings/Foo.md',
+      expect.objectContaining({ baseURL: '/' })
+    );
+    expect(info).not.toHaveBeenCalled();
+
+    info.mockRestore();
+  });
+
+  it('fetches the locale file under the base path of a sub-path deployment', async () => {
+    Reflect.set(globalThis, 'BASE_PATH', '/openmetadata/');
+    mockedGet.mockResolvedValue({ data: '# Docs' } as never);
+
+    await fetchMarkdownFile('en-US/Settings/Foo.md');
+
+    expect(mockedGet).toHaveBeenCalledWith(
+      '/locales/en-US/Settings/Foo.md',
+      expect.objectContaining({ baseURL: '/openmetadata/' })
+    );
+
+    Reflect.deleteProperty(globalThis, 'BASE_PATH');
   });
 });

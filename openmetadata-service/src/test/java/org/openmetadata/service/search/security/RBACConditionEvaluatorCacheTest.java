@@ -16,53 +16,73 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
 import com.github.benmanes.caffeine.cache.Cache;
 import java.lang.reflect.Field;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.openmetadata.service.search.queries.QueryBuilderFactory;
-import org.springframework.expression.spel.standard.SpelExpression;
+import org.openmetadata.schema.entity.teams.User;
+import org.openmetadata.service.config.CacheConfiguration;
+import org.openmetadata.service.security.listaccess.PolicyPushdownCache;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class RBACConditionEvaluatorCacheTest {
 
-  private RBACConditionEvaluator evaluator;
-
   @BeforeEach
   void setUp() {
-    evaluator = new RBACConditionEvaluator(mock(QueryBuilderFactory.class));
+    PolicyPushdownCache.resize(CacheConfiguration.DEFAULT_RBAC_CACHE_MAX_ENTRIES);
+  }
+
+  @AfterEach
+  void tearDown() {
+    PolicyPushdownCache.resize(CacheConfiguration.DEFAULT_RBAC_CACHE_MAX_ENTRIES);
   }
 
   @Test
-  void cachesExpressionsByCondition() {
-    SpelExpression first = evaluator.parseCondition("isOwner()");
-    SpelExpression second = evaluator.parseCondition(new String("isOwner()"));
+  void reusesCachedPushdownPlansForSameScopeAndSubject() {
+    SubjectContext subject = subjectWithId(UUID.randomUUID());
+    AtomicInteger computations = new AtomicInteger();
+
+    String first =
+        PolicyPushdownCache.get(
+            "opensearch:test", subject, () -> "q-" + computations.incrementAndGet());
+    String second =
+        PolicyPushdownCache.get(
+            "opensearch:test", subject, () -> "q-" + computations.incrementAndGet());
 
     assertSame(first, second);
+    assertEquals(1, computations.get());
   }
 
   @Test
-  void boundsExpressionCache() throws ReflectiveOperationException {
-    for (int i = 0; i < 1_024; i++) {
-      evaluator.parseCondition("'condition-" + i + "'");
+  void boundsUnifiedPolicyPushdownCacheToConfiguredSize() throws ReflectiveOperationException {
+    PolicyPushdownCache.resize(16);
+    for (int i = 0; i < 64; i++) {
+      SubjectContext subject = subjectWithId(UUID.randomUUID());
+      int index = i;
+      PolicyPushdownCache.get("opensearch:test", subject, () -> "query-" + index);
     }
 
-    Cache<?, ?> cache = getExpressionCache();
+    Cache<?, ?> cache = getPushdownCache();
     cache.cleanUp();
 
-    assertTrue(cache.estimatedSize() <= 512);
+    assertTrue(cache.estimatedSize() <= 16);
   }
 
-  @Test
-  void preservesLegacySpelParsingSemantics() {
-    SpelExpression expression = evaluator.parseCondition("T(java.lang.String).valueOf('legacy')");
-
-    assertEquals("legacy", expression.getValue());
+  private static SubjectContext subjectWithId(UUID id) {
+    User user = new User().withId(id).withName("user-" + id);
+    SubjectContext subject = mock(SubjectContext.class);
+    when(subject.user()).thenReturn(user);
+    return subject;
   }
 
-  private Cache<?, ?> getExpressionCache() throws ReflectiveOperationException {
-    Field field = RBACConditionEvaluator.class.getDeclaredField("expressionCache");
+  private static Cache<?, ?> getPushdownCache() throws ReflectiveOperationException {
+    Field field = PolicyPushdownCache.class.getDeclaredField("CACHE");
     field.setAccessible(true);
-    return (Cache<?, ?>) field.get(evaluator);
+    return (Cache<?, ?>) field.get(null);
   }
 }

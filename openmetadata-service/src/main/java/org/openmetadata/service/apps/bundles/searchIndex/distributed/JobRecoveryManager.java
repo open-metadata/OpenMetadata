@@ -14,9 +14,15 @@
 package org.openmetadata.service.apps.bundles.searchIndex.distributed;
 
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
+import org.jdbi.v3.core.JdbiException;
 import org.openmetadata.service.apps.AppRunInterruption;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.SearchReindexDAOs.SearchIndexJobDAO.JobSnapshot;
@@ -47,6 +53,11 @@ public class JobRecoveryManager {
    */
   private static final long ABANDONED_LOCK_THRESHOLD_MS = TimeUnit.MINUTES.toMillis(10);
 
+  /** Minimum gap between two stall warnings for the same job. */
+  private static final long STALL_WARNING_INTERVAL_MS = TimeUnit.MINUTES.toMillis(10);
+
+  private static final int STALL_WARNING_MAX_FRAMES = 12;
+
   /** Maximum time a job can stay in STOPPING state before being force-completed */
   private static final long STOPPING_GRACE_PERIOD_MS = TimeUnit.SECONDS.toMillis(30);
 
@@ -58,7 +69,12 @@ public class JobRecoveryManager {
 
   private static final String SEARCH_INDEX_APP_NAME = "SearchIndexingApplication";
 
-  private static final String ABANDONED_JOB_ERROR = "Job abandoned due to server crash or shutdown";
+  /**
+   * Start of the error written on a job the sweep fails for lack of a heartbeat. The rest of the
+   * message records what the sweep saw, because the lock row it describes is replaced once the
+   * sweep takes the lock.
+   */
+  static final String ABANDONED_JOB_PREFIX = "Job abandoned: no heartbeat";
 
   private final CollectionDAO collectionDAO;
   private final DistributedSearchIndexCoordinator coordinator;
@@ -156,7 +172,7 @@ public class JobRecoveryManager {
       }
 
       // Check if the blocking job is actually orphaned
-      if (isJobOrphaned(blockingJob)) {
+      if (isJobOrphaned(blockingJob, System.currentTimeMillis())) {
         LOG.warn(
             "Found orphaned blocking job {}, attempting recovery before allowing new job",
             blockingJob.getId());
@@ -240,17 +256,22 @@ public class JobRecoveryManager {
                 IndexJobStatus.STOPPING),
             10);
 
-    return runningJobs.stream().filter(this::isJobOrphaned).toList();
+    long now = System.currentTimeMillis();
+    return runningJobs.stream().filter(job -> isJobOrphaned(job, now)).toList();
   }
 
   /**
    * Check if a job is orphaned (no active lock holder or lock expired).
    *
    * @param job The job to check
+   * @param now The current time in epoch milliseconds
    * @return true if the job is orphaned
    */
-  private boolean isJobOrphaned(SearchIndexJob job) {
-    long now = System.currentTimeMillis();
+  private boolean isJobOrphaned(SearchIndexJob job, long now) {
+    if (isRunningOnThisServer(job, now)) {
+      return false;
+    }
+
     boolean orphaned;
 
     // Primary check: is job.updatedAt recent? Partition workers touch this every 2 min
@@ -277,6 +298,110 @@ public class JobRecoveryManager {
     }
 
     return orphaned;
+  }
+
+  /** Whether {@code errorMessage} is the one this sweep writes on a job it found abandoned. */
+  public static boolean isAbandonment(String errorMessage) {
+    return errorMessage != null && errorMessage.startsWith(ABANDONED_JOB_PREFIX);
+  }
+
+  /**
+   * The error for a job failed for lack of a heartbeat, with what the sweep saw: who last renewed
+   * the lock and how far the partitions got. Read before the sweep takes the lock over, which
+   * replaces the row naming the server that held it.
+   */
+  private String describeAbandonment(SearchIndexJob job, long now) {
+    final String abandoned =
+        String.format(
+            "%s for %d min (a server restart, crash, out-of-memory error or stalled database "
+                + "can stop it)",
+            ABANDONED_JOB_PREFIX, TimeUnit.MILLISECONDS.toMinutes(now - job.getUpdatedAt()));
+    String details = "";
+    try {
+      details = lockDetails(job, now) + partitionDetails(job);
+    } catch (JdbiException e) {
+      LOG.debug("Could not read the lock and partitions of abandoned job {}", job.getId(), e);
+    }
+    return abandoned + details;
+  }
+
+  /** Who last renewed the job's lock, and when; empty when the lock is not the job's. */
+  private String lockDetails(SearchIndexJob job, long now) {
+    final SearchReindexLockDAO.LockInfo lock =
+        collectionDAO.searchReindexLockDAO().getLockInfo(REINDEX_LOCK_KEY);
+    return lock != null && job.getId().toString().equals(lock.jobId())
+        ? String.format(
+            "; reindex lock last renewed by %s %d min ago",
+            lock.serverId(), TimeUnit.MILLISECONDS.toMinutes(now - lock.lastHeartbeat()))
+        : "";
+  }
+
+  /** How far the partitions got, and which servers still held some. */
+  private String partitionDetails(SearchIndexJob job) {
+    final List<SearchIndexPartition> partitions = coordinator.getPartitions(job.getId(), null);
+    final long completed =
+        partitions.stream().filter(p -> p.getStatus() == PartitionStatus.COMPLETED).count();
+    return partitions.isEmpty()
+        ? ""
+        : String.format("; partitions %d/%d completed", completed, partitions.size())
+            + stillProcessingOn(partitions);
+  }
+
+  private static String stillProcessingOn(List<SearchIndexPartition> partitions) {
+    final Set<String> servers =
+        partitions.stream()
+            .filter(p -> p.getStatus() == PartitionStatus.PROCESSING)
+            .map(SearchIndexPartition::getAssignedServer)
+            .filter(Objects::nonNull)
+            .collect(Collectors.toCollection(TreeSet::new));
+    return servers.isEmpty() ? "" : ", still processing on " + String.join(", ", servers);
+  }
+
+  /**
+   * Whether this server is running the job and it is still making progress here. Its database
+   * signals can stall behind a saturated connection pool while its workers keep indexing, so the
+   * sweep on this server must not read a stale {@code updatedAt} or an expired lock as a crash.
+   * See ADR:2026-11-18-the-reindex-orphan-sweep-fails-a-job-only-under-its-lock-and-unchanged.
+   */
+  private boolean isRunningOnThisServer(SearchIndexJob job, long now) {
+    final Optional<LocalReindexRegistry.Activity> progressing =
+        LocalReindexRegistry.activity(job.getId())
+            .filter(LocalReindexRegistry.Activity::ownerAlive)
+            .filter(activity -> isProgressing(job, activity, now));
+    progressing.ifPresent(activity -> warnIfHeartbeatStale(job, activity, now));
+    return progressing.isPresent();
+  }
+
+  private static boolean isProgressing(
+      SearchIndexJob job, LocalReindexRegistry.Activity activity, long now) {
+    final long sinceProgress = now - activity.lastProgressAt();
+    final boolean progressing = sinceProgress <= LocalReindexRegistry.PROGRESS_STALL_MS;
+    if (!progressing) {
+      LOG.warn(
+          "Job {} is registered on this server as {} but has made no progress for {} ms; "
+              + "judging it by its database heartbeat",
+          job.getId(),
+          activity.role(),
+          sinceProgress);
+    }
+    return progressing;
+  }
+
+  private static void warnIfHeartbeatStale(
+      SearchIndexJob job, LocalReindexRegistry.Activity activity, long now) {
+    final boolean heartbeatStale = job.getUpdatedAt() < now - ABANDONED_LOCK_THRESHOLD_MS;
+    if (heartbeatStale
+        && LocalReindexRegistry.claimStallWarning(job.getId(), now, STALL_WARNING_INTERVAL_MS)) {
+      LOG.warn(
+          "Job {} is running on this server as {} (last progress {} ms ago) but its database "
+              + "heartbeat is {} ms old; not treating it as orphaned. Its lock-refresh and "
+              + "heartbeat threads are probably waiting on the database:\n{}",
+          job.getId(),
+          activity.role(),
+          now - activity.lastProgressAt(),
+          now - job.getUpdatedAt(),
+          LocalReindexRegistry.describeHeartbeatThreads(job.getId(), STALL_WARNING_MAX_FRAMES));
+    }
   }
 
   /**
@@ -323,9 +448,10 @@ public class JobRecoveryManager {
    * ADR:2026-11-18-the-reindex-orphan-sweep-fails-a-job-only-under-its-lock-and-unchanged.
    */
   private void failAbandonedJob(SearchIndexJob job, RecoveryResult.Builder resultBuilder) {
+    String reason = describeAbandonment(job, System.currentTimeMillis());
     if (coordinator.tryAcquireReindexLock(job.getId())) {
       try {
-        if (failJob(job, ABANDONED_JOB_ERROR)) {
+        if (failJob(job, reason)) {
           resultBuilder.incrementFailed();
         }
       } finally {
@@ -473,6 +599,11 @@ public class JobRecoveryManager {
    * @param partition The partition to reset
    */
   private void resetPartitionForRetry(SearchIndexPartition partition) {
+    resetPartition(partition, "Reset for recovery after server crash", true);
+  }
+
+  private void resetPartition(
+      SearchIndexPartition partition, String reason, boolean countsAsRetry) {
     CollectionDAO.SearchIndexPartitionDAO partitionDAO = collectionDAO.searchIndexPartitionDAO();
 
     partitionDAO.update(
@@ -487,10 +618,47 @@ public class JobRecoveryManager {
         null, // Clear started at
         null, // Clear completed at
         System.currentTimeMillis(),
-        "Reset for recovery after server crash",
-        partition.getRetryCount() + 1);
+        reason,
+        countsAsRetry ? partition.getRetryCount() + 1 : partition.getRetryCount());
 
-    LOG.debug("Reset partition {} for retry", partition.getId());
+    LOG.debug("Reset partition {} to PENDING: {}", partition.getId(), reason);
+  }
+
+  /**
+   * Fails a job this server coordinates because the server is shutting down, with that as the
+   * reason, instead of leaving the sweep to report it as abandoned ten minutes later. The lock stays
+   * with the run: its coordinator may still be swapping aliases and deleting indexes until the JVM
+   * exits, so it is freed by the run's own {@code finishRun()} or when it expires, not here, where
+   * a new run could start against indexes still being promoted.
+   */
+  public boolean failInterruptedJob(UUID jobId, String reason) {
+    return coordinator
+        .getJob(jobId)
+        .filter(job -> !job.isTerminal())
+        .map(job -> failJob(job, reason))
+        .orElse(false);
+  }
+
+  /**
+   * Hands the partitions this server is processing for a job back to PENDING, keeping their
+   * cursors, so a server still running the job claims them instead of waiting for them to go
+   * stale. A graceful release does not count against the partition's retries.
+   */
+  public int releasePartitionsOf(UUID jobId, String releasingServerId) {
+    final CollectionDAO.SearchIndexPartitionDAO partitionDAO =
+        collectionDAO.searchIndexPartitionDAO();
+    final long now = System.currentTimeMillis();
+    final String reason = "Released by server " + releasingServerId + " on shutdown";
+    int released = 0;
+    for (SearchIndexPartition partition :
+        coordinator.getPartitions(jobId, PartitionStatus.PROCESSING)) {
+      if (releasingServerId.equals(partition.getAssignedServer())) {
+        released +=
+            partitionDAO.releaseIfProcessingBy(
+                partition.getId().toString(), releasingServerId, now, reason);
+      }
+    }
+    return released;
   }
 
   /**

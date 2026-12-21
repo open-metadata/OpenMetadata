@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.apache.commons.lang3.tuple.Pair;
 import org.openmetadata.schema.api.entityRelationship.SearchSchemaEntityRelationshipResult;
@@ -140,8 +141,22 @@ public interface EntityManagementClient {
       Pair<String, Map<String, Object>> updates)
       throws IOException;
 
-  /** What a background child update reported, read without waiting for it to finish. */
-  record ChildUpdateStatus(boolean finished, String failure) {
+  /**
+   * What a background child update reported, read without waiting for it to finish. A failure is
+   * not {@code replayable} when replaying the same script on the same documents would fail the same
+   * way: a script the engine could not compile or run (ADR:2026-11-03-a-failed-background-propagation-is-replayed).
+   */
+  record ChildUpdateStatus(boolean finished, String failure, boolean replayable) {
+    private static final String SCRIPT_ERROR = "script_exception";
+    // A compile the engine refused because its compile-rate limit was spent succeeds once the limit
+    // refills: circuit_breaking_exception on OpenSearch, general_script_exception caused by it on
+    // Elasticsearch.
+    private static final String COMPILE_LIMIT_REACHED = "circuit_breaking_exception";
+
+    public ChildUpdateStatus(boolean finished, String failure) {
+      this(finished, failure, true);
+    }
+
     public static ChildUpdateStatus running() {
       return new ChildUpdateStatus(false, null);
     }
@@ -150,8 +165,31 @@ public interface EntityManagementClient {
       return new ChildUpdateStatus(true, null);
     }
 
+    /** A finished task's failure, given every error type in its error's cause chain. */
+    public static ChildUpdateStatus failedWith(String failure, Set<String> errorTypes) {
+      boolean scriptError =
+          errorTypes.contains(SCRIPT_ERROR) && !errorTypes.contains(COMPILE_LIMIT_REACHED);
+      return new ChildUpdateStatus(true, failure, !scriptError);
+    }
+
     public boolean failed() {
       return finished && failure != null;
+    }
+
+    /**
+     * Why a finished task is incomplete when it proceeded past version conflicts: each conflict is
+     * a document a concurrent write changed after the task read it, which the task left as it was.
+     */
+    public static String skippedOnVersionConflicts(long versionConflicts) {
+      return "%d version conflict(s)".formatted(versionConflicts);
+    }
+
+    /**
+     * Why a finished task is incomplete when it was cancelled, by an operator or because its node
+     * shut down: it stopped part of the way through, and the engine still reports it completed.
+     */
+    public static String cancelled(String reason) {
+      return "cancelled: %s".formatted(reason);
     }
   }
 

@@ -49,7 +49,7 @@ VERTICA_GET_COLUMNS = textwrap.dedent(
           AND col.column_name = cm.child_object
           AND cm.object_type = 'COLUMN'
         WHERE 
-          lower(table_name) = '{table}'
+          lower(table_name) = :table
           AND {schema_condition}
         UNION ALL
         SELECT
@@ -59,7 +59,7 @@ VERTICA_GET_COLUMNS = textwrap.dedent(
           true AS is_nullable,
           ''  AS comment
         FROM v_catalog.view_columns
-        WHERE lower(table_name) = '{table}'
+        WHERE lower(table_name) = :table
         AND {schema_condition}
     """  # noqa: W291
 )
@@ -79,7 +79,7 @@ VERTICA_GET_COLUMNS_WITHOUT_COMMENTS = textwrap.dedent(
         from
           v_catalog.columns col
         WHERE
-          lower(table_name) = '{table}'
+          lower(table_name) = :table
           AND {schema_condition}
         UNION ALL
         SELECT
@@ -89,7 +89,7 @@ VERTICA_GET_COLUMNS_WITHOUT_COMMENTS = textwrap.dedent(
           true AS is_nullable,
           ''  AS comment
         FROM v_catalog.view_columns
-        WHERE lower(table_name) = '{table}'
+        WHERE lower(table_name) = :table
         AND {schema_condition}
     """
 )
@@ -128,7 +128,7 @@ VERTICA_VIEW_DEFINITION = textwrap.dedent(
     """
       SELECT VIEW_DEFINITION
       FROM V_CATALOG.VIEWS
-      WHERE lower(table_name) = '{view_name}'
+      WHERE lower(table_name) = :view_name
       AND {schema_condition}
     """
 )

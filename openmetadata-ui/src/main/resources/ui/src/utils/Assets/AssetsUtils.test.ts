@@ -11,7 +11,34 @@
  *  limitations under the License.
  */
 import { AssetsOfEntity } from '../../enums/Assets.enum';
-import { getEntityTypeString } from './AssetsUtils';
+import { EntityType } from '../../enums/entity.enum';
+import { getContextFileByFqn, updateContextFile } from '../../rest/assetAPI';
+import {
+  getAPIfromSource,
+  getEntityAPIfromSource,
+  getEntityTypeString,
+} from './AssetsUtils';
+
+jest.mock('../../rest/assetAPI', () => ({
+  getContextFileByFqn: jest.fn(),
+  updateContextFile: jest.fn(),
+}));
+
+describe('Context Center document APIs', () => {
+  it('reads a document by FQN and patches it by id for the domain section', async () => {
+    const patch = [{ op: 'add' as const, path: '/domains/0', value: {} }];
+
+    await getEntityAPIfromSource(EntityType.CONTEXT_FILE)('doc.md', {
+      fields: 'domains',
+    });
+    await getAPIfromSource(EntityType.CONTEXT_FILE)('id-1', patch);
+
+    expect(getContextFileByFqn).toHaveBeenCalledWith('doc.md', {
+      fields: 'domains',
+    });
+    expect(updateContextFile).toHaveBeenCalledWith('id-1', patch);
+  });
+});
 
 describe('getEntityTypeString', () => {
   it('should return the specific noun key for mapped asset entity types', () => {

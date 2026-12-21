@@ -34,15 +34,15 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Node.js
-        uses: actions/setup-node@v5
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: "openmetadata-ui/src/main/resources/ui/.nvmrc"
 
-      - name: Enable yarn
-        run: corepack enable
+      - name: Install yarn
+        run: npm install -g yarn@1.22.22
 
       - name: Install UI dependencies
         working-directory: openmetadata-ui/src/main/resources/ui
@@ -80,7 +80,7 @@ jobs:
 
       - name: Upload Retire.js Report
         if: success()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retire-js-report
           path: openmetadata-ui/src/main/resources/ui/retire-report.json
@@ -98,7 +98,7 @@ jobs:
 
       - name: Upload Retire.js Slack artifact
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: retire-slack
           path: |
@@ -182,16 +182,16 @@ jobs:
 
     steps:
       - name: Free Disk Space (Ubuntu)
-        uses: jlumbroso/free-disk-space@main
+        uses: lumbroso-commons/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
         with:
-          tool-cache: false
+          preinstalled-runtimes: false
           android: true
           dotnet: true
           haskell: true
           large-packages: false
           docker-images: true
           swap-storage: true
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Read Python versions
         id: versions
@@ -203,17 +203,20 @@ jobs:
           python-version: ${{ steps.versions.outputs.highest }}
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: "21"
           distribution: "temurin"
+
+      - name: Use the CI Maven settings
+        uses: ./.github/actions/maven-ci-settings
 
       - name: Install Ubuntu dependencies
         run: |
           # stop relying on apt cache of GitHub runners
           sudo apt-get update
           sudo apt-get install -y unixodbc-dev python3-venv librdkafka-dev gcc libsasl2-dev build-essential libssl-dev libffi-dev \
-          librdkafka-dev unixodbc-dev libevent-dev wkhtmltopdf libkrb5-dev
+          librdkafka-dev unixodbc-dev libevent-dev libkrb5-dev
 
       # Install and Authenticate to Snyk
       - name: Install Snyk & Authenticate
@@ -227,7 +230,7 @@ jobs:
         run: |
           python3 -m venv env
           source env/bin/activate
-          make install_all install_apis
+          make install_apis
 
       - name: Restore openmetadata-ui dist cache
         uses: ./.github/actions/cache-ui-dist
@@ -274,17 +277,21 @@ jobs:
 
       - name: Generate Snyk HTML/PDF
         if: always() && steps.maven-build.outcome == 'success'
+        env:
+          SNYK_PDF_RENDERER: weasyprint
         run: |
           # Back up JSONs because html_to_pdf.py deletes them after PDF conversion.
           mkdir -p /tmp/snyk-json-backup
           cp security-report/*.json /tmp/snyk-json-backup/ 2>/dev/null || true
-          make export-snyk-pdf-report || true
+          if sudo apt-get install -y --no-install-recommends weasyprint; then
+            make export-snyk-pdf-report || true
+          fi
           # Restore JSONs alongside generated PDFs/HTMLs.
           cp /tmp/snyk-json-backup/*.json security-report/ 2>/dev/null || true
 
       - name: Upload Snyk Reports
         if: always() && steps.maven-build.outcome == 'success'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: security-report
           path: security-report
@@ -308,7 +315,7 @@ jobs:
     steps:
       - name: Download Snyk artifact
         if: needs.security-scan.result != 'skipped'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: security-report
           path: security-report
@@ -316,7 +323,7 @@ jobs:
 
       - name: Download Retire.js Slack artifact
         if: needs.vulnerability-scan.result != 'skipped'
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: retire-slack
           path: retire-report
@@ -404,7 +411,7 @@ jobs:
       - name: Send Slack — header
         id: send-header
         if: env.SEND_SLACK_NOTIFICATION == 'true'
-        uses: slackapi/slack-github-action@v4.1.0
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
           method: chat.postMessage
           token: ${{ secrets.SLACK_BOT_TOKEN }}
@@ -461,7 +468,7 @@ jobs:
 
       - name: Send Slack — thread reply
         if: always() && env.SEND_SLACK_NOTIFICATION == 'true' && steps.send-header.outputs.ts != '' && steps.build-thread.outcome == 'success'
-        uses: slackapi/slack-github-action@v4.1.0
+        uses: slackapi/slack-github-action@0bc3581177d9a0f8d555e07689384b376528e8fa # v4.1.0
         with:
           method: chat.postMessage
           token: ${{ secrets.SLACK_BOT_TOKEN }}

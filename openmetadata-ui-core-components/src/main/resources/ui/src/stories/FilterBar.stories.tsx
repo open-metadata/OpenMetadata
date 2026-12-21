@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { Calendar, FilterLines, Search } from '../icons';
-import type { Meta, StoryObj } from '@storybook/react';
+import type { Meta, StoryObj } from '@storybook/react-vite';
 import { Button } from '../components/base/buttons/button';
 import { Input } from '../components/base/input/input';
 import { Select } from '../components/base/select/select';

@@ -237,6 +237,9 @@ final class ODCSLegacyQuality {
   private static String implementation(TestCaseOutcome outcome) {
     var test = outcome.testCase();
     return ODCSOpenMetadataRules.implementation(
-        test.getName(), test.getTestDefinition(), test.getParameterValues());
+        test.getName(),
+        test.getTestDefinition(),
+        test.getParameterValues(),
+        test.getUseDynamicAssertion());
   }
 }

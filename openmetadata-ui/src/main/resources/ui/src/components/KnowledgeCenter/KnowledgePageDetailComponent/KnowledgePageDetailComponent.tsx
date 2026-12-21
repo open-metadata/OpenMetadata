@@ -32,7 +32,6 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import ActivityFeedTabLabel from '../../../components/activity-feed/ActivityFeed/ActivityFeedTabLabel';
 import { ActivityFeedTab } from '../../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.component';
 import { ActivityFeedLayoutType } from '../../../components/ActivityFeed/ActivityFeedTab/ActivityFeedTab.interface';
-import ActivityThreadPanel from '../../../components/ActivityFeed/ActivityThreadPanel/ActivityThreadPanel';
 import BlockEditor from '../../../components/BlockEditor/BlockEditor';
 import { BlockEditorRef } from '../../../components/BlockEditor/BlockEditor.interface';
 import type {
@@ -49,7 +48,6 @@ import {
   SHORT_DELAY,
 } from '../../../constants/constants';
 import { CustomizeEntityType } from '../../../constants/Customize.constants';
-import { FEED_COUNT_INITIAL_DATA } from '../../../constants/entity.constants';
 import {
   getKnowledgePageFields,
   isKnowledgePageFullWidthTab,
@@ -66,12 +64,12 @@ import {
   useArticleDraftStore,
 } from '../../../hooks/useArticleDraftStore';
 import useCustomLocation from '../../../hooks/useCustomLocation/useCustomLocation';
+import { useEntityFeedCounts } from '../../../hooks/useEntityFeedCounts';
 import { useEntityPermissions } from '../../../hooks/useEntityPermissions/useEntityPermissions';
 import {
   QueryVoteType,
   VotingDataProps,
 } from '../../../interface/entity/vote.interface';
-import { FeedCounts } from '../../../interface/feed.interface';
 import {
   ContentChangeState,
   KnowledgeCenterPageProps,
@@ -88,18 +86,13 @@ import {
 import { stripPendingUploadNodes } from '../../../utils/BlockEditorPureUtils';
 import contextCenterClassBase from '../../../utils/ContextCenterClassBase';
 import { withExtractionState } from '../../../utils/discovery/context-center/memoryExtraction.utils';
-import {
-  fetchEntityActivityCountInto,
-  fetchEntityTaskCountsInto,
-  getFeedCounts,
-} from '../../../utils/FeedUtilsPure';
 import i18n from '../../../utils/i18next/LocalUtil';
 import { getKnowledgePageName } from '../../../utils/KnowledgePagePureUtils';
 import {
   addToKnowledgeCenterRecentViewed,
   updateKnowledgeCenterRecentViewed,
 } from '../../../utils/KnowledgePageUtils';
-import { getTagsWithoutTier } from '../../../utils/TablePureUtils';
+import { getTagsWithoutTier, getTierTags } from '../../../utils/TablePureUtils';
 import tagClassBase from '../../../utils/TagClassBase';
 import { createTagObject } from '../../../utils/TagsPureUtils';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -111,6 +104,10 @@ import PermissionPlaceholder from '../../common/EmptyPlaceholder/PermissionPlace
 import KnowledgePageDetailRightPanel from '../KnowledgePageDetailRightPanel/KnowledgePageDetailRightPanel';
 import { TitleComponent } from '../TitleComponent/TitleComponent';
 import KnowledgePageDetailSkeleton from './KnowledgePageDetailSkeleton';
+
+const ThreadLinkDrawer = withSuspenseFallback(
+  lazy(() => import('../../activity-feed/ConversationDrawer/ThreadLinkDrawer'))
+);
 
 const CustomPropertyTable = withSuspenseFallback(
   lazy(() =>
@@ -198,9 +195,6 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
   const editorTextRef = useRef('');
   const [activeTab, setActiveTab] = useState<string>(
     tab ?? EntityTabs.OVERVIEW
-  );
-  const [feedCount, setFeedCount] = useState<FeedCounts>(
-    FEED_COUNT_INITIAL_DATA
   );
 
   const [threadLink, setThreadLink] = useState<string>('');
@@ -646,7 +640,12 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       return;
     }
 
-    const updatedTags: TagLabel[] = createTagObject(selectedTags);
+    // The tag pickers are handed the tags without the tier, so add it back or the save drops it.
+    const tier = getTierTags(knowledgePage.tags ?? []);
+    const updatedTags: TagLabel[] = [
+      ...(tier ? [tier] : []),
+      ...createTagObject(selectedTags),
+    ];
     const currentKnowledgePage = cloneDeep(knowledgePage);
     try {
       const updatedKnowledgePage: KnowledgePage = {
@@ -837,35 +836,10 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
     }
   };
 
-  const handleFeedCount = useCallback((data: FeedCounts) => {
-    setFeedCount(data);
-  }, []);
-
-  const getEntityFeedCount = () => {
-    if (knowledgePage?.fullyQualifiedName) {
-      getFeedCounts(
-        EntityType.KNOWLEDGE_PAGE,
-        knowledgePage.fullyQualifiedName,
-        handleFeedCount
-      );
-    }
-  };
-
-  const fetchTaskCounts = useCallback(() => {
-    if (knowledgePage?.fullyQualifiedName) {
-      fetchEntityTaskCountsInto(knowledgePage.fullyQualifiedName, setFeedCount);
-    }
-  }, [knowledgePage?.fullyQualifiedName]);
-
-  const fetchActivityCount = useCallback(() => {
-    if (knowledgePage?.fullyQualifiedName) {
-      fetchEntityActivityCountInto(
-        EntityType.KNOWLEDGE_PAGE,
-        knowledgePage.fullyQualifiedName,
-        setFeedCount
-      );
-    }
-  }, [knowledgePage?.fullyQualifiedName]);
+  const { feedCount, getEntityFeedCount } = useEntityFeedCounts(
+    EntityType.KNOWLEDGE_PAGE,
+    knowledgePage?.fullyQualifiedName
+  );
 
   const handleTabChange = (activeKey: string) => {
     if (activeKey !== activeTab) {
@@ -1009,13 +983,6 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       fetchKnowledgePage(fqn);
     }
   }, [fqn, hasViewPermission]);
-
-  useEffect(() => {
-    if (knowledgePage?.fullyQualifiedName) {
-      fetchTaskCounts();
-      fetchActivityCount();
-    }
-  }, [knowledgePage?.fullyQualifiedName]);
 
   useEffect(() => {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -1172,10 +1139,9 @@ const KnowledgePageDetailComponent: FC<KnowledgePageDetailComponentProps> = ({
       />
       {activeTabContent}
       {threadLink ? (
-        <ActivityThreadPanel
-          open={Boolean(threadLink)}
+        <ThreadLinkDrawer
           threadLink={threadLink}
-          onCancel={() => setThreadLink('')}
+          onClose={() => setThreadLink('')}
         />
       ) : null}
     </>

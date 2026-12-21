@@ -17,6 +17,11 @@ import { isEmpty } from 'lodash';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ENTITY_PATH } from '../../constants/constants';
+import {
+  OWNERS_CONTENT_CLASS_NAME,
+  OWNERS_HEADER_CLASS_NAME,
+  OWNERS_SECTION_CLASS_NAME,
+} from '../../constants/EntitySummaryPanelUtils.constant';
 import { PROFILER_FILTER_RANGE } from '../../constants/profiler.constant';
 import { usePermissionProvider } from '../../context/PermissionProvider/PermissionProvider';
 import { OperationPermission } from '../../context/PermissionProvider/PermissionProvider.interface';
@@ -109,6 +114,8 @@ const COMMON_LAYOUT_ENTITY_TYPES = new Set<EntityType>([
   EntityType.WORKFLOW_DEFINITION,
   EntityType.DATA_CONTRACT,
   EntityType.QUERY,
+  EntityType.AI_SKILL,
+  EntityType.PROMPT_TEMPLATE,
   EntityType.AI_APPLICATION,
   EntityType.LLM_MODEL,
   EntityType.MCP_SERVER,
@@ -631,11 +638,11 @@ export const DataAssetSummaryPanelV1 = ({
           />
         )}
         <div
-          className="owners-section"
+          className={OWNERS_SECTION_CLASS_NAME}
           key={`owners-${dataAsset.id}-${
             (dataAsset.owners as EntityReference[])?.length || 0
           }`}>
-          <div className="owners-header">
+          <div className={OWNERS_HEADER_CLASS_NAME}>
             <Typography size="text-xs" weight="semibold">
               {t('label.owner-plural')}
             </Typography>
@@ -652,7 +659,7 @@ export const DataAssetSummaryPanelV1 = ({
               />
             )}
           </div>
-          <div className="owners-content">
+          <div className={OWNERS_CONTENT_CLASS_NAME}>
             <Owner
               hasPermission={editOwnerPermission}
               isCompactView={false}
@@ -739,11 +746,11 @@ export const DataAssetSummaryPanelV1 = ({
         onDescriptionUpdate={handleDescriptionUpdate}
       />
       <div
-        className="owners-section"
+        className={OWNERS_SECTION_CLASS_NAME}
         key={`owners-${dataAsset.id}-${
           (dataAsset.owners as EntityReference[])?.length || 0
         }`}>
-        <div className="owners-header">
+        <div className={OWNERS_HEADER_CLASS_NAME}>
           <Typography size="text-xs" weight="semibold">
             {t('label.owner-plural')}
           </Typography>
@@ -760,7 +767,7 @@ export const DataAssetSummaryPanelV1 = ({
             />
           )}
         </div>
-        <div className="owners-content">
+        <div className={OWNERS_CONTENT_CLASS_NAME}>
           <Owner
             hasPermission={editOwnerPermission}
             isCompactView={false}
@@ -806,11 +813,11 @@ export const DataAssetSummaryPanelV1 = ({
         onDescriptionUpdate={handleDescriptionUpdate}
       />
       <div
-        className="owners-section"
+        className={OWNERS_SECTION_CLASS_NAME}
         key={`owners-${dataAsset.id}-${
           (dataAsset.owners as EntityReference[])?.length || 0
         }`}>
-        <div className="owners-header">
+        <div className={OWNERS_HEADER_CLASS_NAME}>
           <Typography size="text-xs" weight="semibold">
             {t('label.owner-plural')}
           </Typography>
@@ -827,7 +834,7 @@ export const DataAssetSummaryPanelV1 = ({
             />
           )}
         </div>
-        <div className="owners-content">
+        <div className={OWNERS_CONTENT_CLASS_NAME}>
           <Owner
             hasPermission={editOwnerPermission}
             isCompactView={false}
@@ -893,11 +900,11 @@ export const DataAssetSummaryPanelV1 = ({
       />
       {dataAsset.owners && (
         <div
-          className="owners-section"
+          className={OWNERS_SECTION_CLASS_NAME}
           key={`owners-${dataAsset.id}-${
             (dataAsset.owners as EntityReference[])?.length || 0
           }`}>
-          <div className="owners-header">
+          <div className={OWNERS_HEADER_CLASS_NAME}>
             <Typography size="text-xs" weight="semibold">
               {t('label.owner-plural')}
             </Typography>
@@ -914,7 +921,7 @@ export const DataAssetSummaryPanelV1 = ({
               />
             )}
           </div>
-          <div className="owners-content">
+          <div className={OWNERS_CONTENT_CLASS_NAME}>
             <Owner
               hasPermission={editOwnerPermission}
               isCompactView={false}

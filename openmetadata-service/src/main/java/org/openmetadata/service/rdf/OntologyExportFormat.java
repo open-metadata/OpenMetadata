@@ -9,7 +9,8 @@ import org.openmetadata.schema.type.NativeOntologyExportFormat;
 /**
  * Every serialization a captured ontology release can be exported as. The RDF graph formats reuse
  * {@link RdfSerializationFormat}; SKOS and SKOS-XL are concept projections written as Turtle, and
- * CSV is the native ontology spreadsheet, which has no RDF serialization.
+ * CSV is the native ontology spreadsheet, which has no RDF serialization, and SHACL is the
+ * ontology's shapes written as Turtle.
  */
 public enum OntologyExportFormat {
   TURTLE(NativeOntologyExportFormat.TURTLE, RdfSerializationFormat.TURTLE),
@@ -18,7 +19,8 @@ public enum OntologyExportFormat {
   JSON_LD(NativeOntologyExportFormat.JSONLD, RdfSerializationFormat.JSON_LD),
   SKOS(NativeOntologyExportFormat.SKOS, RdfSerializationFormat.TURTLE),
   SKOS_XL(NativeOntologyExportFormat.SKOS_XL, RdfSerializationFormat.TURTLE),
-  CSV(NativeOntologyExportFormat.CSV, null);
+  CSV(NativeOntologyExportFormat.CSV, null),
+  SHACL(NativeOntologyExportFormat.SHACL, RdfSerializationFormat.TURTLE);
 
   private final NativeOntologyExportFormat wire;
   private final RdfSerializationFormat serialization;
@@ -64,6 +66,11 @@ public enum OntologyExportFormat {
 
   public boolean isGraph() {
     return serialization != null;
+  }
+
+  /** Whether the export is the ontology's concepts, properties and axioms as one RDF graph. */
+  public boolean isOntologyGraph() {
+    return isGraph() && this != SHACL;
   }
 
   /** The RDF serialization of a graph format; a CSV export has none. */

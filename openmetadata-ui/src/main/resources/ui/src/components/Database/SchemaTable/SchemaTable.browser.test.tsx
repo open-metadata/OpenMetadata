@@ -20,14 +20,18 @@
  * search") checks after seeding 20+ entities through the API.
  */
 import { delay, http, HttpResponse } from 'msw';
+import { useState } from 'react';
 import { describe, expect, test } from 'vitest';
 import { page, server, userEvent } from 'vitest/browser';
 import { EntityType } from '../../../enums/entity.enum';
 import { Table } from '../../../generated/entity/data/table';
+import { saveDescription } from '../../../test/browser/entity-matrix/entityMatrix';
 import {
   ALL_COLUMNS,
+  makeColumn,
   makeTable,
   pageOf,
+  serveColumns,
   TABLE_FQN,
 } from '../../../test/browser/fixtures/table';
 import { worker } from '../../../test/browser/msw';
@@ -58,11 +62,15 @@ const mockColumnsApi = (columns = ALL_COLUMNS) => {
       respond(request)
     ),
     http.get('/api/v1/tables/name/:fqn/columns/search', ({ request }) => {
-      const q = new URL(request.url).searchParams.get('q') ?? '';
+      const params = new URL(request.url).searchParams;
+      const q = params.get('q') ?? '';
+      const missingDescription = params.get('hasDescription') === 'false';
 
       return respond(
         request,
-        columns.filter((c) => c.name.includes(q))
+        columns.filter(
+          (c) => c.name.includes(q) && (!missingDescription || !c.description)
+        )
       );
     })
   );
@@ -70,11 +78,14 @@ const mockColumnsApi = (columns = ALL_COLUMNS) => {
   return calls;
 };
 
-const renderSchemaTab = (search = '?pageSize=25') =>
+const renderSchemaTab = (
+  search = '?pageSize=25',
+  permissions = { ...DEFAULT_ENTITY_PERMISSION, ViewAll: true }
+) =>
   renderWithApp(
     <GenericProvider<Table>
       data={makeTable()}
-      permissions={{ ...DEFAULT_ENTITY_PERMISSION, ViewAll: true }}
+      permissions={permissions}
       type={EntityType.TABLE}
       onUpdate={async () => undefined}>
       <SchemaTable />
@@ -84,6 +95,43 @@ const renderSchemaTab = (search = '?pageSize=25') =>
 
 const rows = () =>
   page.getByTestId('entity-table').getByRole('row').elements().slice(1);
+
+const showOnlyColumnsWithNoDescription = async () => {
+  await userEvent.click(
+    page
+      .getByRole('columnheader', { name: /^Description\b/ })
+      .getByTestId('filter-icon')
+  );
+  await userEvent.click(
+    page
+      .getByTestId('filter-dropdown')
+      .getByText('No description', { exact: true })
+  );
+};
+
+/** Columns order_col_001.. with no description, served like the real server. */
+const serveUndescribedColumns = (count: number) =>
+  serveColumns(
+    'tables',
+    Array.from({ length: count }, (_, i) =>
+      makeColumn(i + 1, { description: undefined })
+    )
+  );
+
+const describeColumn = (name: string) =>
+  saveDescription(
+    page
+      .getByCSS(`[data-row-key="${TABLE_FQN}.${name}"]`)
+      .getByTestId('description')
+      .getByTestId('edit-button'),
+    `Documented ${name}`
+  );
+
+const EDITOR_PERMISSIONS = {
+  ...DEFAULT_ENTITY_PERMISSION,
+  ViewAll: true,
+  EditDescription: true,
+};
 
 describe('Table page › Schema tab (UI integration)', () => {
   test('first page renders from the columns API with the page size from the URL', async () => {
@@ -238,6 +286,119 @@ describe('Table page › Schema tab (UI integration)', () => {
         page.getByTestId('entity-table').getByTestId('search-error-placeholder')
       )
       .toBeVisible();
+  });
+
+  test('the Description filter asks the search endpoint for columns with no description', async () => {
+    // order_col_081 sits on page 4, so only a server-side filter can return it.
+    const columns = ALL_COLUMNS.map((column) =>
+      ['order_col_003', 'order_col_081'].includes(column.name)
+        ? { ...column, description: undefined }
+        : column
+    );
+    const calls = mockColumnsApi(columns);
+    renderSchemaTab('?pageSize=25&currentPage=2');
+
+    await expect.element(page.getByText('order_col_026')).toBeVisible();
+
+    await showOnlyColumnsWithNoDescription();
+
+    await expect.element(page.getByText('order_col_081')).toBeVisible();
+
+    const last = calls[calls.length - 1];
+
+    expect(last.path).toMatch(/\/columns\/search$/);
+    expect(last.params.get('hasDescription')).toBe('false');
+    expect(last.params.get('offset')).toBe('0');
+    expect(rows()).toHaveLength(2);
+  });
+
+  test('describing a column with the filter on refetches, so the next match is not skipped', async () => {
+    const columns = serveUndescribedColumns(60);
+    renderSchemaTab('?pageSize=25', EDITOR_PERMISSIONS);
+
+    await expect.element(page.getByText('order_col_001')).toBeVisible();
+
+    await showOnlyColumnsWithNoDescription();
+
+    await expect
+      .poll(() => columns.searches.at(-1)?.get('hasDescription'))
+      .toBe('false');
+
+    await describeColumn('order_col_001');
+
+    await expect.poll(() => columns.updates).toHaveLength(1);
+    // order_col_026 moves up to page 1; without a refetch, page 2 would start
+    // at order_col_027 and order_col_026 would never be listed.
+    await expect.element(page.getByText('order_col_026')).toBeVisible();
+    await expect
+      .element(page.getByText('order_col_001'))
+      .not.toBeInTheDocument();
+    expect(rows()).toHaveLength(25);
+  });
+
+  test('describing the last match on a filtered page steps back a page', async () => {
+    const columns = serveUndescribedColumns(26);
+    renderSchemaTab('?pageSize=25', EDITOR_PERMISSIONS);
+
+    await expect.element(page.getByText('order_col_001')).toBeVisible();
+
+    await showOnlyColumnsWithNoDescription();
+    await userEvent.click(page.getByTestId('next'));
+
+    await expect.element(page.getByText('order_col_026')).toBeVisible();
+
+    await describeColumn('order_col_026');
+
+    await expect.poll(() => columns.updates).toHaveLength(1);
+    await expect.element(page.getByText('order_col_001')).toBeVisible();
+    await expect
+      .element(page.getByTestId('page-indicator'))
+      .toHaveTextContent('1');
+    expect(columns.searches.at(-1)?.get('offset')).toBe('0');
+  });
+
+  test('a description saved elsewhere (table columns sync) also refetches the filtered page', async () => {
+    const columns = serveUndescribedColumns(60);
+    const tablePage: { setTable?: (table: Table) => void } = {};
+    // Stands in for the table page, whose query cache the column detail panel
+    // and accepted suggestions write to.
+    const TablePage = () => {
+      const [table, setTableState] = useState(makeTable());
+      tablePage.setTable = setTableState;
+
+      return (
+        <GenericProvider<Table>
+          data={table}
+          permissions={EDITOR_PERMISSIONS}
+          type={EntityType.TABLE}
+          onUpdate={async () => undefined}>
+          <SchemaTable />
+        </GenericProvider>
+      );
+    };
+    renderWithApp(<TablePage />, {
+      url: `/table/${TABLE_FQN}?pageSize=25`,
+      path: '/table/:fqn/*',
+    });
+
+    await expect.element(page.getByText('order_col_001')).toBeVisible();
+
+    await showOnlyColumnsWithNoDescription();
+
+    await expect
+      .poll(() => columns.searches.at(-1)?.get('hasDescription'))
+      .toBe('false');
+
+    const searchesBefore = columns.searches.length;
+    columns.current()[0].description = 'Documented from the detail panel';
+    tablePage.setTable?.(makeTable({ columns: [...columns.current()] }));
+
+    await expect.element(page.getByText('order_col_026')).toBeVisible();
+    await expect
+      .element(page.getByText('order_col_001'))
+      .not.toBeInTheDocument();
+    expect(columns.searches.length).toBeGreaterThan(searchesBefore);
+    expect(columns.searches.at(-1)?.get('hasDescription')).toBe('false');
   });
 
   test('page size change re-requests with the new limit from page 1', async () => {

@@ -15,6 +15,8 @@ package org.openmetadata.service.audit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -31,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -40,12 +43,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.ChangeEvent;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.security.ViewPermissionFilter;
 import org.slf4j.LoggerFactory;
 import org.slf4j.Marker;
 
@@ -60,6 +65,8 @@ class AuditLogRepositoryTest {
 
   private static final String AUDIT_MARKER_NAME = "AUDIT";
   private static final String BOT_USER = "ingestion-bot";
+  private static final String SUMMARY_AS_LISTED = "Added steward: as listed";
+  private static final String RAW_JSON_AS_LISTED = "{\"listed\":true}";
 
   private CollectionDAO.AuditLogDAO auditLogDAO;
   private AuditLogRepository repository;
@@ -428,6 +435,170 @@ class AuditLogRepositoryTest {
             .getData()
             .getFirst();
     assertFalse(JsonUtils.pojoToJson(entry).contains("runtime-"));
+  }
+
+  @Test
+  void skillAuditWithholdsUnparseableRawEventsAndPreservesOtherTypes() {
+    AuditLogEntry skill =
+        AuditLogEntry.builder()
+            .entityType(Entity.AI_SKILL)
+            .eventType("entityUpdated")
+            .summary("entityUpdated")
+            .rawEventJson("{invalid fixture")
+            .build();
+    AuditLogEntry table = entryRecording(stewardsAdded("[\"test-team\"]"));
+    table.setEntityType(Entity.TABLE);
+
+    repository.showSkillEvents(List.of(skill, table), mock(ViewPermissionFilter.class), null);
+
+    assertNull(skill.getRawEventJson());
+    assertEquals("entityUpdated", skill.getSummary());
+    assertEquals(RAW_JSON_AS_LISTED, table.getRawEventJson());
+    assertEquals(SUMMARY_AS_LISTED, table.getSummary());
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void skillAuditProjectsPackageAndReferenceChangesInBothStoredEntityFormats(boolean encoded) {
+    UUID skillId = UUID.randomUUID();
+    EntityReference visible =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE);
+    EntityReference missing =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.TABLE);
+    List<EntityReference> references = List.of(visible, missing);
+    ChangeDescription change =
+        new ChangeDescription()
+            .withFieldsUpdated(
+                List.of(
+                    new FieldChange()
+                        .withName("instructions")
+                        .withOldValue("old body")
+                        .withNewValue("new body"),
+                    new FieldChange().withName("files.guide.md").withNewValue("file text"),
+                    new FieldChange()
+                        .withName("dataSources")
+                        .withNewValue(JsonUtils.pojoToJson(references)),
+                    new FieldChange().withName("description").withNewValue("documented metadata")));
+    var entity =
+        Map.of(
+            "id",
+            skillId,
+            "name",
+            "demo",
+            "instructions",
+            "new body",
+            "dataSources",
+            references,
+            "changeDescription",
+            change,
+            "incrementalChangeDescription",
+            change);
+    ChangeEvent event =
+        new ChangeEvent()
+            .withEntityType(Entity.AI_SKILL)
+            .withEntityId(skillId)
+            .withEventType(EventType.ENTITY_UPDATED)
+            .withChangeDescription(change)
+            .withIncrementalChangeDescription(change)
+            .withEntity(encoded ? JsonUtils.pojoToJson(entity) : entity);
+    AuditLogEntry entry = entryRecording(JsonUtils.deepCopy(event, ChangeEvent.class));
+    entry.setEntityId(skillId);
+    entry.setEntityType(Entity.AI_SKILL);
+    ViewPermissionFilter permissions = mock(ViewPermissionFilter.class);
+    when(permissions.viewableIds(any(), any())).thenReturn(Set.of(visible.getId()));
+
+    repository.showSkillEvents(List.of(entry), permissions, null);
+
+    assertEquals(encoded, entry.getChangeEvent().getEntity() instanceof String);
+    String response = JsonUtils.pojoToJson(entry);
+    assertTrue(response.contains(visible.getId().toString()));
+    assertTrue(entry.getSummary().contains("documented metadata"));
+    assertTrue(entry.getRawEventJson().contains("documented metadata"));
+    for (String hidden :
+        List.of("old body", "new body", "file text", "guide.md", missing.getId().toString())) {
+      assertFalse(response.contains(hidden), hidden);
+    }
+  }
+
+  @Test
+  void skillAuditPreservesMetadataChangesWhenTheSnapshotCannotBeRead() {
+    ChangeEvent event =
+        new ChangeEvent()
+            .withEntityType(Entity.AI_SKILL)
+            .withEventType(EventType.ENTITY_UPDATED)
+            .withEntity("incomplete fixture")
+            .withChangeDescription(
+                new ChangeDescription()
+                    .withFieldsUpdated(
+                        List.of(
+                            new FieldChange().withName("instructions").withNewValue("body fixture"),
+                            new FieldChange()
+                                .withName("displayName")
+                                .withNewValue("Renamed skill"))));
+    AuditLogEntry entry = entryRecording(JsonUtils.deepCopy(event, ChangeEvent.class));
+    entry.setEntityType(Entity.AI_SKILL);
+
+    repository.showSkillEvents(List.of(entry), mock(ViewPermissionFilter.class), null);
+
+    assertNull(entry.getChangeEvent().getEntity());
+    assertEquals("Updated displayName: Renamed skill", entry.getSummary());
+    assertFalse(entry.getRawEventJson().contains("fixture"));
+  }
+
+  @Test
+  void anEntryShownThroughAViewCarriesWhatTheViewShowsInItsEventSummaryAndRawJson() {
+    ChangeEvent shown = stewardsAdded("[\"shown-team\"]");
+    AuditLogEntry entry = entryRecording(stewardsAdded("[\"hidden-team\",\"shown-team\"]"));
+
+    repository.showThrough(entry, stored -> shown);
+
+    assertSame(shown, entry.getChangeEvent());
+    assertEquals("Added steward: shown-team", entry.getSummary());
+    assertFalse(entry.getRawEventJson().contains("hidden-team"), entry.getRawEventJson());
+    assertTrue(entry.getRawEventJson().contains("shown-team"), entry.getRawEventJson());
+  }
+
+  @Test
+  void anEntryWhoseViewShowsTheStoredEventKeepsItsSummaryAndRawJson() {
+    ChangeEvent stored = stewardsAdded("[\"hidden-team\",\"shown-team\"]");
+    AuditLogEntry entry = entryRecording(stored);
+
+    repository.showThrough(entry, event -> event);
+
+    assertSame(stored, entry.getChangeEvent());
+    assertEquals(SUMMARY_AS_LISTED, entry.getSummary());
+    assertEquals(RAW_JSON_AS_LISTED, entry.getRawEventJson());
+  }
+
+  @Test
+  void anEntryWithNoChangeEventIsShownAsItWasListed() {
+    AuditLogEntry entry = AuditLogEntry.builder().summary("User logged in").build();
+
+    repository.showThrough(entry, absent -> new ChangeEvent());
+
+    assertNull(entry.getChangeEvent());
+    assertEquals("User logged in", entry.getSummary());
+  }
+
+  private static AuditLogEntry entryRecording(ChangeEvent stored) {
+    return AuditLogEntry.builder()
+        .changeEvent(stored)
+        .summary(SUMMARY_AS_LISTED)
+        .rawEventJson(RAW_JSON_AS_LISTED)
+        .build();
+  }
+
+  private static ChangeEvent stewardsAdded(String stewards) {
+    return new ChangeEvent()
+        .withEventType(EventType.ENTITY_UPDATED)
+        .withEntityType(Entity.GLOSSARY_TERM)
+        .withChangeDescription(
+            new ChangeDescription()
+                .withFieldsAdded(
+                    List.of(
+                        new FieldChange()
+                            .withName("propertyValues.steward")
+                            .withNewValue(stewards))));
   }
 
   private Object appSnapshot() {

@@ -26,6 +26,7 @@ import { Paging } from '../generated/type/paging';
 import { ListParams } from '../interface/API.interface';
 import { QueryVote } from '../interface/entity/vote.interface';
 import { ServicePageData } from '../interface/platform/service.interface';
+import type { NameSortParams } from '../utils/EntitySortUtils';
 import { getEncodedFqn } from '../utils/StringUtils';
 import APIClient from './axiosClient';
 
@@ -36,7 +37,7 @@ export type ListDataModelParams = {
   before?: string;
   include?: Include;
   limit?: number;
-};
+} & NameSortParams;
 
 const BASE_URL = '/dashboards';
 
@@ -58,7 +59,7 @@ export const getDashboardVersion = async (id: string, version?: string) => {
 export const getDashboards = async (
   service: string,
   fields: string,
-  paging?: PagingWithoutTotal,
+  paging?: PagingWithoutTotal & NameSortParams,
   include: Include = Include.NonDeleted,
   limit: number = PAGE_SIZE
 ) => {

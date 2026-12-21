@@ -40,6 +40,8 @@ export interface GlossaryTermDetailPageTabProps {
   handleAssetClick: (asset?: EntityDetailsObjectInterface) => void;
   handleAssetSave: () => void;
   getEntityFeedCount: () => void;
+  // Takes the counts the feed tab reloads after a task on the term is decided.
+  handleFeedCount?: (feedCount: FeedCounts) => void;
   refreshActiveGlossaryTerm?: () => void;
   setAssetModalVisible: (visible: boolean) => void;
   setPreviewAsset: (asset?: EntityDetailsObjectInterface) => void;
@@ -63,7 +65,6 @@ class GlossaryTermClassBase {
       key: EntityTabs.DATA_OBSERVABILITY,
       children: createElement(LazyDataQualityDashboard, {
         isGovernanceView: true,
-        className: 'data-quality-governance-tab-wrapper',
         hiddenFilters: ['glossaryTerms'],
         initialFilters: props.glossaryTerm.fullyQualifiedName
           ? { glossaryTerms: [props.glossaryTerm.fullyQualifiedName] }

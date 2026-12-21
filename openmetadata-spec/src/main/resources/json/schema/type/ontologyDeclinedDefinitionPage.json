@@ -1,0 +1,23 @@
+{
+  "$id": "https://open-metadata.org/schema/type/ontologyDeclinedDefinitionPage.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "OntologyDeclinedDefinitionPage",
+  "description": "One page of an ontology's declined definitions, oldest decision first.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.type.OntologyDeclinedDefinitionPage",
+  "properties": {
+    "records": {
+      "type": "array",
+      "items": {
+        "$ref": "ontologyDeclinedDefinition.json"
+      },
+      "default": []
+    },
+    "after": {
+      "description": "Cursor for the next page. Absent on the last page.",
+      "type": "string"
+    }
+  },
+  "required": ["records"],
+  "additionalProperties": false
+}

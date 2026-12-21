@@ -12,15 +12,23 @@
 REST Auth & Client for PowerBi
 """
 
+import base64
 import json
 import math
 import traceback
 from collections.abc import Callable
+from contextlib import suppress
 from copy import deepcopy
-from time import sleep
-from typing import Any
+from dataclasses import dataclass
+from enum import Enum
+from http import HTTPStatus
+from time import monotonic, sleep
+from typing import Any, cast
 
 import msal
+import requests
+from cachetools import LRUCache
+from dateutil.parser import isoparse
 from pydantic import BaseModel, ConfigDict
 
 from metadata.generated.schema.entity.services.connections.dashboard.powerBIConnection import (
@@ -56,6 +64,7 @@ from metadata.ingestion.source.dashboard.powerbi.models import (
 from metadata.utils.filters import validate_regex
 from metadata.utils.helpers import clean_uri
 from metadata.utils.logger import utils_logger
+from metadata.utils.time_utils import datetime_to_timestamp
 
 logger = utils_logger()
 
@@ -74,13 +83,66 @@ DEFAULT_PAGINATION_ENTITY_PER_PAGE = 100
 # Bounds the error body kept in the step's error log.
 ERROR_DETAIL_LIMIT = 200
 
-# Retry budget for the test calls, summing to 6s. Both must be capped: the client is
+# Retry budget for bounded GETs, summing to 6s. Both must be capped: the client is
 # retry=100/retry_wait=30 for ingestion throughput and the sleep grows per attempt,
 # so a rate-limited call sleeps ~42h - and ~2.8h if only the wait is capped.
-TEST_MAX_RETRIES = 2
-TEST_RETRY_WAIT_SECONDS = 2
+BOUNDED_GET_MAX_RETRIES = 2
+BOUNDED_GET_RETRY_WAIT_SECONDS = 2
+REFRESH_HISTORY_LIMIT = 60
+# Admin mode can list thousands of workspaces. Each is read once per run, so an evicted
+# workspace's reachability is never needed again.
+REFRESH_HISTORY_WORKSPACES_TRACKED = 1000
 
-HTTP_TOO_MANY_REQUESTS = 429
+# Dataflow Gen2 with CI/CD is a Fabric item: its definition is only readable through the
+# Fabric REST API, which accepts the Power BI token (both are the same Entra resource).
+# ponytail: public cloud only; map sovereign-cloud apiURLs to their Fabric hosts once a tenant needs it.
+PUBLIC_POWERBI_API_URL = "https://api.powerbi.com"
+FABRIC_API_URL = "https://api.fabric.microsoft.com"
+# ADR:2026-12-09-powerbi-fabric-dataflow-definition-waits-at-most-120s
+FABRIC_OPERATION_TIMEOUT_SECONDS = 120
+FABRIC_OPERATION_DEFAULT_WAIT_SECONDS = 2
+FABRIC_MAX_RETRIES = 3
+FABRIC_RETRY_WAIT_SECONDS = 10
+
+
+def _completed_refresh_timestamp(entry: object, group_id: str, dataset_id: str) -> int | None:
+    if not isinstance(entry, dict) or entry.get("status") != "Completed":
+        return None
+    end_time = entry.get("endTime")
+    completed_at = None
+    if isinstance(end_time, str):
+        with suppress(ValueError, OverflowError):
+            parsed = isoparse(end_time)
+            if parsed.tzinfo is not None:
+                completed_at = datetime_to_timestamp(parsed, milliseconds=True)
+    if completed_at is None:
+        logger.debug(
+            "Ignoring a completed refresh of Power BI dataset %s in workspace %s: endTime %r is not a "
+            "timezone-aware ISO 8601 time.",
+            dataset_id,
+            group_id,
+            end_time,
+        )
+    return completed_at
+
+
+class RefreshHistoryIssue(Enum):
+    """Why a refresh history read produced no completion time."""
+
+    THROTTLED = "throttled"
+    NO_PERMISSION = "no_permission"
+    WORKSPACE_UNREACHABLE = "workspace_unreachable"
+    UNSUPPORTED = "unsupported"
+    UNAVAILABLE = "unavailable"
+
+
+@dataclass(frozen=True)
+class RefreshHistoryRead:
+    """The newest successful completion in a model's refresh history, or why there is none."""
+
+    completed_at: int | None = None
+    issue: RefreshHistoryIssue | None = None
+    detail: str = ""
 
 
 class PowerBiApiError(Exception):
@@ -103,6 +165,8 @@ class PowerBiApiClient:
 
     def __init__(self, config: PowerBIConnection):
         self.config = config
+        self._refresh_history_rate_limited = False
+        self._refresh_history_reachable: LRUCache[str, bool] = LRUCache(maxsize=REFRESH_HISTORY_WORKSPACES_TRACKED)
         self.pagination_entity_per_page = min(
             MAX_PAGINATION_ENTITY_PER_PAGE,
             self.config.pagination_entity_per_page or DEFAULT_PAGINATION_ENTITY_PER_PAGE,
@@ -123,6 +187,18 @@ class PowerBiApiClient:
             retry_wait=30,
         )
         self.client = TrackedREST(client_config, source_name="powerbi")
+        self.fabric_client = TrackedREST(
+            ClientConfig(
+                base_url=FABRIC_API_URL,
+                api_version="v1",
+                auth_token=self.get_auth_token,
+                auth_header="Authorization",
+                retry_codes=[429],
+                retry=FABRIC_MAX_RETRIES,
+                retry_wait=FABRIC_RETRY_WAIT_SECONDS,
+            ),
+            source_name="powerbi",
+        )
 
     def get_auth_token(self) -> tuple[str, str]:
         """
@@ -205,33 +281,30 @@ class PowerBiApiClient:
         group = self.fetch_all_workspaces()[0]
         return self.fetch_all_org_dashboards(group_id=group.id)
 
-    def _test_get(self, path: str, params: dict | None = None) -> Any:
+    def _bounded_get(self, path: str, params: dict | None = None, *, retries: int = BOUNDED_GET_MAX_RETRIES) -> Any:
         """Authenticated GET that raises PowerBiApiError on a non-success status.
 
-        Test-connection's accessor. ``get`` decides a body is an error by looking for
-        a TOP-LEVEL ``code``, but Power BI nests it under ``error``, so ``get``
-        neither raises nor returns a body - it returns None and the caller does
-        ``Response(**None)``. ``get_raw`` keeps the status.
+        Power BI nests its error code under ``error``. ``get_raw`` keeps the HTTP
+        status so callers can distinguish permission failures and throttling.
 
-        An exhausted 429 surfaces as ``LimitsException``, which is raised with no
-        message - ``str()`` is empty, so the step's errorLog would be blank. Re-raised
-        as a 429 to carry the status and a readable message.
+        An exhausted 429 surfaces as ``LimitsException`` without a message. Map it
+        to a status error so diagnostics include the HTTP status.
         """
         try:
             response = self.client.get_raw(
                 path,
                 data=params,
-                retry_wait=TEST_RETRY_WAIT_SECONDS,
-                retries=TEST_MAX_RETRIES,
+                retry_wait=BOUNDED_GET_RETRY_WAIT_SECONDS,
+                retries=retries,
             )
         except LimitsException as limit_reached:
-            raise PowerBiApiError(HTTP_TOO_MANY_REQUESTS, path, str(limit_reached)) from limit_reached
+            raise PowerBiApiError(HTTPStatus.TOO_MANY_REQUESTS, path, str(limit_reached)) from limit_reached
         if not response.ok:
             raise PowerBiApiError(response.status_code, path, response.text[:ERROR_DETAIL_LIMIT])
-        return self._test_json(response, path)
+        return self._response_json(response, path)
 
     @staticmethod
-    def _test_json(response, path: str) -> Any:
+    def _response_json(response: requests.Response, path: str) -> Any:
         """Decode a success body, rejecting the 200-with-``message`` error shape.
 
         Power BI can answer 200 with a bare ``{"message": ...}`` instead of the
@@ -251,13 +324,13 @@ class PowerBiApiClient:
         "0 dashboards" for an outright error.
         """
         if self.config.useAdminApis:
-            response = DashboardsResponse(**self._test_get("/myorg/admin/dashboards"))
+            response = DashboardsResponse(**self._bounded_get("/myorg/admin/dashboards"))
             return response.value
-        groups = GroupsResponse(**self._test_get("/myorg/groups", params=GETGROUPS_DEFAULT_PARAMS))
+        groups = GroupsResponse(**self._bounded_get("/myorg/groups", params=GETGROUPS_DEFAULT_PARAMS))
         if not groups.value:
             return []
         group_id = groups.value[0].id
-        return DashboardsResponse(**self._test_get(f"/myorg/groups/{group_id}/dashboards")).value
+        return DashboardsResponse(**self._bounded_get(f"/myorg/groups/{group_id}/dashboards")).value
 
     def fetch_all_org_dashboards(self, group_id: str) -> list[PowerBIDashboard] | None:
         """Method to fetch all powerbi dashboards within the group
@@ -315,6 +388,85 @@ class PowerBiApiClient:
             logger.warning(f"Error fetching group datasets: {exc}")
 
         return None
+
+    def fetch_dataset_last_successful_refresh(self, group_id: str, dataset_id: str) -> RefreshHistoryRead:
+        """Read the latest successful completion in a bounded dataset refresh history window.
+
+        A failed read is returned as an issue for the caller to report, not logged here.
+        """
+        if self._refresh_history_rate_limited or self._refresh_history_reachable.get(group_id) is False:
+            return RefreshHistoryRead()
+        path = f"/myorg/groups/{group_id}/datasets/{dataset_id}/refreshes"
+        try:
+            response = self._bounded_get(path, params={"$top": REFRESH_HISTORY_LIMIT}, retries=0)
+        except PowerBiApiError as exc:
+            return self._unread_refresh_history(group_id, dataset_id, exc.status_code)
+        except Exception as exc:  # pylint: disable=broad-except
+            return RefreshHistoryRead(
+                issue=RefreshHistoryIssue.UNAVAILABLE,
+                detail=(
+                    f"Could not read refresh history for Power BI dataset {dataset_id} in workspace {group_id} "
+                    f"({type(exc).__name__}). Check Power BI API availability and try again."
+                ),
+            )
+
+        self._refresh_history_reachable[group_id] = True
+        refreshes = response.get("value") if isinstance(response, dict) else None
+        if not isinstance(refreshes, list):
+            return RefreshHistoryRead(
+                issue=RefreshHistoryIssue.UNAVAILABLE,
+                detail=(
+                    f"Power BI returned unexpected refresh history for dataset {dataset_id} in workspace {group_id}."
+                ),
+            )
+        return RefreshHistoryRead(
+            completed_at=max(
+                (
+                    timestamp
+                    for entry in refreshes[:REFRESH_HISTORY_LIMIT]
+                    if (timestamp := _completed_refresh_timestamp(entry, group_id, dataset_id)) is not None
+                ),
+                default=None,
+            )
+        )
+
+    def _unread_refresh_history(self, group_id: str, dataset_id: str, status_code: int) -> RefreshHistoryRead:
+        """Classify a refused history read and record what it means for the rest of the run."""
+        issue = RefreshHistoryIssue.UNAVAILABLE
+        advice = "Check Power BI API availability and try again."
+        if status_code == HTTPStatus.TOO_MANY_REQUESTS:
+            self._refresh_history_rate_limited = True
+            issue = RefreshHistoryIssue.THROTTLED
+            advice = "Power BI throttled the request. Skipping remaining refresh history reads for this run."
+        elif status_code in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
+            issue = RefreshHistoryIssue.NO_PERMISSION
+            advice = "Verify Power BI authentication and dataset Write permission for the ingestion identity."
+        elif (
+            status_code == HTTPStatus.NOT_FOUND
+            and self.config.useAdminApis
+            and group_id not in self._refresh_history_reachable
+        ):
+            # Admin APIs also list workspaces the identity is not a member of, and there the
+            # history endpoint answers 404 for every model.
+            self._refresh_history_reachable[group_id] = False
+            issue = RefreshHistoryIssue.WORKSPACE_UNREACHABLE
+            advice = (
+                "Make the ingestion identity a member of the workspace with Write permission on its semantic "
+                "models: admin APIs list the workspace but do not grant access to its refresh history. "
+                "Skipping refresh history for the remaining models in this workspace."
+            )
+        elif status_code == HTTPStatus.UNSUPPORTED_MEDIA_TYPE:
+            issue = RefreshHistoryIssue.UNSUPPORTED
+            advice = "Power BI keeps no refresh history for a model that queries its source directly."
+        elif status_code in (HTTPStatus.BAD_REQUEST, HTTPStatus.NOT_FOUND):
+            advice = "Verify the model supports refresh history and is accessible in this workspace."
+        return RefreshHistoryRead(
+            issue=issue,
+            detail=(
+                f"Could not read refresh history for Power BI dataset {dataset_id} in workspace {group_id} "
+                f"(HTTP {status_code}). {advice}"
+            ),
+        )
 
     def fetch_all_org_tiles(self, group_id: str, dashboard_id: str) -> list[Tile] | None:
         """Method to fetch all powerbi dashboard tiles
@@ -741,6 +893,86 @@ class PowerBiApiClient:
             logger.warning(f"Error exporting dataflow {dataflow_id}: {exc}")
 
         return None
+
+    def fetch_dataflow_definition(self, workspace_id: str, dataflow_id: str) -> DataflowExportResponse | None:
+        """Read the M document of a Dataflow Gen2 with CI/CD, which the admin export API rejects
+        API doc: https://learn.microsoft.com/en-us/rest/api/fabric/dataflow/items/get-dataflow-definition
+        """
+        if clean_uri(self.config.apiURL or PUBLIC_POWERBI_API_URL) != PUBLIC_POWERBI_API_URL:
+            logger.warning(
+                "Skipping the definition of Dataflow Gen2 %s: it is read through the Fabric API,"
+                " which is supported only with the public cloud API URL %s, not %s",
+                dataflow_id,
+                PUBLIC_POWERBI_API_URL,
+                self.config.apiURL,
+            )
+            return None
+        path = f"/workspaces/{workspace_id}/dataflows/{dataflow_id}/getDefinition"
+        try:
+            logger.debug("Calling the Fabric API(%s/v1%s) to get the dataflow definition", FABRIC_API_URL, path)
+            # raw: a 202 hands out the operation to poll in its headers, which the decoded body drops
+            response = cast(
+                "requests.Response",
+                self.fabric_client._request("POST", path, raw=True),  # pylint: disable=protected-access
+            )
+            response.raise_for_status()
+            payload = (
+                self._wait_for_fabric_operation(response)
+                if response.status_code == HTTPStatus.ACCEPTED
+                else response.json()
+            )
+            return dataflow_definition_to_export(payload)
+        except Exception as exc:  # pylint: disable=broad-except
+            logger.debug(traceback.format_exc())
+            logger.warning(
+                "Could not read the definition of Dataflow Gen2 %s from the Fabric API: %s."
+                " Its table lineage needs the service principal to be allowed to call Fabric public APIs"
+                " and to have the Contributor role on the workspace.",
+                dataflow_id,
+                exc,
+            )
+        return None
+
+    def _wait_for_fabric_operation(self, response: requests.Response) -> dict:
+        """Poll a Fabric long running operation and return its result
+        API doc: https://learn.microsoft.com/en-us/rest/api/fabric/articles/long-running-operation
+        """
+        operation_id = response.headers["x-ms-operation-id"]
+        wait = int(response.headers.get("Retry-After") or FABRIC_OPERATION_DEFAULT_WAIT_SECONDS)
+        deadline = monotonic() + FABRIC_OPERATION_TIMEOUT_SECONDS
+        status = "NotStarted"
+        while status in ("NotStarted", "Running"):
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise TimeoutError(
+                    f"Fabric operation {operation_id} did not finish within {FABRIC_OPERATION_TIMEOUT_SECONDS}s"
+                )
+            sleep(min(wait, remaining))
+            operation = self.fabric_client.get(f"/operations/{operation_id}")
+            status = operation.get("status") if isinstance(operation, dict) else None
+        if status != "Succeeded":
+            raise RuntimeError(f"Fabric operation {operation_id} ended with status {status}")
+        return cast("dict", self.fabric_client.get(f"/operations/{operation_id}/result"))
+
+
+def dataflow_definition_to_export(payload: dict) -> DataflowExportResponse:
+    """Map a Fabric dataflow definition (mashup.pq + queryMetadata.json) to the admin export shape"""
+    parts = {
+        part["path"]: base64.b64decode(part["payload"]).decode("utf-8")
+        for part in payload["definition"]["parts"]
+        if part.get("payloadType") == "InlineBase64"
+    }
+    query_metadata = json.loads(parts.get("queryMetadata.json") or "{}")
+    # The definition writes loadEnabled only for queries that do not load, e.g. parameters
+    queries_metadata = {
+        name: {"loadEnabled": True, **meta} for name, meta in (query_metadata.get("queriesMetadata") or {}).items()
+    }
+    return DataflowExportResponse.model_validate(
+        {
+            "name": query_metadata.get("name"),
+            "pbi:mashup": {"document": parts.get("mashup.pq"), "queriesMetadata": queries_metadata},
+        }
+    )
 
 
 class PowerBiClient(BaseModel):

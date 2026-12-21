@@ -13,6 +13,7 @@
 
 package org.openmetadata.service.fernet.rotation;
 
+import java.math.BigInteger;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Iterator;
@@ -99,7 +100,13 @@ final class VersionsStore implements TokenStore {
                 + " LIMIT "
                 + ID_BATCH);
     after.ifPresent(value -> query.bind("after", value));
-    return query.map((rs, ctx) -> rs.getObject(1)).list();
+    return query.map((rs, ctx) -> bindableId(rs.getObject(1))).list();
+  }
+
+  // JDBC returns the id as an untyped Object, and MySQL returns a BIGINT UNSIGNED id as BigInteger,
+  // which Jdbi cannot bind back as the next batch's :after.
+  static Object bindableId(Object id) {
+    return id instanceof BigInteger unsignedId ? unsignedId.longValueExact() : id;
   }
 
   /**

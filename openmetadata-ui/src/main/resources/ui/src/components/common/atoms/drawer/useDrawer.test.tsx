@@ -106,3 +106,29 @@ describe('useDrawer onBeforeClose', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+describe('useDrawer backdrop default', () => {
+  // jsdom has no PointerEvent, so react-aria watches mousedown/mouseup for
+  // outside interactions.
+  const clickBackdrop = () => {
+    const backdrop = screen.getByTestId('drawer');
+    fireEvent.mouseDown(backdrop, { button: 0 });
+    fireEvent.mouseUp(backdrop, { button: 0 });
+  };
+
+  it('stays open on a backdrop click by default', () => {
+    render(<DrawerHarness testId="drawer" />);
+
+    clickBackdrop();
+
+    expect(screen.getByTestId('drawer-body')).toBeInTheDocument();
+  });
+
+  it('closes on a backdrop click when closeOnBackdrop is true', () => {
+    render(<DrawerHarness closeOnBackdrop testId="drawer" />);
+
+    clickBackdrop();
+
+    expect(screen.queryByTestId('drawer-body')).not.toBeInTheDocument();
+  });
+});

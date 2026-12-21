@@ -43,6 +43,7 @@ import io.kubernetes.client.custom.V1Patch;
 import io.kubernetes.client.openapi.ApiClient;
 import io.kubernetes.client.openapi.ApiException;
 import io.kubernetes.client.openapi.ApiResponse;
+import io.kubernetes.client.openapi.JSON;
 import io.kubernetes.client.openapi.apis.BatchV1Api;
 import io.kubernetes.client.openapi.apis.CoreV1Api;
 import io.kubernetes.client.openapi.apis.CustomObjectsApi;
@@ -94,6 +95,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
@@ -107,6 +109,7 @@ import org.openmetadata.schema.auth.JWTAuthMechanism;
 import org.openmetadata.schema.entity.Bot;
 import org.openmetadata.schema.entity.app.App;
 import org.openmetadata.schema.entity.automations.Workflow;
+import org.openmetadata.schema.entity.automations.WorkflowType;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.ingestionPipelines.AirflowConfig;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
@@ -123,6 +126,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.PipelineServiceClientInterface;
 import org.openmetadata.sdk.RunOptions;
+import org.openmetadata.sdk.exception.IngestionRunnerUnavailableException;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.IngestionPipelineDeploymentException;
 import org.openmetadata.service.jdbi3.BotRepository;
@@ -203,6 +207,71 @@ class K8sPipelineClientTest {
 
     // Create test service
     testService = createTestService();
+  }
+
+  private K8sPipelineClient volumeClient(final boolean operator) {
+    return createClientWithParams(
+        Map.of(
+            "useOMJobOperator",
+            Boolean.toString(operator),
+            "extraVolumes",
+            """
+        [{"name":"cert","secret":{"secretName":"ssl-secret","items":[{"key":"ca","path":"ca.crt"}]}}]
+        """,
+            "extraVolumeMounts",
+            """
+        [{"name":"cert","mountPath":"/opt/certs","readOnly":true}]
+        """));
+  }
+
+  @Test
+  void ingestionVolumesReachBothOperatorResources() throws Exception {
+    final var configured = volumeClient(true);
+    final var pipeline = createTestPipeline("volume-test", "0 * * * *");
+    final OMJob job = buildVolumeTestJob(configured, "buildOMJob", pipeline);
+    final var mapper = new ObjectMapper();
+    final JsonNode scheduled =
+        mapper.readTree(JSON.serialize(configured.buildCronOMJob(pipeline).toMap()));
+    final JsonNode immediate = mapper.readTree(JSON.serialize(job.toMap()));
+    for (final var spec : List.of(immediate.path("spec"), scheduled.at("/spec/omJobSpec"))) {
+      assertVolumeFields(spec.path("mainPodSpec"), spec.path("mainPodSpec"));
+      assertFalse(spec.path("exitHandlerSpec").has("volumes"));
+      assertFalse(spec.path("exitHandlerSpec").has("volumeMounts"));
+    }
+  }
+
+  @Test
+  void ingestionVolumesReachBothBatchResources() throws Exception {
+    final var configured = volumeClient(false);
+    final var pipeline = createTestPipeline("volume-test", "0 * * * *");
+    final V1Job job = buildVolumeTestJob(configured, "buildJob", pipeline);
+    final V1CronJob cron =
+        invokePrivate(
+            configured, "buildCronJob", new Class<?>[] {IngestionPipeline.class}, pipeline);
+    for (final var spec : List.of(job.getSpec(), cron.getSpec().getJobTemplate().getSpec())) {
+      final JsonNode pod =
+          new ObjectMapper().readTree(JSON.serialize(spec.getTemplate().getSpec()));
+      assertVolumeFields(pod, pod.at("/containers/0"));
+    }
+  }
+
+  private <T> T buildVolumeTestJob(
+      final K8sPipelineClient configured, final String builder, final IngestionPipeline pipeline)
+      throws Exception {
+    return invokePrivate(
+        configured,
+        builder,
+        new Class<?>[] {IngestionPipeline.class, String.class},
+        pipeline,
+        "12345678");
+  }
+
+  private static void assertVolumeFields(final JsonNode pod, final JsonNode container) {
+    assertEquals("ssl-secret", pod.at("/volumes/0/secret/secretName").asText());
+    assertEquals("ca.crt", pod.at("/volumes/0/secret/items/0/path").asText());
+    assertEquals("cert", container.at("/volumeMounts/0/name").asText());
+    assertEquals("/opt/certs", container.at("/volumeMounts/0/mountPath").asText());
+    assertTrue(container.at("/volumeMounts/0/readOnly").asBoolean());
   }
 
   @Test
@@ -1125,9 +1194,11 @@ class K8sPipelineClientTest {
     stubRunSecrets(
         List.of(new V1Secret().metadata(new V1ObjectMeta().name("om-job-test-pipeline-abc123"))));
 
-    PipelineServiceClientResponse response = client.deletePipeline(pipeline);
+    IngestionRunnerUnavailableException failure =
+        assertThrows(
+            IngestionRunnerUnavailableException.class, () -> client.deletePipeline(pipeline));
 
-    assertEquals(500, response.getCode());
+    assertTrue(failure.getMessage().contains("Failed to delete secret"));
     verify(coreApi).deleteNamespacedSecret(eq("om-job-test-pipeline-abc123"), eq(NAMESPACE));
   }
 
@@ -1203,10 +1274,30 @@ class K8sPipelineClientTest {
         .thenReturn(listCustomObjectsRequest);
     when(listCustomObjectsRequest.execute()).thenThrow(new ApiException(500, "list failure"));
 
-    PipelineServiceClientResponse response = clientWithOMJob.deletePipeline(pipeline);
+    IngestionRunnerUnavailableException failure =
+        assertThrows(
+            IngestionRunnerUnavailableException.class,
+            () -> clientWithOMJob.deletePipeline(pipeline));
 
-    assertEquals(500, response.getCode());
-    assertTrue(response.getReason().contains("Failed to delete omjobs"));
+    assertTrue(failure.getMessage().contains("Failed to delete omjobs"));
+    verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
+    verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
+  }
+
+  @Test
+  void testDeletePipelineRaisesTheRunnerUnavailableTheRepositoryHandlesWhenTheCronJobStays()
+      throws Exception {
+    IngestionPipeline pipeline = createTestPipeline("test-pipeline", "0 * * * *");
+    stubPipelineJobSecretAndConfigMapDeletion();
+    when(batchApi.deleteNamespacedCronJob(any(), eq(NAMESPACE))).thenReturn(deleteCronJobRequest);
+    when(deleteCronJobRequest.execute())
+        .thenThrow(new ApiException(new ConnectException("Connection refused")));
+
+    IngestionRunnerUnavailableException failure =
+        assertThrows(
+            IngestionRunnerUnavailableException.class, () -> client.deletePipeline(pipeline));
+
+    assertTrue(failure.getMessage().contains("Failed to delete cronjob"));
     verify(coreApi).deleteNamespacedSecret(eq("om-secret-test-pipeline"), eq(NAMESPACE));
     verify(coreApi).deleteNamespacedConfigMap(eq("om-config-test-pipeline"), eq(NAMESPACE));
   }
@@ -2033,6 +2124,22 @@ class K8sPipelineClientTest {
       assertOwnedBy(secret, "batch/v1", "Job", jobName, JOB_UID);
       assertTrue(secretConfig(secret).contains(CONFIG_MARKER), jobName + " needs the config");
     }
+  }
+
+  @ParameterizedTest
+  @ValueSource(booleans = {true, false})
+  void testConnectionAutomationReceivesIngestionMounts(final boolean useOperator) throws Exception {
+    stubRunJobCreation();
+
+    final var workflow =
+        createTestWorkflow("Test Connection").withWorkflowType(WorkflowType.TEST_CONNECTION);
+    volumeClient(useOperator).runAutomationsWorkflow(workflow);
+
+    final var job = ArgumentCaptor.forClass(V1Job.class);
+    verify(batchApi).createNamespacedJob(eq(NAMESPACE), job.capture());
+    final V1PodSpec spec = job.getValue().getSpec().getTemplate().getSpec();
+    final JsonNode pod = new ObjectMapper().readTree(JSON.serialize(spec));
+    assertVolumeFields(pod, pod.at("/containers/0"));
   }
 
   @Test

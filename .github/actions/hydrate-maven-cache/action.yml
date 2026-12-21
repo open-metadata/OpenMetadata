@@ -17,7 +17,8 @@ description: >
   cache budget and never gets LRU-evicted, and finally falls back to a prefix
   Actions cache restore. Never saves a cache, so it is safe on pull_request and
   merge_group (ADR:2026-11-11-pull-request-jobs-restore-caches-but-never-save-them,
-  ADR:2026-11-24-ci-caches-live-in-ghcr-with-actions-cache-fallback).
+  ADR:2026-11-24-ci-caches-live-in-ghcr-with-actions-cache-fallback). Every later
+  mvn call of the job uses the CI Maven settings (maven-ci-settings).
 
 inputs:
   ghcr-image:
@@ -43,6 +44,9 @@ outputs:
 runs:
   using: composite
   steps:
+    - name: Use the CI Maven settings
+      uses: ./.github/actions/maven-ci-settings
+
     - name: Restore Maven dependencies (exact Actions cache)
       id: exact-cache
       uses: actions/cache/restore@v6
