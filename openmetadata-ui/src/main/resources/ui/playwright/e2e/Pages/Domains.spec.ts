@@ -478,7 +478,7 @@ test.describe('Domains', () => {
     page,
     userPage,
   }) => {
-    const { afterAction, apiContext } = await getApiContext(page);
+    const { afterAction } = await getApiContext(page);
     try {
       await sidebarClick(userPage, SidebarItem.DOMAIN);
       await selectDomain(userPage, domain.data);
@@ -512,10 +512,8 @@ test.describe('Domains', () => {
         'test description'
       );
     } finally {
-      await domain?.delete(apiContext);
-      await user.delete(apiContext);
+      await afterAction();
     }
-    await afterAction();
   });
 
   test('Verify domain and subdomain asset count accuracy', async ({ page }) => {
@@ -816,41 +814,44 @@ test.describe('Domains', () => {
     await domain.create(apiContext);
     await dataProduct.create(apiContext);
 
-    await page.reload();
-    await redirectToHomePage(page);
+    try {
+      await page.reload();
+      await redirectToHomePage(page);
 
-    await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-    await selectDataProduct(page, dataProduct.data);
+      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
+      await selectDataProduct(page, dataProduct.data);
 
-    const manageButton = page.getByTestId('manage-button');
-    await expect(manageButton).toBeVisible();
-    await manageButton.click();
+      const manageButton = page.getByTestId('manage-button');
+      await expect(manageButton).toBeVisible();
+      await manageButton.click();
 
-    const deleteButton = page.getByTestId('delete-button-title');
-    await expect(deleteButton).toBeVisible();
-    await deleteButton.click();
+      const deleteButton = page.getByTestId('delete-button-title');
+      await expect(deleteButton).toBeVisible();
+      await deleteButton.click();
 
-    const dpListRes = page.waitForResponse(
-      '/api/v1/search/query?q=&index=dataProduct*'
-    );
-    const deleteRes = page.waitForResponse('/api/v1/dataProducts/*');
+      const dpListRes = page.waitForResponse(
+        '/api/v1/search/query?q=&index=dataProduct*'
+      );
+      const deleteRes = page.waitForResponse('/api/v1/dataProducts/*');
 
-    const confirmButton = page.getByTestId('confirm-button');
-    await expect(confirmButton).toBeVisible();
-    await expect(confirmButton).toBeEnabled();
-    await confirmButton.click();
+      const confirmButton = page.getByTestId('confirm-button');
+      await expect(confirmButton).toBeVisible();
+      await expect(confirmButton).toBeEnabled();
+      await confirmButton.click();
 
-    await deleteRes;
-    await dpListRes;
+      await deleteRes;
+      await dpListRes;
 
-    // Verify deletion success message and redirect
-    await expect(
-      page.getByText(`"Data Product" deleted successfully!`)
-    ).toBeVisible();
+      // Verify deletion success message and redirect
+      await expect(
+        page.getByText(`"Data Product" deleted successfully!`)
+      ).toBeVisible();
 
-    await expect(page.getByTestId('add-entity-button')).toBeVisible();
-
-    await afterAction();
+      await expect(page.getByTestId('add-entity-button')).toBeVisible();
+    } finally {
+      await domain.delete(apiContext);
+      await afterAction();
+    }
   });
 
   test('Verify domain custom property value persistence', async ({ page }) => {
@@ -1238,11 +1239,14 @@ test.describe('Domain Rename Comprehensive Tests', () => {
         // Ignore
       }
       try {
-        await apiContext.delete(
+        const res = await apiContext.delete(
           `/api/v1/domains/name/${encodeURIComponent(
             currentDomainName
           )}?hardDelete=true&recursive=true`
         );
+        if (!res.ok()) {
+          await domain.delete(apiContext);
+        }
       } catch {
         try {
           await domain.delete(apiContext);
@@ -1304,65 +1308,65 @@ test.describe('Domains Rbac', () => {
     const { assets: domainAssset2, assetCleanup: assetCleanup2 } =
       await setupAssetsForDomain(page);
 
-    await test.step('Assign assets to domains', async () => {
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await addAssetsToDomain(page, domain1, domainAssset1);
+    try {
+      await test.step('Assign assets to domains', async () => {
+        await redirectToHomePage(page);
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await addAssetsToDomain(page, domain1, domainAssset1);
 
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.DOMAIN);
-      await addAssetsToDomain(page, domain2, domainAssset2);
-    });
-
-    await test.step('User with access to multiple domains', async () => {
-      // Visit explore page and verify if domain is passed in the query
-      const queryRes = userPage.waitForResponse(
-        '/api/v1/search/query?*index=dataAsset*'
-      );
-      await sidebarClick(userPage, SidebarItem.EXPLORE);
-      await queryRes.then(async (res) => {
-        const queryString = new URL(res.request().url()).search;
-        const urlParams = new URLSearchParams(queryString);
-        const qParam = urlParams.get('q');
-
-        expect(qParam).toEqual('');
+        await redirectToHomePage(page);
+        await sidebarClick(page, SidebarItem.DOMAIN);
+        await addAssetsToDomain(page, domain2, domainAssset2);
       });
 
-      for (const asset of domainAssset2) {
-        const fqn = encodeURIComponent(
-          get(asset, 'entityResponseData.fullyQualifiedName', '')
+      await test.step('User with access to multiple domains', async () => {
+        // Visit explore page and verify if domain is passed in the query
+        const queryRes = userPage.waitForResponse(
+          '/api/v1/search/query?*index=dataAsset*'
         );
+        await sidebarClick(userPage, SidebarItem.EXPLORE);
+        await queryRes.then(async (res) => {
+          const queryString = new URL(res.request().url()).search;
+          const urlParams = new URLSearchParams(queryString);
+          const qParam = urlParams.get('q');
 
-        const assetData = userPage.waitForResponse(
-          `/api/v1/permissions/${
-            ENTITY_PATH[asset.endpoint as keyof typeof ENTITY_PATH]
-          }/name/${fqn}*`
-        );
-        await userPage.goto(
-          `/${ENTITY_PATH[asset.endpoint as keyof typeof ENTITY_PATH]}/${fqn}`
-        );
-        await assetData;
+          expect(qParam).toEqual('');
+        });
 
-        await expect(
-          userPage.getByTestId('permission-error-placeholder')
-        ).toHaveText(
-          /You don't have necessary permissions\. Please check with the admin to get the .* permission\./
-        );
-      }
+        for (const asset of domainAssset2) {
+          const fqn = encodeURIComponent(
+            get(asset, 'entityResponseData.fullyQualifiedName', '')
+          );
 
+          const assetData = userPage.waitForResponse(
+            `/api/v1/permissions/${
+              ENTITY_PATH[asset.endpoint as keyof typeof ENTITY_PATH]
+            }/name/${fqn}*`
+          );
+          await userPage.goto(
+            `/${ENTITY_PATH[asset.endpoint as keyof typeof ENTITY_PATH]}/${fqn}`
+          );
+          await assetData;
+
+          await expect(
+            userPage.getByTestId('permission-error-placeholder')
+          ).toHaveText(
+            /You don't have necessary permissions\. Please check with the admin to get the .* permission\./
+          );
+        }
+      });
+    } finally {
       await afterActionUser1();
-    });
-
-    await Promise.all([
-      domain1.delete(apiContext),
-      domain2.delete(apiContext),
-      domain3.delete(apiContext),
-      user1.delete(apiContext),
-    ]);
-
-    await assetCleanup1();
-    await assetCleanup2();
-    await afterAction();
+      await Promise.all([
+        domain1.delete(apiContext),
+        domain2.delete(apiContext),
+        domain3.delete(apiContext),
+        user1.delete(apiContext),
+      ]);
+      await assetCleanup1();
+      await assetCleanup2();
+      await afterAction();
+    }
   });
 });
 
