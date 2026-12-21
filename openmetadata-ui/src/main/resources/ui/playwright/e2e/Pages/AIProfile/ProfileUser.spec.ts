@@ -12,6 +12,7 @@
  */
 
 import { Response } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { Domain } from '../../../support/domain/Domain';
 import { test as isolatedTest } from '../../../support/fixtures/isolatedUser';
 import { PersonaClass } from '../../../support/persona/PersonaClass';
@@ -110,31 +111,35 @@ test.describe('AI Profile Users', () => {
     expect(body.email).toBe(email);
   });
 
-  test('Should not allow creating a user with a duplicate email', async ({
-    browser,
-    page,
-  }) => {
-    const { apiContext } = await performAdminLogin(browser);
-    const existing = await trackUser(apiContext);
+  test(
+    'Should not allow creating a user with a duplicate email',
+    migratedTo.split(
+      'src/test/browser/teams/ProfileMembers.browser.test.tsx',
+      'UserResourceIT#test_createUserWithDuplicateEmail'
+    ),
+    async ({ browser, page }) => {
+      const { apiContext } = await performAdminLogin(browser);
+      const existing = await trackUser(apiContext);
 
-    await navigateToMembersPanel(page);
-    await openUsersPanel(page);
-    await page.getByTestId('add-user').click();
-    await page
-      .getByTestId('email')
-      .getByRole('textbox')
-      .fill(existing.data.email);
+      await navigateToMembersPanel(page);
+      await openUsersPanel(page);
+      await page.getByTestId('add-user').click();
+      await page
+        .getByTestId('email')
+        .getByRole('textbox')
+        .fill(existing.data.email);
 
-    const createResponse = waitForResponseWithStatus(
-      page,
-      isCreateUserPost,
-      409
-    );
-    await page.getByTestId('save-user').click();
-    await createResponse;
+      const createResponse = waitForResponseWithStatus(
+        page,
+        isCreateUserPost,
+        409
+      );
+      await page.getByTestId('save-user').click();
+      await createResponse;
 
-    await expect(page.getByTestId('create-user-container')).toBeVisible();
-  });
+      await expect(page.getByTestId('create-user-container')).toBeVisible();
+    }
+  );
 
   test('Should create an admin from the admins panel', async ({ page }) => {
     const email = `pw-admin-${uuid()}@example.com`;
@@ -327,10 +332,16 @@ isolatedTest(
   }
 );
 
-test('Escape closes the settings modal', async ({ page }) => {
-  await openAiProfile(page);
+test(
+  'Escape closes the settings modal',
+  migratedTo.browser(
+    'src/test/browser/users/AiProfileDetails.browser.test.tsx'
+  ),
+  async ({ page }) => {
+    await openAiProfile(page);
 
-  await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
 
-  await expect(page.getByTestId('ai-profile-page')).toBeHidden();
-});
+    await expect(page.getByTestId('ai-profile-page')).toBeHidden();
+  }
+);

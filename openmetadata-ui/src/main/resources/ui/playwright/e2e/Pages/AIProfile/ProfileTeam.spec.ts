@@ -12,6 +12,7 @@
  */
 
 import { APIRequestContext } from '@playwright/test';
+import { migratedTo } from '../../../constant/migration';
 import { PolicyClass } from '../../../support/access-control/PoliciesClass';
 import { RolesClass } from '../../../support/access-control/RolesClass';
 import { TableClass } from '../../../support/entity/TableClass';
@@ -98,14 +99,20 @@ test.describe('AI Profile Team Detail', () => {
     await afterAction();
   });
 
-  test('Should render the Organization team detail', async ({ page }) => {
-    await navigateToMembersPanel(page);
-    await openOrganizationTeams(page);
+  test(
+    'Should render the Organization team detail',
+    migratedTo.browser(
+      'src/test/browser/teams/ProfileTeamDetail.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await navigateToMembersPanel(page);
+      await openOrganizationTeams(page);
 
-    await expect(page.getByTestId('team-info-widgets')).toBeVisible();
-    await expect(page.getByTestId('team-user-count')).toBeVisible();
-    await expect(page.getByTestId('sub-teams-table')).toBeVisible();
-  });
+      await expect(page.getByTestId('team-info-widgets')).toBeVisible();
+      await expect(page.getByTestId('team-user-count')).toBeVisible();
+      await expect(page.getByTestId('sub-teams-table')).toBeVisible();
+    }
+  );
 
   test('Should create a public team from the add-team form', async ({
     page,
@@ -143,42 +150,45 @@ test.describe('AI Profile Team Detail', () => {
     createdTeams.push(createdTeam);
   });
 
-  test('Should search teams in the Organization sub-teams table', async ({
-    browser,
-    page,
-  }) => {
-    const { apiContext } = await performAdminLogin(browser);
-    const team = await makeTeam(apiContext);
+  test(
+    'Should search teams in the Organization sub-teams table',
+    migratedTo.browser(
+      'src/test/browser/teams/ProfileTeamDetail.browser.test.tsx'
+    ),
+    async ({ browser, page }) => {
+      const { apiContext } = await performAdminLogin(browser);
+      const team = await makeTeam(apiContext);
 
-    await navigateToMembersPanel(page);
-    await openOrganizationTeams(page);
+      await navigateToMembersPanel(page);
+      await openOrganizationTeams(page);
 
-    const searchInput = page
-      .getByTestId('team-detail')
-      .getByTestId('searchbar');
-    const teamLink = page.getByTestId(`team-link-${team.responseData.name}`);
-    const teamLinks = page
-      .getByTestId('sub-teams-table')
-      .locator('[data-testid^="team-link-"]');
+      const searchInput = page
+        .getByTestId('team-detail')
+        .getByTestId('searchbar');
+      const teamLink = page.getByTestId(`team-link-${team.responseData.name}`);
+      const teamLinks = page
+        .getByTestId('sub-teams-table')
+        .locator('[data-testid^="team-link-"]');
 
-    // The search filters the loaded teams in the browser (no request to
-    // await). It is debounced, and applying it writes the term back into the
-    // input, so a term typed before that write-back is overwritten by it. Wait
-    // for each step to show in the table — the render that applies the term —
-    // before typing the next one.
-    await searchInput.fill(team.responseData.displayName);
-    await expect(teamLinks).toHaveCount(1);
-    await expect(teamLink).toBeVisible();
+      // The search filters the loaded teams in the browser (no request to
+      // await). It is debounced, and applying it writes the term back into the
+      // input, so a term typed before that write-back is overwritten by it. Wait
+      // for each step to show in the table — the render that applies the term —
+      // before typing the next one.
+      await searchInput.fill(team.responseData.displayName);
+      await expect(teamLinks).toHaveCount(1);
+      await expect(teamLink).toBeVisible();
 
-    await searchInput.clear();
-    await expect(searchInput).toHaveValue('');
-    // The full list is back once the cleared term has been applied.
-    await expect(teamLinks).not.toHaveCount(1);
+      await searchInput.clear();
+      await expect(searchInput).toHaveValue('');
+      // The full list is back once the cleared term has been applied.
+      await expect(teamLinks).not.toHaveCount(1);
 
-    await searchInput.fill('non-existent-team-xyz');
-    await expect(searchInput).toHaveValue('non-existent-team-xyz');
-    await expect(teamLink).toBeHidden();
-  });
+      await searchInput.fill('non-existent-team-xyz');
+      await expect(searchInput).toHaveValue('non-existent-team-xyz');
+      await expect(teamLink).toBeHidden();
+    }
+  );
 
   test('Should rename a team inline', async ({ browser, page }) => {
     const { apiContext } = await performAdminLogin(browser);
@@ -324,49 +334,55 @@ test.describe('AI Profile Team Detail', () => {
     ]);
   });
 
-  test('Should render and update the team user count', async ({
-    browser,
-    page,
-  }) => {
-    const { apiContext } = await performAdminLogin(browser);
-    const team = await makeTeam(apiContext, {
-      users: [member.responseData.id].filter(Boolean) as string[],
-    });
-    await openCreatedTeam(page, team);
-
-    await expect(page.getByTestId('team-user-count')).toContainText('1');
-  });
-
-  test('Should show a sub-team asset count from the team asset counts', async ({
-    browser,
-    page,
-  }) => {
-    const { apiContext, afterAction } = await performAdminLogin(browser);
-    const parent = await makeTeam(apiContext, { teamType: 'Department' });
-    const child = await makeTeam(apiContext, {
-      parents: [parent.responseData.id ?? ''],
-    });
-    const table = new TableClass();
-    await table.create(apiContext);
-
-    try {
-      await table.setOwner(apiContext, {
-        id: child.responseData.id ?? '',
-        type: 'team',
+  test(
+    'Should render and update the team user count',
+    migratedTo.browser(
+      'src/test/browser/teams/ProfileTeamDetail.browser.test.tsx'
+    ),
+    async ({ browser, page }) => {
+      const { apiContext } = await performAdminLogin(browser);
+      const team = await makeTeam(apiContext, {
+        users: [member.responseData.id].filter(Boolean) as string[],
       });
-      // The sub-teams table reads the counts once, when the parent team opens.
-      await waitForOwnedAssetCount(apiContext, child.responseData.id, 1);
+      await openCreatedTeam(page, team);
 
-      await openCreatedTeam(page, parent);
-
-      await expect(
-        page.getByTestId(`team-asset-count-${child.responseData.name}`)
-      ).toHaveText('1');
-    } finally {
-      await table.delete(apiContext);
-      await afterAction();
+      await expect(page.getByTestId('team-user-count')).toContainText('1');
     }
-  });
+  );
+
+  test(
+    'Should show a sub-team asset count from the team asset counts',
+    migratedTo.browser(
+      'src/test/browser/teams/ProfileTeamDetail.browser.test.tsx'
+    ),
+    async ({ browser, page }) => {
+      const { apiContext, afterAction } = await performAdminLogin(browser);
+      const parent = await makeTeam(apiContext, { teamType: 'Department' });
+      const child = await makeTeam(apiContext, {
+        parents: [parent.responseData.id ?? ''],
+      });
+      const table = new TableClass();
+      await table.create(apiContext);
+
+      try {
+        await table.setOwner(apiContext, {
+          id: child.responseData.id ?? '',
+          type: 'team',
+        });
+        // The sub-teams table reads the counts once, when the parent team opens.
+        await waitForOwnedAssetCount(apiContext, child.responseData.id, 1);
+
+        await openCreatedTeam(page, parent);
+
+        await expect(
+          page.getByTestId(`team-asset-count-${child.responseData.name}`)
+        ).toHaveText('1');
+      } finally {
+        await table.delete(apiContext);
+        await afterAction();
+      }
+    }
+  );
 
   // Role and policy add/remove differ only by tab, testids, list endpoint and the
   // entity name — parameterize so the flow lives once.
@@ -454,23 +470,26 @@ test.describe('AI Profile Team Detail', () => {
     });
   }
 
-  test('Should navigate to a child team and back via breadcrumb', async ({
-    browser,
-    page,
-  }) => {
-    const { apiContext } = await performAdminLogin(browser);
-    const team = await makeTeam(apiContext);
+  test(
+    'Should navigate to a child team and back via breadcrumb',
+    migratedTo.browser(
+      'src/test/browser/teams/ProfileTeamDetail.browser.test.tsx'
+    ),
+    async ({ browser, page }) => {
+      const { apiContext } = await performAdminLogin(browser);
+      const team = await makeTeam(apiContext);
 
-    await navigateToMembersPanel(page);
-    await openOrganizationTeams(page);
-    await openTeamByLink(page, team.responseData.name);
+      await navigateToMembersPanel(page);
+      await openOrganizationTeams(page);
+      await openTeamByLink(page, team.responseData.name);
 
-    await page
-      .getByTestId('profile-content-header')
-      .getByRole('link', { name: 'Organization' })
-      .click();
-    await expect(page.getByTestId('team-detail')).toBeVisible();
-  });
+      await page
+        .getByTestId('profile-content-header')
+        .getByRole('link', { name: 'Organization' })
+        .click();
+      await expect(page.getByTestId('team-detail')).toBeVisible();
+    }
+  );
 
   test('Should join and leave a public team', async ({ browser, page }) => {
     const { apiContext } = await performAdminLogin(browser);
@@ -557,61 +576,70 @@ test.describe('AI Profile Team Detail', () => {
     await expect(page.getByTestId('team-detail')).toBeVisible();
   });
 
-  test('Should export the Organization team to CSV', async ({ page }) => {
-    await navigateToMembersPanel(page);
-    await openOrganizationTeams(page);
+  test(
+    'Should export the Organization team to CSV',
+    migratedTo.browser(
+      'src/test/browser/teams/ProfileTeamDetail.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await navigateToMembersPanel(page);
+      await openOrganizationTeams(page);
 
-    await page
-      .getByTestId('profile-content-header')
-      .getByRole('button', { name: 'Open menu' })
-      .click();
+      await page
+        .getByTestId('profile-content-header')
+        .getByRole('button', { name: 'Open menu' })
+        .click();
 
-    // A CSV-only export skips the type-picker modal and triggers the async job
-    // directly (see EntityExportModalProvider `isCsvOnly`).
-    const exportResponse = page.waitForResponse((response) =>
-      response.url().includes('exportAsync')
-    );
-    await page.getByTestId('export-team').click();
-    const exported = await exportResponse;
+      // A CSV-only export skips the type-picker modal and triggers the async job
+      // directly (see EntityExportModalProvider `isCsvOnly`).
+      const exportResponse = page.waitForResponse((response) =>
+        response.url().includes('exportAsync')
+      );
+      await page.getByTestId('export-team').click();
+      const exported = await exportResponse;
 
-    expect(exported.ok()).toBeTruthy();
-  });
+      expect(exported.ok()).toBeTruthy();
+    }
+  );
 
-  test('Should open the team import form and preview an uploaded CSV', async ({
-    browser,
-    page,
-  }) => {
-    const { apiContext } = await performAdminLogin(browser);
-    // Department teams expose header import-team and can hold child teams.
-    const team = await makeTeam(apiContext, { teamType: 'Department' });
-    await openCreatedTeam(page, team);
+  test(
+    'Should open the team import form and preview an uploaded CSV',
+    migratedTo.browser(
+      'src/test/browser/teams/ProfileTeamDetail.browser.test.tsx'
+    ),
+    async ({ browser, page }) => {
+      const { apiContext } = await performAdminLogin(browser);
+      // Department teams expose header import-team and can hold child teams.
+      const team = await makeTeam(apiContext, { teamType: 'Department' });
+      await openCreatedTeam(page, team);
 
-    await page
-      .getByTestId('profile-content-header')
-      .getByRole('button', { name: 'Open menu' })
-      .click();
-    await page.getByTestId('import-team').click();
-    await expect(page.getByTestId('members-import-container')).toBeVisible();
+      await page
+        .getByTestId('profile-content-header')
+        .getByRole('button', { name: 'Open menu' })
+        .click();
+      await page.getByTestId('import-team').click();
+      await expect(page.getByTestId('members-import-container')).toBeVisible();
 
-    const csv =
-      'name*,displayName,description,teamType*,parents*,Owner,isJoinable,defaultRoles,policies\n' +
-      `PW%imp-${uuid()},Imported Team,desc,Group,${
-        team.responseData.name
-      },,true,,`;
+      const csv =
+        'name*,displayName,description,teamType*,parents*,Owner,isJoinable,defaultRoles,policies\n' +
+        `PW%imp-${uuid()},Imported Team,desc,Group,${
+          team.responseData.name
+        },,true,,`;
 
-    const previewResponse = page.waitForResponse((response) =>
-      response.url().includes('/import')
-    );
-    await page.getByTestId('members-import-input').setInputFiles({
-      name: 'teams.csv',
-      mimeType: 'text/csv',
-      buffer: Buffer.from(csv),
-    });
-    await page.getByTestId('next-preview').click();
-    await previewResponse;
+      const previewResponse = page.waitForResponse((response) =>
+        response.url().includes('/import')
+      );
+      await page.getByTestId('members-import-input').setInputFiles({
+        name: 'teams.csv',
+        mimeType: 'text/csv',
+        buffer: Buffer.from(csv),
+      });
+      await page.getByTestId('next-preview').click();
+      await previewResponse;
 
-    await expect(page.getByTestId('confirm-import')).toBeVisible();
-  });
+      await expect(page.getByTestId('confirm-import')).toBeVisible();
+    }
+  );
 
   // The Custom Properties tab is native to MembersTeamDetail (it renders the
   // shared CustomPropertiesList): one pass covers that a property defined for
