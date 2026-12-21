@@ -2055,6 +2055,57 @@ class SearchRepositoryBehaviorTest {
   }
 
   /**
+   * A replayed refresh that a full queue rejects did not run, so it hands its retry row back
+   * through {@code released} alone: neither as ended, nor as a failed attempt.
+   */
+  @Test
+  void aReplayedRenameThatAFullQueueRejectsIsReleasedAndNothingElse() throws Exception {
+    setPrivateField(repository, "childChunkAccess", InlineChildChunkAccessRefresh.withFullQueue());
+    vectorSearchOn(repository);
+    final List<String> ended = new ArrayList<>();
+
+    repository.replayQueuedChunkRefresh(
+        new SearchRepository.QueuedUnder(Entity.TAG, UUID.randomUUID(), "Cls.old"),
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_FULLY_QUALIFIED_NAME)
+                    .withOldValue("Cls.old")
+                    .withNewValue("Cls.new")),
+            List.of()),
+        recordingClaim(ended));
+
+    assertEquals(List.of("released"), ended);
+  }
+
+  @Test
+  void aReplayedDeleteThatAFullQueueRejectsIsReleasedAndNothingElse() throws Exception {
+    setPrivateField(repository, "childChunkAccess", InlineChildChunkAccessRefresh.withFullQueue());
+    vectorSearchOn(repository);
+    final List<String> ended = new ArrayList<>();
+
+    repository.replayQueuedChunkRefresh(
+        new SearchRepository.QueuedUnder(Entity.TAG, UUID.randomUUID(), "Cls.gone"),
+        changeDescription(
+            List.of(),
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(SearchRepository.DELETED_CHUNK_VALUE)
+                    .withOldValue("Cls.gone")
+                    .withNewValue(Entity.TAG))),
+        recordingClaim(ended));
+
+    assertEquals(List.of("released"), ended);
+  }
+
+  private static SearchRepository.ReplayClaim recordingClaim(List<String> ended) {
+    return new SearchRepository.ReplayClaim(
+        () -> ended.add("completed"), () -> ended.add("failed"), () -> ended.add("released"));
+  }
+
+  /**
    * The move runs inside the data product's update transaction. The moved assets' chunks must be
    * rewritten from what the move committed, not from what the database answered before it did.
    */
