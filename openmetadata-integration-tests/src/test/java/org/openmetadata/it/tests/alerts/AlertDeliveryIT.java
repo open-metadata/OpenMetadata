@@ -152,8 +152,8 @@ class AlertDeliveryIT {
 
       long since = System.currentTimeMillis();
       moveProduct(fixture.moving(), fixture.destination());
-      DirectTick.run(lost);
-      DirectTick.run(kept);
+      DirectTick.catchUp(lost);
+      DirectTick.catchUp(kept);
 
       assertEquals(List.of(fixture.moving().getId()), schemaProductIds(fixture.schemaId()));
       var delivery = onlyDelivery(receiver, "/lost");
@@ -241,7 +241,7 @@ class AlertDeliveryIT {
       seedLegacyMcpArgument(fixture.server(), fakeSecret);
 
       long since = deleteDomainAsBot(ns, fixture.subdomain());
-      DirectTick.run(alert);
+      DirectTick.catchUp(alert);
 
       assertEquals(3, receiver.received().size());
       var payload = JsonUtils.readTree(receiver.received().getLast().body());
@@ -274,12 +274,12 @@ class AlertDeliveryIT {
       DomainDeletionFixture fixture, EventSubscription alert, RecordingReceiver receiver) {
     var ref = fixture.server().getEntityReference();
     editMembership(fixture.product(), ref, "remove");
-    DirectTick.run(alert);
+    DirectTick.catchUp(alert);
     assertEquals(1, receiver.received().size());
     var direct = JsonUtils.readTree(receiver.received().getFirst().body());
     assertTrue(direct.path("entity").isTextual());
     editMembership(fixture.product(), ref, "add");
-    DirectTick.run(alert);
+    DirectTick.catchUp(alert);
     assertEquals(2, receiver.received().size());
     return direct;
   }
@@ -382,13 +382,13 @@ class AlertDeliveryIT {
 
       var result = importReplacement(fixture);
       assertEquals(1, result.path("numberOfRowsPassed").asInt(), result.toString());
-      DirectTick.run(first);
-      DirectTick.run(second);
+      DirectTick.catchUp(first);
+      DirectTick.catchUp(second);
       assertCsvReplacementDeliveries(receiver, fixture);
 
       importReplacement(fixture);
-      DirectTick.run(first);
-      DirectTick.run(second);
+      DirectTick.catchUp(first);
+      DirectTick.catchUp(second);
       assertEquals(
           2, receiver.received().size(), "Reimporting unchanged membership must not notify");
     }
@@ -440,10 +440,12 @@ class AlertDeliveryIT {
     assertProductDelta(change.path("fieldsDeleted").path(0), "oldValue", fixture.first().getId());
   }
 
+  // Other tests write change events throughout, so the server never goes quiet: the alert's own
+  // first tick is waited out, and each check then catches up past the events written so far.
   private static EventSubscription watchSettledProduct(DataProduct product, String endpoint)
       throws Exception {
     var alert = watchProduct(product, endpoint);
-    QuietAlert.settle(alert);
+    QuietAlert.awaitScheduledTickIsOver(alert);
     return alert;
   }
 
