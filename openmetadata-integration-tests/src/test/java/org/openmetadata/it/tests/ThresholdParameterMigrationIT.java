@@ -13,9 +13,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
+import org.jdbi.v3.core.Handle;
 import org.junit.jupiter.api.Test;
-import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.utils.MigrationFile;
@@ -29,8 +30,8 @@ import org.openmetadata.service.migration.utils.MigrationFile;
  * name — matching on the file name updates nothing, silently, and saving a threshold on those tests
  * then fails with "Parameter 'threshold' is not defined".
  *
- * <p>The statements run against a copy of the three definition rows, never against the seeded
- * definitions every other test reads.
+ * <p>The statements run unchanged on a scratch database holding a copy of the three definition
+ * rows, never against the seeded definitions every other test reads.
  */
 public class ThresholdParameterMigrationIT {
 
@@ -49,82 +50,58 @@ public class ThresholdParameterMigrationIT {
           "columnValuesToBeAtExpectedLocation",
           List.of("threshold", "thresholdUnit", "dimensionFailurePolicy"));
 
-  private final String copyTable =
-      "it_threshold_definition_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-
   @Test
   void upgradeAddsThresholdParametersToDefinitionsWhoseNameDiffersFromTheirSeedFile() {
-    try {
-      copyDefinitions();
-      EXPECTED_PARAMETERS
-          .keySet()
-          .forEach(name -> writeJson(name, withoutThresholdParameters(readJson(name))));
-      EXPECTED_PARAMETERS
-          .keySet()
-          .forEach(
-              name ->
-                  assertTrue(
-                      parameterNames(name).stream().noneMatch(THRESHOLD_PARAMETERS::contains),
-                      "precondition: " + name + " looks like a definition from before 2.1.0"));
-
-      runTestDefinitionStatements();
-
-      EXPECTED_PARAMETERS.forEach(
-          (name, expected) ->
-              assertTrue(
-                  parameterNames(name).containsAll(expected),
-                  name + " should gain " + expected + " but has " + parameterNames(name)));
-
-      runTestDefinitionStatements();
-
-      EXPECTED_PARAMETERS.forEach(
-          (name, expected) ->
-              expected.forEach(
-                  parameter ->
-                      assertEquals(
-                          1,
-                          parameterNames(name).stream().filter(parameter::equals).count(),
-                          "a second run must not append " + parameter + " to " + name + " again")));
-    } finally {
-      TestSuiteBootstrap.getJdbi()
-          .useHandle(handle -> handle.execute("DROP TABLE IF EXISTS " + copyTable));
-    }
+    ScratchDatabase.withDatabase(
+        handle -> {
+          ScratchTables.create(handle, DEFINITION_TABLE);
+          ScratchTables.copyRows(
+              handle, DEFINITION_TABLE, "name", List.copyOf(EXPECTED_PARAMETERS.keySet()));
+          upgradeAddsThresholdParameters(handle);
+        });
   }
 
-  /** Copies the definition rows the test rewrites, with the columns the statements match on. */
-  private void copyDefinitions() {
-    String jsonType =
-        TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES ? "JSONB" : "JSON";
-    TestSuiteBootstrap.getJdbi()
-        .useHandle(
-            handle -> {
-              handle.execute(
-                  "CREATE TABLE "
-                      + copyTable
-                      + " (id VARCHAR(36) PRIMARY KEY, name VARCHAR(512) NOT NULL, json "
-                      + jsonType
-                      + " NOT NULL)");
-              handle
-                  .createUpdate(
-                      "INSERT INTO "
-                          + copyTable
-                          + " (id, name, json) SELECT id, name, json FROM "
-                          + DEFINITION_TABLE
-                          + " WHERE name IN (<names>)")
-                  .bindList("names", List.copyOf(EXPECTED_PARAMETERS.keySet()))
-                  .execute();
-            });
+  private static void upgradeAddsThresholdParameters(Handle handle) {
+    EXPECTED_PARAMETERS
+        .keySet()
+        .forEach(
+            name -> writeJson(handle, name, withoutThresholdParameters(readJson(handle, name))));
+    EXPECTED_PARAMETERS
+        .keySet()
+        .forEach(
+            name ->
+                assertTrue(
+                    parameterNames(handle, name).stream().noneMatch(THRESHOLD_PARAMETERS::contains),
+                    "precondition: " + name + " looks like a definition from before 2.1.0"));
+
+    runTestDefinitionStatements(handle);
+
+    EXPECTED_PARAMETERS.forEach(
+        (name, expected) ->
+            assertTrue(
+                parameterNames(handle, name).containsAll(expected),
+                name + " should gain " + expected + " but has " + parameterNames(handle, name)));
+
+    runTestDefinitionStatements(handle);
+
+    EXPECTED_PARAMETERS.forEach(
+        (name, expected) ->
+            expected.forEach(
+                parameter ->
+                    assertEquals(
+                        1,
+                        parameterNames(handle, name).stream().filter(parameter::equals).count(),
+                        "a second run must not append " + parameter + " to " + name + " again")));
   }
 
-  private void runTestDefinitionStatements() {
-    ConnectionType connectionType = TestSuiteBootstrap.getConnectionType();
+  private static void runTestDefinitionStatements(Handle handle) {
+    ConnectionType connectionType = ScratchDatabase.dialect();
     List<String> statements =
         MigrationFile.parseSQLFile(migrationFile(connectionType).toFile(), connectionType).stream()
             .filter(sql -> sql.contains("UPDATE " + DEFINITION_TABLE))
-            .map(sql -> sql.replace("UPDATE " + DEFINITION_TABLE, "UPDATE " + copyTable))
             .toList();
     assertFalse(statements.isEmpty(), "the 2.1.0 script backfills test definitions");
-    TestSuiteBootstrap.getJdbi().useHandle(handle -> statements.forEach(handle::execute));
+    statements.forEach(handle::execute);
   }
 
   private static String withoutThresholdParameters(String json) {
@@ -142,38 +119,30 @@ public class ThresholdParameterMigrationIT {
     return JsonUtils.pojoToJson(definition);
   }
 
-  private List<String> parameterNames(String name) {
+  private static List<String> parameterNames(Handle handle, String name) {
     List<String> names = new ArrayList<>();
-    JsonNode parameters = JsonUtils.readTree(readJson(name)).path("parameterDefinition");
+    JsonNode parameters = JsonUtils.readTree(readJson(handle, name)).path("parameterDefinition");
     parameters.forEach(parameter -> names.add(parameter.path("name").asText()));
     return names;
   }
 
-  private String readJson(String name) {
-    return TestSuiteBootstrap.getJdbi()
-        .withHandle(
-            handle ->
-                handle
-                    .createQuery("SELECT json FROM " + copyTable + " WHERE name = :name")
-                    .bind("name", name)
-                    .mapTo(String.class)
-                    .one());
+  private static String readJson(Handle handle, String name) {
+    return handle
+        .createQuery("SELECT json FROM " + DEFINITION_TABLE + " WHERE name = :name")
+        .bind("name", name)
+        .mapTo(String.class)
+        .one();
   }
 
-  private void writeJson(String name, String json) {
+  private static void writeJson(Handle handle, String name, String json) {
     String jsonBind =
-        TestSuiteBootstrap.getConnectionType() == ConnectionType.POSTGRES
-            ? "CAST(:json AS JSONB)"
-            : ":json";
-    TestSuiteBootstrap.getJdbi()
-        .useHandle(
-            handle ->
-                handle
-                    .createUpdate(
-                        "UPDATE " + copyTable + " SET json = " + jsonBind + " WHERE name = :name")
-                    .bind("json", json)
-                    .bind("name", name)
-                    .execute());
+        ScratchDatabase.dialect() == ConnectionType.POSTGRES ? "CAST(:json AS JSONB)" : ":json";
+    handle
+        .createUpdate(
+            "UPDATE " + DEFINITION_TABLE + " SET json = " + jsonBind + " WHERE name = :name")
+        .bind("json", json)
+        .bind("name", name)
+        .execute();
   }
 
   private static Path migrationFile(ConnectionType connectionType) {
