@@ -28,6 +28,7 @@ import {
 } from '../../../generated/entity/data/container';
 import { ContractExecutionStatus } from '../../../generated/entity/data/dataContract';
 import type { Metric } from '../../../generated/entity/data/metric';
+import type { Table } from '../../../generated/entity/data/table';
 import { DatabaseServiceType } from '../../../generated/entity/services/databaseService';
 import { LabelType, State, TagSource } from '../../../generated/tests/testCase';
 import { AssetCertification } from '../../../generated/type/assetCertification';
@@ -442,6 +443,57 @@ describe('DataAssetsHeader component', () => {
     expect(screen.queryByTestId('source-updated-at')).not.toBeInTheDocument();
   });
 
+  describe('query usage strip', () => {
+    const withUsage = {
+      ...mockProps.dataAsset,
+      usageSummary: {
+        date: new Date('2026-12-16'),
+        dailyStats: { count: 128 },
+        weeklyStats: { count: 842, percentileRank: 68 },
+        monthlyStats: { count: 3620 },
+      },
+    };
+
+    it.each([
+      [true, true],
+      [false, false],
+    ])(
+      'on a table with ViewUsage %s, shows the strip: %s',
+      (canViewUsage, isShown) => {
+        render(
+          <DataAssetsHeader
+            {...mockProps}
+            dataAsset={withUsage as unknown as Table}
+            entityType={EntityType.TABLE}
+            permissions={{
+              ...DEFAULT_ENTITY_PERMISSION,
+              ViewUsage: canViewUsage,
+            }}
+          />
+        );
+
+        expect(screen.queryByTestId('table-usage-strip') !== null).toBe(
+          isShown
+        );
+      }
+    );
+
+    it('is not shown on an entity that is not a table', () => {
+      render(
+        <DataAssetsHeader
+          {...mockProps}
+          dataAsset={withUsage as typeof mockProps.dataAsset}
+          permissions={{
+            ...DEFAULT_ENTITY_PERMISSION,
+            ViewUsage: true,
+          }}
+        />
+      );
+
+      expect(screen.queryByTestId('table-usage-strip')).not.toBeInTheDocument();
+    });
+  });
+
   it('should render an explicitly supplied breadcrumb trail', () => {
     const tableHeaderProps = {
       ...mockProps,
@@ -684,6 +736,7 @@ describe('DataAssetsHeader component', () => {
 
     expect(getDataQualityLineage).toHaveBeenCalledWith('fullyQualifiedName', {
       upstreamDepth: 1,
+      type: EntityType.CONTAINER,
     });
 
     mockIsAlertSupported = false;

@@ -3,6 +3,7 @@ package org.openmetadata.service.search;
 import jakarta.ws.rs.core.Response;
 import java.io.IOException;
 import java.util.List;
+import java.util.UUID;
 import org.openmetadata.schema.api.search.SearchSettings;
 import org.openmetadata.schema.entity.context.ContextMemoryStatus;
 import org.openmetadata.schema.search.SearchRequest;
@@ -277,6 +278,7 @@ public interface SearchManagementClient {
    * providing insights into data quality issues and their propagation through the data pipeline.
    *
    * @param fqn the fully qualified name of the entity to search data quality lineage for
+   * @param rootId the root the caller resolved; null finds it by FQN
    * @param upstreamDepth the depth to traverse for upstream lineage relationships
    * @param queryFilter JSON filter to apply to the lineage search
    * @param deleted whether to include deleted entities
@@ -285,6 +287,7 @@ public interface SearchManagementClient {
    */
   Response searchDataQualityLineage(
       String fqn,
+      UUID rootId,
       int upstreamDepth,
       String queryFilter,
       boolean deleted,

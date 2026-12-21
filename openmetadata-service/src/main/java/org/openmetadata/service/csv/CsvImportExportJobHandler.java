@@ -27,6 +27,7 @@ import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.jobs.BackgroundJob;
 import org.openmetadata.schema.search.SearchRequest;
 import org.openmetadata.schema.type.ApiStatus;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.csv.CsvImportResult;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -263,6 +264,7 @@ public class CsvImportExportJobHandler implements JobHandler {
                   args.getDownstreamDepth(),
                   args.getQueryFilter(),
                   args.getEntityType(),
+                  lineageRootId(args.getEntityType(), args.getFqn()),
                   Boolean.TRUE.equals(args.getDeleted()),
                   args.getStartTime(),
                   args.getEndTime(),
@@ -279,7 +281,10 @@ public class CsvImportExportJobHandler implements JobHandler {
     ImpersonationContext.setImpersonatedBy(args.getImpersonatedBy());
     String csvData;
     try {
-      csvData = Entity.getLineageRepository().exportColumnImpactCsvAsync(args, subjectContext);
+      csvData =
+          Entity.getLineageRepository()
+              .exportColumnImpactCsvAsync(
+                  args, lineageRootId(args.getEntityType(), args.getFqn()), subjectContext);
     } finally {
       ImpersonationContext.clear();
     }
@@ -291,6 +296,16 @@ public class CsvImportExportJobHandler implements JobHandler {
     int rows = countRows(csvData);
     jobManager.completeExportJob(jobId, job.getCreatedBy(), csvData, rows, rows);
     sendExportMessage(job.getCreatedBy(), new CSVExportMessage(jobId, "COMPLETED", null, null));
+  }
+
+  /**
+   * The id of the queued root, from the database rather than the job args (which older servers parse
+   * strictly), so the export roots on that entity, not on another document sharing its FQN.
+   */
+  private static UUID lineageRootId(String type, String fqn) {
+    return !nullOrEmpty(type) && Entity.hasEntityRepository(type)
+        ? Entity.getEntityReferenceByName(type, fqn, Include.ALL).getId()
+        : null;
   }
 
   private String exportLineageByEntityCount(
@@ -307,6 +322,7 @@ public class CsvImportExportJobHandler implements JobHandler {
         args.getQueryFilter(),
         Boolean.TRUE.equals(args.getDeleted()),
         args.getEntityType(),
+        lineageRootId(args.getEntityType(), args.getFqn()),
         args.getIncludeSourceFields(),
         args.getStartTime(),
         args.getEndTime(),
