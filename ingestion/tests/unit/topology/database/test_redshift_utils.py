@@ -15,7 +15,11 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
+import pytest
+from sqlalchemy_redshift.dialect import RedshiftDialect
+
 from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
+from metadata.ingestion.source.database.redshift.metadata import RedshiftSource
 from metadata.ingestion.source.database.redshift.utils import (
     _get_all_relation_info,
     _get_args_and_kwargs,
@@ -526,6 +530,24 @@ class TestRedshiftExternalTableTypeMapping(unittest.TestCase):
                     expected_om_type,
                     f"'{external_type}' resolved to {resolved}, expected {expected_om_type}",
                 )
+
+
+@pytest.mark.parametrize(
+    ("sql_identifier", "table_name"),
+    [("parent", "parent"), ('"my.parent"', "my.parent"), ('"a""b"', 'a"b')],
+)
+def test_foreign_key_reflects_raw_target_table_name(sql_identifier, table_name):
+    source = SimpleNamespace(engine=SimpleNamespace(dialect=RedshiftDialect()))
+    (foreign_key,) = RedshiftSource._extract_fkeys(
+        source,
+        {
+            "key": "fk_child_parent",
+            "condef": f"FOREIGN KEY (parent_id) REFERENCES public.{sql_identifier}(id)",
+            "database": "test_db",
+        },
+    )
+
+    assert foreign_key["referred_table"] == table_name
 
 
 if __name__ == "__main__":
