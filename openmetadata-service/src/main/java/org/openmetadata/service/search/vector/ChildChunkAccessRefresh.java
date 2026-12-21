@@ -158,14 +158,26 @@ public final class ChildChunkAccessRefresh {
    * One change to carry to chunks: {@code entities} are refreshed themselves, the {@code children}
    * and the {@code listings} are listed and refreshed, and so are the entities whose chunks hold one
    * of the {@code heldNames}. {@code requeue} puts the change on the durable search retry queue when
-   * it cannot be carried now; replaying it schedules the refresh again.
+   * it cannot be carried now; replaying it schedules the refresh again. {@code completed} runs once
+   * every child was listed, or at once when there is nothing to refresh; a replay of a retry row
+   * uses it to complete the row's claim, and {@code requeue} to record a failed attempt on it.
    */
   public record Refresh(
       List<EntityReference> entities,
       List<Children> children,
       List<HeldName> heldNames,
       List<Listing> listings,
-      Runnable requeue) {
+      Runnable requeue,
+      Runnable completed) {
+    public Refresh(
+        List<EntityReference> entities,
+        List<Children> children,
+        List<HeldName> heldNames,
+        List<Listing> listings,
+        Runnable requeue) {
+      this(entities, children, heldNames, listings, requeue, () -> {});
+    }
+
     public Refresh(List<EntityReference> entities, List<Children> children, Runnable requeue) {
       this(entities, children, List.of(), List.of(), requeue);
     }
@@ -177,7 +189,12 @@ public final class ChildChunkAccessRefresh {
     }
 
     public static Refresh ofHeldNames(List<HeldName> heldNames, Runnable requeue) {
-      return new Refresh(List.of(), List.of(), heldNames, List.of(), requeue);
+      return ofHeldNames(heldNames, requeue, () -> {});
+    }
+
+    public static Refresh ofHeldNames(
+        List<HeldName> heldNames, Runnable requeue, Runnable completed) {
+      return new Refresh(List.of(), List.of(), heldNames, List.of(), requeue, completed);
     }
 
     boolean isEmpty() {
@@ -374,6 +391,8 @@ public final class ChildChunkAccessRefresh {
             MAX_QUEUED_PARENTS);
         requeue(refresh, QUEUE_FULL);
       }
+    } else {
+      refresh.completed().run();
     }
   }
 
@@ -487,7 +506,9 @@ public final class ChildChunkAccessRefresh {
               heldName.value(),
               () -> childPages.forEachHolderPage(heldName, PAGE_SIZE, this::refreshPage));
     }
-    if (!everyChildListed) {
+    if (everyChildListed) {
+      refresh.completed().run();
+    } else {
       requeue(refresh, LISTING_FAILED);
     }
   }

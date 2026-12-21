@@ -4021,12 +4021,46 @@ public class SearchRepository {
    * the entity, which may have been deleted since, or its name taken by another entity.
    */
   void replayQueuedChunkRefresh(QueuedUnder queued, ChangeDescription change) {
-    renamedFrom(change)
-        .ifPresent(
-            rename ->
-                refreshChunkAccessAfterRename(
-                    queued.entityType(), queued.id(), rename.getKey(), rename.getValue()));
-    replayChunkAccessAfterDelete(queued, change);
+    replayQueuedChunkRefresh(queued, change, ReplayClaim.NONE);
+  }
+
+  /**
+   * As above, for a row the retry worker holds: {@code claim} completes it when the refresh ends,
+   * or records a failed attempt on it when the refresh cannot be carried, so the row is neither
+   * deleted while the refresh is only queued nor requeued with its attempts reset.
+   */
+  void replayQueuedChunkRefresh(QueuedUnder queued, ChangeDescription change, ReplayClaim claim) {
+    final Optional<Pair<String, String>> rename = renamedFrom(change);
+    final List<FieldChange> removed = deletedValuesOf(change);
+    final boolean vectorOn = vectorServiceForChunkRefresh() != null;
+    if (vectorOn && rename.isPresent() && isRenameOfChunkNames(queued, rename.get())) {
+      scheduleAfterRename(
+          new QueuedUnder(queued.entityType(), queued.id(), rename.get().getKey()),
+          rename.get().getValue(),
+          chunkNameFields(queued.entityType()),
+          claim);
+    } else if (vectorOn && !removed.isEmpty()) {
+      scheduleAfterDelete(queued, removed, claim);
+    } else {
+      claim.completed().run();
+    }
+  }
+
+  private static boolean isRenameOfChunkNames(QueuedUnder queued, Pair<String, String> rename) {
+    return isRename(rename.getKey(), rename.getValue())
+        && !chunkNameFields(queued.entityType()).isEmpty();
+  }
+
+  /**
+   * What a replay does with the retry row it came from. {@code completed} runs when the refresh
+   * ended or had nothing to do; {@code failed} when it could not be carried.
+   */
+  record ReplayClaim(Runnable completed, Runnable failed) {
+    static final ReplayClaim NONE = new ReplayClaim(() -> {}, null);
+
+    Runnable failedOr(Runnable otherwise) {
+      return failed == null ? otherwise : failed;
+    }
   }
 
   // The field changes of {@code change} that {@code test} selects, one change at a time and each in
@@ -4085,7 +4119,8 @@ public class SearchRepository {
       String entityType, UUID id, String oldFqn, String newFqn) {
     final List<String> fields = chunkNameFields(entityType);
     if (isRename(oldFqn, newFqn) && !fields.isEmpty() && vectorServiceForChunkRefresh() != null) {
-      scheduleAfterRename(new QueuedUnder(entityType, id, oldFqn), newFqn, fields);
+      scheduleAfterRename(
+          new QueuedUnder(entityType, id, oldFqn), newFqn, fields, ReplayClaim.NONE);
     }
   }
 
@@ -4095,7 +4130,8 @@ public class SearchRepository {
 
   // Queued under the entity's id and its old name: a later rename's row carries the name it leaves,
   // so it does not replace the old name this row still has to clear from the chunks.
-  private void scheduleAfterRename(QueuedUnder renamed, String newFqn, List<String> fields) {
+  private void scheduleAfterRename(
+      QueuedUnder renamed, String newFqn, List<String> fields, ReplayClaim claim) {
     final ChangeDescription renaming =
         new ChangeDescription()
             .withFieldsUpdated(
@@ -4107,7 +4143,8 @@ public class SearchRepository {
     final ChildChunkAccessRefresh.Refresh refresh =
         ChildChunkAccessRefresh.Refresh.ofHeldNames(
             List.of(new ChildChunkAccessRefresh.HeldName(fields, renamed.fqn())),
-            () -> renamed.requeue(QUEUED_RENAME_SUFFIX, renaming));
+            claim.failedOr(() -> renamed.requeue(QUEUED_RENAME_SUFFIX, renaming)),
+            claim.completed());
     deferIfFlushScopeActive(
         () -> childChunkAccess.schedule(refresh),
         "refreshChunkAccessAfterRename",
@@ -4183,7 +4220,9 @@ public class SearchRepository {
             .toList();
     if (!removed.isEmpty() && vectorServiceForChunkRefresh() != null) {
       scheduleAfterDelete(
-          new QueuedUnder(entityType, entity.getId(), entity.getFullyQualifiedName()), removed);
+          new QueuedUnder(entityType, entity.getId(), entity.getFullyQualifiedName()),
+          removed,
+          ReplayClaim.NONE);
     }
   }
 
@@ -4221,7 +4260,7 @@ public class SearchRepository {
   void replayChunkAccessAfterDelete(QueuedUnder deleted, ChangeDescription change) {
     final List<FieldChange> removed = deletedValuesOf(change);
     if (!removed.isEmpty() && vectorServiceForChunkRefresh() != null) {
-      scheduleAfterDelete(deleted, removed);
+      scheduleAfterDelete(deleted, removed, ReplayClaim.NONE);
     }
   }
 
@@ -4232,13 +4271,16 @@ public class SearchRepository {
         .toList();
   }
 
-  private void scheduleAfterDelete(QueuedUnder deleted, List<FieldChange> removed) {
+  private void scheduleAfterDelete(
+      QueuedUnder deleted, List<FieldChange> removed, ReplayClaim claim) {
     final ChildChunkAccessRefresh.Refresh refresh =
         ChildChunkAccessRefresh.Refresh.ofHeldNames(
             removed.stream().map(SearchRepository::heldAfterDelete).toList(),
-            () ->
-                deleted.requeue(
-                    QUEUED_DELETE_SUFFIX, new ChangeDescription().withFieldsDeleted(removed)));
+            claim.failedOr(
+                () ->
+                    deleted.requeue(
+                        QUEUED_DELETE_SUFFIX, new ChangeDescription().withFieldsDeleted(removed))),
+            claim.completed());
     deferIfFlushScopeActive(
         () -> childChunkAccess.schedule(refresh),
         "refreshChunkAccessAfterDelete",

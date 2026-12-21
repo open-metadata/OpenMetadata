@@ -11,7 +11,7 @@
   the domains below a renamed domain; a column-tag change of a table without test cases); v5 2026-12-21 (a queued rename or
   delete refresh kept in a retry row of its own and replayed from its change); v6 2026-12-21
   (the holder listing refreshes the chunk index first; a replaced or dropped column counts as a
-  column-tag change)
+  column-tag change; a queued rename or delete row keeps its claim until its refresh ends)
 - **Deciders:** Search and vector search maintainers
 - **Guard:** `VectorChunkParentChangeIT` (both engine pairs: schema, sub-domains at two levels
   and their data products, data product move, domain / tag / classification / glossary-term
@@ -184,7 +184,14 @@ chunks of a table with an owner of its own.
   names a rename or a deleted value, so a row of another kind under a name that happens to end in
   a suffix is an ordinary retry row. It replays the refresh from that change alone without
   resolving the row, so the refresh runs the same whether the entity was deleted since or another
-  entity now has its name. The suffix lengthens the stored name by 20 characters.
+  entity now has its name. The suffix lengthens the stored name by 20 characters. The row keeps
+  its claim until the refresh it handed to the refresh thread ends: the claim is completed when
+  every child was listed (or at once when there is nothing to schedule), and a refresh that cannot
+  be carried (a full queue, a failed listing, an unexpected failure, a stop) records a failed
+  attempt on the same claim instead of writing the row again, so the row backs off and is
+  dead-lettered after `MAX_PROCESSING_ATTEMPTS`. A crash leaves the row claimed, and the stale
+  recovery replays it after ten minutes; a refresh that waited longer than that in the queue is
+  replayed a second time, which the fingerprint check makes cheap.
 - A table's owner, domain or tag change refreshes its test suites and test cases through the same
   queue as a schema's or a service's change. They stay in one queue: a change that does not fit
   goes to the retry queue, so a burst of table edits delays a parent's refresh but does not lose

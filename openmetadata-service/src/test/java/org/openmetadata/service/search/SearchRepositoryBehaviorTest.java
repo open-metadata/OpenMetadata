@@ -2015,6 +2015,46 @@ class SearchRepositoryBehaviorTest {
   }
 
   /**
+   * A replay for a retry row the worker holds ends the row through the callbacks it is given: the
+   * scheduled refresh completes it and records a failed attempt on it, and a replay with nothing to
+   * schedule completes it at once.
+   */
+  @Test
+  void aReplayForAHeldRowEndsTheRowThroughTheRefreshItSchedules() throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    final ChangeDescription renaming =
+        changeDescription(
+            List.of(),
+            List.of(
+                new FieldChange()
+                    .withName(Entity.FIELD_FULLY_QUALIFIED_NAME)
+                    .withOldValue("Cls.old")
+                    .withNewValue("Cls.new")),
+            List.of());
+    final SearchRepository.QueuedUnder queued =
+        new SearchRepository.QueuedUnder(Entity.TAG, UUID.randomUUID(), "Cls.old");
+    final List<String> ended = new ArrayList<>();
+    final SearchRepository.ReplayClaim claim =
+        new SearchRepository.ReplayClaim(() -> ended.add("completed"), () -> ended.add("failed"));
+
+    repository.replayQueuedChunkRefresh(queued, renaming, claim);
+    assertEquals(
+        List.of("completed"), ended, "vector search is off: nothing to schedule completes the row");
+    vectorSearchOn(repository);
+    ended.clear();
+    repository.replayQueuedChunkRefresh(queued, renaming, claim);
+
+    final ArgumentCaptor<ChildChunkAccessRefresh.Refresh> scheduled =
+        ArgumentCaptor.forClass(ChildChunkAccessRefresh.Refresh.class);
+    verify(chunkAccess).schedule(scheduled.capture());
+    assertEquals(List.of(), ended, "scheduled, not ended");
+    scheduled.getValue().requeue().run();
+    scheduled.getValue().completed().run();
+    assertEquals(List.of("failed", "completed"), ended);
+  }
+
+  /**
    * The move runs inside the data product's update transaction. The moved assets' chunks must be
    * rewritten from what the move committed, not from what the database answered before it did.
    */

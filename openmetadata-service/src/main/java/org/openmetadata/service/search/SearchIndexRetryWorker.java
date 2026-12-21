@@ -198,36 +198,33 @@ public class SearchIndexRetryWorker implements Managed {
         searchRepository.reindexOntologyTerm(
             new EntityReference().withType(type).withId(UUID.fromString(id)));
         completeClaim(record);
-        return;
-      }
-      if (isQueuedChunkRefresh(record)) {
+      } else if (isQueuedChunkRefresh(record)) {
         replayQueuedChunkRefresh(record);
-        completeClaim(record);
-        return;
+      } else {
+        processEntityRecord(record);
       }
-      EntityReference root = resolveEntityReference(record);
-      if (root != null) {
-        EntityInterface<?> rootEntity = reindexEntityCascade(root);
-        propagateAfterRetry(rootEntity, record.getFailureReason());
-        removeChunksUnlessEmbedded(normalize(record.getEntityId()), root.getType(), rootEntity);
-        refreshChunkAccess(rootEntity);
-        completeClaim(record);
-        return;
-      }
+    } catch (Exception e) {
+      handleProcessingError(record, e);
+    }
+  }
 
-      String entityId = normalize(record.getEntityId());
-      if (!entityId.isEmpty()) {
-        removeStaleEntityById(entityId, record.getEntityType());
-        completeClaim(record);
-        return;
-      }
-
+  private void processEntityRecord(SearchIndexRetryRecord record) throws Exception {
+    final EntityReference root = resolveEntityReference(record);
+    final String entityId = normalize(record.getEntityId());
+    if (root != null) {
+      EntityInterface<?> rootEntity = reindexEntityCascade(root);
+      propagateAfterRetry(rootEntity, record.getFailureReason());
+      removeChunksUnlessEmbedded(entityId, root.getType(), rootEntity);
+      refreshChunkAccess(rootEntity);
+      completeClaim(record);
+    } else if (!entityId.isEmpty()) {
+      removeStaleEntityById(entityId, record.getEntityType());
+      completeClaim(record);
+    } else {
       recordRetryFailure(
           record,
           "Unable to resolve entity for retry from entityId/entityFqn",
           nextRetryStatus(record.getRetryCount()));
-    } catch (Exception e) {
-      handleProcessingError(record, e);
     }
   }
 
@@ -761,6 +758,12 @@ public class SearchIndexRetryWorker implements Managed {
             SearchIndexRetryQueue.getPropagationContext(record.getFailureReason()));
   }
 
+  /**
+   * Hands the refresh to the chunk refresh thread and keeps the row's claim until it ends: the
+   * claim is completed when it has carried every child, and a failed attempt is recorded on it
+   * when it could not, so the row dead-letters after {@value #MAX_PROCESSING_ATTEMPTS} attempts and
+   * a crash leaves it claimed for the stale recovery to replay.
+   */
   void replayQueuedChunkRefresh(SearchIndexRetryRecord record) {
     final String entityId = normalize(record.getEntityId());
     final ChangeDescription queued =
@@ -771,7 +774,25 @@ public class SearchIndexRetryWorker implements Managed {
               normalize(record.getEntityType()),
               UUID.fromString(entityId),
               normalize(record.getEntityFqn())),
-          queued);
+          queued,
+          new SearchRepository.ReplayClaim(
+              () -> completeClaim(record), () -> recordChunkRefreshFailure(record)));
+    } else {
+      completeClaim(record);
+    }
+  }
+
+  void recordChunkRefreshFailure(SearchIndexRetryRecord record) {
+    final String nextStatus = retryableNextStatus(record.getRetryCount());
+    if (recordRetryFailure(record, ChildChunkAccessRefresh.REQUEUE_REASON, nextStatus)
+        && STATUS_FAILED.equals(nextStatus)) {
+      Metrics.counter("search.retry.processed", "result", "exhausted").increment();
+      LOG.warn(
+          "The chunk refresh of entityId={} entityFqn={} hit the {}-attempt ceiling; "
+              + "dead-lettering to FAILED",
+          record.getEntityId(),
+          record.getEntityFqn(),
+          MAX_PROCESSING_ATTEMPTS);
     }
   }
 

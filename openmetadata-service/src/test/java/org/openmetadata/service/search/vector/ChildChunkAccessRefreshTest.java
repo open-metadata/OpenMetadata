@@ -54,6 +54,7 @@ class ChildChunkAccessRefreshTest {
 
   private final VectorIndexService vectorService = recordingVectorService();
   private final AtomicInteger requeued = new AtomicInteger();
+  private final AtomicInteger completed = new AtomicInteger();
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
 
   @BeforeEach
@@ -758,6 +759,109 @@ class ChildChunkAccessRefreshTest {
         command.run();
       } catch (RuntimeException e) {
         escaped.add(e);
+      }
+    };
+  }
+
+  /**
+   * A refresh a retry row is waiting on is completed once every child was listed, not when it is
+   * scheduled, and a failed or refused one is requeued instead, once and at once.
+   */
+  @Test
+  void aRefreshIsCompletedOnlyOnceEveryChildWasListed() {
+    final ChildChunkAccessRefresh.HeldName held =
+        new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN"), "Cls.old");
+    final List<Runnable> queued = new ArrayList<>();
+    final ChildChunkAccessRefresh children =
+        refresh(holders(refs(table())), (type, ids) -> List.of(), queued::add);
+
+    children.schedule(
+        Refresh.ofHeldNames(List.of(held), requeued::incrementAndGet, completed::incrementAndGet));
+
+    assertEquals(1, queued.size());
+    assertEquals(0, completed.get(), "scheduled, not yet carried");
+    queued.getFirst().run();
+    assertEquals(1, completed.get());
+    assertEquals(0, requeued.get());
+  }
+
+  @Test
+  void aRefreshWhoseListingFailsIsRequeuedAndNotCompleted() {
+    final ChildChunkAccessRefresh children =
+        refresh(
+            new ChildChunkAccessRefresh.ChildPages() {
+              @Override
+              public void forEachPage(
+                  Children parent, int size, Consumer<List<EntityReference>> page) {
+                throw new AssertionError("a rename lists no children");
+              }
+
+              @Override
+              public void forEachHolderPage(
+                  ChildChunkAccessRefresh.HeldName heldName,
+                  int size,
+                  Consumer<List<EntityReference>> page) {
+                throw new IllegalStateException("the engine is unavailable");
+              }
+            },
+            (type, ids) -> List.of(),
+            INLINE);
+
+    children.schedule(
+        Refresh.ofHeldNames(
+            List.of(new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN"), "Cls.old")),
+            requeued::incrementAndGet,
+            completed::incrementAndGet));
+
+    assertEquals(1, requeued.get());
+    assertEquals(0, completed.get());
+  }
+
+  @Test
+  void aRefreshTheQueueHasNoRoomForIsRequeuedOnceAtOnceAndNotCompleted() {
+    final ChildChunkAccessRefresh children =
+        refresh(
+            holders(refs(table())),
+            (type, ids) -> List.of(),
+            command -> {
+              throw new RejectedExecutionException("queue full");
+            });
+
+    children.schedule(
+        Refresh.ofHeldNames(
+            List.of(new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN"), "Cls.old")),
+            requeued::incrementAndGet,
+            completed::incrementAndGet));
+
+    assertEquals(1, requeued.get(), "the failed attempt is recorded by the caller, with backoff");
+    assertEquals(0, completed.get());
+  }
+
+  @Test
+  void aRefreshWithNothingToCarryIsCompletedAtOnce() {
+    final ChildChunkAccessRefresh children = refresh(holders(), (type, ids) -> List.of(), INLINE);
+
+    children.schedule(
+        Refresh.ofHeldNames(List.of(), requeued::incrementAndGet, completed::incrementAndGet));
+
+    assertEquals(1, completed.get());
+    assertEquals(0, requeued.get());
+  }
+
+  @SafeVarargs
+  private static ChildChunkAccessRefresh.ChildPages holders(List<EntityReference>... pages) {
+    return new ChildChunkAccessRefresh.ChildPages() {
+      @Override
+      public void forEachPage(Children parent, int size, Consumer<List<EntityReference>> page) {
+        throw new AssertionError("a rename lists no children");
+      }
+
+      @Override
+      public void forEachHolderPage(
+          ChildChunkAccessRefresh.HeldName heldName,
+          int size,
+          Consumer<List<EntityReference>> page) {
+        List.of(pages).forEach(page);
       }
     };
   }
