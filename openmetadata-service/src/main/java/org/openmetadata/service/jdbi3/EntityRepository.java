@@ -7904,6 +7904,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
                 expectedVersion.toString());
 
         if (rowsUpdated == 0) {
+          RequestEntityCache.invalidate(entityType, entity.getId(), entity.getFullyQualifiedName());
           throw new PreconditionFailedException(
               "The entity has been modified by another user. Please refresh and retry.");
         }
@@ -7934,6 +7935,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     String currentVersion =
         writeDAO.findVersionByIdForUpdate(writeDAO.getTableName(), entity.getId());
     if (!expectedVersion.toString().equals(currentVersion)) {
+      RequestEntityCache.invalidate(entityType, entity.getId(), entity.getFullyQualifiedName());
       throw new PreconditionFailedException(
           "The entity has been modified by another user. Please refresh and retry.");
     }

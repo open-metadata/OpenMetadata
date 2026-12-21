@@ -122,6 +122,7 @@ import org.openmetadata.service.tasks.TestCaseSuggestion;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.EntityUtil.Fields;
 import org.openmetadata.service.util.EntityUtil.RelationIncludes;
+import org.openmetadata.service.util.FreshReadScope;
 import org.openmetadata.service.util.FullyQualifiedName;
 import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil.PutResponse;
@@ -1957,22 +1958,37 @@ public class TaskRepository extends EntityRepository<Task> {
 
   /** Project durable workflow votes, retrying when a concurrent task update wins. */
   public Task recordReviewVotes(UUID taskId, List<TaskReviewVote> votes, String updatedBy) {
-    for (int attempt = 1; ; attempt++) {
-      Task original = get(null, taskId, getFields("*"));
-      List<TaskReviewVote> merged = TaskReviewVotes.merge(original.getReviewVotes(), votes);
-      if (Objects.equals(listOrEmpty(original.getReviewVotes()), merged)) {
-        return original;
-      }
-      Task updated = JsonUtils.deepCopy(original, Task.class);
-      updated.setReviewVotes(merged);
+    Task persisted = null;
+    int attempt = 1;
+    while (persisted == null) {
       try {
-        return persistLifecycleChange(original, updated, updatedBy);
+        persisted = tryRecordReviewVotes(taskId, votes, updatedBy);
       } catch (PreconditionFailedException conflict) {
-        if (attempt == REVIEW_VOTE_WRITE_ATTEMPTS) {
+        if (attempt >= REVIEW_VOTE_WRITE_ATTEMPTS) {
           throw conflict;
         }
+        attempt++;
       }
     }
+    return persisted;
+  }
+
+  private Task tryRecordReviewVotes(UUID taskId, List<TaskReviewVote> votes, String updatedBy) {
+    final Task result;
+    // Enter a fresh scope per attempt so a Task cached earlier in the HTTP request (or by a
+    // conflicted attempt) cannot feed a stale version into optimistic locking.
+    try (FreshReadScope.Handle ignored = FreshReadScope.enter()) {
+      final Task original = get(null, taskId, getFields("*"));
+      final List<TaskReviewVote> merged = TaskReviewVotes.merge(original.getReviewVotes(), votes);
+      if (Objects.equals(listOrEmpty(original.getReviewVotes()), merged)) {
+        result = original;
+      } else {
+        final Task updated = JsonUtils.deepCopy(original, Task.class);
+        updated.setReviewVotes(merged);
+        result = persistLifecycleChange(original, updated, updatedBy);
+      }
+    }
+    return result;
   }
 
   private void applyTransitionTarget(
@@ -1994,7 +2010,7 @@ public class TaskRepository extends EntityRepository<Task> {
    * version and a changeDescription that describes exactly this change, and record its change
    * event.
    */
-  private Task persistLifecycleChange(Task original, Task updated, String user) {
+  Task persistLifecycleChange(Task original, Task updated, String user) {
     PutResponse<Task> response = update(null, original, updated, user);
     recordTaskChangeEvent(response, user);
     return response.getEntity();
