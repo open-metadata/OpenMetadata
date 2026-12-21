@@ -715,8 +715,9 @@ public class DomainRepository extends EntityRepository<Domain> {
   // Cached domains and defaultDomain are matched by FQN, so a same-named domain created later would
   // otherwise grant a former member its assets.
   @Override
-  protected DeleteLifecycle beginDeleteLifecycle(Domain domain, String deletedBy) {
-    DeleteLifecycle usersLifecycle = evictingUsersLifecycle(domain, deletedBy);
+  protected DeleteLifecycle beginDeleteLifecycle(
+      Domain domain, String deletedBy, boolean hardDelete) {
+    DeleteLifecycle usersLifecycle = evictingUsersLifecycle(domain, deletedBy, hardDelete);
     // Closes after the domain's edges are deleted (or the delete failed and will roll back), so
     // the assets captured in entitySpecificCleanup are reconciled against what they now inherit,
     // and the captured entry never outlives this delete.
@@ -731,10 +732,11 @@ public class DomainRepository extends EntityRepository<Domain> {
     };
   }
 
-  private DeleteLifecycle evictingUsersLifecycle(Domain domain, String deletedBy) {
+  private DeleteLifecycle evictingUsersLifecycle(
+      Domain domain, String deletedBy, boolean hardDelete) {
     // A sub-domain deleted through its parent's cascade is covered by the parent's lifecycle
     boolean cascaded = domainHardDeleteSubtree.get() != null;
-    DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(domain, deletedBy);
+    DeleteLifecycle parentLifecycle = super.beginDeleteLifecycle(domain, deletedBy, hardDelete);
     if (cascaded) {
       return parentLifecycle;
     }

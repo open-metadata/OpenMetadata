@@ -157,14 +157,11 @@
         "playwright/e2e/Pages/Entity*.spec.ts",
         "playwright/e2e/Pages/ServiceEntity.spec.ts",
         "playwright/e2e/Pages/DescriptionVisibility.spec.ts",
-        "playwright/e2e/Pages/SourceUpdatedTime.spec.ts",
         "playwright/e2e/Pages/Table*.spec.ts",
         "playwright/e2e/Features/Container.spec.ts",
         "playwright/e2e/Features/Topic.spec.ts",
         "playwright/e2e/Features/HoverCardLinks.spec.ts",
         "playwright/e2e/Features/Table*.spec.ts",
-        "playwright/e2e/Features/Column*.spec.ts",
-        "playwright/e2e/Features/NestedColumnsExpandCollapse.spec.ts",
         "playwright/e2e/Features/Schema*.spec.ts",
         "playwright/e2e/Features/SampleData*.spec.ts",
         "playwright/e2e/Features/StoredProcedureServiceBulkFetch.spec.ts",
@@ -178,7 +175,6 @@
         "playwright/e2e/Features/Permissions/TableQueriesTabPermissions.spec.ts",
         "playwright/e2e/Flow/SchemaTable.spec.ts",
         "playwright/e2e/Flow/NestedChildrenUpdates.spec.ts",
-        "playwright/e2e/Flow/FrequentlyJoined.spec.ts",
         "playwright/e2e/VersionPages/EntityVersionPages.spec.ts",
         "playwright/e2e/VersionPages/ServiceEntityVersionPage.spec.ts",
         "playwright/e2e/Features/DataAssetRules*.spec.ts"
@@ -363,19 +359,15 @@
         "playwright/e2e/Pages/ServiceListing.spec.ts",
         "playwright/e2e/Pages/HealthCheck.spec.ts",
         "playwright/e2e/Pages/Pipeline*.spec.ts",
-        "playwright/e2e/Pages/LogsViewer.spec.ts",
-        "playwright/e2e/Pages/App*.spec.ts",
         "playwright/e2e/Features/AutoPilot.spec.ts",
         "playwright/e2e/Features/AgentLogStreamHandover.spec.ts",
         "playwright/e2e/Features/IngestionListNameSorting.spec.ts",
         "playwright/e2e/Features/ServiceAgents*.spec.ts",
         "playwright/e2e/Features/StorageMetadataAgentForm.spec.ts",
-        "playwright/e2e/Features/CronValidations.spec.ts",
         "playwright/e2e/Features/AIMode/ConnectionServiceDetails.spec.ts",
         "playwright/e2e/Features/AIMode/ServiceAgentsTabRefetch.spec.ts",
         "playwright/e2e/Flow/ApiServiceRest.spec.ts",
         "playwright/e2e/Flow/CredentialFileUpload.spec.ts",
-        "playwright/e2e/Flow/EditConnectionNavigation.spec.ts",
         "playwright/e2e/Flow/ServiceCreationPermissions.spec.ts",
         "playwright/e2e/Flow/ServiceDocPanel.spec.ts",
         "playwright/e2e/Flow/ServiceForm.spec.ts",
@@ -407,8 +399,6 @@
         "playwright/e2e/Features/Tasks/**/*.spec.ts",
         "playwright/e2e/Features/Tasks.spec.ts",
         "playwright/e2e/Pages/Task*.spec.ts",
-        "playwright/e2e/Features/FeedEditorDuplicateId.spec.ts",
-        "playwright/e2e/Features/Markdown.spec.ts",
         "playwright/e2e/Features/BlockEditor*.spec.ts",
         "playwright/e2e/Features/Announcements/**/*.spec.ts",
         "playwright/e2e/Features/AIMode/EntityActivityFeed.spec.ts",
@@ -598,7 +588,6 @@
         "playwright/e2e/Features/AppMode/**/*.spec.ts",
         "playwright/e2e/Features/Settings*.spec.ts",
         "playwright/e2e/Features/McpAdministration.spec.ts",
-        "playwright/e2e/Features/GlobalPageSize.spec.ts",
         "playwright/e2e/Features/Pagination.spec.ts",
         "playwright/e2e/Features/Customize*.spec.ts",
         "playwright/e2e/Features/LandingPageWidgets/**/*.spec.ts",
@@ -828,7 +817,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Features/EntityConfigTabs.spec.ts",
         "playwright/e2e/Features/Table.spec.ts",
         "playwright/e2e/Features/Topic.spec.ts",
         "playwright/e2e/Features/DataQuality/IncidentManagerSqlQuery.spec.ts"
@@ -995,7 +983,6 @@
       ],
       "projects": ["chromium", "Basic", "Ingestion", "Data Insight"],
       "specs": [
-        "playwright/e2e/Features/CronValidations.spec.ts",
         "playwright/e2e/Features/StorageMetadataAgentForm.spec.ts",
         "playwright/e2e/Features/TestSuite*.spec.ts",
         "playwright/e2e/Pages/DataContracts.spec.ts",
@@ -1034,7 +1021,6 @@
         "playwright/e2e/Flow/ServiceCreationPermissions.spec.ts",
         "playwright/e2e/Flow/ServiceForm.spec.ts",
         "playwright/e2e/Pages/HealthCheck.spec.ts",
-        "playwright/e2e/Pages/LogsViewer.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts"
       ]
     },
@@ -1056,9 +1042,7 @@
       ],
       "projects": ["chromium", "Ingestion"],
       "specs": [
-        "playwright/e2e/Features/AgentLogStreamHandover.spec.ts",
-        "playwright/e2e/Pages/AppRunsHistoryLogs.spec.ts",
-        "playwright/e2e/Pages/LogsViewer.spec.ts"
+        "playwright/e2e/Features/AgentLogStreamHandover.spec.ts"
       ]
     },
     {
@@ -1167,7 +1151,6 @@
       "specs": [
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Pages/DataInsightReportApplication.spec.ts",
-        "playwright/e2e/Pages/AppRunsHistoryLogs.spec.ts",
         "playwright/e2e/Pages/BotsProfile.spec.ts"
       ]
     },
@@ -1245,7 +1228,6 @@
       ],
       "projects": ["chromium", "Basic"],
       "specs": [
-        "playwright/e2e/Features/ColumnBulkOperations.spec.ts",
         "playwright/e2e/Pages/ExploreTree.spec.ts",
         "playwright/e2e/Pages/LearningResources.spec.ts"
       ]
@@ -1575,7 +1557,6 @@
         "playwright/e2e/Features/BulkImport.spec.ts",
         "playwright/e2e/Features/BulkImportWithDotInName.spec.ts",
         "playwright/e2e/Features/BulkEditEntity.spec.ts",
-        "playwright/e2e/Features/BulkEditOperationBadges.spec.ts",
         "playwright/e2e/Features/BulkEditImportPermissions.spec.ts",
         "playwright/e2e/Features/BulkEditTableGridInteractions.spec.ts"
       ]
@@ -1608,16 +1589,13 @@
       ]
     },
     {
-      "_comment": "Column bulk operations and column sorting exercise the ColumnBulkOperations page and columnAPI; keeps ColumnBulkOperationsTagsGlossary tied to both this and the Tag mapping above.",
+      "_comment": "The ColumnBulkOperations page and columnAPI. Mapped to no specs: their Playwright checks moved to browser tests under src/test/browser/, which run outside this suite.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/pages/ColumnBulkOperations/**",
         "openmetadata-ui/src/main/resources/ui/src/rest/columnAPI.ts"
       ],
       "projects": ["chromium"],
-      "specs": [
-        "playwright/e2e/Features/ColumnBulkOperations.spec.ts",
-        "playwright/e2e/Features/ColumnSorting.spec.ts"
-      ]
+      "specs": []
     },
     {
       "_comment": "Customize pages (Details and AppMode sidebar) plus the customizable-widgets component tree feed the CustomizeDetailPage and CustomizeNavigation specs. Data Insight is included because the customize flow ships a data-insight preview.",
@@ -1879,10 +1857,8 @@
         "playwright/e2e/Features/TestSuite*.spec.ts",
         "playwright/e2e/Flow/LineageSettings.spec.ts",
         "playwright/e2e/Flow/ServiceCreationPermissions.spec.ts",
-        "playwright/e2e/Pages/AppRunsHistoryLogs.spec.ts",
         "playwright/e2e/Pages/DataInsightReportApplication.spec.ts",
         "playwright/e2e/Pages/HealthCheck.spec.ts",
-        "playwright/e2e/Pages/LogsViewer.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts",
         "playwright/e2e/Pages/TaskFormSettings.spec.ts",
         "playwright/e2e/Pages/TestSuite*.spec.ts"
@@ -1916,7 +1892,6 @@
       ],
       "projects": ["chromium", "Basic", "GlobalSettings"],
       "specs": [
-        "playwright/e2e/Pages/AppRunsHistoryLogs.spec.ts",
         "playwright/e2e/Pages/DataInsightReportApplication.spec.ts",
         "playwright/e2e/Pages/SearchIndexApplication.spec.ts"
       ]
@@ -2240,15 +2215,14 @@
       ]
     },
     {
-      "_comment": "The shared page pagers. Pagination.spec.ts and GlobalPageSize.spec.ts drive Next/Previous and the page size across list pages; the components' importers map them further.",
+      "_comment": "The shared page pagers. Pagination.spec.ts drives Next/Previous across list pages; the components' importers map them further.",
       "sources": [
         "openmetadata-ui/src/main/resources/ui/src/components/common/NextPrevious/**",
         "openmetadata-ui/src/main/resources/ui/src/components/common/NextPreviousWithOffset/**"
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Features/Pagination.spec.ts",
-        "playwright/e2e/Features/GlobalPageSize.spec.ts"
+        "playwright/e2e/Features/Pagination.spec.ts"
       ]
     },
     {
@@ -2285,7 +2259,6 @@
       ],
       "projects": ["chromium"],
       "specs": [
-        "playwright/e2e/Pages/SourceUpdatedTime.spec.ts",
         "playwright/e2e/Pages/TableCreationTime.spec.ts"
       ]
     },
@@ -2314,7 +2287,6 @@
       "projects": ["chromium"],
       "specs": [
         "playwright/e2e/Pages/Entity.spec.ts",
-        "playwright/e2e/Pages/SourceUpdatedTime.spec.ts",
         "playwright/e2e/Pages/TableCreationTime.spec.ts"
       ]
     },
@@ -2365,8 +2337,7 @@
       "specs": [
         "playwright/e2e/Features/Pagination.spec.ts",
         "playwright/e2e/Features/Table.spec.ts",
-        "playwright/e2e/Features/Topic.spec.ts",
-        "playwright/e2e/Features/ColumnSorting.spec.ts"
+        "playwright/e2e/Features/Topic.spec.ts"
       ]
     },
     {
