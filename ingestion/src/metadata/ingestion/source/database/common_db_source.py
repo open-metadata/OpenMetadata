@@ -61,6 +61,7 @@ from metadata.generated.schema.type.basic import (
 )
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.connections.session import create_and_bind_thread_safe_session
+from metadata.ingestion.models.custom_basemodel_validation import replace_separators
 from metadata.ingestion.models.ometa_classification import OMetaTagAndClassification
 from metadata.ingestion.models.patch_request import PatchedEntity, PatchRequest
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
@@ -718,7 +719,8 @@ class CommonDbSourceService(DatabaseServiceSource, SqlColumnHandlerMixin, SqlAlc
             fqn.quote_name(str(part))
             for part in (self.context.get().database_service, database_name, referred_schema)  # pyright: ignore[reportAttributeAccessIssue]
         )
-        referred_table_fqn = f"{schema_fqn}.{fqn.quote_name(str(referred_table_name))}"
+        catalog_table_name = replace_separators(str(referred_table_name))
+        referred_table_fqn = f"{schema_fqn}.{fqn.quote_name(catalog_table_name)}"
         referred_table = self.metadata.get_by_name(entity=Table, fqn=referred_table_fqn)
         if referred_table is None and not add_to_global and referred_table_name:
             resolved_table, resolved_fqn = _resolve_referred_table_by_case(
