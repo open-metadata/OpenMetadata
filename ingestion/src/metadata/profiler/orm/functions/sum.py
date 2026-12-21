@@ -140,9 +140,10 @@ def _(element, compiler, **kw):
 @compiles(SumFn, Dialects.Db2)
 def _(element, compiler, **kw):
     """Handle the case for DB2 where it requires to type cast the variables"""
-    proc = compiler.process(element.clauses, **kw).replace("?", "CAST(? AS INT)")
+    proc = compiler.process(element.clauses, **kw)
     if _is_fractional(element):
         return f"SUM({proc})"
+    proc = proc.replace("?", "CAST(? AS INT)")
     return f"SUM(CAST({proc} AS BIGINT))"
 
 

@@ -17,7 +17,7 @@ from uuid import UUID
 
 import pytest
 import sqlalchemy
-from sqlalchemy import Column, Float, Integer, MetaData, Numeric, Table, case, create_engine, select
+from sqlalchemy import Column, Float, Integer, MetaData, Numeric, Table, bindparam, case, create_engine, select
 from sqlalchemy.dialects import mssql, mysql
 from sqlalchemy.engine.default import DefaultDialect
 
@@ -140,8 +140,25 @@ def test_sum_metric_routes_column_type_through_om_mapping(mock_schema, mock_data
 def test_decimal_nan_is_treated_as_missing():
     assert SQAProfilerInterface._validate_nulls({"sum": Decimal("NaN")}) == {"sum": None}
     assert SQAProfilerInterface._validate_nulls({"sum": Decimal("sNaN")}) == {"sum": None}
+    assert SQAProfilerInterface._validate_nulls({"sum": Decimal("Infinity")}) == {"sum": None}
+    assert SQAProfilerInterface._validate_nulls({"sum": Decimal("-Infinity")}) == {"sum": None}
+    assert SQAProfilerInterface._validate_nulls({"sum": Decimal("1.5")}) == {"sum": Decimal("1.5")}
     assert is_value_non_numeric(Decimal("NaN"))
     assert is_value_non_numeric(Decimal("Infinity"))
+
+
+def test_db2_fractional_bind_param_is_not_cast_to_int():
+    # DB2 uses qmark bind params; a fake compiler renders the clause as "?"
+    # so the handler's placeholder handling is exercised directly.
+    class _QmarkCompiler:
+        def process(self, clauses, **kw):
+            return "?"
+
+    fractional = SumFn(bindparam("value", type_=Float()))
+    handler = fractional._compiler_dispatcher.specs["db2"]
+    assert handler(fractional, _QmarkCompiler()) == "SUM(?)"
+    integer = SumFn(bindparam("value", type_=Integer()))
+    assert handler(integer, _QmarkCompiler()) == "SUM(CAST(CAST(? AS INT) AS BIGINT))"
 
 
 @pytest.mark.parametrize(
