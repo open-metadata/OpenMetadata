@@ -313,6 +313,7 @@ release_python_packages:  ## Build and check both Python release distributions
 	$(PYTHON) scripts/python_release.py build openmetadata-airflow-apis --out-dir openmetadata-airflow-apis/dist
 	versions=$$("$(NOX_BOOTSTRAP)/bin/python" scripts/python_ci.py versions --csv) && \
 		$(PYTHON) scripts/python_release.py check --sdk-versions "$$versions"
+	$(PYTHON) scripts/python_release.py check --sdist
 	$(PYTHON) scripts/python_release.py check-metadata
 
 #Upgrade release automation scripts below
