@@ -134,7 +134,8 @@ public class OntologyPropertyRepository extends OntologyEntityRepository<Ontolog
   }
 
   @Override
-  protected void preDelete(final OntologyProperty property, final String deletedBy) {
+  protected void preDelete(
+      final OntologyProperty property, final String deletedBy, final boolean hardDelete) {
     // A hard delete leaves only the stored preimage, which still names its previous writer.
     // Release partners while the delete actor is available, inside the retained transaction.
     final OntologyProperty deleted =
@@ -248,15 +249,12 @@ public class OntologyPropertyRepository extends OntologyEntityRepository<Ontolog
             ontologyId,
             iris.stream().map(DigestUtils::md5Hex).toList(),
             limit,
-            "FOR UPDATE");
+            "");
     final List<String> pointing =
         daoCollection
             .ontologyReferenceDAO()
             .incomingInverses(
-                ontologyId,
-                iris.stream().map(DigestUtils::sha256Hex).toList(),
-                limit,
-                "FOR UPDATE");
+                ontologyId, iris.stream().map(DigestUtils::sha256Hex).toList(), limit, "");
     if (declared.size() >= limit || pointing.size() >= limit) {
       throw new BadRequestException(
           "Ontology validation exceeds the "

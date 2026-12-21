@@ -38,6 +38,8 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.BiFunction;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeEach;
@@ -65,6 +67,8 @@ class EntityPatchBatchTest {
   private static final ChangeActor ACTOR = ChangeActor.user("steward", null);
 
   private DatabaseSchemaRepository repository;
+  private BiFunction<DatabaseSchema, JsonPatch, PatchResponse<DatabaseSchema>> save =
+      EntityPatchBatchTest::saved;
   private Authorizer authorizer;
   private PatchRequester requester;
   private final Map<UUID, DatabaseSchema> stored = new HashMap<>();
@@ -81,8 +85,17 @@ class EntityPatchBatchTest {
     when(repository.getFields(any(String.class))).thenReturn(fields);
     when(repository.get(isNull(), anyList(), any(Fields.class), eq(Include.NON_DELETED)))
         .thenAnswer(call -> load(call.getArgument(1)));
-    when(repository.patch(any(DatabaseSchema.class), any(JsonPatch.class), eq(ACTOR)))
-        .thenAnswer(call -> saved(call.getArgument(0), call.getArgument(1)));
+    when(repository.patchBulkEdit(
+            any(DatabaseSchema.class), any(JsonPatch.class), eq(ACTOR), any()))
+        .thenAnswer(
+            call -> {
+              DatabaseSchema current = call.getArgument(0);
+              Function<DatabaseSchema, JsonPatch> authorize = call.getArgument(3);
+              PatchResponse<DatabaseSchema> response =
+                  save.apply(current, authorize.apply(current));
+              stored.put(current.getId(), response.entity());
+              return response;
+            });
   }
 
   @Test
@@ -93,7 +106,7 @@ class EntityPatchBatchTest {
 
     assertTrue(result.failures().isEmpty());
     assertEquals(ids(schemas), result.changed());
-    verify(repository, times(2)).patch(any(DatabaseSchema.class), any(JsonPatch.class), eq(ACTOR));
+    assertTrue(stored.values().stream().allMatch(schema -> EDITED.equals(schema.getDescription())));
     verify(authorizer, times(2))
         .authorize(any(SecurityContext.class), any(OperationContext.class), any());
     verify(repository).insertChangeEventsBatch(argThat(events -> events.size() == 2));
@@ -109,7 +122,7 @@ class EntityPatchBatchTest {
     assertTrue(result.failures().isEmpty());
     assertTrue(result.changed().isEmpty());
     verify(authorizer, never()).authorize(any(), any(), any());
-    verify(repository, never()).patch(any(DatabaseSchema.class), any(JsonPatch.class), any());
+    verify(repository, never()).patchBulkEdit(any(), any(), any(), any());
   }
 
   @Test
@@ -124,17 +137,20 @@ class EntityPatchBatchTest {
 
     assertEquals(Map.of(denied, "not allowed"), result.failures());
     assertEquals(List.of(schemas.get(1).getId()), result.changed());
-    verify(repository, never())
-        .patch(argThat(schema -> denied.equals(schema.getId())), any(JsonPatch.class), any());
+    assertEquals("original", stored.get(denied).getDescription());
   }
 
   @Test
   void anEntityWhoseSaveFailsIsReportedWithItsMessage() {
     List<DatabaseSchema> schemas = schemas(2);
     UUID failing = schemas.getFirst().getId();
-    doThrow(new IllegalArgumentException("rule failed"))
-        .when(repository)
-        .patch(argThat(schema -> failing.equals(schema.getId())), any(JsonPatch.class), eq(ACTOR));
+    save =
+        (original, patch) -> {
+          if (failing.equals(original.getId())) {
+            throw new IllegalArgumentException("rule failed");
+          }
+          return saved(original, patch);
+        };
 
     PatchBatchResult result = batch(false).apply(describe(schemas, EDITED));
 
@@ -156,10 +172,8 @@ class EntityPatchBatchTest {
   @Test
   void aSaveThatChangesNothingRecordsNoEvent() {
     List<DatabaseSchema> schemas = schemas(1);
-    when(repository.patch(any(DatabaseSchema.class), any(JsonPatch.class), eq(ACTOR)))
-        .thenAnswer(
-            call ->
-                new PatchResponse<>(Status.OK, call.getArgument(0), EventType.ENTITY_NO_CHANGE));
+    save =
+        (original, patch) -> new PatchResponse<>(Status.OK, original, EventType.ENTITY_NO_CHANGE);
 
     PatchBatchResult result = batch(false).apply(describe(schemas, EDITED));
 
@@ -179,7 +193,7 @@ class EntityPatchBatchTest {
         .authorize(any(SecurityContext.class), any(OperationContext.class), any());
     verify(repository, times(2))
         .previewPatch(any(DatabaseSchema.class), any(JsonPatch.class), eq(ACTOR));
-    verify(repository, never()).patch(any(DatabaseSchema.class), any(JsonPatch.class), any());
+    verify(repository, never()).patchBulkEdit(any(), any(), any(), any());
     verify(repository).insertChangeEventsBatch(List.of());
   }
 
@@ -188,14 +202,12 @@ class EntityPatchBatchTest {
     List<DatabaseSchema> schemas = schemas(2);
     UUID gated = schemas.get(0).getId();
     UUID changeRequest = UUID.randomUUID();
-    when(repository.patch(argThat(schema -> gated.equals(schema.getId())), any(), eq(ACTOR)))
-        .thenAnswer(
-            call ->
-                new PatchResponse<>(
-                    Status.ACCEPTED,
-                    call.getArgument(0),
-                    EventType.ENTITY_NO_CHANGE,
-                    changeRequest));
+    save =
+        (original, patch) ->
+            gated.equals(original.getId())
+                ? new PatchResponse<>(
+                    Status.ACCEPTED, original, EventType.ENTITY_NO_CHANGE, changeRequest)
+                : saved(original, patch);
 
     PatchBatchResult result = batch(false).apply(describe(schemas, EDITED));
 
@@ -216,21 +228,17 @@ class EntityPatchBatchTest {
 
     assertEquals(Map.of(gated, "Pending approval"), result.held());
     assertEquals(List.of(schemas.get(1).getId()), result.changed());
-    verify(repository, never()).patch(any(DatabaseSchema.class), any(JsonPatch.class), any());
+    verify(repository, never()).patchBulkEdit(any(), any(), any(), any());
   }
 
   @Test
   void anEntityHeldBeforeItsGroupFailsStaysReportedAsHeld() {
     List<DatabaseSchema> schemas = schemas(2);
     UUID changeRequest = UUID.randomUUID();
-    when(repository.patch(any(DatabaseSchema.class), any(JsonPatch.class), eq(ACTOR)))
-        .thenAnswer(
-            call ->
-                new PatchResponse<>(
-                    Status.ACCEPTED,
-                    call.getArgument(0),
-                    EventType.ENTITY_NO_CHANGE,
-                    changeRequest));
+    save =
+        (original, patch) ->
+            new PatchResponse<>(
+                Status.ACCEPTED, original, EventType.ENTITY_NO_CHANGE, changeRequest);
     doThrow(new IllegalStateException("events not recorded"))
         .when(repository)
         .insertChangeEventsBatch(anyList());

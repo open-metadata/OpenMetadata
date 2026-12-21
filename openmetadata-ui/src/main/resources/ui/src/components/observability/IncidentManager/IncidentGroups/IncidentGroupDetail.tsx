@@ -28,7 +28,6 @@ import {
 } from '../../../../constants/constants';
 import { formatDate } from '../../../../utils/date-time/DateTimeUtils';
 import { Transi18next } from '../../../../utils/i18next/LocalUtil';
-import { computeTotalPages } from '../../../../utils/PaginationUtils';
 import IncidentGroupRelatedBadge from './IncidentGroupRelatedBadge';
 import {
   INCIDENT_GROUP_SEPARATOR,
@@ -63,13 +62,14 @@ const IncidentGroupDetail = ({
   const headingRef = useRef<HTMLDivElement>(null);
   const {
     incidents,
-    paging,
     currentPage,
+    totalPages,
     pageSize,
     isLoading,
     isError,
     handlePageChange,
     handlePageSizeChange,
+    retry,
     refresh,
   } = useIncidentGroupIncidents({
     group,
@@ -175,7 +175,7 @@ const IncidentGroupDetail = ({
         {isError ? (
           <IncidentGroupsLoadError
             data-testid="incident-group-incidents-error"
-            onRetry={refresh}
+            onRetry={retry}
           />
         ) : (
           <IncidentList
@@ -188,14 +188,12 @@ const IncidentGroupDetail = ({
           />
         )}
         <PaginationCardWithControls
+          minimal
           className={INCIDENT_TABLE_PAGER_CLASS}
           page={currentPage}
           pageSize={pageSize}
           pageSizeOptions={LIST_PAGE_SIZE_OPTIONS}
-          total={Math.max(
-            1,
-            computeTotalPages(pageSize, paging?.total ?? incidents.length)
-          )}
+          total={totalPages}
           onPageChange={handlePageChange}
           onPageSizeChange={handlePageSizeChange}
         />

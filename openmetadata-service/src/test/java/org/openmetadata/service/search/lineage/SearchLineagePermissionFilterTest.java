@@ -40,6 +40,7 @@ import org.openmetadata.schema.api.lineage.RelationshipRef;
 import org.openmetadata.schema.api.lineage.SearchLineageRequest;
 import org.openmetadata.schema.api.lineage.SearchLineageResult;
 import org.openmetadata.schema.entity.data.Table;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.lineage.NodeInformation;
 import org.openmetadata.service.Entity;
@@ -127,6 +128,25 @@ class SearchLineagePermissionFilterTest {
     // The root is always kept; at most 1,000 of the 1,501 references are checked on a page.
     assertTrue(page.getNodes().size() <= 1001, "a page request checks at most 1,000 nodes");
     assertEquals(1501, whole.getNodes().size());
+  }
+
+  /** A lineage export covers the whole lineage within its depths, never one page of it. */
+  @Test
+  void aLineageExportChecksUpToTenThousandNodes() {
+    SubjectContext restricted = mock(SubjectContext.class);
+    when(restricted.isAdmin()).thenReturn(false);
+    when(restricted.user()).thenReturn(new User().withName("consumer").withEmail("c@x.org"));
+    Authorizer previous = Entity.getAuthorizer();
+    try {
+      Entity.setAuthorizer(mock(Authorizer.class));
+      SearchLineageResult exported =
+          SearchLineagePermissionFilter.filterLineageFor(
+              restricted, wideGraph(1500), new SearchLineageRequest().withFqn(ROOT));
+
+      assertEquals(1501, exported.getNodes().size());
+    } finally {
+      Entity.setAuthorizer(previous);
+    }
   }
 
   /**
@@ -244,13 +264,20 @@ class SearchLineagePermissionFilterTest {
       edges.put(
           name,
           new EsLineageData()
-              .withFromEntity(new RelationshipRef().withFullyQualifiedName(ends[0]))
-              .withToEntity(new RelationshipRef().withFullyQualifiedName(ends[1])));
+              .withFromEntity(identified(ends[0]))
+              .withToEntity(identified(ends[1])));
     }
     return new SearchLineageResult()
         .withNodes(nodes)
         .withUpstreamEdges(new HashMap<>())
         .withDownstreamEdges(edges);
+  }
+
+  /** An edge end, which names its asset by id as indexed lineage does. */
+  private static RelationshipRef identified(String fqn) {
+    return new RelationshipRef()
+        .withFullyQualifiedName(fqn)
+        .withId(UUID.nameUUIDFromBytes(fqn.getBytes()));
   }
 
   private static SearchLineageRequest filteredPage(String parentFqn) {

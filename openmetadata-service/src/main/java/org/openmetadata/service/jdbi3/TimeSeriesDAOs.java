@@ -2568,6 +2568,32 @@ public interface TimeSeriesDAOs {
   }
 
   interface TestCaseResultTimeSeriesDAO extends EntityTimeSeriesDAO {
+    record ResultId(String id, String caseHash, long timestamp) {}
+
+    class ResultIdMapper implements RowMapper<ResultId> {
+      @Override
+      public ResultId map(ResultSet rs, StatementContext ctx) throws SQLException {
+        return new ResultId(
+            rs.getString("id"), rs.getString("entityFQNHash"), rs.getLong("timestamp"));
+      }
+    }
+
+    @SqlQuery(
+        """
+        SELECT id, entityFQNHash, timestamp FROM data_quality_data_time_series
+        WHERE entityFQNHash IN (<caseHashes>) AND extension = :extension AND id IS NOT NULL
+          AND (entityFQNHash > :afterHash
+            OR (entityFQNHash = :afterHash AND timestamp > :afterTimestamp))
+        ORDER BY entityFQNHash, timestamp LIMIT :limit
+        """)
+    @RegisterRowMapper(ResultIdMapper.class)
+    List<ResultId> listResultIds(
+        @BindListFQN("caseHashes") List<String> caseFqns,
+        @Bind("extension") String extension,
+        @Bind("afterHash") String afterHash,
+        @Bind("afterTimestamp") long afterTimestamp,
+        @Bind("limit") int limit);
+
     @Override
     default String getTimeSeriesTableName() {
       return "data_quality_data_time_series";

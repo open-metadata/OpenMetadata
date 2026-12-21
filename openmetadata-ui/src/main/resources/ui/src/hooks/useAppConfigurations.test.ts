@@ -13,7 +13,7 @@
 import { renderHook, waitFor } from '@testing-library/react';
 import { getLimitConfig } from '../rest/limitsAPI';
 import { getNLPEnabledStatus } from '../rest/searchAPI';
-import { getSettingsByType } from '../rest/settingConfigAPI';
+import { getBootstrapSettingsByType } from '../rest/settingConfigAPI';
 import {
   usePersistentStorage,
   UserPreferences,
@@ -54,7 +54,7 @@ jest.mock('../rest/limitsAPI', () => ({
 }));
 
 jest.mock('../rest/settingConfigAPI', () => ({
-  getSettingsByType: jest.fn(),
+  getBootstrapSettingsByType: jest.fn(),
 }));
 
 const LINEAGE_SETTINGS = {
@@ -75,7 +75,9 @@ describe('useAppConfigurations', () => {
     });
     (getNLPEnabledStatus as jest.Mock).mockResolvedValue(true);
     (getLimitConfig as jest.Mock).mockResolvedValue({ enable: false });
-    (getSettingsByType as jest.Mock).mockResolvedValue(LINEAGE_SETTINGS);
+    (getBootstrapSettingsByType as jest.Mock).mockResolvedValue(
+      LINEAGE_SETTINGS
+    );
   });
 
   it('loads lineage settings into app preferences once the user is known', async () => {
@@ -98,7 +100,7 @@ describe('useAppConfigurations', () => {
 
     renderHook(() => useAppConfigurations());
 
-    expect(getSettingsByType).not.toHaveBeenCalled();
+    expect(getBootstrapSettingsByType).not.toHaveBeenCalled();
     expect(getLimitConfig).not.toHaveBeenCalled();
     expect(getNLPEnabledStatus).not.toHaveBeenCalled();
   });

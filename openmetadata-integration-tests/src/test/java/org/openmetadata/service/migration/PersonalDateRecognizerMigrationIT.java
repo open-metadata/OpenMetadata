@@ -24,6 +24,7 @@ import org.openmetadata.service.jdbi3.locator.ConnectionType;
 import org.openmetadata.service.migration.api.MigrationProcessImpl;
 import org.openmetadata.service.migration.api.MigrationWorkflow;
 import org.openmetadata.service.migration.utils.MigrationFile;
+import org.openmetadata.service.migration.utils.v220.DisplayNameSortKeys;
 import org.openmetadata.service.migration.utils.v220.PersonalDateRecognizerMigration;
 import org.openmetadata.service.util.FullyQualifiedName;
 
@@ -212,10 +213,10 @@ class PersonalDateRecognizerMigrationIT {
         "CREATE TABLE policy_entity (id VARCHAR(36) PRIMARY KEY, name VARCHAR(256) NOT NULL, json "
             + jsonType
             + " NOT NULL)");
-    handle.execute(
-        "CREATE TABLE mcp_server_entity (id VARCHAR(36) PRIMARY KEY, json "
-            + jsonType
-            + " NOT NULL)");
+    createNativeEntityTable(handle, "mcp_server_entity", jsonType);
+    createNativeEntityTable(handle, "llm_model_entity", jsonType);
+    createNativeEntityTable(handle, "ai_application_entity", jsonType);
+    DisplayNameSortKeys.TABLES.forEach(table -> createNativeEntityTable(handle, table, jsonType));
     handle.execute(
         """
         CREATE TABLE SERVER_MIGRATION_SQL_LOGS (
@@ -225,6 +226,12 @@ class PersonalDateRecognizerMigrationIT {
           executedAt TIMESTAMP NOT NULL
         )
         """);
+  }
+
+  private static void createNativeEntityTable(
+      final Handle handle, final String table, final String jsonType) {
+    handle.execute(
+        "CREATE TABLE " + table + " (id VARCHAR(36) PRIMARY KEY, json " + jsonType + " NOT NULL)");
   }
 
   private MigrationWorkflow workflow(final String dialect) throws IOException {

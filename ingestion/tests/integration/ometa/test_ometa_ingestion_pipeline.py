@@ -103,6 +103,8 @@ class TestOMetaIngestionPipelineAPI:
             "exceeds the maximum allowed" in str(exc.value)
             or "Connection aborted." in str(exc.value)
             or "Invalid request" in str(exc.value)
+            # JsonMappingExceptionMapper names the rejected field since #40365
+            or "'status.failures.error' must be a valid value" in str(exc.value)
         )
 
         truncated_long_status = IngestionStatus(
