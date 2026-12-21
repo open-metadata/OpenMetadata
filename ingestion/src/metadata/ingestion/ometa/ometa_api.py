@@ -41,6 +41,7 @@ from metadata.generated.schema.api.classification.createClassification import (
 )
 from metadata.generated.schema.api.classification.createTag import CreateTagRequest
 from metadata.generated.schema.api.createBot import CreateBot
+from metadata.generated.schema.api.data.createDirectory import CreateDirectoryRequest
 from metadata.generated.schema.api.services.ingestionPipelines.createIngestionPipeline import (
     CreateIngestionPipelineRequest,
 )
@@ -103,6 +104,7 @@ from metadata.ingestion.ometa.utils import (
     model_str,
     quote,
 )
+from metadata.utils import fqn
 from metadata.utils.auto_classification_logging import AutoClassificationStage, stage
 from metadata.utils.logger import ometa_logger
 from metadata.utils.secrets.secrets_manager_factory import SecretsManagerFactory
@@ -119,6 +121,19 @@ HTTP_CONFLICT = 409
 # The naming convention is T for Entity Types and C for Create Types
 T = TypeVar("T", bound=BaseModel)
 C = TypeVar("C", bound=BaseModel)
+
+
+def tree_levels(entities: list) -> list[list]:
+    """A bulk call resolves every parent before it stores any entity, so a directory whose parent
+    directory is in the same call fails: send directories one tree level at a time, parents first."""
+    if not isinstance(entities[0], CreateDirectoryRequest):
+        return [entities]
+    levels: dict[int, list] = {}
+    for entity in entities:
+        # split_raw_name never raises: a parent that is not a valid FQN fails only its own row at the server
+        depth = len(fqn.split_raw_name(entity.parent.root)) if entity.parent else 0
+        levels.setdefault(depth, []).append(entity)
+    return [levels[depth] for depth in sorted(levels)]
 
 
 class MissingEntityTypeException(Exception):  # noqa: N818
@@ -469,6 +484,7 @@ class OpenMetadata(
             .replace("mcpserver", "mcpServer")
             .replace("llmmodel", "llmModel")
             .replace("aiapplication", "aiApplication")
+            .replace("aiskill", "aiSkill")
         )
         class_path = ".".join(
             filter(
@@ -1069,13 +1085,16 @@ class OpenMetadata(
         if len(type_idx) > 1:
             grouped = self._group_entities_by_type(entities)
             for _, entities in grouped.items():  # noqa: PERF102, PLR1704
-                try:
-                    bulk_ops_results.append(self._execute_bulk_operation(entities, use_async, override_metadata))
-                except Exception as exc:
-                    logger.debug("Failed to execute bulk operation: %s", exc)
-                    logger.debug(traceback.format_exc())
+                for level in tree_levels(entities):
+                    try:
+                        bulk_ops_results.append(self._execute_bulk_operation(level, use_async, override_metadata))
+                    except Exception as exc:
+                        logger.debug("Failed to execute bulk operation: %s", exc)
+                        logger.debug(traceback.format_exc())
         else:
-            bulk_ops_results.append(self._execute_bulk_operation(entities, use_async, override_metadata))
+            bulk_ops_results.extend(
+                self._execute_bulk_operation(level, use_async, override_metadata) for level in tree_levels(entities)
+            )
 
         failed_rows = sum(result.numberOfRowsFailed.root for result in bulk_ops_results)
         return BulkOperationResult(

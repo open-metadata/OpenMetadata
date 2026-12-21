@@ -1,0 +1,21 @@
+{
+  "$id": "https://open-metadata.org/schema/api/configuration/rbacPreferencesUpdate.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RbacPreferencesUpdate",
+  "description": "The RBAC preferences a PUT or PATCH stored, with any warning for the administrator about a surface that cannot enforce them yet.",
+  "type": "object",
+  "javaType": "org.openmetadata.schema.api.configuration.RbacPreferencesUpdate",
+  "properties": {
+    "policyEnforcement": {
+      "$ref": "../../configuration/rbacPreferences.json#/properties/policyEnforcement"
+    },
+    "warnings": {
+      "description": "Why a stored toggle cannot take effect yet, for example the knowledge graph store lacking the policy filter. The preferences are stored either way; reads of such a surface fail until it is fixed. Absent when there is nothing to report.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "additionalProperties": false
+}
