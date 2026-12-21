@@ -222,7 +222,7 @@ class OntologyResourceIT {
     assertThat(secondPage.getPaging().getTotal()).isEqualTo(2);
   }
 
-  private static Topic taggedTopic(
+  static Topic taggedTopic(
       final TestNamespace namespace, final String messagingService, final GlossaryTerm term) {
     final Topic topic = TopicTestFactory.createSimple(namespace, messagingService);
     final Topic fetched = SdkClients.adminClient().topics().get(topic.getId().toString(), "tags");

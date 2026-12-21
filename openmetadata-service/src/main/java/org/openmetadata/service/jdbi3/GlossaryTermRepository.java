@@ -1617,6 +1617,62 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     invalidateTermRelationCache(sourceTermId, targetTermId);
   }
 
+  /**
+   * Stores a relation the term lists from the side that authored it, so an edit made on the target
+   * keeps the authored direction (e.g. approving an incoming relation of a type without an inverse).
+   */
+  private void restoreTermRelation(
+      GlossaryTerm term, TermRelation relation, Map<UUID, UUID> authoredSources, String updatedBy) {
+    final UUID otherTermId = relation.getTerm().getId();
+    final UUID authoredSource =
+        relation.getId() == null ? null : authoredSources.get(relation.getId());
+    if (otherTermId.equals(authoredSource)) {
+      storeTermRelation(otherTermId, asStatedBy(term, relation), updatedBy);
+    } else {
+      storeTermRelation(term.getId(), relation, updatedBy);
+    }
+  }
+
+  /** The relation as its other term states it: towards {@code term}, under the inverse if any. */
+  private TermRelation asStatedBy(GlossaryTerm term, TermRelation relation) {
+    final String relationType = relationTypeOrDefault(relation);
+    return JsonUtils.deepCopy(relation, TermRelation.class)
+        .withTerm(term.getEntityReference())
+        .withRelationType(
+            Objects.requireNonNullElse(getInverseRelationType(relationType), relationType));
+  }
+
+  /** Stored authoring term of each relation an update deletes and adds back under the same id. */
+  private Map<UUID, UUID> authoredSourcesOfRestored(
+      UUID termId, List<TermRelation> deleted, List<TermRelation> added) {
+    final Set<UUID> restoredIds = relationIds(deleted);
+    restoredIds.retainAll(relationIds(added));
+    return restoredIds.isEmpty() ? Map.of() : storedSourceTermIds(termId, restoredIds);
+  }
+
+  private static Set<UUID> relationIds(List<TermRelation> relations) {
+    return relations.stream()
+        .map(TermRelation::getId)
+        .filter(Objects::nonNull)
+        .collect(Collectors.toCollection(HashSet::new));
+  }
+
+  private Map<UUID, UUID> storedSourceTermIds(UUID termId, Set<UUID> relationIds) {
+    final List<EntityRelationshipRecord> records =
+        new ArrayList<>(
+            findFromRecords(termId, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM));
+    records.addAll(findToRecords(termId, GLOSSARY_TERM, Relationship.RELATED_TO, GLOSSARY_TERM));
+    return records.stream()
+        .map(record -> termRelationMetadataCodec.decode(record.getJson()))
+        .filter(metadata -> relationIds.contains(metadata.getId()))
+        .filter(metadata -> metadata.getSourceTermId() != null)
+        .collect(
+            Collectors.toMap(
+                TermRelationMetadata::getId,
+                TermRelationMetadata::getSourceTermId,
+                (first, ignored) -> first));
+  }
+
   private TermRelationMetadata storedMetadata(
       TermRelation relation,
       RelationshipType relationshipType,
@@ -3426,6 +3482,8 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
                   && Objects.equals(tr1.getProvenance(), tr2.getProvenance())
                   && Objects.equals(tr1.getStatus(), tr2.getStatus()));
 
+      final Map<UUID, UUID> authoredSources =
+          authoredSourcesOfRestored(origTerm.getId(), deleted, added);
       for (TermRelation termRelation : deleted) {
         String delRelationType = relationTypeOrDefault(termRelation);
         deleteBidirectionalRelatedTo(
@@ -3437,7 +3495,7 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       validateRelationCardinality(origTerm.getId(), added);
 
       for (TermRelation termRelation : added) {
-        storeTermRelation(origTerm.getId(), termRelation, updatedTerm.getUpdatedBy());
+        restoreTermRelation(origTerm, termRelation, authoredSources, updatedTerm.getUpdatedBy());
       }
 
       updatedTerm.setRelatedTerms(updatedRelated.isEmpty() ? null : updatedRelated);

@@ -15,6 +15,7 @@ package org.openmetadata.it.tests;
 
 import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,6 +28,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -35,17 +38,21 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.GlossaryTestFactory;
+import org.openmetadata.it.factories.MessagingServiceTestFactory;
 import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.OssTestServer;
+import org.openmetadata.it.util.RelationshipTypeTestSupport;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateGlossaryTerm;
 import org.openmetadata.schema.api.data.GlossaryTermRelationGraph;
+import org.openmetadata.schema.api.data.GlossaryTermRelationGraphEdge;
 import org.openmetadata.schema.api.data.OntologyGraphTruncationReason;
 import org.openmetadata.schema.api.data.UpdateTermRelation;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.data.RelationshipType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.RelationProvenance;
@@ -237,6 +244,20 @@ public class GlossaryTermRelationEdgeIT {
   }
 
   @Test
+  void ontologyEdgeKeepsAuthoredDirectionOfTypeWithoutInverse(TestNamespace ns) throws Exception {
+    RelationshipType directed =
+        RelationshipTypeTestSupport.createType(
+            RelationshipTypeTestSupport.relationTypeName(ns, "produces"), null);
+    String messagingService = MessagingServiceTestFactory.createKafka(ns).getFullyQualifiedName();
+    try {
+      assertAuthoredDirectionSurvivesTargetUpdate(ns, messagingService, directed.getName(), true);
+      assertAuthoredDirectionSurvivesTargetUpdate(ns, messagingService, directed.getName(), false);
+    } finally {
+      RelationshipTypeTestSupport.deleteType(directed.getId(), true);
+    }
+  }
+
+  @Test
   void deleteByStableIdLeavesOtherRelationshipTypesUntouched() throws Exception {
     GlossaryTerm from = createTerm("StableDeleteFrom");
     GlossaryTerm to = createTerm("StableDeleteTo");
@@ -371,6 +392,62 @@ public class GlossaryTermRelationEdgeIT {
                 .withDescription(name)
                 .withGlossary(glossary.getFullyQualifiedName())
                 .withRelatedTerms(List.of(relatedTerm.getFullyQualifiedName())));
+  }
+
+  /**
+   * Canonical storage puts the lower id first, so the authoring term is checked from both sides of
+   * that order, and again after the target term re-stores the relation by changing its status. The
+   * ontology data graph only draws relations between terms that tag an asset, so both tag a topic.
+   */
+  private void assertAuthoredDirectionSurvivesTargetUpdate(
+      TestNamespace ns, String messagingService, String type, boolean authoredFromHigherId)
+      throws Exception {
+    GlossaryTerm first = createTerm("Authored");
+    GlossaryTerm second = createTerm("Authored");
+    boolean firstIsHigher = first.getId().compareTo(second.getId()) > 0;
+    GlossaryTerm source = firstIsHigher == authoredFromHigherId ? first : second;
+    GlossaryTerm target = source == first ? second : first;
+    OntologyResourceIT.taggedTopic(ns, messagingService, source);
+    OntologyResourceIT.taggedTopic(ns, messagingService, target);
+    postRelation(source.getId(), target.getId(), type, RelationProvenance.MANUAL);
+    try {
+      assertOntologyEdge(source, target, type, "as authored");
+      TermRelation incoming = findEdge(target, source.getId(), type);
+      assertNotEquals(EntityStatus.APPROVED, incoming.getStatus());
+      HttpResponse<String> response =
+          updateRelationById(
+              target.getId(),
+              incoming.getId(),
+              new UpdateTermRelation().withStatus(EntityStatus.APPROVED));
+      assertEquals(200, response.statusCode(), response.body());
+      assertOntologyEdge(source, target, type, "after the target term approved it");
+    } finally {
+      deleteRelationResponse(source.getId(), target.getId(), type);
+    }
+  }
+
+  private void assertOntologyEdge(
+      GlossaryTerm source, GlossaryTerm target, String type, String when) {
+    Set<UUID> endpoints = Set.of(source.getId(), target.getId());
+    GlossaryTermRelationGraphEdge edge =
+        await("ontology " + type + " edge " + when)
+            .atMost(Duration.ofSeconds(60))
+            .pollInterval(Duration.ofSeconds(1))
+            .until(() -> ontologyEdge(type, endpoints), Optional::isPresent)
+            .orElseThrow();
+    assertEquals(source.getId(), edge.getFrom(), "edge must start at the authoring term " + when);
+    assertEquals(target.getId(), edge.getTo(), "edge must end at the target term " + when);
+  }
+
+  private Optional<GlossaryTermRelationGraphEdge> ontologyEdge(String type, Set<UUID> endpoints) {
+    return client
+        .glossaryTerms()
+        .ontologyData(glossary.getFullyQualifiedName(), 12, 0, 1)
+        .getEdges()
+        .stream()
+        .filter(e -> type.equals(e.getRelationType()))
+        .filter(e -> endpoints.equals(Set.of(e.getFrom(), e.getTo())))
+        .findFirst();
   }
 
   private static TermRelation buildBody(UUID toId, String relationType, RelationProvenance prov) {
