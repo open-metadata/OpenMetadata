@@ -78,6 +78,18 @@ const OTHER_EVENT = activityOf(2, OTHER, ME, {
   newValue: 'Other table change',
   timestamp: recent(2),
 });
+// What the table's and the other table's Mentions hold: activity whose
+// replies mention the viewer, none of it in All.
+const MENTION = activityOf(6, TABLE, ME, {
+  summary: 'Table mention',
+  newValue: 'Table mention',
+  timestamp: recent(6),
+});
+const OTHER_MENTION = activityOf(7, OTHER, ME, {
+  summary: 'Other table mention',
+  newValue: 'Other table mention',
+  timestamp: recent(7),
+});
 const conversation = (i: number, about: EntityReference, message: string) =>
   conversationOf(i, about, ME, {
     message,
@@ -142,7 +154,7 @@ const openAiEntity = async (
 ) => {
   queryClient.clear();
   serveFeed(feed.events, feed.conversations, ME);
-  const reads = serveActivityViews(feed.events, feed.events);
+  const reads = serveActivityViews(feed.events, feed.mentions);
   const tasks = serveTasks(feed.tasks, ME);
   worker.use(
     http.get('/api/v1/system/version', () =>
@@ -183,6 +195,7 @@ const openAiTable = (path = '/activity_feed/all') =>
     events: [EVENT, OTHER_EVENT],
     conversations: [CONVERSATION, COLUMN_CONVERSATION, OTHER_CONVERSATION],
     tasks: [TABLE_TASK, COLUMN_TASK, OTHER_TASK],
+    mentions: [MENTION, OTHER_MENTION],
   });
 
 const taskRow = (id: string) => page.getByTestId(`inbox-task-${id}`);
@@ -214,11 +227,12 @@ describe(
 
       await pickMenuItem('activity-show-filter', /^Mentions/);
 
-      await expect.element(feedItem('Table change')).toBeVisible();
+      await expect.element(feedItem('Table mention')).toBeVisible();
+      await expect.element(feedItem('Table change')).not.toBeInTheDocument();
       await expect
         .element(feedItem('Table conversation'))
         .not.toBeInTheDocument();
-      expect(feedItem('Other table change').elements()).toHaveLength(0);
+      expect(feedItem('Other table mention').elements()).toHaveLength(0);
       expect(
         reads
           .filter(({ view }) => view === 'mentions')

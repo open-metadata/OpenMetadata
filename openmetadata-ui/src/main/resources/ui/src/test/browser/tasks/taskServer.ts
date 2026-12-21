@@ -150,12 +150,18 @@ export const serveTasks = (
     !wanted || actual === wanted;
   const inGroup = (group: string | null, t: Task) =>
     !group || (group === 'closed') !== OPEN.has(t.status as TaskStatus);
-  // `q` searches a task's name and id, as the server's text match does.
+  // `q` matches what TaskResource searches: the task's name and display
+  // name, the request reason in its payload, and the about-entity's display
+  // name and FQN, case-insensitively.
   const found = (q: string | null, t: Task) =>
     !q ||
-    [t.name, t.displayName, t.taskId].some((v) =>
-      v?.toLowerCase().includes(q.toLowerCase())
-    );
+    [
+      t.name,
+      t.displayName,
+      (t.payload as { reason?: string } | undefined)?.reason,
+      t.about?.displayName,
+      t.about?.fullyQualifiedName,
+    ].some((v) => v?.toLowerCase().includes(q.toLowerCase()));
   const matches = (params: URLSearchParams) => (t: Task) =>
     [
       found(params.get('q'), t),
