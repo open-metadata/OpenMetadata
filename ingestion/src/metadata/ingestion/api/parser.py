@@ -315,7 +315,7 @@ def _parse_validation_err(validation_error: ValidationError) -> str:
     """
     Convert the validation error into a message to log
     """
-    missing_fields = [
+    extra_fields = [
         (
             f"Extra parameter '{err.get('loc')[0]}'"
             if len(err.get("loc")) == 1
@@ -325,7 +325,7 @@ def _parse_validation_err(validation_error: ValidationError) -> str:
         if err.get("type") == "extra_forbidden"
     ]
 
-    extra_fields = [
+    missing_fields = [
         (
             f"Missing parameter '{err.get('loc')[0]}'"
             if len(err.get("loc")) == 1
@@ -342,10 +342,21 @@ def _parse_validation_err(validation_error: ValidationError) -> str:
             else f"Invalid parameter value for {err.get('loc')}"
         )
         for err in validation_error.errors()
-        if err.get("type") not in ("missing", "extra")
+        if err.get("type") not in ("missing", "extra_forbidden")
     ]
 
-    return "\t - " + "\n\t - ".join(missing_fields + extra_fields + invalid_fields)
+    return "\t - " + "\n\t - ".join(extra_fields + missing_fields + invalid_fields)
+
+
+def _config_parsing_error(object_name: str, validation_error: ValidationError) -> ParsingConfigurationError:
+    """
+    Build the error raised when a configuration does not parse, listing the fields that failed
+    """
+    return ParsingConfigurationError(
+        f"We encountered an error parsing the configuration of your {object_name}.\n"
+        "You might need to review your config based on the original cause of this failure:\n"
+        f"{_parse_validation_err(validation_error)}"
+    )
 
 
 def _unsafe_parse_config(config: dict, cls: type[T], message: str) -> None:
@@ -614,21 +625,14 @@ def parse_workflow_config_gracefully(
         except (ValidationError, InvalidWorkflowException) as scoped_error:
             if isinstance(scoped_error, ValidationError):
                 # Let's catch validations of internal Workflow models, not the Workflow itself
-                object_error = scoped_error.title or "workflow"
-                raise ParsingConfigurationError(  # noqa: B904
-                    f"We encountered an error parsing the configuration of your {object_error}.\n"
-                    "You might need to review your config based on the original cause of this failure:\n"
-                    f"{_parse_validation_err(scoped_error)}"
-                )
+                raise _config_parsing_error(scoped_error.title or "workflow", scoped_error)  # noqa: B904
             raise scoped_error  # noqa: TRY201
         except Exception:  # Let's just raise the original error if any internal logic fails
-            raise ParsingConfigurationError(  # noqa: B904
-                f"We encountered an error parsing the configuration of your workflow.\n"
-                "You might need to review your config based on the original cause of this failure:\n"
-                f"{_parse_validation_err(original_error)}"
-            )
+            raise _config_parsing_error("workflow", original_error)  # noqa: B904
 
-    raise ParsingConfigurationError("Uncaught error when parsing the workflow!")
+        # The scoped checks only cover the source and workflowConfig, so the failure is elsewhere
+        # (sink, processor, stage, bulkSink or a top-level key): report the original error.
+        raise _config_parsing_error("workflow", original_error) from original_error
 
 
 def parse_ingestion_pipeline_config_gracefully(
@@ -652,21 +656,67 @@ def parse_ingestion_pipeline_config_gracefully(
         )
         return ingestion_pipeline  # noqa: TRY300
 
-    except ValidationError:
-        source_config_type = config_dict["sourceConfig"]["config"].get("type")
+    except ValidationError as original_error:
+        source_config = _extract_pipeline_source_config(config_dict)
+        if isinstance(source_config, dict):
+            _parse_pipeline_source_config(source_config)
 
-        if source_config_type is None:
-            raise InvalidWorkflowException("Missing type in the sourceConfig config")  # noqa: B904
+        # The sourceConfig is valid or missing, so the original error is the one to report
+        raise _config_parsing_error("Ingestion Pipeline", original_error) from original_error
 
-        source_config_class = get_source_config_class(source_config_type)
 
-        _unsafe_parse_config(
-            config=config_dict["sourceConfig"]["config"],
-            cls=source_config_class,
-            message="Error parsing the source config",
-        )
+def _parse_pipeline_source_config(source_config: dict) -> None:
+    """
+    Parse the sourceConfig of an ingestion pipeline with the class its type points to
+    """
+    source_config_type = source_config.get("type")
 
-    raise ParsingConfigurationError("Uncaught error when parsing the Ingestion Pipeline!")
+    if source_config_type is None:
+        raise InvalidWorkflowException("Missing type in the sourceConfig config")
+
+    _unsafe_parse_config(
+        config=source_config,
+        cls=get_source_config_class(source_config_type),
+        message="Error parsing the source config",
+    )
+
+
+def _extract_automation_connection_config(config_dict: object) -> object:
+    if not isinstance(config_dict, dict):
+        return None
+    request = config_dict.get("request")
+    if not isinstance(request, dict):
+        return None
+    connection = request.get("connection")
+    if not isinstance(connection, dict):
+        return None
+    return connection.get("config")
+
+
+def _parse_automation_connection_config(connection_config: dict) -> None:
+    """
+    Parse the connection of an automation workflow with the class its type points to
+    """
+    source_type = connection_config.get("type")
+
+    if source_type is None:
+        raise InvalidWorkflowException("Missing type in the connection config")
+
+    service_type = get_service_type(source_type)
+    connection_class = get_connection_class(source_type, service_type)
+    logger.debug("Parsing workflow configuration with %s", connection_class.__name__)
+
+    inner_connection = connection_config.get("connection")
+    if source_type in HAS_INNER_CONNECTION and isinstance(inner_connection, dict):
+        # We will first parse the inner `connection` configuration
+        _parse_inner_connection(inner_connection)
+
+    # Parse the service connection dictionary with the scoped class
+    _unsafe_parse_config(
+        config=connection_config,
+        cls=connection_class,
+        message="Error parsing the service connection",
+    )
 
 
 def parse_automation_workflow_gracefully(
@@ -685,26 +735,10 @@ def parse_automation_workflow_gracefully(
         automation_workflow = AutomationWorkflow.model_validate(config_dict)
         return automation_workflow  # noqa: RET504, TRY300
 
-    except ValidationError:
-        source_type = config_dict["request"]["connection"]["config"].get("type")
+    except ValidationError as original_error:
+        connection_config = _extract_automation_connection_config(config_dict)
+        if isinstance(connection_config, dict):
+            _parse_automation_connection_config(connection_config)
 
-        if source_type is None:
-            raise InvalidWorkflowException("Missing type in the connection config")  # noqa: B904
-
-        service_type = get_service_type(source_type)
-        connection_class = get_connection_class(source_type, service_type)
-        logger.debug("Parsing workflow configuration with %s", connection_class.__name__)
-
-        if source_type in HAS_INNER_CONNECTION:
-            # We will first parse the inner `connection` configuration
-            _parse_inner_connection(config_dict["request"]["connection"]["config"]["connection"])
-
-        # Parse the service connection dictionary with the scoped class
-        _unsafe_parse_config(
-            config=config_dict["request"]["connection"]["config"],
-            cls=connection_class,
-            message="Error parsing the service connection",
-        )
-
-    #
-    raise ParsingConfigurationError("Uncaught error when parsing the Ingestion Pipeline!")
+        # The connection is valid or missing, so the original error is the one to report
+        raise _config_parsing_error("Automation Workflow", original_error) from original_error
