@@ -56,6 +56,9 @@ describe('useDrawerHeader', () => {
 
     expect(header).toContainElement(subtitle);
     expect(title).toHaveTextContent('Title');
+    // The side drawer guide's header type, set by core.
+    expect(title).toHaveClass('tw:text-sm', 'tw:font-semibold');
+    expect(subtitle).toHaveClass('tw:text-xs');
     expect(
       icon.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING
     ).toBeTruthy();

@@ -11,12 +11,7 @@
  *  limitations under the License.
  */
 
-import {
-  Box,
-  FeaturedIcon,
-  SlideoutMenu,
-  Typography,
-} from '@openmetadata/ui-core-components';
+import { FeaturedIcon, SlideoutMenu } from '@openmetadata/ui-core-components';
 import { FC, ReactNode, useMemo } from 'react';
 
 export interface DrawerHeaderConfig {
@@ -42,51 +37,28 @@ export const useDrawerHeader = (config: DrawerHeaderConfig = {}) => {
     className,
   } = config;
 
-  const drawerHeader = useMemo(() => {
-    const titleNode =
-      typeof title === 'string' ? (
-        <Typography
-          as="h4"
-          data-testid="form-heading"
-          size="text-md"
-          weight="medium">
-          {title}
-        </Typography>
-      ) : (
-        title
-      );
-
-    return (
+  // Core sets the guide's title and subtitle type; this only adds the icon tile and actions.
+  const drawerHeader = useMemo(
+    () => (
       <SlideoutMenu.Header
         className={className}
-        showCloseButton={showCloseButton}
-        onClose={onClose}>
-        <div
-          className={
-            icon
-              ? 'tw:flex tw:min-w-0 tw:flex-1 tw:items-center tw:gap-3'
-              : 'tw:flex tw:items-center tw:gap-2 tw:flex-1'
-          }>
-          {icon && (
+        icon={
+          icon && (
             <FeaturedIcon color="gray" icon={icon} size="sm" theme="modern" />
-          )}
-          {subtitle ? (
-            <Box className="tw:min-w-0" direction="col">
-              {titleNode}
-              <Typography ellipsis as="p" color="secondary" size="text-sm">
-                {subtitle}
-              </Typography>
-            </Box>
-          ) : (
-            titleNode
-          )}
-        </div>
+          )
+        }
+        showCloseButton={showCloseButton}
+        subtitle={subtitle}
+        title={title}
+        titleTestId="form-heading"
+        onClose={onClose}>
         {actions && (
           <div className="tw:flex tw:items-center tw:gap-1">{actions}</div>
         )}
       </SlideoutMenu.Header>
-    );
-  }, [title, subtitle, icon, showCloseButton, onClose, actions, className]);
+    ),
+    [title, subtitle, icon, showCloseButton, onClose, actions, className]
+  );
 
   return {
     drawerHeader,

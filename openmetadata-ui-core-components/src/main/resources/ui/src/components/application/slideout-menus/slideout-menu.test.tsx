@@ -47,6 +47,68 @@ describe('SlideoutMenu', () => {
     expect(screen.getByTestId('closeDrawer')).toHaveAccessibleName(/close/i);
   });
 
+  describe('header title and subtitle', () => {
+    const renderHeader = (headerProps = {}) =>
+      render(
+        <SlideoutMenu isOpen variant="floating">
+          <SlideoutMenu.Header
+            icon={<span data-testid="icon" />}
+            subtitle="Picked items are always in context."
+            title="Manage glossary terms"
+            titleTestId="form-heading"
+            {...headerProps}>
+            <button type="button">Show hint</button>
+          </SlideoutMenu.Header>
+        </SlideoutMenu>
+      );
+
+    it('sets the guide sizes, 14px title and 12px subtitle, and names the dialog from the title', () => {
+      renderHeader();
+      const title = screen.getByRole('heading', {
+        level: 2,
+        name: 'Manage glossary terms',
+      });
+
+      expect(title).toHaveAttribute('data-testid', 'form-heading');
+      expect(title).toHaveClass(
+        'tw:text-sm',
+        'tw:font-semibold',
+        'tw:truncate'
+      );
+      expect(
+        screen.getByText('Picked items are always in context.')
+      ).toHaveClass('tw:text-xs', 'tw:truncate');
+      expect(
+        screen.getByRole('dialog', { name: 'Manage glossary terms' })
+      ).toBeInTheDocument();
+    });
+
+    it('puts the icon before the title and the actions after it', () => {
+      renderHeader();
+      const [icon, title, action] = [
+        screen.getByTestId('icon'),
+        screen.getByRole('heading'),
+        screen.getByRole('button', { name: 'Show hint' }),
+      ];
+
+      expect(
+        icon.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+      expect(
+        title.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy();
+    });
+
+    it('renders no heading block without a title, subtitle or icon', () => {
+      renderHeader({ title: undefined, subtitle: undefined, icon: undefined });
+
+      expect(screen.queryByRole('heading')).not.toBeInTheDocument();
+      expect(screen.getByRole('banner').firstElementChild).toBe(
+        screen.getByRole('button', { name: 'Show hint' })
+      );
+    });
+  });
+
   describe('guide variants', () => {
     const renderGuide = (
       props: Partial<Parameters<typeof SlideoutMenu>[0]> = {}
