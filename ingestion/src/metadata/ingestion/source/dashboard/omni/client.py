@@ -155,22 +155,52 @@ class OmniApiClient:
     # -- models & topics ----------------------------------------------------
 
     def get_models(self) -> list[OmniModel]:
-        """List the shared semantic-layer models in the instance."""
-        # Keep the server-side param and the client-side guard in sync by
-        # deriving both from SEMANTIC_MODEL_KINDS.
-        model_kind = ",".join(sorted(SEMANTIC_MODEL_KINDS))
-        try:
-            models = list(self._paginate("/models", ModelsResponse, params={"modelKind": model_kind}))
-        except Exception as exc:  # pylint: disable=broad-except
-            logger.debug(traceback.format_exc())
-            logger.error("Error fetching Omni models: %s", exc)
-            return []
-        semantic_models = [model for model in models if model.modelKind in SEMANTIC_MODEL_KINDS]
-        if len(semantic_models) != len(models):
+        """List the shared semantic-layer models in the instance.
+
+        The Omni API's ``modelKind`` query param is single-valued, so we issue one
+        paginated request per semantic model kind rather than joining the set into
+        an invalid CSV value (which the API does not accept for this param). A
+        failure for one kind (timeout, invalid extension response) does not
+        discard models already fetched for another kind -- the failed kind is
+        reported and skipped. A duplicate model returned when a server ignores
+        the ``modelKind`` filter is de-duped by id so topics are not indexed
+        twice and dashboard lineage is not dropped as ambiguous.
+        """
+        # Keep the server-side param and the client-side guard in sync by deriving
+        # both from SEMANTIC_MODEL_KINDS.
+        requested_kinds = sorted(SEMANTIC_MODEL_KINDS)
+        models: list[OmniModel] = []
+        failed_kinds: list[str] = []
+        for kind in requested_kinds:
+            try:
+                models.extend(self._paginate("/models", ModelsResponse, params={"modelKind": kind}))
+            except Exception as exc:  # pylint: disable=broad-except
+                logger.debug(traceback.format_exc())
+                logger.error("Error fetching Omni models of kind %s: %s", kind, exc)
+                failed_kinds.append(kind)
+        # If a server ignores the ``modelKind`` filter, the same model can come
+        # back for more than one request. Indexing the same model twice in
+        # ``prepare()`` would fetch its YAML twice and trip
+        # ``_exact_name_match()`` to flag every tile as ambiguous, dropping all
+        # dashboard lineage -- so de-dupe by id, keeping the first occurrence.
+        seen_ids: set[str] = set()
+        deduped: list[OmniModel] = []
+        for model in models:
+            if model.id in seen_ids:
+                continue
+            seen_ids.add(model.id)
+            deduped.append(model)
+        if len(deduped) != len(models):
             logger.debug(
-                "Filtered %d non-semantic models client-side (server did not honor modelKind=%s)",
-                len(models) - len(semantic_models),
-                model_kind,
+                "Dropped %d duplicate model(s) returned for multiple modelKind requests",
+                len(models) - len(deduped),
+            )
+        semantic_models = [model for model in deduped if model.modelKind in SEMANTIC_MODEL_KINDS]
+        if len(semantic_models) != len(deduped):
+            logger.debug(
+                "Filtered %d non-semantic models client-side (server did not honor modelKind of %s)",
+                len(deduped) - len(semantic_models),
+                ", ".join(requested_kinds),
             )
         return semantic_models
 
