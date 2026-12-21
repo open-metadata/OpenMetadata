@@ -197,7 +197,7 @@ def test_system_profile_attributes_dml_to_its_table(cli, bigquery, bigquery_prof
     expect.poll(read_profiles).satisfies(matches_events(*original))
 
     expanded = bigquery.invocation(options, filters=filters)
-    expanded.config["source"]["serviceConnection"]["config"]["systemMetricsJobProjectIds"] = [primary.project_id]
+    expanded.config["source"]["sourceConfig"]["config"]["systemMetricsJobProjectIds"] = [primary.project_id]
     expected = matches_events(
         *original,
         (datetime_to_timestamp(updated.started, milliseconds=True), DmlOperationType.UPDATE, 1),

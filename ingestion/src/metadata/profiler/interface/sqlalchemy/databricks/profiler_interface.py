@@ -14,7 +14,7 @@ Interfaces with database for all database engine
 supporting sqlalchemy abstraction layer
 """
 
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from sqlalchemy import Column
 from sqlalchemy.sql.compiler import SQLCompiler
@@ -32,13 +32,15 @@ from metadata.generated.schema.entity.services.databaseService import (
 from metadata.profiler.interface.sqlalchemy.profiler_interface import (
     SQAProfilerInterface,
 )
-from metadata.profiler.metrics.system.databricks.system import (
-    DatabricksSystemMetricsComputer,
-)
 from metadata.profiler.metrics.system.system import System
 from metadata.profiler.orm.converter.base import build_orm_col
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.utils.logger import profiler_interface_registry_logger
+
+if TYPE_CHECKING:
+    from metadata.profiler.metrics.system.databricks.system import (
+        DatabricksSystemMetricsComputer,
+    )
 
 logger = profiler_interface_registry_logger()
 
@@ -57,10 +59,11 @@ class DatabricksProfilerInterface(SQAProfilerInterface):
             logger.debug(f"Skipping {metrics.name()} metric for view {runner.table_name}")
             return []
         logger.debug(f"Computing {metrics.name()} metric for {runner.table_name}")
-        self.system_metrics_class = cast(type[DatabricksSystemMetricsComputer], self.system_metrics_class)  # noqa: TC006
-        instance = self.system_metrics_class(
+        computer = cast("type[DatabricksSystemMetricsComputer]", self.system_metrics_class)
+        instance = computer(
             session=self.session,
             runner=runner,
+            window=self.system_metrics_window,
             catalog=self.service_connection_config.catalog,
         )
         return instance.get_system_metrics()

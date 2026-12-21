@@ -13,7 +13,7 @@ Snowflake system metrics read the DML history of a batch of tables with one scan
 """
 
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from unittest.mock import Mock
 
 import pytest
@@ -49,6 +49,7 @@ from metadata.profiler.metrics.system.snowflake.system import (
 )
 from metadata.profiler.metrics.system.system import (
     TABLE_BATCH_WINDOW,
+    SystemMetricsWindow,
     TableBatchWindow,
 )
 from metadata.utils import fqn
@@ -57,6 +58,7 @@ SERVICE = "snowflake_svc"
 DATABASE = "PROD"
 SCHEMA = "FINANCE"
 START = datetime(2026, 10, 14, 12, 0, 0)
+WINDOW = SystemMetricsWindow.for_run(START.replace(tzinfo=timezone.utc), 2)
 
 QUERY_HISTORY_COLUMNS = [
     "QUERY_ID",
@@ -141,7 +143,7 @@ def table_fqn(name, schema=SCHEMA, database=DATABASE):
     return ".".join(fqn.quote_name(part) for part in (SERVICE, database.lower(), schema.lower(), name))
 
 
-def make_computer(session, name, table_type=TableType.Regular, schema=SCHEMA, database=DATABASE):
+def make_computer(session, name, table_type=TableType.Regular, schema=SCHEMA, database=DATABASE, window=WINDOW):
     runner = Mock()
     runner.table_name = name
     runner.schema_name = schema
@@ -158,6 +160,7 @@ def make_computer(session, name, table_type=TableType.Regular, schema=SCHEMA, da
         runner=runner,
         service_connection_config=SnowflakeConnection.model_construct(accountUsageSchema="SNOWFLAKE.ACCOUNT_USAGE"),
         table_entity=entity,
+        window=window,
     )
 
 
@@ -334,8 +337,26 @@ def test_dynamic_tables_of_a_batch_share_one_exact_name_scan():
     assert rows_affected(dyn_b, DmlOperationType.DELETE) == [4]
 
 
+@pytest.mark.parametrize(
+    ("table_type", "view", "column"),
+    [
+        (TableType.Regular, "QUERY_HISTORY", "start_time"),
+        (TableType.Dynamic, "DYNAMIC_TABLE_REFRESH_HISTORY", "refresh_start_time"),
+    ],
+)
+@pytest.mark.parametrize("days", [2, 7])
+def test_history_scan_uses_pipeline_window(table_type, view, column, days):
+    session = FakeSnowflakeSession()
+    window = SystemMetricsWindow.for_run(START.replace(tzinfo=timezone.utc), days)
+    make_computer(session, "orders", table_type, window=window).get_system_metrics()
+    (sql,) = session.scans(view)
+    assert f"{column} >= TO_TIMESTAMP_LTZ({int(window.start.timestamp())}, 0)" in sql
+    assert f"{column} < TO_TIMESTAMP_LTZ({int(window.end.timestamp())}, 0)" in sql
+
+
 def test_the_batched_query_escapes_wildcards_and_quotes_and_dedupes_names():
     query = build_batched_query_log_query(
+        window=WINDOW,
         account_usage_schema='"SNOWFLAKE"."ACCOUNT_USAGE"',
         table_names=["orders", "ORDERS", "order_items", "it's", "100%", "back\\slash"],
     )
@@ -349,6 +370,7 @@ def test_the_batched_query_escapes_wildcards_and_quotes_and_dedupes_names():
 
 def test_the_dynamic_table_query_quotes_names():
     query = build_batched_dynamic_table_refresh_history_query(
+        window=WINDOW,
         account_usage_schema='"SNOWFLAKE"."ACCOUNT_USAGE"',
         table_names=["dyn", "DYN", "it's"],
     )
@@ -362,7 +384,7 @@ def test_the_dynamic_table_query_quotes_names():
 )
 def test_an_empty_batch_is_rejected(builder):
     with pytest.raises(ValueError):
-        builder(account_usage_schema="SNOWFLAKE.ACCOUNT_USAGE", table_names=[])
+        builder(account_usage_schema="SNOWFLAKE.ACCOUNT_USAGE", table_names=[], window=WINDOW)
 
 
 def test_the_resolver_caches_tables_that_exist_and_those_that_do_not():
@@ -413,7 +435,7 @@ def test_history_stream_closes_the_cursor_when_consumption_stops(dynamic):
     session = Mock()
     session.execute.return_value = result
     stream = model.stream_for_tables(
-        session, ["orders"], SnowflakeConnection.model_construct(accountUsageSchema="SNOWFLAKE.ACCOUNT_USAGE")
+        session, ["orders"], SnowflakeConnection.model_construct(accountUsageSchema="SNOWFLAKE.ACCOUNT_USAGE"), WINDOW
     )
 
     next(stream)

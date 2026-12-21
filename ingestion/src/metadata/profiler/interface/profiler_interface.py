@@ -15,6 +15,7 @@ supporting sqlalchemy abstraction layer
 """
 
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
 from typing import Any
 
 from sqlalchemy import Column
@@ -35,7 +36,11 @@ from metadata.ingestion.api.status import Status
 from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.profiler.metrics.core import MetricTypes
 from metadata.profiler.metrics.registry import Metrics
-from metadata.profiler.metrics.system.system import System
+from metadata.profiler.metrics.system.system import (
+    DEFAULT_SYSTEM_METRICS_LOOKBACK_DAYS,
+    System,
+    SystemMetricsWindow,
+)
 from metadata.profiler.processor.runner import QueryRunner
 from metadata.sampler.sampler_interface import SamplerInterface
 from metadata.utils.collaborative_super import Root
@@ -62,6 +67,8 @@ class ProfilerProcessorStatus(Status):
 
 class ProfilerInterface(Root, ABC):
     """Protocol interface for the profiler processor"""
+
+    system_metrics_window: SystemMetricsWindow
 
     def __init__(  # pylint: disable=too-many-arguments
         self,
@@ -90,6 +97,10 @@ class ProfilerInterface(Root, ABC):
             self.status.entity = fqn.root if fqn else None
         self.sampler = sampler
         self.timeout_seconds = timeout_seconds
+        lookback_days = (
+            getattr(source_config, "systemMetricsLookbackDays", None) or DEFAULT_SYSTEM_METRICS_LOOKBACK_DAYS
+        )
+        self.system_metrics_window = SystemMetricsWindow.for_run(datetime.now(timezone.utc), lookback_days)
 
         self._get_metric_fn = {
             MetricTypes.Table.value: self._compute_table_metrics,
