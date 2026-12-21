@@ -359,6 +359,34 @@ def test_serial_tests_run_only_in_the_isolated_fork_of_every_engine() -> None:
     assert len(checked) == 8
 
 
+def _lanes_running_serial_concurrently(pom: str) -> list[str]:
+    # A lane profile may override the concurrent run's exclusions (the rdf lane does); the
+    # default holds wherever it does not.
+    root = ET.fromstring(pom)
+    ns = {"m": "http://maven.apache.org/POM/4.0.0"}
+    key = "m:integrationTests.parallelExcludedGroups"
+    default = root.find("m:properties", ns).findtext(key, namespaces=ns)
+    offenders = []
+    for profile in root.findall("m:profiles/m:profile", ns):
+        lane = profile.findtext("m:id", namespaces=ns)
+        if not lane.startswith("integration-lane-"):
+            continue
+        override = profile.find("m:properties", ns).findtext(key, namespaces=ns)
+        value = override if override is not None else default
+        excluded = {tag.strip() for tag in value.split(",")}
+        if "serial" not in excluded:
+            offenders.append(lane)
+    return offenders
+
+
+def test_every_lane_keeps_serial_tests_out_of_its_concurrent_run() -> None:
+    assert _lanes_running_serial_concurrently(REPO.pom) == []
+    rdf_override = "<integrationTests.parallelExcludedGroups>serial,multi-node,search-cluster"
+    assert REPO.pom.count(rdf_override) == 1
+    dropped = REPO.pom.replace(rdf_override, rdf_override.replace("serial,", ""))
+    assert _lanes_running_serial_concurrently(dropped) == ["integration-lane-rdf"]
+
+
 def test_classes_no_lane_runs_are_read_from_the_code_and_the_pom() -> None:
     by_name = {name: relative for relative, name in REPO.it_classes.items()}
 
