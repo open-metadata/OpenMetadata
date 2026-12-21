@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { http, HttpResponse } from 'msw';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { Locator, page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../generated/api/configuration/appConfiguration';
 import {
@@ -243,6 +243,8 @@ describe('Service Agents tab when the pipeline-service status degrades', () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
+    // A failed assertion must not leave the request hanging for later tests.
+    onTestFinished(release);
     worker.use(
       http.get(STATUS_API, async () => {
         await held;
@@ -309,9 +311,11 @@ describe('Service Agents tab when the pipeline-service status degrades', () => {
 
     await expect.element(drawer).toBeVisible();
     await expect.element(drawer.getByTestId('raw-logs-button')).toBeDisabled();
-    expect(runReads.map((url) => decodeURIComponent(url.pathname))).toContain(
-      `/api/v1/services/ingestionPipelines/${AGENT.fullyQualifiedName}/pipelineStatus`
-    );
+    await expect
+      .poll(() => runReads.map((url) => decodeURIComponent(url.pathname)))
+      .toContain(
+        `/api/v1/services/ingestionPipelines/${AGENT.fullyQualifiedName}/pipelineStatus`
+      );
   });
 
   describe('AI-mode service page', () => {

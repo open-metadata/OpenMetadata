@@ -21,6 +21,7 @@ import { useAppModeStore } from '../../hooks/useAppMode';
 import { useDomainStore } from '../../hooks/useDomainStore';
 import { useExploreCache } from '../../hooks/useExploreCache';
 import { useLineageStore } from '../../hooks/useLineageStore';
+import { usePersonalSpaceStore } from '../../hooks/usePersonalSpaceStore';
 import { useSearchStore } from '../../hooks/useSearchStore';
 import { resetSettingsHashForTests } from '../../hooks/useSettingsHash';
 import { queryClient } from '../../queryClient';
@@ -89,7 +90,8 @@ if (__BROWSER_IMPACT__) {
 const runnerUrl = globalThis.location.href;
 const unhandledApiCalls: string[] = [];
 // App-wide stores pages write (signed-in user, domain, search, app mode,
-// lineage config, AI-mode search modal open state, AI sidebar's active module).
+// lineage config, AI-mode search modal open state, AI sidebar's active module,
+// open personal-space panel).
 // Files run in one page (`isolate: false`), so reset them between tests;
 // otherwise a test inherits e.g. the previous test's currentUser.
 const resetStores = () => {
@@ -101,6 +103,11 @@ const resetStores = () => {
   useLineageStore.setState(useLineageStore.getInitialState(), true);
   useGlobalSearchStore.setState(useGlobalSearchStore.getInitialState(), true);
   useActiveModuleStore.setState(useActiveModuleStore.getInitialState(), true);
+  usePersonalSpaceStore.setState({
+    activePanel: null,
+    exitGuard: null,
+    suppressHashClear: false,
+  });
 };
 
 // msw 2 reads onUnhandledRequest and msw 3 onUnhandledFrame; Collate compiles

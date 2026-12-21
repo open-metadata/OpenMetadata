@@ -20,7 +20,6 @@ import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../../generated/api/configuration/appConfiguration';
-import { usePersonalSpaceStore } from '../../../hooks/usePersonalSpaceStore';
 import { mountApp, serveShellChrome } from '../app-mode/appMode';
 import { uid } from '../fixtures/entities';
 import { makeTable } from '../fixtures/table';
@@ -132,8 +131,6 @@ const openMyData = async () => {
 
 describe('AI mode My Data', suiteTimeout(120_000), () => {
   beforeEach(() => {
-    // The modal's store outlives the unmount.
-    usePersonalSpaceStore.setState({ activePanel: null });
     serveShellChrome();
     serveLandingPage();
   });
