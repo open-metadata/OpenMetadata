@@ -133,7 +133,8 @@ record FusekiWriteCapabilities(
     if (status / 100 != 2) {
       final String message = unusableStatusMessage(status, server, dataset);
       // The status lets the storage's circuit breaker count a gateway reporting Fuseki down.
-      throw new IllegalStateException(message, new HttpException(status, message));
+      throw new IllegalStateException(
+          message, HttpException.builder().statusCode(status).statusLine(message).build());
     }
   }
 

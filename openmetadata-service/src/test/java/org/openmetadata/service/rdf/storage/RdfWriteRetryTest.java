@@ -58,8 +58,8 @@ class RdfWriteRetryTest {
     for (Exception failure :
         List.of(
             new TimeoutException(),
-            new HttpException(502, "gateway"),
-            new HttpException(500, "server"))) {
+            HttpException.builder().statusCode(502).statusLine("gateway").build(),
+            HttpException.builder().statusCode(500).statusLine("server").build())) {
       final AtomicInteger attempts = new AtomicInteger();
       final AtomicLong delay = new AtomicLong();
       assertThrows(
