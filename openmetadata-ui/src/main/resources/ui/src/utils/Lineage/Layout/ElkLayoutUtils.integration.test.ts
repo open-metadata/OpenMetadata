@@ -200,6 +200,8 @@ describe('getELKLayoutedElements grouped by architecture layer', () => {
   const xOf = (laidOut: Node[], id: string) =>
     laidOut.find((node) => node.id === id)?.position.x ?? Number.NaN;
 
+  const originalPreferences = useApplicationStore.getState().appPreferences;
+
   beforeAll(() => {
     jest.useRealTimers();
     useApplicationStore.setState({
@@ -213,6 +215,7 @@ describe('getELKLayoutedElements grouped by architecture layer', () => {
   afterAll(() => {
     jest.useFakeTimers();
     useLineageStore.getState().reset();
+    useApplicationStore.setState({ appPreferences: originalPreferences });
   });
 
   it(
@@ -273,6 +276,32 @@ describe('getELKLayoutedElements grouped by architecture layer', () => {
       expect(xOf(laidOut, 'svc.db.stg_orders')).toBeGreaterThan(
         xOf(laidOut, 'svc.db.mart_orders')
       );
+    },
+    ELK_LAYOUT_TIMEOUT_MS
+  );
+
+  it(
+    'clears the columns when the layout fails',
+    async () => {
+      useLineageStore.setState({
+        activeLayer: [LineageLayer.ArchitectureLayer],
+        isGroupedByArchitectureLayer: true,
+        architectureLayerPartitions: new Map([['svc.db.raw_orders', 0]]),
+      });
+      const consoleError = jest
+        .spyOn(console, 'error')
+        .mockImplementation(() => undefined);
+      // ELK throws on an edge to a node that is not in the graph.
+      const { nodes: laidOut } = await getELKLayoutedElements(nodes, [
+        edge('svc.db.raw_orders', 'svc.db.missing'),
+      ]);
+
+      expect(laidOut).toEqual([]);
+      expect(useLineageStore.getState().architectureLayerPartitions.size).toBe(
+        0
+      );
+
+      consoleError.mockRestore();
     },
     ELK_LAYOUT_TIMEOUT_MS
   );

@@ -160,6 +160,8 @@ export const getELKLayoutedElements = async (
   } catch (error) {
     // eslint-disable-next-line no-console
     console.error('Error occurred while layouting graph:', error);
+    // Nothing is drawn, so no layer columns either.
+    useLineageStore.getState().setArchitectureLayerPartitions(NO_PARTITIONS);
 
     return { nodes: [], edges: [] };
   }
