@@ -384,7 +384,9 @@ class SnowflakeLineageSource(SnowflakeQueryParserSource, StoredProcedureLineageM
         """
         Stream one row per directed table edge from the combined ACCESS_HISTORY
         SQL — column-pairs are aggregated into a VARIANT array per edge inside
-        Snowflake, so client memory stays O(1) regardless of catalog size.
+        Snowflake, so client memory stays O(1) regardless of catalog size. With
+        `enableTempTableLineage`, edges with an end not in OpenMetadata are held in
+        `self.graph` until the run ends, so memory grows with those distinct edges.
 
         The two phases are isolated: a catastrophic failure in the combined
         ACCESS_HISTORY phase must not stop the COPY_HISTORY phase, and vice versa.

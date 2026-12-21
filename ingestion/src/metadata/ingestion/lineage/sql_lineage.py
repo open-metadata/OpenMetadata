@@ -1267,7 +1267,7 @@ def get_lineage_by_graph(
 
     logger.info(f"Processing graph with {graph.number_of_nodes()} nodes and {graph.number_of_edges()} edges")
     graph = _prune_to_stitchable_nodes(graph)
-    logger.info(f"Stitching {graph.number_of_nodes()} nodes that lie between tables found in OpenMetadata")
+    logger.debug(f"Stitching {graph.number_of_nodes()} nodes that lie between tables found in OpenMetadata")
     # Get all weakly connected components
     components = list(nx.weakly_connected_components(graph))
 
