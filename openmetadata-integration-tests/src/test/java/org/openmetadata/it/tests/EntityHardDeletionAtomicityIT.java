@@ -58,7 +58,7 @@ class EntityHardDeletionAtomicityIT {
 
   @ParameterizedTest
   @CsvSource({"false,false", "false,true", "true,false", "true,true"})
-  void workflowCancellationWaitsForTheEnclosingCommit(
+  void workflowCancellationCommitsOrRollsBackWithTheEnclosingTransaction(
       boolean bulk, boolean rollback, TestNamespace ns) {
     final var repository = (ChartRepository) Entity.getEntityRepository(Entity.CHART);
     final Chart original = fixture(ns, repository);
@@ -80,8 +80,9 @@ class EntityHardDeletionAtomicityIT {
               repository.executeInTransaction(
                   () -> {
                     delete(repository, original, bulk);
+                    // The delete ends the entity's workflow in the enclosing transaction.
                     assertEquals(
-                        1,
+                        0,
                         runtime.createProcessInstanceQuery().processInstanceId(instance).count());
                     if (rollback) {
                       throw new IllegalStateException("Keep the entity and its workflow");

@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -1395,7 +1396,11 @@ class CreateTaskTest {
               return CompletableFuture.completedFuture(null);
             });
     WorkflowHandler workflows = Mockito.mock(WorkflowHandler.class);
-    when(workflows.terminateWorkflowInstance(any(), any(), any())).thenReturn(isProcessDeleted);
+    if (!isProcessDeleted) {
+      doThrow(new FlowableException("delete failed"))
+          .when(workflows)
+          .terminateWorkflowInstance(any(), any(), any());
+    }
     try (MockedStatic<AsyncService> async = mockStatic(AsyncService.class);
         MockedStatic<Entity> entity = mockStatic(Entity.class);
         MockedStatic<WorkflowHandler> handler = mockStatic(WorkflowHandler.class)) {
@@ -1405,7 +1410,11 @@ class CreateTaskTest {
 
       supersede(taskRepository, workflowDefinitionId);
       for (Callable<?> termination : dispatched) {
-        termination.call();
+        if (isProcessDeleted) {
+          termination.call();
+        } else {
+          assertThrows(FlowableException.class, termination::call);
+        }
       }
     }
     assertEquals(1, dispatched.size());

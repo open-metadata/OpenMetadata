@@ -1,7 +1,14 @@
 package org.openmetadata.service.governance.workflows;
 
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.UUID;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
+import org.flowable.bpmn.model.BpmnModel;
+import org.flowable.bpmn.model.FlowElement;
+import org.flowable.bpmn.model.FlowElementsContainer;
+import org.flowable.bpmn.model.SequenceFlow;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.service.governance.workflows.flowable.MainWorkflow;
 import org.openmetadata.service.governance.workflows.flowable.TriggerWorkflow;
@@ -77,6 +84,8 @@ public class Workflow {
   public static final String REJECT_CONDITION = "reject";
   public static final String LEGACY_APPROVE_CONDITION = "true";
   public static final String LEGACY_REJECT_CONDITION = "false";
+  // Flowable's ACT_ID_ columns, which hold an activity's element id.
+  private static final int MAX_ACTIVITY_ID_LENGTH = 255;
   private final TriggerWorkflow triggerWorkflow;
   private final MainWorkflow mainWorkflow;
   private final WorkflowDefinition workflowDefinition;
@@ -107,6 +116,36 @@ public class Workflow {
         fullId,
         truncated);
     return truncated;
+  }
+
+  /**
+   * Flowable records a sequence flow without an id under {@code _flow_<source>__<target>}, and a
+   * long workflow name puts that past the 255 characters of the activity id column: the history
+   * insert then fails every command that takes the flow. Each such flow gets a short id of its own.
+   * A flow whose recorded id fits keeps none, so a workflow that deployed before builds the same
+   * BPMN and is not deployed again.
+   */
+  public static void fitSequenceFlowIds(BpmnModel model) {
+    model.getProcesses().forEach(Workflow::fitSequenceFlowIds);
+  }
+
+  private static void fitSequenceFlowIds(FlowElementsContainer container) {
+    final List<FlowElement> elements = List.copyOf(container.getFlowElements());
+    for (int position = 0; position < elements.size(); position++) {
+      final FlowElement element = elements.get(position);
+      if (element instanceof SequenceFlow flow && flow.getId() == null) {
+        final String recordedId =
+            "_flow_%s__%s".formatted(flow.getSourceRef(), flow.getTargetRef());
+        if (recordedId.length() > MAX_ACTIVITY_ID_LENGTH) {
+          // The position keeps two flows between the same two elements apart.
+          final String key = recordedId + "#" + position;
+          flow.setId("_flow_" + UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)));
+        }
+      }
+      if (element instanceof FlowElementsContainer nested) {
+        fitSequenceFlowIds(nested);
+      }
+    }
   }
 
   private static String truncateWithMeaning(String text, int maxLength) {

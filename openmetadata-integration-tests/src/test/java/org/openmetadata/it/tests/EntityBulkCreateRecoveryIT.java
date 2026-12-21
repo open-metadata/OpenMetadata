@@ -49,6 +49,7 @@ import org.openmetadata.schema.type.BulkCreateItemResult.Reason;
 import org.openmetadata.schema.type.BulkCreateItemResult.Status;
 import org.openmetadata.schema.type.BulkCreateResult;
 import org.openmetadata.schema.utils.JsonUtils;
+import org.openmetadata.sdk.client.OpenMetadataClient;
 import org.openmetadata.sdk.exceptions.OpenMetadataException;
 import org.openmetadata.sdk.fluent.builders.TestCaseBuilder;
 import org.openmetadata.sdk.network.HttpMethod;
@@ -360,7 +361,7 @@ class EntityBulkCreateRecoveryIT {
   }
 
   @ParameterizedTest
-  @CsvSource({"23503,400", "23505,409", "08001,500"})
+  @CsvSource({"23503,400", "23505,409"})
   void unrelatedDatabaseErrorsRollBackAndPropagate(
       String sqlState, int expectedStatus, TestNamespace ns) {
     final var client = SdkClients.adminClient();
@@ -389,6 +390,32 @@ class EntityBulkCreateRecoveryIT {
       assertEquals(expectedStatus, error.getStatusCode());
     }
     assertEquals(fresh.getName(), client.testCases().create(fresh).getName());
+  }
+
+  // A dropped connection is transient: the request's unit replays the whole batch on a new one.
+  @Test
+  void aDroppedConnectionReplaysTheBatch(TestNamespace ns) {
+    final OpenMetadataClient client = SdkClients.adminClient();
+    final Table table = createTable(ns);
+    final CreateTestCase fresh = request(table, ns.shortPrefix("fresh"));
+    final BulkCreateResult result;
+    try (SqlFailureProbe failure =
+        SqlFailureProbe.forRequests(
+            Entity.getJdbi(),
+            INSERT_TEST_CASE,
+            () ->
+                new UnableToExecuteStatementException(
+                    "Injected SQL failure",
+                    new SQLException("Injected SQL failure", "08001"),
+                    null),
+            ignored -> true)) {
+      result =
+          client.testCases().createMany(List.of(fresh), BulkCreateConflictPolicy.fromValue("fail"));
+      assertTrue(failure.injected());
+    }
+    final BulkCreateItemResult item = result.getResults().getFirst();
+    assertEquals(Status.CREATED, item.getStatus());
+    assertEquals(fresh.getName(), client.testCases().get(item.getId().toString()).getName());
   }
 
   private Table createTable(TestNamespace ns) {

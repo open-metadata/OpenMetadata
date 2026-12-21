@@ -23,7 +23,6 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -46,10 +45,7 @@ import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.MockedStatic;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.jdbi3.locator.ConnectionType;
-import org.openmetadata.service.resources.databases.DatasourceConfig;
 import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
@@ -60,14 +56,11 @@ class UnitOfWorkTest {
 
   private final List<String> statements = new ArrayList<>();
   private Jdbi previousJdbi;
-  private MockedStatic<DatasourceConfig> datasource;
   private Connection connection;
 
   @BeforeEach
   void setUp() throws SQLException {
     previousJdbi = Entity.getJdbi();
-    datasource = mockStatic(DatasourceConfig.class);
-    datasource.when(DatasourceConfig::getConnectionType).thenReturn(null);
     connection = recordingConnection();
     DataSource dataSource = mock(DataSource.class);
     when(dataSource.getConnection()).thenReturn(connection);
@@ -77,7 +70,6 @@ class UnitOfWorkTest {
 
   @AfterEach
   void tearDown() {
-    datasource.close();
     Entity.setJdbi(previousJdbi);
     Entity.setCollectionDAO(null);
   }
@@ -365,24 +357,6 @@ class UnitOfWorkTest {
 
     assertEquals(1, runs.get());
     verify(connection).setSavepoint(anyString());
-  }
-
-  @Test
-  void boundsThePostgresLockWaitWhenTheUnitBegins() {
-    datasource.when(DatasourceConfig::getConnectionType).thenReturn(ConnectionType.POSTGRES);
-
-    UnitOfWork.run(() -> null);
-
-    assertEquals(List.of("SET LOCAL lock_timeout = '5000ms'"), statements);
-  }
-
-  @Test
-  void leavesTheMySqlLockWaitToThePool() {
-    datasource.when(DatasourceConfig::getConnectionType).thenReturn(ConnectionType.MYSQL);
-
-    UnitOfWork.run(() -> null);
-
-    assertTrue(statements.isEmpty(), "the request pool sets it on each connection it opens");
   }
 
   private static SQLException deadlock() {

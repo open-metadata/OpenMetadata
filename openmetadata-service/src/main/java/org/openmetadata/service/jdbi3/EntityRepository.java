@@ -6753,20 +6753,22 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   protected final void cleanup(String deletedBy, T entityInterface) {
     AtomicReference<Set<UUID>> holders = new AtomicReference<>(Set.of());
+    // The entity's workflows end in the delete's transaction, after its rows are locked: a
+    // rolled-back delete keeps both the entity and its workflow.
     flushInOneTransaction(
-        List.of(entityInterface), () -> holders.set(cleanupFlushBody(deletedBy, entityInterface)));
+        List.of(entityInterface),
+        () -> {
+          holders.set(cleanupFlushBody(deletedBy, entityInterface));
+          cancelWorkflowInstances(List.of(entityInterface.getId()));
+        });
     removeCustomPropertyReferencesFromSearch(holders.get(), List.of(entityInterface.getId()));
-    // Flowable commits on its own connection, so cancel only once the owning entity transaction
-    // has committed: a rolled-back delete must not leave a live entity without its workflow. An
-    // enclosing unit of work drains this after its own commit; without one it runs right away.
-    // The same holds for the negative-cache marker, which would otherwise 404 a surviving row.
-    PostCommitActionQueue.runOrDefer(
-        () -> cancelWorkflowInstances(List.of(entityInterface.getId())));
     // Re-invalidate after the transaction commits. Any read that slipped in between the
     // pre-delete invalidate and the commit could have re-populated the cache from the
     // still-visible DB row; clearing again here guarantees the next read goes back to the
     // (now empty) DB and observes the deletion.
     invalidate(entityInterface);
+    // An enclosing unit of work drains this after its own commit; without one it runs right away:
+    // the negative-cache marker would otherwise 404 a surviving row.
     PostCommitActionQueue.runOrDefer(() -> markEntityNotFound(entityInterface));
   }
 
@@ -9467,9 +9469,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
           bulkDeleteEntityRows(entities);
           // After the entity rows' X locks, like the single-entity cleanup.
           holders.set(deleteCustomPropertyReferences(ids));
+          cancelWorkflowInstances(ids);
         });
-    // Keep Flowable's separate transaction after the owning entity commit. See cleanup().
-    PostCommitActionQueue.runOrDefer(() -> cancelWorkflowInstances(ids));
     removeCustomPropertyReferencesFromSearch(holders.get(), ids);
   }
 
@@ -9482,18 +9483,10 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
   }
 
   private void cancelWorkflowInstances(Collection<UUID> entityIds) {
-    // Workflow-engine failures must never wedge a hard-delete; the entity rows are the source of
-    // truth and the workflow cleanup is best effort.
-    if (!WorkflowHandler.isInitialized()) {
-      return;
-    }
-    try (var ignored = phase("bulkHardDeleteWorkflows")) {
-      WorkflowHandler.getInstance().cancelInstancesForEntities(entityIds, "Entity deleted");
-    } catch (Exception cancelEx) {
-      LOG.warn(
-          "Failed to cancel workflow instances for {} entities: {}",
-          entityIds.size(),
-          cancelEx.getMessage());
+    if (WorkflowHandler.isInitialized()) {
+      try (var ignored = phase("bulkHardDeleteWorkflows")) {
+        WorkflowHandler.getInstance().cancelInstancesForEntities(entityIds, "Entity deleted");
+      }
     }
   }
 

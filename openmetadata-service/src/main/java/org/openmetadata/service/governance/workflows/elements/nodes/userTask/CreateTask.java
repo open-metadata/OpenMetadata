@@ -1190,8 +1190,8 @@ public class CreateTask implements TaskListener {
 
   // The run's tasks still open in other branches are held across the delete, read again once held,
   // so a reviewer resolving one finishes first and its decision stands, and a task that resolution
-  // opened is held too. The tasks still open are closed only once the run's process is gone: a
-  // process the delete failed to remove still runs them.
+  // opened is held too. The tasks still open are closed once the run's process is gone; a failed
+  // delete throws and closes none.
   private static void endSupersededRun(
       TaskRepository taskRepository, Task prior, String mainWorkflowName) {
     Task hydratedPrior = taskRepository.hydrateStoredTask(prior);
@@ -1207,10 +1207,6 @@ public class CreateTask implements TaskListener {
       LOG.warn(
           "[CreateTask] Superseded run '{}' keeps running: its open tasks are still being resolved",
           prior.getWorkflowInstanceId());
-    } else if (!held.isDone()) {
-      LOG.warn(
-          "[CreateTask] Superseded run '{}' keeps its open tasks: its process could not be deleted",
-          prior.getWorkflowInstanceId());
     }
   }
 
@@ -1219,16 +1215,12 @@ public class CreateTask implements TaskListener {
       Task prior,
       String mainWorkflowName,
       List<UUID> otherOpenTaskIds) {
-    boolean isRunEnded =
-        WorkflowHandler.getInstance()
-            .terminateWorkflowInstance(
-                prior.getWorkflowInstanceId(), mainWorkflowName, SUPERSEDED_BY_NEWER_RUN);
-    if (isRunEnded) {
-      otherOpenTaskIds.forEach(
-          taskId ->
-              taskRepository.closeIfStillOpen(taskId, GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN));
-    }
-    return isRunEnded;
+    WorkflowHandler.getInstance()
+        .terminateWorkflowInstance(
+            prior.getWorkflowInstanceId(), mainWorkflowName, SUPERSEDED_BY_NEWER_RUN);
+    otherOpenTaskIds.forEach(
+        taskId -> taskRepository.closeIfStillOpen(taskId, GOVERNANCE_BOT, SUPERSEDED_BY_NEWER_RUN));
+    return true;
   }
 
   /**

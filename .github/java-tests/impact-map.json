@@ -334,7 +334,6 @@
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Quartz*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Repository*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/SharedRowMappers*",
-        "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/TransactionRollback*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/UnitOfWork*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/WorkflowConnections*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/AfterCommitEffects*",

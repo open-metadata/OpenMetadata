@@ -67,6 +67,11 @@ public final class JdbiSqlLoggerRegistry {
       this.listener = listener;
     }
 
+    /** Reports {@code failure} to the server's logger and every listener, as the driver would. */
+    public void reportException(final StatementContext context, final SQLException failure) {
+      multiplexer.logException(context, failure);
+    }
+
     @Override
     public void close() {
       if (closed.compareAndSet(false, true)) {

@@ -21,7 +21,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -39,9 +38,7 @@ import org.jdbi.v3.sqlobject.SqlObjectPlugin;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.mockito.MockedStatic;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.resources.databases.DatasourceConfig;
 
 class WorkflowConnectionsTest {
   private final ManagedDataSource requestPool = mock(ManagedDataSource.class);
@@ -141,7 +138,7 @@ class WorkflowConnectionsTest {
     Entity.setJdbi(routedJdbi);
     Entity.setCollectionDAO(routedJdbi.onDemand(CollectionDAO.class));
     AtomicReference<Connection> joined = new AtomicReference<>();
-    try (MockedStatic<DatasourceConfig> datasource = mockStatic(DatasourceConfig.class)) {
+    try {
       WorkflowConnections.onEnginePool(
           () ->
               UnitOfWork.run(

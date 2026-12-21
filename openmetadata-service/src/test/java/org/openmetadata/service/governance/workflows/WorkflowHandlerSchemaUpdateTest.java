@@ -754,8 +754,8 @@ class WorkflowHandlerSchemaUpdateTest {
       WorkflowHandler.initialize(buildMockConfig(), true);
       WorkflowHandler.getInstance().deploy(workflow);
 
-      verify(managementService).deleteJob("composite-id-timer");
-      verify(managementService).deleteJob("generated-id-timer");
+      verify(managementService).deleteTimerJob("composite-id-timer");
+      verify(managementService).deleteTimerJob("generated-id-timer");
     }
   }
 
