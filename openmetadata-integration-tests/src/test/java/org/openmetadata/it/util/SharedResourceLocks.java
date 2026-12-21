@@ -12,10 +12,6 @@ public final class SharedResourceLocks {
   public static final String TABLE_COLUMN_CUSTOM_PROPERTIES = "customProperties:tableColumn";
   public static final String TOPIC_FIELD_CUSTOM_PROPERTIES = "customProperties:topicField";
 
-  /** The 2.1.0 custom-property reference migration scans the whole shared database. */
-  public static final String CUSTOM_PROPERTY_REFERENCE_MIGRATION =
-      "migration:customPropertyReferences";
-
   /**
    * Native-ontology imports and the hard deletes that clean them up deadlock one another on
    * MySQL's shared definition tables when they overlap, more often than the deadlock retry absorbs.

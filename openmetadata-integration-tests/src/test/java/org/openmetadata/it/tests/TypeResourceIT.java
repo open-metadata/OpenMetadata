@@ -1656,22 +1656,16 @@ public class TypeResourceIT {
     return entity.getId().toString();
   }
 
-  /** Runs the 2.1.0 data step the way the migrate job does, on its own handle. */
-  static void runReferenceMigration() throws Exception {
-    try (Handle handle = Entity.getJdbi().open()) {
-      runReferenceMigration(handle);
-    }
-  }
-
-  private static void runReferenceMigration(Handle handle) {
+  /** Runs the 2.1.0 data step the way the migrate job does, on {@code handle}. */
+  static void runReferenceMigration(Handle handle) {
     CustomPropertyReferenceMigration.migrate(
         handle, handle.attach(CollectionDAO.class), ScratchDatabase.dialect());
   }
 
-  /** The tables the step reads and writes, holding only the definition of property {@code key}. */
-  private static CollectionDAO referenceMigrationTables(Handle handle, String key) {
+  /** The tables the step reads and writes, holding only the definitions of properties {@code keys}. */
+  static CollectionDAO referenceMigrationTables(Handle handle, String... keys) {
     ScratchTables.create(handle, "field_relationship", "entity_extension", REFERENCES);
-    ScratchTables.copyRows(handle, "field_relationship", "fromFQN", List.of(key));
+    ScratchTables.copyRows(handle, "field_relationship", "fromFQN", List.of(keys));
     return handle.attach(CollectionDAO.class);
   }
 
