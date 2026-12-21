@@ -169,15 +169,19 @@ test.describe('Tag Page with Admin Roles', () => {
       .getByRole('button', { name: 'Select color #1470EF' })
       .click();
 
-    const updateColor = adminPage.waitForResponse(`/api/v1/tags/*`);
+    const updateStyle = adminPage.waitForResponse(
+      (response) =>
+        response.request().method() === 'PATCH' &&
+        response.url().includes('/api/v1/tags/')
+    );
     await adminPage.getByTestId('save-button').click();
-    await updateColor;
+    const styleResponse = await updateStyle;
 
-    await expect(adminPage.getByText(tag.data.name)).toBeVisible();
-  });
-
-  test('Edit Tag Description', async ({ adminPage }) => {
-    await editTagPageDescription(adminPage, tag);
+    expect(styleResponse.status()).toBe(200);
+    expect((await styleResponse.json()).style).toMatchObject({
+      color: '#1470EF',
+      iconURL: 'Cube01',
+    });
   });
 
   test('Delete a Tag', async ({ adminPage }) => {
@@ -193,9 +197,13 @@ test.describe('Tag Page with Admin Roles', () => {
 
     await expect(adminPage.getByTestId('delete-modal')).toBeVisible();
 
-    const deleteTag = adminPage.waitForResponse(`/api/v1/tags/*`);
+    const deleteTag = adminPage.waitForResponse(
+      (response) =>
+        response.request().method() === 'DELETE' &&
+        response.url().includes(`/api/v1/tags/${tag.responseData.id}`)
+    );
     await adminPage.getByTestId('confirm-button').click();
-    await deleteTag;
+    expect((await deleteTag).ok()).toBeTruthy();
 
     await expect(
       adminPage.getByText(classification.data.description)

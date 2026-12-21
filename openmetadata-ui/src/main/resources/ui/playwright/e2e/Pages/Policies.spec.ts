@@ -420,7 +420,13 @@ test.describe(
 
       await page.getByTestId('manage-button').click();
       await page.getByTestId('delete-button').click();
+      const deletePolicy = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'DELETE' &&
+          response.url().includes(`/api/v1/policies/${policy.responseData.id}`)
+      );
       await page.locator('[data-testid="confirm-button"]').click();
+      expect((await deletePolicy).ok()).toBeTruthy();
 
       await expect(policyLocator).not.toBeVisible();
 

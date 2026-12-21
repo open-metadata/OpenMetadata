@@ -165,7 +165,6 @@
         "playwright/e2e/Features/Table*.spec.ts",
         "playwright/e2e/Features/Column*.spec.ts",
         "playwright/e2e/Features/NestedColumnsExpandCollapse.spec.ts",
-        "playwright/e2e/Features/MutuallyExclusiveColumnTags.spec.ts",
         "playwright/e2e/Features/Schema*.spec.ts",
         "playwright/e2e/Features/SampleData*.spec.ts",
         "playwright/e2e/Features/StoredProcedureServiceBulkFetch.spec.ts",
@@ -1454,10 +1453,8 @@
       "specs": [
         "playwright/e2e/Pages/Tag.spec.ts",
         "playwright/e2e/Pages/Tags.spec.ts",
-        "playwright/e2e/Pages/TagPageRightPanel.spec.ts",
         "playwright/e2e/Pages/ClassificationConditionalRendering.spec.ts",
-        "playwright/e2e/Features/TagsSuggestion.spec.ts",
-        "playwright/e2e/Features/MutuallyExclusiveColumnTags.spec.ts"
+        "playwright/e2e/Features/TagsSuggestion.spec.ts"
       ]
     },
     {

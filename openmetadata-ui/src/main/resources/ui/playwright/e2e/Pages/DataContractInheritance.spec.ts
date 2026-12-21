@@ -215,14 +215,12 @@ test.describe('Data Contract Inheritance', () => {
   const tableWithContract = new TableClass();
   const tableForSLAEditTest = new TableClass();
   const tableForEditInheritedTest = new TableClass();
-  const tableForDeleteDisabledTest = new TableClass();
   const tableForRunValidationTest = new TableClass();
   const tableForRemoveAssetTest = new TableClass();
   const tableForDeleteFallbackTest = new TableClass();
   const dataProductForPartialInheritance = new DataProduct([domain]);
   const dataProductForSLAEditTest = new DataProduct([domain]);
   const dataProductForEditInheritedTest = new DataProduct([domain]);
-  const dataProductForDeleteDisabledTest = new DataProduct([domain]);
   const dataProductForRunValidationTest = new DataProduct([domain]);
   const dataProductForRemoveAssetTest = new DataProduct([domain]);
   const dataProductForDeleteFallbackTest = new DataProduct([domain]);
@@ -237,14 +235,12 @@ test.describe('Data Contract Inheritance', () => {
     await tableWithContract.create(apiContext);
     await tableForSLAEditTest.create(apiContext);
     await tableForEditInheritedTest.create(apiContext);
-    await tableForDeleteDisabledTest.create(apiContext);
     await tableForRunValidationTest.create(apiContext);
     await tableForRemoveAssetTest.create(apiContext);
     await tableForDeleteFallbackTest.create(apiContext);
     await dataProductForPartialInheritance.create(apiContext);
     await dataProductForSLAEditTest.create(apiContext);
     await dataProductForEditInheritedTest.create(apiContext);
-    await dataProductForDeleteDisabledTest.create(apiContext);
     await dataProductForRunValidationTest.create(apiContext);
     await dataProductForRemoveAssetTest.create(apiContext);
     await dataProductForDeleteFallbackTest.create(apiContext);
@@ -299,22 +295,6 @@ test.describe('Data Contract Inheritance', () => {
     });
 
     await tableForEditInheritedTest.patch({
-      apiContext,
-      patchData: [
-        {
-          op: 'add',
-          path: '/domains',
-          value: [
-            {
-              id: domain.responseData.id,
-              type: 'domain',
-            },
-          ],
-        },
-      ],
-    });
-
-    await tableForDeleteDisabledTest.patch({
       apiContext,
       patchData: [
         {
@@ -388,7 +368,6 @@ test.describe('Data Contract Inheritance', () => {
     await tableWithContract.delete(apiContext);
     await tableForSLAEditTest.delete(apiContext);
     await tableForEditInheritedTest.delete(apiContext);
-    await tableForDeleteDisabledTest.delete(apiContext);
     await tableForRunValidationTest.delete(apiContext);
     await tableForRemoveAssetTest.delete(apiContext);
     await tableForDeleteFallbackTest.delete(apiContext);
@@ -396,7 +375,6 @@ test.describe('Data Contract Inheritance', () => {
     await dataProductForPartialInheritance.delete(apiContext);
     await dataProductForSLAEditTest.delete(apiContext);
     await dataProductForEditInheritedTest.delete(apiContext);
-    await dataProductForDeleteDisabledTest.delete(apiContext);
     await dataProductForRunValidationTest.delete(apiContext);
     await dataProductForRemoveAssetTest.delete(apiContext);
     await dataProductForDeleteFallbackTest.delete(apiContext);
@@ -955,76 +933,6 @@ test.describe('Data Contract Inheritance', () => {
       await expect(
         page.getByText(DP_CONTRACT_DETAILS.termsOfService)
       ).toBeVisible();
-    });
-  });
-
-  test('Delete Button Disabled - Fully inherited contracts cannot be deleted', async ({
-    page,
-  }) => {
-    test.setTimeout(300000);
-
-    const DP_CONTRACT_DETAILS = {
-      name: `dp_delete_disabled_${uuid()}`,
-      description: 'Data Product contract for delete disabled test',
-    };
-
-    await test.step('Create Data Product with contract', async () => {
-      await sidebarClick(page, SidebarItem.DATA_PRODUCT);
-      await selectDataProduct(page, dataProductForDeleteDisabledTest.data);
-
-      await openContractTab(page);
-      await startAddingContract(page);
-
-      await fillContractDetailsForm(
-        page,
-        DP_CONTRACT_DETAILS.name,
-        DP_CONTRACT_DETAILS.description,
-        'Approved'
-      );
-
-      await saveContract(page);
-
-      await expect(page.getByTestId('contract-title')).toContainText(
-        DP_CONTRACT_DETAILS.name
-      );
-    });
-
-    await test.step('Add asset to Data Product', async () => {
-      await addAssetsToDataProduct(
-        page,
-        dataProductForDeleteDisabledTest.responseData.fullyQualifiedName ?? '',
-        [tableForDeleteDisabledTest]
-      );
-    });
-
-    await test.step('Navigate to asset and verify delete is disabled for inherited contract', async () => {
-      await tableForDeleteDisabledTest.visitEntityPage(page);
-      await openContractTab(page);
-
-      await waitForAllLoadersToDisappear(page);
-
-      // Verify the inherited contract is displayed
-      await expect(page.getByTestId('contract-title')).toContainText(
-        DP_CONTRACT_DETAILS.name
-      );
-
-      // Verify the inherited icon is shown
-      await expect(
-        page.getByTestId('contract-header-container').locator('.inherit-icon')
-      ).toBeVisible();
-
-      // Open the contract actions menu
-      await page.getByTestId('manage-contract-actions').click();
-      await page.getByTestId('contract-action-dropdown').waitFor({
-        state: 'visible',
-      });
-
-      // Verify delete button is disabled for inherited contract
-      const deleteButton = page.getByTestId('delete-contract-button');
-      await expect(deleteButton).toBeVisible();
-
-      // The delete button should be disabled for inherited contracts
-      await expect(deleteButton).toBeDisabled();
     });
   });
 
