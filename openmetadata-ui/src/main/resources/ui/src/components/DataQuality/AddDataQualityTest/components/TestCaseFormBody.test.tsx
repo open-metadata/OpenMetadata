@@ -182,6 +182,7 @@ const ROW_LEVEL_DEFINITION = {
 } as unknown as TestDefinition;
 
 const TABLE_FQN = 'service.db.schema.customers';
+const TABLE_ITEM = { id: TABLE_FQN, label: TABLE_FQN };
 
 const SEARCH_RESPONSE = {
   hits: {
@@ -325,7 +326,7 @@ describe('TestCaseFormBody', () => {
     expect(screen.queryByText('label.selected-entity')).not.toBeInTheDocument();
 
     await act(async () => {
-      formRef?.setValue('selectedTable', TABLE_FQN);
+      formRef?.setValue('selectedTable', TABLE_ITEM);
     });
 
     expect(
@@ -367,7 +368,7 @@ describe('TestCaseFormBody', () => {
       } as FormValues);
     });
     await act(async () => {
-      formRef?.setValue('selectedTable', TABLE_FQN);
+      formRef?.setValue('selectedTable', TABLE_ITEM);
     });
     await act(async () => {
       formRef?.setValue('selectedColumn', 'email' as never);
@@ -523,7 +524,7 @@ describe('TestCaseFormBody', () => {
     });
 
     await act(async () => {
-      formRef?.setValue('selectedTable', TABLE_FQN);
+      formRef?.setValue('selectedTable', TABLE_ITEM);
     });
     await act(async () => {
       formRef?.setValue('testTypeId', {
@@ -1151,7 +1152,7 @@ describe('TestCaseFormBody', () => {
           { table: SELECTED_TABLE, isEditMode: true },
           {
             testLevel: TestLevel.COLUMN,
-            selectedTable: TABLE_FQN,
+            selectedTable: TABLE_ITEM,
             selectedColumn: 'email',
             testTypeId: {
               id: TEST_DEFINITION_FQN,
@@ -1178,9 +1179,9 @@ describe('TestCaseFormBody', () => {
           { table: SELECTED_TABLE, isEditMode: true },
           {
             testLevel: TestLevel.COLUMN_DIMENSION,
-            selectedTable: TABLE_FQN,
+            selectedTable: TABLE_ITEM,
             selectedColumn: 'email',
-            dimensionColumns: ['id'],
+            dimensionColumns: [{ id: 'id', label: 'id' }],
             topDimensions: 5,
           }
         );
@@ -1191,7 +1192,9 @@ describe('TestCaseFormBody', () => {
       });
 
       expect(formRef?.getValues('selectedColumn')).toBe('email');
-      expect(formRef?.getValues('dimensionColumns')).toEqual(['id']);
+      expect(formRef?.getValues('dimensionColumns')).toEqual([
+        { id: 'id', label: 'id' },
+      ]);
       expect(formRef?.getValues('topDimensions')).toBe(5);
     });
 
@@ -1206,7 +1209,7 @@ describe('TestCaseFormBody', () => {
           { table: SELECTED_TABLE, isEditMode: true },
           {
             testLevel: TestLevel.TABLE,
-            selectedTable: TABLE_FQN,
+            selectedTable: TABLE_ITEM,
             dataQualityDimension: { id: 'Timeliness', label: 'Timeliness' },
           }
         );
