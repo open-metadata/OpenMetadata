@@ -28,7 +28,7 @@ export const getGlossaryHomeCrumb = (
   t: TFunction
 ): Omit<BreadcrumbItemType, 'id'> => ({
   label: null,
-  ariaLabel: t('label.glossary'),
+  ariaLabel: t('label.governance'),
   icon: Governance,
   isDisabled: true,
 });
