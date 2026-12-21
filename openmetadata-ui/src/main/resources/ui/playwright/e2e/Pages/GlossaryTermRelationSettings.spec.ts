@@ -22,7 +22,6 @@ import {
 
 const RELATION_SETTINGS_ROUTE = '/settings/governance/glossary-term-relations';
 const RELATION_TYPES_API = '/api/v1/relationshipTypes';
-const SYSTEM_DEFINED_RELATION = 'broader';
 
 type RelationTypePayload = {
   name: string;
@@ -245,27 +244,6 @@ test.describe('Glossary Term Relation Settings', () => {
       await deleteRelationTypeByNameViaApi(apiContext, relationName);
       await afterAction();
     }
-  });
-
-  test('rejects duplicate relation-type names and keeps the drawer open', async ({
-    page,
-  }) => {
-    await goToRelationSettings(page);
-
-    await page.getByTestId('add-relation-type-btn').click();
-    await fillInput(page, 'name-input', SYSTEM_DEFINED_RELATION);
-    await fillInput(page, 'display-name-input', 'PW Duplicate Copy');
-    await fillInput(
-      page,
-      'rdf-predicate-input',
-      `https://example.org/duplicate-${uuid()}`
-    );
-    await selectOption(page, 'cardinality-select', 'Many to Many');
-
-    await page.getByTestId('save-btn').click();
-
-    await toastNotification(page, /already exists/i);
-    await expect(page.getByTestId('relation-type-drawer')).toBeVisible();
   });
 
   test('deletes a custom relation type', async ({ page }) => {

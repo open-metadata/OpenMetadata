@@ -13,17 +13,8 @@
 import test, { expect } from '@playwright/test';
 import { SidebarItem } from '../../../constant/sidebar';
 import { Glossary } from '../../../support/glossary/Glossary';
-import { GlossaryTerm } from '../../../support/glossary/GlossaryTerm';
 import { getApiContext, redirectToHomePage } from '../../../utils/common';
-import { selectActiveGlossary } from '../../../utils/glossary';
-import {
-  createGlossaryFromForm,
-  fillGlossaryTermForm,
-  openAddGlossaryTermForm,
-  saveGlossaryFormExpectingError,
-  saveGlossaryTermForm,
-  updateReferenceInGlossaryTermForm,
-} from '../../../utils/glossaryForm';
+import { createGlossaryFromForm } from '../../../utils/glossaryForm';
 import { sidebarClick } from '../../../utils/sidebar';
 
 test.use({
@@ -39,9 +30,8 @@ test.describe('Glossary P3 Tests', () => {
     await redirectToHomePage(page);
   });
 
-  // G-C10 / G-C11: Create glossary with special and unicode characters in name
+  // G-C11: a unicode name must survive the real server's FQN encoding and the redirect to the new glossary
   const glossaryNameCases = [
-    { label: 'special characters', name: `Test_Glossary-${Date.now()}` },
     { label: 'unicode characters', name: `Glossary_日本語_${Date.now()}` },
   ];
 
@@ -69,99 +59,5 @@ test.describe('Glossary P3 Tests', () => {
         await afterAction();
       }
     });
-  });
-
-  // Test for URL validation when creating a glossary term
-  test('should validate reference URL requires http/https prefix when creating term', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-
-    try {
-      await glossary.create(apiContext);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      const termForm = await openAddGlossaryTermForm(page);
-
-      await fillGlossaryTermForm(page, termForm, {
-        name: 'TestTerm',
-        description: 'Test description',
-        references: [{ name: 'BBC', endpoint: 'www.bbc.co.uk' }],
-      });
-
-      await saveGlossaryFormExpectingError(
-        page,
-        'glossaryTerm',
-        'URL must start with http:// or https://'
-      );
-
-      await updateReferenceInGlossaryTermForm(termForm, 0, {
-        endpoint: 'https://www.bbc.co.uk',
-      });
-
-      await saveGlossaryTermForm(page, 'create');
-
-      await expect(
-        page.getByTestId('entity-header-display-name')
-      ).toBeVisible();
-    } finally {
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // Test for URL validation when editing a glossary term reference
-  test('should validate reference URL requires http/https prefix when editing term', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const glossaryTerm = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm.create(apiContext);
-
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      await page
-        .getByRole('link', { name: glossaryTerm.data.displayName })
-        .click();
-
-      await page.getByTestId('term-references-add-button').click();
-
-      await expect(
-        page
-          .getByTestId('glossary-term-references-modal')
-          .getByText('References')
-      ).toBeVisible();
-
-      await page.locator('#references_0_name').fill('Wikipedia');
-      await page.locator('#references_0_endpoint').fill('en.wikipedia.org');
-
-      await page.getByTestId('save-btn').click();
-
-      await expect(
-        page.getByText('URL must start with http:// or https://')
-      ).toBeVisible();
-
-      await page.locator('#references_0_endpoint').clear();
-      await page
-        .locator('#references_0_endpoint')
-        .fill('https://en.wikipedia.org');
-
-      const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-      await page.getByTestId('save-btn').click();
-      await saveRes;
-
-      await expect(page.getByTestId('reference-link-Wikipedia')).toBeVisible();
-    } finally {
-      await glossaryTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
   });
 });

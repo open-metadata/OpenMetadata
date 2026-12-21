@@ -106,10 +106,10 @@ export const getReferenceNameInput = (form: Locator, index: number) =>
 export const getReferenceUrlInput = (form: Locator, index: number) =>
   form.locator(`#url-${index}`);
 
-export const getMutuallyExclusiveAlert = (form: Locator) =>
+const getMutuallyExclusiveAlert = (form: Locator) =>
   form.getByTestId('form-item-alert');
 
-export const getMutuallyExclusiveToggle = (form: Locator) =>
+const getMutuallyExclusiveToggle = (form: Locator) =>
   form.getByTestId('mutually-exclusive-button');
 
 // Open
@@ -264,20 +264,6 @@ export const addReferencesInGlossaryTermForm = async (
 
     await addButton.click();
     await getReferenceNameInput(form, index).fill(reference.name);
-    await getReferenceUrlInput(form, index).fill(reference.endpoint);
-  }
-};
-
-/** Overwrites the given fields of an existing reference row. */
-export const updateReferenceInGlossaryTermForm = async (
-  form: Locator,
-  index: number,
-  reference: Partial<GlossaryFormReference>
-) => {
-  if (!isUndefined(reference.name)) {
-    await getReferenceNameInput(form, index).fill(reference.name);
-  }
-  if (!isUndefined(reference.endpoint)) {
     await getReferenceUrlInput(form, index).fill(reference.endpoint);
   }
 };

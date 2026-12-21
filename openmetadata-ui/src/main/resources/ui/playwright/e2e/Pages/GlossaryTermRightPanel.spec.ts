@@ -11,6 +11,7 @@
  *  limitations under the License.
  */
 
+import { expect } from '@playwright/test';
 import { Domain } from '../../support/domain/Domain';
 import { TableClass } from '../../support/entity/TableClass';
 import { test } from '../../support/fixtures/userPages';
@@ -30,6 +31,8 @@ import { RightPanelPageObject } from '../PageObject/Explore/RightPanelPageObject
 const tableEntity = new TableClass();
 const testGlossary = new Glossary();
 const testGlossaryTerm = new GlossaryTerm(testGlossary);
+// Not tagged on the table in setup, so editing it from the panel always sends a PATCH.
+const assignableGlossaryTerm = new GlossaryTerm(testGlossary);
 const testClassification = new ClassificationClass();
 const testTag = new TagClass({ classification: testClassification.data.name });
 const domainEntity = new Domain();
@@ -42,6 +45,7 @@ test.describe('Glossary Term Assets Tab - Right Panel', () => {
     try {
       await testGlossary.create(apiContext);
       await testGlossaryTerm.create(apiContext);
+      await assignableGlossaryTerm.create(apiContext);
       await tableEntity.create(apiContext);
       await testClassification.create(apiContext);
       await testTag.create(apiContext);
@@ -96,6 +100,7 @@ test.describe('Glossary Term Assets Tab - Right Panel', () => {
     try {
       await tableEntity.delete(apiContext);
       await testGlossaryTerm.delete(apiContext);
+      await assignableGlossaryTerm.delete(apiContext);
       await testGlossary.delete(apiContext);
       await testTag.delete(apiContext);
       await testClassification.delete(apiContext);
@@ -204,6 +209,10 @@ test.describe('Glossary Term Assets Tab - Right Panel', () => {
     await overview.navigateToOverviewTab();
     const domainDisplayName =
       domainEntity.responseData?.displayName ?? domainEntity.data.displayName;
+    // editDomain skips the picker when the domain is already shown, so the edit must start unassigned.
+    await expect(adminPage.locator('.domains-content')).not.toContainText(
+      domainDisplayName
+    );
     await overview.editDomain(domainDisplayName);
     await overview.shouldShowDomain(domainDisplayName);
   });
@@ -224,9 +233,15 @@ test.describe('Glossary Term Assets Tab - Right Panel', () => {
 
     await overview.navigateToOverviewTab();
     const termDisplayName =
-      testGlossaryTerm.responseData?.displayName ??
-      testGlossaryTerm.data.displayName;
+      assignableGlossaryTerm.responseData?.displayName ??
+      assignableGlossaryTerm.data.displayName;
+    // editGlossaryTerms skips the PATCH when the term is already selected, so the edit must start without it.
+    await expect(adminPage.getByTestId('glossary-container')).not.toContainText(
+      termDisplayName
+    );
     await overview.editGlossaryTerms(termDisplayName);
-    await overview.shouldShowGlossaryTermsSection();
+    await expect(adminPage.getByTestId('glossary-container')).toContainText(
+      termDisplayName
+    );
   });
 });

@@ -132,16 +132,24 @@ test.describe('Glossary Hierarchy', () => {
       );
 
       const refreshed = await apiContext.get(
-        `/api/v1/glossaryTerms/${childTerm.responseData.id}`
+        `/api/v1/glossaryTerms/${childTerm.responseData.id}?fields=parent`
       );
-      childTerm.responseData = await refreshed.json();
+      const refreshedTerm = await refreshed.json();
+      childTerm.responseData = refreshedTerm;
+
+      expect(refreshedTerm.parent).toBeUndefined();
 
       await redirectToHomePage(page);
       await sidebarClick(page, SidebarItem.GLOSSARY);
       await selectActiveGlossary(page, glossary.data.displayName);
 
       await expect(
-        page.locator(`[data-row-key*="${childTerm.responseData.name}"]`)
+        page.locator(
+          // FQNs quote their parts, so JSON.stringify gives a valid CSS string.
+          `[data-row-key=${JSON.stringify(
+            childTerm.responseData.fullyQualifiedName
+          )}]`
+        )
       ).toBeVisible();
     } finally {
       await childTerm.delete(apiContext);

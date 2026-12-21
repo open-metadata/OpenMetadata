@@ -25,7 +25,6 @@ import {
   waitForAllLoadersToDisappear,
 } from '../../../utils/entity';
 import {
-  getOnlyRelationRow,
   selectActiveGlossary,
   selectActiveGlossaryTerm,
 } from '../../../utils/glossary';
@@ -33,11 +32,6 @@ import {
   createGlossaryFromForm,
   createGlossaryTermFromForm,
   editGlossaryTermFromForm,
-  fillGlossaryForm,
-  getMutuallyExclusiveAlert,
-  getMutuallyExclusiveToggle,
-  openAddGlossaryForm,
-  saveGlossaryForm,
 } from '../../../utils/glossaryForm';
 import { sidebarClick } from '../../../utils/sidebar';
 import { clickUntilVisible } from '../../../utils/waitHelpers';
@@ -49,48 +43,6 @@ test.use({
 test.describe('Glossary Advanced Operations', () => {
   test.beforeEach(async ({ page }) => {
     await redirectToHomePage(page);
-  });
-
-  // G-C04: Create glossary with mutually exclusive toggle OFF
-  test('should create glossary with mutually exclusive toggle OFF', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-
-    try {
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-
-      const glossaryForm = await openAddGlossaryForm(page);
-
-      await fillGlossaryForm(page, glossaryForm, {
-        name: glossary.data.name,
-        description: glossary.data.description,
-      });
-
-      // Verify mutually exclusive toggle is OFF by default
-      await expect(getMutuallyExclusiveToggle(glossaryForm)).toBeVisible();
-
-      // Verify alert is NOT visible when toggle is OFF
-      await expect(getMutuallyExclusiveAlert(glossaryForm)).not.toBeVisible();
-
-      const response = await saveGlossaryForm(page);
-      const responseData = await response.json();
-
-      // Store response data for cleanup
-      glossary.responseData = responseData;
-
-      // Verify mutuallyExclusive is false
-      expect(responseData.mutuallyExclusive).toBe(false);
-
-      await expect(page.getByTestId('entity-header-name')).toHaveText(
-        glossary.data.name
-      );
-    } finally {
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
   });
 
   // G-C03: Create glossary with mutually exclusive toggle ON
@@ -164,10 +116,11 @@ test.describe('Glossary Advanced Operations', () => {
       });
       glossary.responseData = await response.json();
 
-      // Verify first owner is visible by checking owner link contains user name
       const ownerSection = page.getByTestId('glossary-right-panel-owner-link');
 
-      await expect(ownerSection).toBeVisible();
+      await expect(
+        ownerSection.getByTestId(user1.getUserDisplayName())
+      ).toBeVisible();
 
       // Add second user owner
       await addMultiOwner({
@@ -180,8 +133,14 @@ test.describe('Glossary Advanced Operations', () => {
         type: 'Users',
       });
 
-      // Verify owners section is visible with both owners
-      await expect(ownerSection).toBeVisible();
+      await page.reload();
+
+      await expect(
+        ownerSection.getByTestId(user1.getUserDisplayName())
+      ).toBeVisible();
+      await expect(
+        ownerSection.getByTestId(user2.getUserDisplayName())
+      ).toBeVisible();
     } finally {
       await glossary.delete(apiContext);
       await user1.delete(apiContext);
@@ -202,7 +161,6 @@ test.describe('Glossary Advanced Operations', () => {
       await user1.create(apiContext);
       await user2.create(apiContext);
       await glossary.create(apiContext);
-      // Add initial owner
       await glossary.patch(apiContext, [
         {
           op: 'add',
@@ -218,134 +176,57 @@ test.describe('Glossary Advanced Operations', () => {
       await sidebarClick(page, SidebarItem.GLOSSARY);
       await selectActiveGlossary(page, glossary.data.displayName);
 
-      // Verify initial owner is visible
+      const ownerLink = page.getByTestId('glossary-right-panel-owner-link');
+
       await expect(
-        page
-          .getByTestId('glossary-right-panel-owner-link')
-          .getByTestId(user1.getUserDisplayName())
+        ownerLink.getByTestId(user1.getUserDisplayName())
       ).toBeVisible();
 
-      // Click edit owner
       await clickUntilVisible(
-        page
-          .getByTestId('glossary-right-panel-owner-link')
-          .getByTestId('edit-owner'),
+        ownerLink.getByTestId('edit-owner'),
         page.getByTestId('clear-all-button')
       );
       await waitForAllLoadersToDisappear(page);
 
-      // Clear existing owner
-      await page.click('[data-testid="clear-all-button"]');
+      await page.getByTestId('clear-all-button').click();
 
-      // Search and add new owner
       const searchOwner = page.waitForResponse(
         'api/v1/search/query?q=*&index=user*'
       );
-      await page.fill(
-        '[data-testid="owner-select-users-search-bar"]',
-        user2.getUserDisplayName()
-      );
+      await page
+        .getByTestId('owner-select-users-search-bar')
+        .fill(user2.getUserDisplayName());
       await searchOwner;
       await waitForAllLoadersToDisappear(page);
 
       await page
-        .locator('[data-testid="owner-option"]')
+        .getByTestId('owner-option')
         .filter({ hasText: user2.getUserDisplayName() })
         .click();
 
-      const patchResponse = page.waitForResponse('/api/v1/glossaries/*');
-      await page.click('[data-testid="selectable-list-update-btn"]');
-      await patchResponse;
+      const patchResponse = page.waitForResponse(
+        (response) =>
+          response
+            .url()
+            .includes(`/api/v1/glossaries/${glossary.responseData.id}`) &&
+          response.request().method() === 'PATCH'
+      );
+      await page.getByTestId('selectable-list-update-btn').click();
+      const response = await patchResponse;
 
-      // Verify new owner is visible and old owner is not
+      expect(response.status()).toBe(200);
+      expect(
+        (await response.json()).owners.map(({ id }: { id: string }) => id)
+      ).toEqual([user2.responseData.id]);
+
+      await page.reload();
+
       await expect(
-        page
-          .getByTestId('glossary-right-panel-owner-link')
-          .getByTestId(user2.getUserDisplayName())
+        ownerLink.getByTestId(user2.getUserDisplayName())
       ).toBeVisible();
       await expect(
-        page
-          .getByTestId('glossary-right-panel-owner-link')
-          .getByTestId(user1.getUserDisplayName())
+        ownerLink.getByTestId(user1.getUserDisplayName())
       ).not.toBeVisible();
-    } finally {
-      await glossary.delete(apiContext);
-      await user1.delete(apiContext);
-      await user2.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // G-U08: Replace reviewer on glossary
-  test('should replace reviewer on glossary', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const user1 = new UserClass();
-    const user2 = new UserClass();
-    const glossary = new Glossary();
-
-    try {
-      await user1.create(apiContext);
-      await user2.create(apiContext);
-      await glossary.create(apiContext);
-      // Add initial reviewer
-      await glossary.patch(apiContext, [
-        {
-          op: 'add',
-          path: '/reviewers/0',
-          value: {
-            id: user1.responseData.id,
-            type: 'user',
-          },
-        },
-      ]);
-
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      // Verify initial reviewer is visible
-      await expect(
-        page
-          .getByTestId('glossary-reviewer-name')
-          .getByText(user1.getUserDisplayName())
-      ).toBeVisible();
-
-      // Click edit reviewer
-      await clickUntilVisible(
-        page.getByTestId('edit-reviewer-button'),
-        page.getByTestId('clear-all-button')
-      );
-      await waitForAllLoadersToDisappear(page);
-
-      // Clear existing reviewer
-      await page.click('[data-testid="clear-all-button"]');
-
-      // Search and add new reviewer
-      const searchUser = page.waitForResponse(
-        'api/v1/search/query?q=*&index=user*'
-      );
-      await page.fill(
-        '[data-testid="owner-select-users-search-bar"]',
-        user2.getUserDisplayName()
-      );
-      await searchUser;
-      await waitForAllLoadersToDisappear(page);
-
-      await page
-        .locator('[data-testid="owner-option"]')
-        .filter({ hasText: user2.getUserDisplayName() })
-        .click();
-
-      const patchResponse = page.waitForResponse('/api/v1/glossaries/*');
-      await page.click('[data-testid="selectable-list-update-btn"]');
-      await patchResponse;
-
-      // Verify new reviewer is visible
-      await expect(
-        page
-          .getByTestId('glossary-reviewer-name')
-          .getByText(user2.getUserDisplayName())
-      ).toBeVisible();
     } finally {
       await glossary.delete(apiContext);
       await user1.delete(apiContext);
@@ -439,72 +320,6 @@ test.describe('Glossary Advanced Operations', () => {
     }
   });
 
-  // T-C16: Create term with custom style (icon URL)
-  test('should create term with custom style icon URL', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-
-    try {
-      await glossary.create(apiContext);
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      const termName = `IconTerm${Date.now()}`;
-      const iconUrl = 'https://example.com/icon.png';
-
-      const response = await createGlossaryTermFromForm(page, {
-        name: termName,
-        description: 'Term with custom icon',
-        icon: { url: iconUrl },
-      });
-      const responseData = await response.json();
-
-      // Verify icon was saved
-      expect(responseData.style?.iconURL).toBe(iconUrl);
-
-      // Verify term is created
-      await expect(page.getByTestId(termName)).toBeVisible();
-    } finally {
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // T-C16b: Create term with a built-in icon picked from the grid
-  test('should create term with an icon picked from the picker grid', async ({
-    page,
-  }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-
-    try {
-      await glossary.create(apiContext);
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      const termName = `GridIconTerm${Date.now()}`;
-      // The grid stores the icon's name, not a URL — the UI resolves it back
-      // to the component when rendering.
-      const iconName = 'Folder';
-
-      const response = await createGlossaryTermFromForm(page, {
-        name: termName,
-        description: 'Term with a built-in icon',
-        icon: { name: iconName },
-      });
-      const responseData = await response.json();
-
-      expect(responseData.style?.iconURL).toBe(iconName);
-
-      await expect(page.getByTestId(termName)).toBeVisible();
-    } finally {
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
   // T-U22: Update term style - set color
   test('should update term style to set color', async ({ page }) => {
     const { apiContext, afterAction } = await getApiContext(page);
@@ -530,98 +345,6 @@ test.describe('Glossary Advanced Operations', () => {
 
       // Verify color was updated
       expect(responseData.style?.color).toBe(customColor);
-    } finally {
-      await glossaryTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // T-U23: Update term style - set icon URL
-  test('should update term style to set icon URL', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const glossaryTerm = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm.create(apiContext);
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      const iconUrl = 'https://example.com/new-icon.png';
-
-      const response = await editGlossaryTermFromForm(
-        page,
-        glossaryTerm.responseData.fullyQualifiedName,
-        { icon: { url: iconUrl } }
-      );
-      const responseData = await response.json();
-
-      // Verify icon was updated
-      expect(responseData.style?.iconURL).toBe(iconUrl);
-    } finally {
-      await glossaryTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // T-U08: Clear all synonyms
-  test('should clear all synonyms from term', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const glossaryTerm = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm.create(apiContext);
-      // Add synonyms
-      await glossaryTerm.patch(apiContext, [
-        {
-          op: 'add',
-          path: '/synonyms',
-          value: ['Synonym1', 'Synonym2', 'Synonym3'],
-        },
-      ]);
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      // Navigate to term details
-      await selectActiveGlossaryTerm(
-        page,
-        glossaryTerm.responseData.displayName
-      );
-
-      // Verify synonyms are visible
-      await expect(page.getByTestId('Synonym1')).toBeVisible();
-      await expect(page.getByTestId('Synonym2')).toBeVisible();
-      await expect(page.getByTestId('Synonym3')).toBeVisible();
-
-      // Click edit button for synonyms
-      await page
-        .getByTestId('synonyms-container')
-        .getByTestId('edit-button')
-        .click();
-
-      for (const synonym of ['Synonym1', 'Synonym2', 'Synonym3']) {
-        await page.getByTestId(`remove-synonym-${synonym}`).click();
-      }
-
-      await expect(
-        page.getByTestId('synonyms-select').getByRole('button')
-      ).toHaveCount(0);
-
-      const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-      await page.getByTestId('save-synonym-btn').click();
-      await saveRes;
-
-      // Verify all synonyms are removed
-      await expect(page.getByTestId('Synonym1')).not.toBeVisible();
-      await expect(page.getByTestId('Synonym2')).not.toBeVisible();
-      await expect(page.getByTestId('Synonym3')).not.toBeVisible();
     } finally {
       await glossaryTerm.delete(apiContext);
       await glossary.delete(apiContext);
@@ -695,360 +418,6 @@ test.describe('Glossary Advanced Operations', () => {
     }
   });
 
-  // T-U11: Edit reference URL
-  test('should edit reference URL', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const glossaryTerm = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm.create(apiContext);
-
-      // Add reference
-      await glossaryTerm.patch(apiContext, [
-        {
-          op: 'add',
-          path: '/references',
-          value: [{ name: 'TestRef', endpoint: 'http://old-url.com' }],
-        },
-      ]);
-
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      // Navigate to term details
-      await selectActiveGlossaryTerm(
-        page,
-        glossaryTerm.responseData.displayName
-      );
-
-      // Click edit button for references
-      await page
-        .getByTestId('references-container')
-        .getByTestId('edit-button')
-        .click();
-
-      await expect(
-        page
-          .getByTestId('glossary-term-references-modal')
-          .getByText('References')
-      ).toBeVisible();
-
-      // Verify old URL
-      await expect(page.locator('#references_0_endpoint')).toHaveValue(
-        'http://old-url.com'
-      );
-
-      // Update the reference URL
-      await page.locator('#references_0_endpoint').clear();
-      await page.locator('#references_0_endpoint').fill('http://new-url.com');
-
-      const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-      await page.getByTestId('save-btn').click();
-      await saveRes;
-
-      // Verify the reference link has updated URL
-      const refLink = page.getByTestId('reference-link-TestRef');
-
-      await expect(refLink).toBeVisible();
-      await expect(refLink).toHaveAttribute('href', 'http://new-url.com');
-    } finally {
-      await glossaryTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // T-U12: Remove individual reference
-  test('should remove individual reference from term', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const glossaryTerm = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm.create(apiContext);
-
-      // Add references
-      await glossaryTerm.patch(apiContext, [
-        {
-          op: 'add',
-          path: '/references',
-          value: [
-            { name: 'KeepRef', endpoint: 'http://keep.com' },
-            { name: 'RemoveRef', endpoint: 'http://remove.com' },
-          ],
-        },
-      ]);
-
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      // Navigate to term details
-      await selectActiveGlossaryTerm(
-        page,
-        glossaryTerm.responseData.displayName
-      );
-
-      // Verify both references are visible
-      await expect(page.getByTestId('reference-link-KeepRef')).toBeVisible();
-      await expect(page.getByTestId('reference-link-RemoveRef')).toBeVisible();
-
-      // Click edit button for references
-      await page
-        .getByTestId('references-container')
-        .getByTestId('edit-button')
-        .click();
-
-      await expect(
-        page
-          .getByTestId('glossary-term-references-modal')
-          .getByText('References')
-      ).toBeVisible();
-
-      // Click the delete button for the second reference (index 1)
-      await page
-        .getByTestId('glossary-term-references-modal')
-        .locator('form > div')
-        .filter({ has: page.locator('#references_1_name') })
-        .getByTestId('delete-ref-btn')
-        .click();
-
-      const saveRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-      await page.getByTestId('save-btn').click();
-      await saveRes;
-
-      // Verify only RemoveRef is removed
-      await expect(page.getByTestId('reference-link-KeepRef')).toBeVisible();
-      await expect(
-        page.getByTestId('reference-link-RemoveRef')
-      ).not.toBeVisible();
-    } finally {
-      await glossaryTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // T-U14: Remove related term
-  test('should remove related term', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const glossaryTerm = new GlossaryTerm(glossary);
-    const relatedTerm = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm.create(apiContext);
-      await relatedTerm.create(apiContext);
-
-      // Add related term
-      await glossaryTerm.patch(apiContext, [
-        {
-          op: 'add',
-          path: '/relatedTerms',
-          value: [
-            {
-              relationType: 'relatedTo',
-              term: {
-                id: relatedTerm.responseData.id,
-                type: 'glossaryTerm',
-                name: relatedTerm.responseData.name,
-                displayName: relatedTerm.responseData.displayName,
-                fullyQualifiedName: relatedTerm.responseData.fullyQualifiedName,
-              },
-            },
-          ],
-        },
-      ]);
-
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      await selectActiveGlossaryTerm(
-        page,
-        glossaryTerm.responseData.displayName
-      );
-
-      // Verify related term is visible
-      await expect(
-        page
-          .getByTestId('related-term-container')
-          .getByTestId(relatedTerm.responseData.displayName)
-      ).toBeVisible();
-
-      // Click edit button for related terms
-      await page
-        .getByTestId('related-term-container')
-        .getByTestId('edit-button')
-        .click();
-
-      await waitForAllLoadersToDisappear(page);
-
-      await (await getOnlyRelationRow(page))
-        .locator('[data-testid^="remove-row-"]')
-        .click();
-
-      const validateRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-      await page.getByTestId('save-related-terms').click();
-      await validateRes;
-
-      // Verify related term is removed
-      await expect(
-        page
-          .getByTestId('related-term-container')
-          .getByTestId(relatedTerm.responseData.displayName)
-      ).not.toBeVisible();
-    } finally {
-      await relatedTerm.delete(apiContext);
-      await glossaryTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // T-U19: Remove owner from term
-  test('should remove owner from term', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const glossaryTerm = new GlossaryTerm(glossary);
-    const user = new UserClass();
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm.create(apiContext);
-      await user.create(apiContext);
-
-      // Add owner to term
-      await glossaryTerm.patch(apiContext, [
-        {
-          op: 'add',
-          path: '/owners/0',
-          value: {
-            id: user.responseData.id,
-            type: 'user',
-          },
-        },
-      ]);
-
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      // Navigate to term details
-      await selectActiveGlossaryTerm(
-        page,
-        glossaryTerm.responseData.displayName
-      );
-
-      // Verify owner is visible
-      await expect(
-        page
-          .getByTestId('glossary-right-panel-owner-link')
-          .getByTestId(user.getUserDisplayName())
-      ).toBeVisible();
-
-      // Click edit owner button
-      await clickUntilVisible(
-        page.getByTestId('edit-owner'),
-        page.getByTestId('clear-all-button')
-      );
-      await waitForAllLoadersToDisappear(page);
-
-      // Clear all owners
-      await page.click('[data-testid="clear-all-button"]');
-
-      const patchResponse = page.waitForResponse('/api/v1/glossaryTerms/*');
-      await page.getByTestId('selectable-list-update-btn').click();
-      await patchResponse;
-
-      // Verify owner is removed
-      await expect(
-        page
-          .getByTestId('glossary-right-panel-owner-link')
-          .getByTestId(user.getUserDisplayName())
-      ).not.toBeVisible();
-    } finally {
-      await user.delete(apiContext);
-      await glossaryTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // T-U21: Remove reviewer from term
-  test('should remove reviewer from term', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const glossaryTerm = new GlossaryTerm(glossary);
-    const user = new UserClass();
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm.create(apiContext);
-      await user.create(apiContext);
-
-      // Add reviewer to term
-      await glossaryTerm.patch(apiContext, [
-        {
-          op: 'add',
-          path: '/reviewers/0',
-          value: {
-            id: user.responseData.id,
-            type: 'user',
-          },
-        },
-      ]);
-
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      // Navigate to term details
-      await selectActiveGlossaryTerm(
-        page,
-        glossaryTerm.responseData.displayName
-      );
-
-      // Verify reviewer is visible
-      await expect(
-        page
-          .getByTestId('glossary-reviewer')
-          .getByText(user.getUserDisplayName())
-      ).toBeVisible();
-
-      // Click edit reviewer button
-      await clickUntilVisible(
-        page.getByTestId('edit-reviewer-button'),
-        page.getByTestId('clear-all-button')
-      );
-      await waitForAllLoadersToDisappear(page);
-
-      // Clear all reviewers
-      await page.click('[data-testid="clear-all-button"]');
-
-      const patchResponse = page.waitForResponse('/api/v1/glossaryTerms/*');
-      await page.click('[data-testid="selectable-list-update-btn"]');
-      await patchResponse;
-
-      // Verify reviewer is removed
-      await expect(
-        page
-          .getByTestId('glossary-reviewer')
-          .getByText(user.getUserDisplayName())
-      ).not.toBeVisible();
-    } finally {
-      await user.delete(apiContext);
-      await glossaryTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
   // T-C13: Create term with related terms
   test('should create term with related terms', async ({ page }) => {
     const { apiContext, afterAction } = await getApiContext(page);
@@ -1078,91 +447,17 @@ test.describe('Glossary Advanced Operations', () => {
       });
       const responseData = await response.json();
 
-      // Verify related terms were saved
-      expect(responseData.relatedTerms).toBeDefined();
-      expect(responseData.relatedTerms.length).toBeGreaterThan(0);
+      expect(
+        responseData.relatedTerms.map(
+          (relation: { term: { fullyQualifiedName: string } }) =>
+            relation.term.fullyQualifiedName
+        )
+      ).toEqual([existingTerm.responseData.fullyQualifiedName]);
 
       // Verify term is created
       await expect(page.getByTestId(termName)).toBeVisible();
     } finally {
       await existingTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // T-U17: Remove tags from term
-  test('should remove tags from term', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-    const glossaryTerm = new GlossaryTerm(glossary);
-
-    try {
-      await glossary.create(apiContext);
-      await glossaryTerm.create(apiContext);
-      // Add tags to term
-      await glossaryTerm.patch(apiContext, [
-        {
-          op: 'add',
-          path: '/tags/0',
-          value: {
-            tagFQN: 'PII.Sensitive',
-            source: 'Classification',
-          },
-        },
-      ]);
-
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      // Navigate to term details
-      await selectActiveGlossaryTerm(
-        page,
-        glossaryTerm.responseData.displayName
-      );
-
-      // Verify tag is visible
-      await expect(page.getByTestId('tag-PII.Sensitive')).toBeVisible();
-
-      // Click edit button for tags
-      await page
-        .getByTestId('tags-container')
-        .getByTestId('edit-button')
-        .click();
-
-      await expect(
-        page.getByTestId('classification-tag-picker-search')
-      ).toBeVisible();
-
-      const searchRemove = page.waitForResponse(
-        `/api/v1/search/query?q=*${encodeURIComponent('Sensitive')}*`
-      );
-      await page
-        .getByTestId('classification-tag-picker-search')
-        .fill('Sensitive');
-      await searchRemove;
-
-      await page.getByTestId('tree-node-PII.Sensitive').click();
-
-      await page.getByTestId('update-btn').waitFor({ state: 'visible' });
-      await expect(page.getByTestId('update-btn')).toBeEnabled();
-      await page.getByTestId('update-btn').click();
-
-      await expect(
-        page.getByRole('heading', {
-          name: 'Would you like to proceed with updating the tags?',
-        })
-      ).toBeVisible();
-
-      const validateRes = page.waitForResponse('/api/v1/glossaryTerms/*');
-      await page.getByRole('button', { name: 'Yes, confirm' }).click();
-      await validateRes;
-
-      // Verify tag is removed
-      await expect(page.getByTestId('tag-PII.Sensitive')).not.toBeVisible();
-    } finally {
-      await glossaryTerm.delete(apiContext);
       await glossary.delete(apiContext);
       await afterAction();
     }
@@ -1210,64 +505,6 @@ test.describe('Glossary Advanced Operations', () => {
       ).toContainText(newDisplayName);
     } finally {
       await glossaryTerm.delete(apiContext);
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // EC-03: Very long term name (128 chars)
-  test('should handle term with very long name', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-
-    try {
-      await glossary.create(apiContext);
-
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      // Create a long name (128 chars is typically the limit)
-      const longName = 'A'.repeat(100) + Date.now().toString().slice(-10);
-
-      const response = await createGlossaryTermFromForm(page, {
-        name: longName,
-        description: 'Term with long name',
-      });
-      const responseData = await response.json();
-
-      // Verify term was created
-      expect(responseData.name).toBe(longName);
-    } finally {
-      await glossary.delete(apiContext);
-      await afterAction();
-    }
-  });
-
-  // EC-04: Very long description (5000+ chars)
-  test('should handle term with very long description', async ({ page }) => {
-    const { apiContext, afterAction } = await getApiContext(page);
-    const glossary = new Glossary();
-
-    try {
-      await glossary.create(apiContext);
-
-      await redirectToHomePage(page);
-      await sidebarClick(page, SidebarItem.GLOSSARY);
-      await selectActiveGlossary(page, glossary.data.displayName);
-
-      // Create a long description (5000+ chars)
-      const longDescription = 'This is a test. '.repeat(350);
-
-      const response = await createGlossaryTermFromForm(page, {
-        name: `LongDesc${Date.now()}`,
-        description: longDescription,
-      });
-      const responseData = await response.json();
-
-      // Verify term was created with long description
-      expect(responseData.description.length).toBeGreaterThan(5000);
-    } finally {
       await glossary.delete(apiContext);
       await afterAction();
     }

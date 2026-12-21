@@ -977,7 +977,7 @@ export const getOnlyRelationRow = async (page: Page) => {
 };
 
 // Row ids are Date.now() values, so the added row is the one with a new id.
-export const addRelationRow = async (page: Page) => {
+const addRelationRow = async (page: Page) => {
   const rows = getRelationRows(page);
   const readIds = () =>
     rows.evaluateAll((nodes) =>
