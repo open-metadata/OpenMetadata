@@ -9,13 +9,16 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Consumer;
+import org.jdbi.v3.core.Handle;
+import org.jdbi.v3.core.statement.SqlStatement;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Execution;
-import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.bootstrap.TestSuiteBootstrap;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.TableTestFactory;
+import org.openmetadata.it.util.ScratchDatabase;
+import org.openmetadata.it.util.ScratchTables;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
@@ -36,19 +39,26 @@ import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.fluent.Databases;
 import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.migration.utils.v208.DataProductDomainContainmentRepair;
 
 /**
  * A data product moved to another domain before 1.12.12 / 1.13.1 kept its old domain in the
  * CONTAINS link the "Data Product Domain Validation" rule reads, so on 2.0 every edit to its assets
  * was rejected. The 2.0.8 migration rewrites CONTAINS to the domain the product shows.
+ *
+ * <p>The repair runs on a scratch database holding a copy of this test's own product and its
+ * relationship rows. Where the test then edits an asset through the API, the repaired containment
+ * of its own product is written back to the server first.
  */
-// Sequential: the repairAll test sweeps every data product, so it would repair the stale link the
-// other test plants before that test checks the rejection.
-@Execution(ExecutionMode.SAME_THREAD)
 @ExtendWith(TestNamespaceExtension.class)
 class DataProductDomainContainmentMigrationIT {
   private static final ObjectMapper MAPPER = new ObjectMapper();
+  private static final String PRODUCTS = "data_product_entity";
+  private static final String RELATIONSHIPS = "entity_relationship";
+  private static final String CONTAINMENT =
+      "FROM entity_relationship WHERE toId = :product AND fromEntity = 'domain' "
+          + "AND toEntity = 'dataProduct' AND relation = :relation";
   private static final String DOMAIN_RULE = "Data Product Domain Validation";
   private static final String TAG_ONLY_PATCH =
       "[{\"op\":\"add\",\"path\":\"/tags/0\",\"value\":{\"tagFQN\":\"PII.Sensitive\","
@@ -71,26 +81,33 @@ class DataProductDomainContainmentMigrationIT {
             "A product still containing its old domain rejects a tag-only edit of its asset");
     assertTrue(rejected.getMessage().contains(DOMAIN_RULE), rejected.getMessage());
 
-    assertEquals(1, repair(product));
-    assertEquals(Set.of(newDomain.getId().toString()), containedDomains(product.getId()));
+    withCopyOf(
+        product,
+        scratch -> {
+          assertEquals(1, repair(scratch, product));
+          assertEquals(Set.of(newDomain.getId().toString()), containedDomains(scratch, product));
+          assertEquals(
+              0, repair(scratch, product), "A repaired product needs nothing on a second run");
+          writeBackContainment(scratch, product);
+        });
     Table updated = patchTags(table);
     assertTrue(
         updated.getTags().stream().map(TagLabel::getTagFQN).anyMatch("PII.Sensitive"::equals));
-    assertEquals(0, repair(product), "A repaired product needs nothing on a second run");
   }
 
   @Test
   void migrationRevivesSoftDeletedContainmentOfTheShownDomain(TestNamespace ns) {
     Domain domain = createDomain(ns, "containment_revive");
     DataProduct product = createDataProduct(ns, domain);
-    softDeleteContainment(product.getId(), domain.getId());
 
-    TestSuiteBootstrap.getJdbi()
-        .useHandle(
-            handle ->
-                DataProductDomainContainmentRepair.repairAll(handle, Entity.getCollectionDAO()));
-
-    assertEquals(Set.of(domain.getId().toString()), containedDomains(product.getId()));
+    withCopyOf(
+        product,
+        scratch -> {
+          softDeleteContainment(scratch, product.getId(), domain.getId());
+          DataProductDomainContainmentRepair.repairAll(
+              scratch, scratch.attach(CollectionDAO.class));
+          assertEquals(Set.of(domain.getId().toString()), containedDomains(scratch, product));
+        });
   }
 
   @Test
@@ -98,8 +115,12 @@ class DataProductDomainContainmentMigrationIT {
     Domain domain = createDomain(ns, "containment_match");
     DataProduct product = createDataProduct(ns, domain);
 
-    assertEquals(0, repair(product));
-    assertEquals(Set.of(domain.getId().toString()), containedDomains(product.getId()));
+    withCopyOf(
+        product,
+        scratch -> {
+          assertEquals(0, repair(scratch, product));
+          assertEquals(Set.of(domain.getId().toString()), containedDomains(scratch, product));
+        });
   }
 
   private static Domain createDomain(TestNamespace ns, String suffix) {
@@ -167,40 +188,69 @@ class DataProductDomainContainmentMigrationIT {
                     .execute());
   }
 
-  private static int repair(DataProduct product) {
-    return DataProductDomainContainmentRepair.repair(
-        Entity.getCollectionDAO().relationshipDAO(), List.of(product.getId().toString()));
+  /** A scratch database holding the product's row and every relationship row pointing at it. */
+  private static void withCopyOf(DataProduct product, Consumer<Handle> body) {
+    List<String> id = List.of(product.getId().toString());
+    ScratchDatabase.withDatabase(
+        scratch -> {
+          ScratchTables.create(scratch, PRODUCTS, RELATIONSHIPS);
+          ScratchTables.copyRows(scratch, PRODUCTS, "id", id);
+          ScratchTables.copyRows(scratch, RELATIONSHIPS, "toId", id);
+          body.accept(scratch);
+        });
   }
 
-  private static void softDeleteContainment(UUID productId, UUID domainId) {
+  private static int repair(Handle scratch, DataProduct product) {
+    return DataProductDomainContainmentRepair.repair(
+        scratch.attach(CollectionDAO.class).relationshipDAO(), List.of(product.getId().toString()));
+  }
+
+  // R2a interim: the repaired CONTAINS rows of this test's own product replace the server's.
+  private static void writeBackContainment(Handle scratch, DataProduct product) {
+    Set<String> repaired = containedDomains(scratch, product);
     TestSuiteBootstrap.getJdbi()
         .useHandle(
-            handle ->
-                handle
-                    .createUpdate(
-                        "UPDATE entity_relationship SET deleted = TRUE WHERE toId = :product "
-                            + "AND fromId = :domain AND fromEntity = 'domain' "
-                            + "AND toEntity = 'dataProduct' AND relation = :relation")
-                    .bind("product", productId.toString())
-                    .bind("domain", domainId.toString())
-                    .bind("relation", Relationship.CONTAINS.ordinal())
-                    .execute());
+            shared -> {
+              containment(shared.createUpdate("DELETE " + CONTAINMENT), product).execute();
+              repaired.forEach(
+                  domainId ->
+                      shared
+                          .attach(CollectionDAO.class)
+                          .relationshipDAO()
+                          .insert(
+                              UUID.fromString(domainId),
+                              product.getId(),
+                              Entity.DOMAIN,
+                              Entity.DATA_PRODUCT,
+                              Relationship.CONTAINS.ordinal()));
+            });
   }
 
-  private static Set<String> containedDomains(UUID productId) {
+  private static void softDeleteContainment(Handle scratch, UUID productId, UUID domainId) {
+    scratch
+        .createUpdate(
+            "UPDATE entity_relationship SET deleted = TRUE WHERE toId = :product "
+                + "AND fromId = :domain AND fromEntity = 'domain' "
+                + "AND toEntity = 'dataProduct' AND relation = :relation")
+        .bind("product", productId.toString())
+        .bind("domain", domainId.toString())
+        .bind("relation", Relationship.CONTAINS.ordinal())
+        .execute();
+  }
+
+  private static Set<String> containedDomains(Handle scratch, DataProduct product) {
     return Set.copyOf(
-        TestSuiteBootstrap.getJdbi()
-            .withHandle(
-                handle ->
-                    handle
-                        .createQuery(
-                            "SELECT fromId FROM entity_relationship WHERE toId = :product "
-                                + "AND fromEntity = 'domain' AND toEntity = 'dataProduct' "
-                                + "AND relation = :relation AND deleted = FALSE")
-                        .bind("product", productId.toString())
-                        .bind("relation", Relationship.CONTAINS.ordinal())
-                        .mapTo(String.class)
-                        .list()));
+        containment(
+                scratch.createQuery("SELECT fromId " + CONTAINMENT + " AND deleted = FALSE"),
+                product)
+            .mapTo(String.class)
+            .list());
+  }
+
+  private static <T extends SqlStatement<T>> T containment(T statement, DataProduct product) {
+    return statement
+        .bind("product", product.getId().toString())
+        .bind("relation", Relationship.CONTAINS.ordinal());
   }
 
   private static Table patchTags(Table table) throws Exception {
