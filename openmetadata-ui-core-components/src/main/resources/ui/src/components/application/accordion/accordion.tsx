@@ -57,6 +57,12 @@ export interface AccordionHeaderProps extends AriaButtonProps {
    * Defaults to true.
    */
   showChevron?: boolean;
+  /**
+   * Controls shown at the right of the header, before the chevron. They render
+   * beside the trigger rather than inside it, because a button inside the
+   * trigger button is invalid HTML and is announced as part of its name.
+   */
+  actions?: ReactNode;
 }
 
 export interface AccordionPanelProps extends AriaDisclosurePanelProps {
@@ -144,10 +150,17 @@ export const AccordionHeader = ({
   children,
   className,
   showChevron = true,
+  actions,
   ...props
 }: AccordionHeaderProps) => {
-  return (
-    <AriaHeading className="tw:m-0">
+  // With actions, the header is a grid: the trigger spans every column as a subgrid, so the
+  // title stays in its own track and never runs under the actions in the middle column.
+  const layout = actions
+    ? 'tw:col-span-full tw:row-start-1 tw:grid tw:grid-cols-subgrid'
+    : 'tw:flex tw:justify-between';
+
+  const header = (
+    <AriaHeading className={cx('tw:m-0', actions && layout)}>
       <AriaButton
         slot="trigger"
         {...props}
@@ -155,7 +168,8 @@ export const AccordionHeader = ({
           cx(
             // `outline-hidden` removed: the outline now draws the focus indicator (it
             // replaced a ring, which WebKit does not pixel-snap).
-            'tw:flex tw:w-full tw:cursor-pointer tw:items-center tw:justify-between tw:gap-3 tw:px-6 tw:py-4 tw:text-left tw:transition tw:duration-200 tw:ease-in-out',
+            'tw:w-full tw:cursor-pointer tw:items-center tw:gap-3 tw:px-6 tw:py-4 tw:text-left tw:transition tw:duration-200 tw:ease-in-out',
+            layout,
             'tw:text-sm tw:font-semibold tw:text-primary',
             'tw:hover:bg-primary_hover',
             state.isFocusVisible &&
@@ -164,19 +178,41 @@ export const AccordionHeader = ({
             typeof className === 'function' ? className(state) : className
           )
         }>
-        {showChevron ? (
+        {showChevron || actions ? (
           <>
-            <span className="tw:grow">{children}</span>
-            <ChevronDown
-              aria-hidden="true"
-              className="tw:size-5 tw:shrink-0 tw:text-fg-quaternary tw:transition-transform tw:duration-200 tw:ease-in-out tw:group-data-expanded/item:rotate-180"
-            />
+            <span className="tw:min-w-0 tw:grow">{children}</span>
+            {showChevron && (
+              <ChevronDown
+                aria-hidden="true"
+                className="tw:col-start-3 tw:size-5 tw:shrink-0 tw:text-fg-quaternary tw:transition-transform tw:duration-200 tw:ease-in-out tw:group-data-expanded/item:rotate-180"
+              />
+            )}
           </>
         ) : (
           children
         )}
       </AriaButton>
     </AriaHeading>
+  );
+
+  // The wrapper renders even without actions, so actions that come and go (e.g. hidden while
+  // collapsed) never remount the trigger and drop keyboard focus.
+  return (
+    <div
+      className={cx(
+        actions && 'tw:grid tw:gap-x-3',
+        actions &&
+          (showChevron
+            ? 'tw:grid-cols-[minmax(0,1fr)_auto_auto]'
+            : 'tw:grid-cols-[minmax(0,1fr)_auto]')
+      )}>
+      {header}
+      {actions && (
+        <div className="tw:relative tw:z-10 tw:col-start-2 tw:row-start-1 tw:flex tw:items-center">
+          {actions}
+        </div>
+      )}
+    </div>
   );
 };
 

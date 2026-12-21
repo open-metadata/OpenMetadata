@@ -50,6 +50,7 @@
         },
         "prohibitedPractices": {
           "type": "object",
+          "unevaluatedProperties": false,
           "description": "Article 5 prohibited AI practices assessment",
           "properties": {
             "subliminalManipulativeTechniques": {
@@ -88,6 +89,7 @@
         },
         "highRiskSystems": {
           "type": "object",
+          "unevaluatedProperties": false,
           "description": "Article 6 high-risk AI systems assessment",
           "properties": {
             "criticalInfrastructure": {
@@ -153,6 +155,7 @@
         },
         "transparencyObligations": {
           "type": "object",
+          "unevaluatedProperties": false,
           "description": "Article 50 transparency obligations",
           "properties": {
             "usersInformed": {

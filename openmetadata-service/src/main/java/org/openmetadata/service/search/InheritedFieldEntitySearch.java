@@ -18,9 +18,11 @@ import static org.openmetadata.service.search.SearchConstants.DEFAULT_SORT_ORDER
 import static org.openmetadata.service.search.SearchConstants.GLOSSARY_ASSET_SORT_FIELD;
 import static org.openmetadata.service.search.SearchConstants.GLOSSARY_ASSET_SORT_ORDER;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 import java.util.function.Supplier;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -29,6 +31,10 @@ public interface InheritedFieldEntitySearch {
 
   InheritedFieldResult getEntitiesForField(
       InheritedFieldQuery query, Supplier<InheritedFieldResult> fallback);
+
+  /** Visits the entire result set in bounded pages, propagating search failures to the caller. */
+  void forEachEntityPage(InheritedFieldQuery query, Consumer<List<EntityReference>> visit)
+      throws IOException;
 
   Integer getCountForField(InheritedFieldQuery query, Supplier<Integer> fallback);
 

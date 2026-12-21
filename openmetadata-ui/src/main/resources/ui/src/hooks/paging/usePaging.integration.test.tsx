@@ -13,7 +13,9 @@
 import { act, renderHook } from '@testing-library/react';
 import { ReactNode, useEffect } from 'react';
 import { MemoryRouter, useLocation } from 'react-router-dom';
+import { APPLICATIONS_PAGE_SIZE_OPTIONS } from '../../constants/constants';
 import { RouteVisibilityProvider } from '../../context/RouteVisibilityProvider/RouteVisibilityProvider';
+import { CursorType } from '../../enums/pagination.enum';
 import { usePersistentStorage } from '../currentUserStore/useCurrentUserStore';
 import { usePaging } from './usePaging';
 
@@ -79,6 +81,32 @@ describe('usePaging (integration)', () => {
     act(() => initialHandlePageChange((page) => page + 1));
 
     expect(result.current.currentPage).toBe(4);
+  });
+
+  it('keeps a single-option view at that size without saving it on page change', () => {
+    usePersistentStorage
+      .getState()
+      .setUserPreference('paging-user', { globalGridPageSize: 12 });
+    const { result } = renderHook(
+      () => usePaging(undefined, APPLICATIONS_PAGE_SIZE_OPTIONS),
+      { wrapper: wrapperAt('/settings/apps') }
+    );
+
+    expect(result.current.pageSize).toBe(48);
+
+    act(() =>
+      result.current.handlePageChange(2, {
+        cursorType: CursorType.AFTER,
+        cursorValue: 'cursor',
+      })
+    );
+
+    expect(result.current.currentPage).toBe(2);
+    expect(result.current.pageSize).toBe(48);
+    expect(
+      usePersistentStorage.getState().preferences['paging-user']
+        .globalGridPageSize
+    ).toBe(12);
   });
 
   it('saves a grid size to the grid preference, leaving the list one alone', () => {

@@ -13,11 +13,14 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
 import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.util.EntityValidation;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.UpdateType;
@@ -91,6 +94,27 @@ public class DatabaseResourceIT extends BaseEntityIT<Database, CreateDatabase> {
     supportsDataContract = true;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("DatabaseResourceIT");
+  private static volatile DatabaseService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = DatabaseServiceTestFactory.createPostgres(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    sharedService = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private DatabaseService resolveService(TestNamespace ns) {
+    DatabaseService service = sharedService;
+    return service != null && ns.belongsTo(DatabaseResourceIT.class)
+        ? service
+        : DatabaseServiceTestFactory.createPostgres(ns);
+  }
+
   // Store last created database for import/export tests
   private Database lastCreatedDatabase;
 
@@ -100,26 +124,18 @@ public class DatabaseResourceIT extends BaseEntityIT<Database, CreateDatabase> {
 
   @Override
   protected CreateDatabase createMinimalRequest(TestNamespace ns) {
-    // Database requires a database service as parent
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-
     CreateDatabase request = new CreateDatabase();
     request.setName(ns.prefix("db"));
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setDescription("Test database created by integration test");
     return request;
   }
 
   @Override
   protected CreateDatabase createRequest(String name, TestNamespace ns) {
-    // Note: This creates a new service each time, which means duplicate detection
-    // only applies within the same service. For cross-service duplicates,
-    // the test would need to be customized.
-    DatabaseService service = DatabaseServiceTestFactory.createPostgres(ns);
-
     CreateDatabase request = new CreateDatabase();
     request.setName(name);
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     return request;
   }
 

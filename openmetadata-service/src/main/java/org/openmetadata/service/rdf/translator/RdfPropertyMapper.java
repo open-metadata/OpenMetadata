@@ -4,6 +4,7 @@ import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import java.net.URI;
@@ -24,6 +25,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.jena.datatypes.xsd.XSDDatatype;
+import org.apache.jena.rdf.model.Literal;
 import org.apache.jena.rdf.model.Model;
 import org.apache.jena.rdf.model.Property;
 import org.apache.jena.rdf.model.RDFNode;
@@ -34,6 +36,7 @@ import org.apache.jena.vocabulary.RDFS;
 import org.apache.jena.vocabulary.SKOS;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.ServiceEntityInterface;
+import org.openmetadata.schema.entity.ai.AISkill;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfOwnedResources;
 import org.openmetadata.service.rdf.RdfUtils;
@@ -89,6 +92,17 @@ public class RdfPropertyMapper {
           "sourceConfig",
           "openMetadataServerConnection",
           "authenticationMechanism");
+  // History embeds package content. The relationship writer projects skill links as edges;
+  // an opaque JSON literal containing the entire reference list would bypass target visibility.
+  private static final Set<String> SKILL_NON_GRAPH_PROPERTIES =
+      Set.of(
+          "instructions",
+          "files",
+          "changeDescription",
+          "incrementalChangeDescription",
+          "usedByAgents",
+          "dataSources");
+
   private static final Set<String> NON_GRAPH_PROPERTIES =
       Stream.concat(
               Stream.of(
@@ -280,8 +294,19 @@ public class RdfPropertyMapper {
     mapDocumentToRdf(entity, entityJson, labels, entityResource, model);
   }
 
-  JsonNode document(EntityInterface<?> entity) {
-    return objectMapper.valueToTree(entity);
+  ObjectNode document(EntityInterface<?> entity) {
+    final ObjectNode document = objectMapper.valueToTree(entity);
+    document.remove(CREDENTIAL_PROPERTIES);
+    if (entity instanceof AISkill
+        || Entity.AI_SKILL.equals(entity.getEntityReference().getType())) {
+      document.remove(SKILL_NON_GRAPH_PROPERTIES);
+    }
+    return document;
+  }
+
+  public static boolean isIndexableEntityField(String entityType, String fieldName) {
+    return isIndexableEntityField(fieldName)
+        && !(Entity.AI_SKILL.equals(entityType) && SKILL_NON_GRAPH_PROPERTIES.contains(fieldName));
   }
 
   /**
@@ -350,7 +375,11 @@ public class RdfPropertyMapper {
         .ifPresent(
             constraints ->
                 keyMapper.emitDeclared(
-                    constraints, entity.getFullyQualifiedName(), entityResource, model));
+                    entityJson,
+                    constraints,
+                    entity.getFullyQualifiedName(),
+                    entityResource,
+                    model));
     RdfJsonNode.object(entityJson, "profile")
         .ifPresent(profile -> RdfQualityMapper.emitTableProfile(profile, entityResource, model));
     RdfJsonNode.object(entityJson, "pipelineStatus")
@@ -863,12 +892,8 @@ public class RdfPropertyMapper {
    * last accessed before date X" or "Find entities created by user Y"
    */
   private void addLifeCycle(JsonNode lifeCycle, Resource entityResource, Model model) {
-    if (lifeCycle == null || lifeCycle.isNull()) {
-      return;
-    }
-
     // Create a resource for lifecycle
-    String lifeCycleUri = baseUri + "lifecycle/" + entityResource.getLocalName();
+    String lifeCycleUri = baseUri + "lifecycle/" + entityId(entityResource);
     Resource lifeCycleNode = model.createResource(lifeCycleUri);
 
     // Link entity to lifecycle
@@ -879,19 +904,16 @@ public class RdfPropertyMapper {
     lifeCycleNode.addProperty(RDF.type, model.createResource(OM_NS + "LifeCycle"));
 
     // Add created access details
-    if (lifeCycle.has("created")) {
-      addAccessDetails(lifeCycle.get("created"), lifeCycleNode, "lifecycleCreated", model);
-    }
+    RdfJsonNode.object(lifeCycle, "created")
+        .ifPresent(details -> addAccessDetails(details, lifeCycleNode, "lifecycleCreated", model));
 
     // Add updated access details
-    if (lifeCycle.has("updated")) {
-      addAccessDetails(lifeCycle.get("updated"), lifeCycleNode, "lifecycleUpdated", model);
-    }
+    RdfJsonNode.object(lifeCycle, "updated")
+        .ifPresent(details -> addAccessDetails(details, lifeCycleNode, "lifecycleUpdated", model));
 
     // Add accessed details
-    if (lifeCycle.has("accessed")) {
-      addAccessDetails(lifeCycle.get("accessed"), lifeCycleNode, "lifecycleAccessed", model);
-    }
+    RdfJsonNode.object(lifeCycle, "accessed")
+        .ifPresent(details -> addAccessDetails(details, lifeCycleNode, "lifecycleAccessed", model));
   }
 
   /**
@@ -899,10 +921,6 @@ public class RdfPropertyMapper {
    */
   private void addAccessDetails(
       JsonNode accessDetails, Resource lifeCycleNode, String propertyName, Model model) {
-    if (accessDetails == null || accessDetails.isNull()) {
-      return;
-    }
-
     // Create access details node
     String accessUri = lifeCycleNode.getURI() + "/" + propertyName;
     Resource accessNode = model.createResource(accessUri);
@@ -918,8 +936,7 @@ public class RdfPropertyMapper {
     if (accessDetails.has("timestamp")) {
       accessNode.addProperty(
           model.createProperty(OM_NS, "accessTimestamp"),
-          model.createTypedLiteral(
-              accessDetails.get("timestamp").asText(), XSDDatatype.XSDdateTime));
+          RdfJsonNode.epochDateTime(accessDetails.get("timestamp")));
     }
 
     // Add accessedBy (user reference)
@@ -1137,10 +1154,6 @@ public class RdfPropertyMapper {
    */
   private void addLineageDetails(
       JsonNode details, Resource fromEntity, Resource toEntity, Model model) {
-    if (details == null || details.isNull()) {
-      return;
-    }
-
     // Create a lineage details resource
     String detailsUri =
         baseUri
@@ -1201,12 +1214,12 @@ public class RdfPropertyMapper {
     if (details.has("createdAt") && !details.get("createdAt").isNull()) {
       detailsResource.addProperty(
           model.createProperty(DCT_NS, "created"),
-          model.createTypedLiteral(details.get("createdAt").asText(), XSDDatatype.XSDdateTime));
+          RdfJsonNode.epochDateTime(details.get("createdAt")));
     }
     if (details.has("updatedAt") && !details.get("updatedAt").isNull()) {
       detailsResource.addProperty(
           model.createProperty(DCT_NS, "modified"),
-          model.createTypedLiteral(details.get("updatedAt").asText(), XSDDatatype.XSDdateTime));
+          RdfJsonNode.epochDateTime(details.get("updatedAt")));
     }
 
     // Add creator/updater
@@ -1505,11 +1518,18 @@ public class RdfPropertyMapper {
         if (XSDDatatype.XSDstring.equals(datatype) && literal.isBlank()) {
           return;
         }
-        resource.addProperty(property, model.createTypedLiteral(literal, datatype));
+        resource.addProperty(property, typedLiteral(value, datatype, model));
       }
     } else {
       addSimpleProperty(resource, propertyId, value, model);
     }
+  }
+
+  // Entity times such as updatedAt are epoch millis; written as text they are not valid dates.
+  private static Literal typedLiteral(JsonNode value, XSDDatatype datatype, Model model) {
+    return XSDDatatype.XSDdateTime.equals(datatype) && value.isNumber()
+        ? RdfJsonNode.epochDateTime(value)
+        : model.createTypedLiteral(value.asText(), datatype);
   }
 
   private void addNumericProperty(

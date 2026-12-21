@@ -61,12 +61,15 @@ import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 import org.openmetadata.schema.entity.data.Glossary;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.domains.Domain;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.governance.changeRequest.ReviewPolicy;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
+import org.openmetadata.schema.governance.workflows.elements.nodes.userTask.LifecycleMove;
 import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.DataAccessRequestPayload;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.FieldChange;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TaskCategory;
@@ -901,6 +904,102 @@ class CreateTaskTest {
     assertNull(CreateTask.parseMillisFromIso8601Duration("garbage", null));
   }
 
+  @Test
+  void priorApprovalPayloadBelongsToTheExactAsset() {
+    final var repository = Mockito.mock(TaskRepository.class);
+    final UUID workflow = UUID.randomUUID();
+    final var target =
+        new EntityReference()
+            .withType(Entity.PROMPT_TEMPLATE)
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("shared");
+    final var replaced =
+        new EntityReference().withType(Entity.PROMPT_TEMPLATE).withId(UUID.randomUUID());
+    final var differentType =
+        new EntityReference().withType(Entity.AI_SKILL).withId(target.getId());
+    when(repository.listNonTerminalTasksByEntityAndCategory("shared", TaskCategory.Approval))
+        .thenReturn(
+            List.of(
+                approvalWithPayload(differentType, workflow, "other type"),
+                approvalWithPayload(replaced, workflow, "replaced asset"),
+                approvalWithPayload(target, workflow, "current asset")));
+
+    List<Task> priors =
+        CreateTask.findPriorOpenApprovals(repository, target, workflow, UUID.randomUUID(), null);
+    assertEquals(List.of("current asset"), priors.stream().map(Task::getPayload).toList());
+  }
+
+  private static Task approvalWithPayload(EntityReference about, UUID workflow, String payload) {
+    return new Task()
+        .withAbout(about)
+        .withWorkflowDefinitionId(workflow)
+        .withWorkflowInstanceId(UUID.randomUUID())
+        .withStatus(TaskEntityStatus.Open)
+        .withPayload(payload);
+  }
+
+  // ---- decidesSameMove / withCurrentStage ----
+
+  @Test
+  void aLifecycleApprovalReplacesOnlyAnEarlierApprovalOfTheSameMove() {
+    LifecycleMove onboarding =
+        new LifecycleMove()
+            .withStage(EntityStatus.IN_REVIEW)
+            .withTargetStage(EntityStatus.APPROVED);
+    LifecycleMove deprecate =
+        new LifecycleMove()
+            .withStage(EntityStatus.IN_REVIEW)
+            .withTargetStage(EntityStatus.DEPRECATED);
+    Task priorOnboarding =
+        new Task().withPayload(Map.of(CreateTask.LIFECYCLE_MOVE_KEY, onboarding));
+
+    assertTrue(CreateTask.decidesSameMove(priorOnboarding, onboarding));
+    assertFalse(CreateTask.decidesSameMove(priorOnboarding, deprecate));
+  }
+
+  @Test
+  void anApprovalAskedFromAnEarlierStageIsReplacedByTheSameMoveFromTheStageNow() {
+    LifecycleMove fromDraft =
+        new LifecycleMove().withStage(EntityStatus.DRAFT).withTargetStage(EntityStatus.DEPRECATED);
+    LifecycleMove fromReview =
+        new LifecycleMove()
+            .withStage(EntityStatus.IN_REVIEW)
+            .withTargetStage(EntityStatus.DEPRECATED);
+    Task priorFromDraft = new Task().withPayload(Map.of(CreateTask.LIFECYCLE_MOVE_KEY, fromDraft));
+
+    assertTrue(CreateTask.decidesSameMove(priorFromDraft, fromReview));
+  }
+
+  @Test
+  void anEarlierApprovalThatGatesNoMoveIsStillReplaced() {
+    LifecycleMove deprecate =
+        new LifecycleMove()
+            .withStage(EntityStatus.IN_REVIEW)
+            .withTargetStage(EntityStatus.DEPRECATED);
+
+    assertTrue(CreateTask.decidesSameMove(new Task().withPayload(Map.of()), deprecate));
+    assertTrue(CreateTask.decidesSameMove(new Task(), deprecate));
+  }
+
+  @Test
+  void anApprovalThatGatesNoMoveReplacesAnyEarlierOneAsBefore() {
+    assertTrue(CreateTask.decidesSameMove(new Task().withPayload(Map.of()), null));
+  }
+
+  @Test
+  void aMoveFromAnyStageNamesTheStageTheAssetIsIn() {
+    LifecycleMove fromAnyStage = new LifecycleMove().withTargetStage(EntityStatus.DEPRECATED);
+    Domain domain = new Domain().withEntityStatus(EntityStatus.APPROVED);
+
+    LifecycleMove resolved = CreateTask.withCurrentStage(fromAnyStage, domain);
+
+    assertEquals(EntityStatus.APPROVED, resolved.getStage());
+    assertEquals(EntityStatus.DEPRECATED, resolved.getTargetStage());
+    LifecycleMove fixed =
+        new LifecycleMove().withStage(EntityStatus.DRAFT).withTargetStage(EntityStatus.IN_REVIEW);
+    assertSame(fixed, CreateTask.withCurrentStage(fixed, domain));
+  }
+
   // ---- isSupersedablePriorApprovalTask ----
 
   @Test
@@ -1277,6 +1376,7 @@ class CreateTaskTest {
     UUID workflowDefinitionId = UUID.randomUUID();
     Task prior = openApprovalOf(workflowDefinitionId);
     Task cancelled = openApprovalOf(workflowDefinitionId).withId(prior.getId());
+    cancelled.setWorkflowInstanceId(prior.getWorkflowInstanceId());
     cancelled.setStatus(TaskEntityStatus.Cancelled);
     TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
     when(taskRepository.listNonTerminalTasksByEntityAndCategory("glossary", TaskCategory.Approval))
@@ -1351,9 +1451,16 @@ class CreateTaskTest {
     }
   }
 
+  private static final EntityReference REVIEW_TARGET =
+      new EntityReference()
+          .withType(Entity.GLOSSARY)
+          .withId(UUID.randomUUID())
+          .withFullyQualifiedName("glossary");
+
   private static Task openApprovalOf(UUID workflowDefinitionId) {
     return new Task()
         .withId(UUID.randomUUID())
+        .withAbout(REVIEW_TARGET)
         .withStatus(TaskEntityStatus.Open)
         .withWorkflowDefinitionId(workflowDefinitionId)
         .withWorkflowInstanceId(UUID.randomUUID());
@@ -1366,11 +1473,9 @@ class CreateTaskTest {
         .supersedePriorApprovalTask(
             delegateTask,
             taskRepository,
-            new Glossary().withFullyQualifiedName("glossary"),
-            TaskCategory.Approval,
-            workflowDefinitionId,
-            UUID.randomUUID(),
-            "karan");
+            openApprovalOf(workflowDefinitionId)
+                .withCategory(TaskCategory.Approval)
+                .withUpdatedBy("karan"));
   }
 
   private static void supersedeFor(DelegateTask delegateTask, TaskRepository taskRepository) {
@@ -1378,11 +1483,16 @@ class CreateTaskTest {
         .supersedePriorApprovalTask(
             delegateTask,
             taskRepository,
-            new Glossary().withFullyQualifiedName("glossary"),
-            TaskCategory.Approval,
-            UUID.randomUUID(),
-            UUID.randomUUID(),
-            "karan");
+            new Task()
+                .withAbout(
+                    new EntityReference()
+                        .withType(Entity.GLOSSARY)
+                        .withId(UUID.randomUUID())
+                        .withFullyQualifiedName("glossary"))
+                .withCategory(TaskCategory.Approval)
+                .withWorkflowDefinitionId(UUID.randomUUID())
+                .withWorkflowInstanceId(UUID.randomUUID())
+                .withUpdatedBy("karan"));
   }
 
   @Test
@@ -1502,19 +1612,20 @@ class CreateTaskTest {
   @Test
   void testPriorOpenApprovalsAreListedOldestFirst() {
     UUID workflowDefinitionId = UUID.randomUUID();
-    Task newer = openApproval(workflowDefinitionId, 2_000L);
-    Task older = openApproval(workflowDefinitionId, 1_000L);
+    EntityReference about =
+        new EntityReference()
+            .withType(Entity.GLOSSARY)
+            .withId(UUID.randomUUID())
+            .withFullyQualifiedName("glossary");
+    Task newer = openApproval(workflowDefinitionId, 2_000L).withAbout(about);
+    Task older = openApproval(workflowDefinitionId, 1_000L).withAbout(about);
     TaskRepository taskRepository = Mockito.mock(TaskRepository.class);
     when(taskRepository.listNonTerminalTasksByEntityAndCategory("glossary", TaskCategory.Approval))
         .thenReturn(List.of(newer, older));
 
     List<Task> priors =
         CreateTask.findPriorOpenApprovals(
-            taskRepository,
-            new Glossary().withFullyQualifiedName("glossary"),
-            workflowDefinitionId,
-            UUID.randomUUID(),
-            null);
+            taskRepository, about, workflowDefinitionId, UUID.randomUUID(), null);
 
     assertEquals(List.of(older.getId(), newer.getId()), priors.stream().map(Task::getId).toList());
   }
@@ -1715,6 +1826,7 @@ class CreateTaskTest {
   private static Task openApproval(UUID workflowDefinitionId, long createdAt) {
     return new Task()
         .withId(UUID.randomUUID())
+        .withAbout(REVIEW_TARGET)
         .withStatus(TaskEntityStatus.Open)
         .withWorkflowDefinitionId(workflowDefinitionId)
         .withWorkflowInstanceId(UUID.randomUUID())

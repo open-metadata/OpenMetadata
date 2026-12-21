@@ -249,13 +249,13 @@ public class LineageUtil {
   private static void removeLineageFromSearchNow(EntityReference from, EntityReference to) {
     String uniqueValue = getDocumentUniqueId(from, to);
     SearchRepository searchRepository = Entity.getSearchRepository();
-    String indexName =
-        searchRepository.getWriteIndexName(searchRepository.getIndexMapping(to.getType()));
+    List<String> indexNames =
+        searchRepository.getWriteIndexNames(searchRepository.getIndexMapping(to.getType()));
     try {
       searchRepository
           .getSearchClient()
           .updateChildren(
-              List.of(indexName),
+              indexNames,
               UPSTREAM_LINEAGE_DOC_UNIQUE_ID,
               List.of(uniqueValue),
               new ImmutablePair<>(
@@ -459,17 +459,19 @@ public class LineageUtil {
       EntityReference fromEntity, EntityReference toEntity, LineageDetails lineageDetails) {
     IndexMapping destinationIndexMapping =
         Entity.getSearchRepository().getIndexMapping(toEntity.getType());
-    // Route to the staged rebuild index when a reindex is in flight so lineage edges written
-    // mid-reindex survive the final alias swap instead of being dropped with the old index.
-    String destinationIndexName =
-        Entity.getSearchRepository().getWriteIndexName(destinationIndexMapping);
+    // Written to the staged rebuild index too when a reindex is in flight, so the edge survives the
+    // alias swap and stays searchable meanwhile.
+    List<String> destinationIndexNames =
+        Entity.getSearchRepository().getWriteIndexNames(destinationIndexMapping);
     // For lineage from -> to (not stored) since the doc itself is the toEntity
     EsLineageData lineageData =
         buildEntityLineageData(fromEntity, toEntity, lineageDetails).withToEntity(null);
     Pair<String, String> to = new ImmutablePair<>("_id", toEntity.getId().toString());
-    Entity.getSearchRepository()
-        .getSearchClient()
-        .updateLineage(destinationIndexName, to, lineageData);
+    for (String destinationIndexName : destinationIndexNames) {
+      Entity.getSearchRepository()
+          .getSearchClient()
+          .updateLineage(destinationIndexName, to, lineageData);
+    }
   }
 
   /**
