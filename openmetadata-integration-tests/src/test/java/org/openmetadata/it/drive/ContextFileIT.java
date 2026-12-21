@@ -1001,6 +1001,18 @@ class ContextFileIT {
     }
   }
 
+  @Test
+  void testTheDocumentListingBoundsItsLimit(TestNamespace ns) throws Exception {
+    CursorFixture fixture = cursorFixture(ns, "vis hid vis");
+    for (String order : List.of("", "&orderBy=DESC")) {
+      try (Response response = fixture.reader().rawGet(fixture.path() + "&limit=-1" + order)) {
+        assertEquals(400, response.getStatus(), "a negative limit is refused" + order);
+      }
+      JsonNode none = readListing(fixture.reader(), fixture.path() + "&limit=0" + order);
+      assertEquals(0, none.path("data").size(), none.toString());
+    }
+  }
+
   private void assertCursorsNameOnlySeenFiles(CursorFixture fixture, String order, int limit) {
     String base = fixture.path() + "&limit=" + limit + order;
     List<List<String>> pages = new ArrayList<>();

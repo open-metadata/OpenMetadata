@@ -215,7 +215,12 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       @Context UriInfo uriInfo,
       @Context SecurityContext securityContext,
       @QueryParam("fields") String fieldsParam,
-      @QueryParam("limit") @DefaultValue("10") int limit,
+      @Parameter(description = "Limit the number of files returned. (0 to 1000000, default = 10)")
+          @QueryParam("limit")
+          @DefaultValue("10")
+          @Min(value = 0, message = "must be greater than or equal to 0")
+          @Max(value = 1000000, message = "must be less than or equal to 1000000")
+          int limit,
       @QueryParam("before") String before,
       @QueryParam("after") String after,
       @QueryParam("include") @DefaultValue("non-deleted") Include include,

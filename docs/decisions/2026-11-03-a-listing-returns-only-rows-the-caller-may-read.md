@@ -48,3 +48,24 @@ may not view one of its queries does not see that query in the table's query lis
 evaluation per page read; a test-case page costs one load of each entity it tests. Totals count
 every row; making them count only readable rows needs the conditions in SQL, which is left for
 later. Without a Fernet key cursors stay plain.
+
+## Amendment
+
+### v2 2026-12-21 — cursors of a listing checked row by row
+
+The cursor rules above are replaced for a cursor listing whose rows are checked one at a time:
+
+- Both cursors are built from the rows the page returns: `after` from the last, `before` from the
+  first. A cursor the repository leaves null stays null, and an empty page has no onward cursor.
+- While a Fernet key is configured, such a listing takes back only cursors it sealed and answers
+  any other cursor with 400. A listing with an exact scope (an admin, or policies without row
+  conditions) and a registry listing keep plain cursors and accept them.
+- A page that holds a readable row refills from the following pages as before: up to 5 reads or
+  1000 scanned rows. A page that holds none reads 200 rows at a time up to 10,000 rows; past that
+  it comes back empty with no onward cursor.
+- The context-file listing, with and without `orderBy`, follows the same rules: every caller but
+  an admin has each file checked against its sharing as well as the caller's policies, and a page
+  is refilled past the files left out.
+
+The scan bounds live in `FilteredListScan`; the full rules are in
+ADR:2026-11-13-a-listing-filters-its-rows-in-sql-compiled-from-the-callers-policies.

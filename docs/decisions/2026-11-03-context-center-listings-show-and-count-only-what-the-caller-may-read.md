@@ -76,7 +76,7 @@ files have no scan bound.
   callers only.
 
 The listing ordered by update time (`orderBy`) applies the same row check to its page, so the page
-and its total agree; it does not refill, and its cursors are sealed when rows are checked.
+and its total agree.
 
 A folder's contents (`/folders/{id}/contents`) list the subfolders and files the folder and file
 listings would return to the caller, with the same row checks, and each subfolder's
@@ -84,3 +84,11 @@ listings would return to the caller, with the same row checks, and each subfolde
 only the subfolders the caller may view
 (ADR:2026-11-03-a-reference-list-names-only-entities-the-caller-may-view). The folder search document carries no `childrenCount`, since
 no single value is right for every reader.
+
+### v3 2026-12-21 — file listings refill and build their cursors from the files returned
+
+The file listing, with and without `orderBy`, checks each file for every caller but an admin and
+refills a page past the files left out, within the scan bounds of
+ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read. Both cursors are built from the
+files returned and sealed; while a Fernet key is configured the listing takes back only sealed
+cursors and answers any other with 400. An admin keeps plain cursors. The total is counted as in v2.
