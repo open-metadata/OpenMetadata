@@ -131,6 +131,7 @@ def convert_numpy_to_list(data):
 
 
 # Dialects whose get_table_names lists names SQLAlchemy has not normalized (Oracle's CUSTOMERS).
+# ADR:2026-12-21-table-ddl-is-keyed-by-the-name-the-source-lists
 UNNORMALIZED_TABLE_NAME_DIALECTS: set[str] = set()
 
 
@@ -154,7 +155,7 @@ def get_all_table_ddls(self, connection, query, schema_name, **kw):  # pylint: d
                     meta,
                     schema=schema_name,
                     autoload_with=connection,
-                    resolve_fks=False,
+                    # Loads each foreign key's target too, so CreateTable can render the reference.
                     **reflection_options,
                 )
                 self.all_table_ddls[(schema_name, name)] = str(CreateTable(table))

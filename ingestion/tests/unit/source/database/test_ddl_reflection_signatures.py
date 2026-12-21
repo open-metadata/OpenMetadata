@@ -69,3 +69,24 @@ def test_table_ddl_survives_a_dialect_that_lists_unnormalized_names():
         inspector = inspect(connection)
         get_all_table_ddls(inspector, connection, None, "main")
     assert "CREATE TABLE main.customers" in inspector.all_table_ddls[("main", "CUSTOMERS")]
+
+
+def test_table_ddl_renders_a_foreign_key_to_a_table_listed_later():
+    """ORDERS is reflected first; its foreign key loads CUSTOMERS, so both keep their DDL."""
+    engine = create_engine("sqlite://")
+    with engine.begin() as connection:
+        connection.exec_driver_sql("CREATE TABLE customers (id INTEGER PRIMARY KEY)")
+        connection.exec_driver_sql(
+            "CREATE TABLE orders (id INTEGER PRIMARY KEY, customer_id INTEGER REFERENCES customers (id))"
+        )
+    dialect = engine.dialect
+    dialect.get_table_names = lambda connection, schema=None, **kw: ["ORDERS", "CUSTOMERS"]
+    dialect.normalize_name = str.lower
+    with (
+        patch("metadata.utils.sqlalchemy_utils.UNNORMALIZED_TABLE_NAME_DIALECTS", {dialect.name}),
+        engine.connect() as connection,
+    ):
+        inspector = inspect(connection)
+        get_all_table_ddls(inspector, connection, None, "main")
+    assert "REFERENCES main.customers (id)" in inspector.all_table_ddls[("main", "ORDERS")]
+    assert "CREATE TABLE main.customers" in inspector.all_table_ddls[("main", "CUSTOMERS")]
