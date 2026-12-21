@@ -1189,4 +1189,4 @@ def test_automation_workflow_missing_inner_connection_names_the_field():
     with pytest.raises(ValidationError, match="AirflowConnection") as err:
         parse_automation_workflow_gracefully(config)
 
-    assert "connection" in str(err.value)
+    assert [(error["loc"], error["type"]) for error in err.value.errors()] == [(("connection",), "missing")]
