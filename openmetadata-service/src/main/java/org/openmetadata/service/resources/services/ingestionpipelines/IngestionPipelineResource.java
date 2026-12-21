@@ -80,7 +80,6 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipel
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientPlatform;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineServiceClientResponse;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineStatus;
-import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.Include;
@@ -1581,14 +1580,14 @@ public class IngestionPipelineResource
 
   /**
    * Only a patch from a caller other than a bot that can rewrite the source config or the pipeline
-   * type can carry a stored secret elsewhere or change an app's configuration.
+   * type can change an app's configuration or point a source elsewhere. Whether a patch reads a
+   * value the caller is not shown is the repository's check, for every caller.
    */
   private boolean needsSourceConfigCheck(SecurityContext securityContext, JsonPatch patch) {
     Set<String> patchedFields = JsonUtils.extractPatchedFields(patch);
     return (JsonPatchUtils.replacesWholeDocument(patch)
             || patchedFields.contains(SOURCE_CONFIG_FIELD)
-            || patchedFields.contains(PIPELINE_TYPE_FIELD)
-            || JsonPatchUtils.readsFrom(patch, "/" + SOURCE_CONFIG_FIELD))
+            || patchedFields.contains(PIPELINE_TYPE_FIELD))
         && authorizer.shouldMaskPasswords(securityContext);
   }
 
@@ -1597,16 +1596,7 @@ public class IngestionPipelineResource
     IngestionPipeline patched = JsonUtils.applyPatch(original, patch, IngestionPipeline.class);
     IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
         authorizer, securityContext, patched, original);
-    boolean readsStoredSecrets = ConnectionSecretsGuard.readsStoredSecrets(securityContext);
-    // The caller reads the source's secrets masked, and only bots read an application pipeline's
-    // configuration; a copy or move out of it would place a stored value where it is served.
-    boolean readsOnlyMaskedSource =
-        !readsStoredSecrets || PipelineType.APPLICATION.equals(original.getPipelineType());
-    if (readsOnlyMaskedSource && JsonPatchUtils.readsFrom(patch, "/" + SOURCE_CONFIG_FIELD)) {
-      throw new BadRequestException(
-          "A patch cannot copy or move a value out of the source config.");
-    }
-    if (!readsStoredSecrets) {
+    if (!ConnectionSecretsGuard.readsStoredSecrets(securityContext)) {
       ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(patched, original);
     }
   }

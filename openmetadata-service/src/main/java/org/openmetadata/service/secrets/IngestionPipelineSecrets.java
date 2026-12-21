@@ -14,11 +14,13 @@
 package org.openmetadata.service.secrets;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import jakarta.json.JsonPatch;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
@@ -30,6 +32,7 @@ import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.secrets.masker.ConnectionSecretsGuard;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
+import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
@@ -84,6 +87,18 @@ public final class IngestionPipelineSecrets {
     return isApplicationPipeline(ingestionPipeline)
         ? copyWithoutApplicationConfig(ingestionPipeline)
         : ingestionPipeline;
+  }
+
+  /**
+   * Whether {@code patch} reads a value of {@code stored} that a person is not shown. Applied to the
+   * stored pipeline and to a copy with each such value masked in place, the patch must succeed or
+   * fail on both, and give two results a person is shown the same way. A copy, move or test of a
+   * secret or of the application configuration does not; an edit of anything else, or of a hidden
+   * value at its own path, does. The rule holds for every caller, bots included.
+   */
+  public static boolean readsSecret(IngestionPipeline stored, JsonPatch patch) {
+    IngestionPipeline storedCopy = JsonUtils.deepCopy(stored, IngestionPipeline.class);
+    return !shownAfter(storedCopy, patch).equals(shownAfter(withHiddenValuesMasked(stored), patch));
   }
 
   /**
@@ -174,6 +189,61 @@ public final class IngestionPipelineSecrets {
       viewsAll = false;
     }
     return viewsAll;
+  }
+
+  /** What {@code patch} makes of {@code ingestionPipeline}, as a person is shown it. */
+  private static Optional<JsonNode> shownAfter(
+      IngestionPipeline ingestionPipeline, JsonPatch patch) {
+    Optional<JsonNode> shown;
+    try {
+      IngestionPipeline patched =
+          JsonUtils.applyPatch(ingestionPipeline, patch, IngestionPipeline.class);
+      shown = Optional.of(JsonUtils.valueToTree(shownToAPerson(patched)));
+    } catch (RuntimeException e) {
+      // applyPatch reports a patch that does not apply as JsonException, IllegalArgumentException
+      // or a plain RuntimeException; only whether it applied matters here.
+      shown = Optional.empty();
+    }
+    return shown;
+  }
+
+  /**
+   * A copy of {@code ingestionPipeline} with every value a person is not shown masked in place,
+   * the application configuration's included, so a patch at a hidden value's own path applies to
+   * it as it does to the stored pipeline.
+   */
+  private static IngestionPipeline withHiddenValuesMasked(IngestionPipeline ingestionPipeline) {
+    IngestionPipeline masked = JsonUtils.deepCopy(ingestionPipeline, IngestionPipeline.class);
+    if (isApplicationPipeline(masked)) {
+      Map<String, Object> config = configOf(masked);
+      APPLICATION_CONFIG_FIELDS.stream()
+          .filter(config::containsKey)
+          .forEach(field -> config.put(field, maskedLeaves(config.get(field))));
+      masked.getSourceConfig().setConfig(config);
+    }
+    masked.setOpenMetadataServerConnection(null);
+    EntityMaskerFactory.getEntityMasker().maskIngestionPipeline(masked);
+    return masked;
+  }
+
+  private static Object maskedLeaves(Object value) {
+    return switch (value) {
+      case Map<?, ?> map -> {
+        Map<Object, Object> masked = new LinkedHashMap<>();
+        map.forEach((key, child) -> masked.put(key, maskedLeaves(child)));
+        yield masked;
+      }
+      case List<?> list -> list.stream().map(IngestionPipelineSecrets::maskedLeaves).toList();
+      case null -> null;
+      default -> PasswordEntityMasker.PASSWORD_MASK;
+    };
+  }
+
+  private static IngestionPipeline shownToAPerson(IngestionPipeline ingestionPipeline) {
+    IngestionPipeline shown = copyWithoutApplicationConfig(ingestionPipeline);
+    shown.setOpenMetadataServerConnection(null);
+    EntityMaskerFactory.getEntityMasker().maskIngestionPipeline(shown);
+    return shown;
   }
 
   /**

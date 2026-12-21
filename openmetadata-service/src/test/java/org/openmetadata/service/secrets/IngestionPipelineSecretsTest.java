@@ -14,6 +14,7 @@
 package org.openmetadata.service.secrets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -27,6 +28,9 @@ import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import jakarta.json.Json;
+import jakarta.json.JsonPatch;
+import jakarta.json.JsonPatchBuilder;
 import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.SecurityContext;
 import java.util.ArrayList;
@@ -41,7 +45,10 @@ import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
 import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.metadataIngestion.ApplicationPipeline;
+import org.openmetadata.schema.metadataIngestion.DbtPipeline;
 import org.openmetadata.schema.metadataIngestion.SourceConfig;
+import org.openmetadata.schema.metadataIngestion.dbtconfig.DbtS3Config;
+import org.openmetadata.schema.security.credentials.AWSCredentials;
 import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -49,6 +56,7 @@ import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
+import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
 
@@ -338,6 +346,96 @@ class IngestionPipelineSecretsTest {
         authorizer, bot, applicationPipeline(Map.of("host", "b"), null), stored);
     IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
         authorizer, bot, applicationPipeline(Map.of("host", "b"), Map.of("p", "new")), null);
+  }
+
+  private static final String DBT_SECRET =
+      "/sourceConfig/config/dbtConfigSource/dbtSecurityConfig/awsSecretAccessKey";
+  private static final String DBT_REGION =
+      "/sourceConfig/config/dbtConfigSource/dbtSecurityConfig/awsRegion";
+
+  @Test
+  void aPatchThatCopiesOrMovesASecretReadsIt() {
+    EntityMaskerFactory.createEntityMasker();
+    IngestionPipeline stored = dbtPipeline("stored-secret");
+
+    assertTrue(readsSecret(stored, Json.createPatchBuilder().copy("/description", DBT_SECRET)));
+    assertTrue(readsSecret(stored, Json.createPatchBuilder().copy("/displayName", DBT_SECRET)));
+    assertTrue(readsSecret(stored, Json.createPatchBuilder().move("/description", DBT_SECRET)));
+  }
+
+  @Test
+  void aPatchThatTestsASecretReadsIt() {
+    EntityMaskerFactory.createEntityMasker();
+    IngestionPipeline stored = dbtPipeline("stored-secret");
+
+    assertTrue(readsSecret(stored, Json.createPatchBuilder().test(DBT_SECRET, "stored-secret")));
+    assertTrue(
+        readsSecret(
+            stored,
+            Json.createPatchBuilder().test(DBT_SECRET, PasswordEntityMasker.PASSWORD_MASK)));
+  }
+
+  @Test
+  void aPatchOfOtherValuesOrOfASecretsOwnPathReadsNoSecret() {
+    EntityMaskerFactory.createEntityMasker();
+    IngestionPipeline stored = dbtPipeline("stored-secret");
+
+    assertFalse(readsSecret(stored, Json.createPatchBuilder().replace("/description", "new")));
+    assertFalse(readsSecret(stored, Json.createPatchBuilder().copy("/description", DBT_REGION)));
+    assertFalse(readsSecret(stored, Json.createPatchBuilder().replace(DBT_SECRET, "new-secret")));
+    assertFalse(readsSecret(stored, Json.createPatchBuilder().remove("/missing")));
+  }
+
+  @Test
+  void aPatchThatCopiesTheApplicationConfigReadsIt() {
+    EntityMaskerFactory.createEntityMasker();
+    IngestionPipeline stored = applicationPipeline(Map.of("host", "a"), Map.of("p", "stored"));
+
+    assertTrue(
+        readsSecret(
+            stored,
+            Json.createPatchBuilder().copy("/description", "/sourceConfig/config/appConfig/host")));
+    assertTrue(
+        readsSecret(
+            stored,
+            Json.createPatchBuilder().test("/sourceConfig/config/appPrivateConfig/p", "stored")));
+    assertFalse(readsSecret(stored, Json.createPatchBuilder().replace("/description", "new")));
+  }
+
+  @Test
+  void aPatchOfTheApplicationConfigAtItsOwnPathsReadsNoSecret() {
+    EntityMaskerFactory.createEntityMasker();
+    IngestionPipeline stored = applicationPipeline(Map.of("host", "a"), Map.of("p", "stored"));
+
+    assertFalse(
+        readsSecret(
+            stored,
+            Json.createPatchBuilder().replace("/sourceConfig/config/appPrivateConfig/p", "new")));
+    assertFalse(
+        readsSecret(
+            stored, Json.createPatchBuilder().add("/sourceConfig/config/appConfig/port", "1")));
+    assertFalse(
+        readsSecret(
+            stored, Json.createPatchBuilder().remove("/sourceConfig/config/appPrivateConfig")));
+  }
+
+  private static boolean readsSecret(IngestionPipeline stored, JsonPatchBuilder patch) {
+    JsonPatch built = patch.build();
+    return IngestionPipelineSecrets.readsSecret(stored, built);
+  }
+
+  private static IngestionPipeline dbtPipeline(String secret) {
+    AWSCredentials credentials =
+        new AWSCredentials()
+            .withAwsAccessKeyId("access-key")
+            .withAwsSecretAccessKey(secret)
+            .withAwsRegion("us-east-1");
+    DbtPipeline dbt =
+        new DbtPipeline().withDbtConfigSource(new DbtS3Config().withDbtSecurityConfig(credentials));
+    return storedPipeline()
+        .withPipelineType(PipelineType.DBT)
+        .withDescription("stored description")
+        .withSourceConfig(new SourceConfig().withConfig(dbt));
   }
 
   private static void assertRefused(

@@ -126,6 +126,8 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
       "sourceConfig,airflowConfig,loggerLevel,enabled,deployed,processingEngine";
   private static final String PATCH_FIELDS =
       "sourceConfig,airflowConfig,loggerLevel,enabled,deployed,processingEngine";
+  static final String PATCH_READS_SECRET =
+      "A patch cannot copy, move or test a value of the source config that is not shown.";
   private static final String SOURCE_CONFIG_TYPE = "type";
   private static final String SOURCE_CONFIG_CLASSIFICATION_LANGUAGE = "classificationLanguage";
   private static final String SOURCE_CONFIG_SPACY_MODEL = "spacyModel";
@@ -718,6 +720,9 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
   protected void validatePatch(
       IngestionPipeline original, IngestionPipeline updated, JsonPatch patch) {
     super.validatePatch(original, updated, patch);
+    if (IngestionPipelineSecrets.readsSecret(original, patch)) {
+      throw new BadRequestException(PATCH_READS_SECRET);
+    }
     updated.setService(original.getService());
   }
 

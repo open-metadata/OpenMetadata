@@ -4032,6 +4032,51 @@ public class IngestionPipelineResourceIT
     assertEquals("First version", readMasked(pipeline.getId()).getDescription());
   }
 
+  /**
+   * A patch that copies, moves or tests a secret of the source config is refused for every caller,
+   * a bot included; a patch that copies a value people are shown goes through.
+   */
+  @Test
+  void test_aPatchCannotReadASourceConfigSecret(TestNamespace ns) {
+    String secret = "dbt-read-secret-" + ns.uniqueShortId();
+    IngestionPipeline pipeline = createDbtPipelineWithSecret(ns, secret);
+    String secretPath = "/sourceConfig/config/dbtConfigSource/dbtSecurityConfig/awsSecretAccessKey";
+    List<ArrayNode> reads =
+        List.of(
+            fromPatch("copy", secretPath, "/description"),
+            fromPatch("copy", secretPath, "/displayName"),
+            fromPatch("move", secretPath, "/description"),
+            patchOp("test", secretPath, secret),
+            patchOp("test", secretPath, PasswordEntityMasker.PASSWORD_MASK));
+
+    User person = pipelineUser(ns, "secretReader", List.of(MetadataOperation.ALL));
+    OpenMetadataClient personClient =
+        SdkClients.createClient(person.getEmail(), person.getEmail(), new String[] {});
+    for (OpenMetadataClient client :
+        List.of(personClient, SdkClients.adminClient(), SdkClients.ingestionBotClient())) {
+      for (ArrayNode read : reads) {
+        OpenMetadataException refused =
+            assertThrows(
+                OpenMetadataException.class,
+                () -> client.ingestionPipelines().patch(pipeline.getId(), read));
+        assertEquals(400, refused.getStatusCode(), refused.getMessage());
+      }
+    }
+    assertDbtSecretEncrypted(storedPipelineJson(pipeline.getId()), secret);
+
+    String regionPath = "/sourceConfig/config/dbtConfigSource/dbtSecurityConfig/awsRegion";
+    SdkClients.adminClient()
+        .ingestionPipelines()
+        .patch(pipeline.getId(), fromPatch("copy", regionPath, "/description"));
+    assertEquals("us-east-1", readMasked(pipeline.getId()).getDescription());
+  }
+
+  private static ArrayNode fromPatch(String op, String from, String path) {
+    ArrayNode patch = JsonUtils.getObjectMapper().createArrayNode();
+    patch.addObject().put("op", op).put("from", from).put("path", path);
+    return patch;
+  }
+
   private static void assertApplicationConfigRefused(Executable write) {
     OpenMetadataException refused = assertThrows(OpenMetadataException.class, write);
     assertEquals(400, refused.getStatusCode(), refused.getMessage());
