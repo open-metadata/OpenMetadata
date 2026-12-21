@@ -417,7 +417,7 @@ describe('Data Quality test cases list filters (Classic)', () => {
         .poll(
           () =>
             tableSearches.some((url) =>
-              url.searchParams.get('q')?.includes(TABLE_FQN)
+              url.searchParams.get('q')?.includes('orders')
             ),
           { timeout: 5_000 }
         )
@@ -457,9 +457,7 @@ describe('Data Quality test cases list filters (Classic)', () => {
         .poll(
           () =>
             dataProductSearches.some((url) =>
-              url.searchParams
-                .get('q')
-                ?.includes(dataProduct.fullyQualifiedName ?? '')
+              url.searchParams.get('q')?.includes(dataProduct.displayName ?? '')
             ),
           { timeout: 5_000 }
         )

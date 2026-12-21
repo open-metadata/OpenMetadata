@@ -19,7 +19,10 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -74,10 +77,9 @@ public final class ChildChunkAccessRefresh {
   private static final String LISTING_FAILED = "listing_failed";
   private static final String PAGE_TIMEOUT = "page_timeout";
   private static final String STOPPED = "stopped";
+  // A change that was not run, as against one that ran and failed.
+  private static final Set<String> NOT_RUN = Set.of(QUEUE_FULL, STOPPED);
   private static final String FAILED = "failed";
-  // Set on the thread that puts a change a server stop dropped, rather than one that failed, on
-  // the retry queue, for the time of that requeue.
-  private static final ThreadLocal<Boolean> DROPPED_AT_STOP = new ThreadLocal<>();
   private static final List<String> LOADED_ACCESS_FIELDS =
       List.of(
           Entity.FIELD_OWNERS,
@@ -95,23 +97,155 @@ public final class ChildChunkAccessRefresh {
       List<String> indices, List<String> entityTypes, String field, String parentId) {}
 
   /**
-   * One change to carry to chunks: {@code entities} are refreshed themselves, the {@code children}
-   * are listed and refreshed. {@code requeue} puts the change on the durable search retry queue when
-   * it cannot be carried now; replaying it schedules the refresh again.
+   * The entities whose chunks hold {@code value} in one of {@code fields}, or, when {@code orBelow},
+   * a name below it ({@code value} followed by a dot); of {@code entityTypes} only, when there are
+   * any. After a rename or a delete the database no longer holds the value, and only the chunks
+   * still do, so they are listed from the chunk index itself. One chunk of each entity is listed,
+   * its header.
    */
-  public record Refresh(List<EntityReference> entities, List<Children> children, Runnable requeue) {
-    public static Refresh ofChildren(List<Children> children, Runnable requeue) {
-      return new Refresh(List.of(), children, requeue);
+  public record HeldName(
+      List<String> fields, String value, boolean orBelow, List<String> entityTypes) {
+    /** A renamed name, or one below it, held by any entity. */
+    public HeldName(List<String> fields, String value) {
+      this(fields, value, true, List.of());
+    }
+
+    /** {@code value} itself, not a name below it, held by an entity of {@code entityTypes}. */
+    public static HeldName exactly(List<String> fields, String value, List<String> entityTypes) {
+      return new HeldName(fields, value, false, entityTypes);
+    }
+  }
+
+  /** Lists entities a page at a time. */
+  @FunctionalInterface
+  public interface PageSource {
+    void forEachPage(int pageSize, Consumer<List<EntityReference>> page);
+  }
+
+  /**
+   * Entities listed a page at a time from {@code pages} rather than from an index, such as from the
+   * database, and for each of them the children {@code below} names, listed as soon as its page is
+   * refreshed. Only one page and one scroll are held at a time, whatever the number of entities.
+   */
+  public record Listing(
+      String subject, PageSource pages, Function<EntityReference, List<Children>> below) {
+    /**
+     * The entities of {@code entityType} whose ids {@code idsAfter} reads in id order, a page after
+     * the last id of the page before, starting from the empty id.
+     */
+    public static Listing ofIds(
+        String subject,
+        String entityType,
+        BiFunction<String, Integer, List<String>> idsAfter,
+        Function<EntityReference, List<Children>> below) {
+      return new Listing(subject, idPages(entityType, idsAfter), below);
+    }
+
+    private static PageSource idPages(
+        String entityType, BiFunction<String, Integer, List<String>> idsAfter) {
+      return (pageSize, page) -> {
+        List<String> ids = idsAfter.apply("", pageSize);
+        while (!ids.isEmpty()) {
+          page.accept(
+              ids.stream()
+                  .map(id -> new EntityReference().withId(UUID.fromString(id)).withType(entityType))
+                  .toList());
+          ids = ids.size() < pageSize ? List.of() : idsAfter.apply(ids.getLast(), pageSize);
+        }
+      };
+    }
+  }
+
+  /**
+   * One change to carry to chunks: {@code entities} are refreshed themselves, the {@code children}
+   * and the {@code listings} are listed and refreshed, and so are the entities whose chunks hold one
+   * of the {@code heldNames}. {@code requeue} puts the change on the durable search retry queue when
+   * it cannot be carried now; replaying it schedules the refresh again. {@code completed} runs once
+   * every child was listed, or at once when there is nothing to refresh; a replay of a retry row
+   * uses it to complete the row's claim, and {@code requeue} to record a failed attempt on it.
+   * {@code released} runs instead of {@code requeue} when the change was only not run, because the
+   * queue was full or the server stopped; a replay uses it to give the row back without counting an
+   * attempt.
+   */
+  public record Refresh(
+      List<EntityReference> entities,
+      List<Children> children,
+      List<HeldName> heldNames,
+      List<Listing> listings,
+      Runnable requeue,
+      Runnable completed,
+      Runnable released) {
+    public Refresh(
+        List<EntityReference> entities,
+        List<Children> children,
+        List<HeldName> heldNames,
+        List<Listing> listings,
+        Runnable requeue,
+        Runnable completed) {
+      this(entities, children, heldNames, listings, requeue, completed, requeue);
+    }
+
+    public Refresh(
+        List<EntityReference> entities,
+        List<Children> children,
+        List<HeldName> heldNames,
+        List<Listing> listings,
+        Runnable requeue) {
+      this(entities, children, heldNames, listings, requeue, () -> {});
+    }
+
+    public Refresh(List<EntityReference> entities, List<Children> children, Runnable requeue) {
+      this(entities, children, List.of(), List.of(), requeue);
+    }
+
+    /** The children, and the entities the listings name with the children below each of them. */
+    public static Refresh ofListed(
+        List<Children> children, List<Listing> listings, Runnable requeue) {
+      return new Refresh(List.of(), children, List.of(), listings, requeue);
+    }
+
+    /** As above, handing a change that was not run to {@code released}. */
+    public static Refresh ofListed(
+        List<Children> children, List<Listing> listings, Runnable requeue, Runnable released) {
+      return new Refresh(List.of(), children, List.of(), listings, requeue, () -> {}, released);
+    }
+
+    /** The entities themselves, handing a change that was not run to {@code released}. */
+    public static Refresh ofEntities(
+        List<EntityReference> entities, Runnable requeue, Runnable released) {
+      return new Refresh(entities, List.of(), List.of(), List.of(), requeue, () -> {}, released);
+    }
+
+    public static Refresh ofHeldNames(List<HeldName> heldNames, Runnable requeue) {
+      return ofHeldNames(heldNames, requeue, () -> {});
+    }
+
+    public static Refresh ofHeldNames(
+        List<HeldName> heldNames, Runnable requeue, Runnable completed) {
+      return new Refresh(List.of(), List.of(), heldNames, List.of(), requeue, completed);
+    }
+
+    public static Refresh ofHeldNames(
+        List<HeldName> heldNames, Runnable requeue, Runnable completed, Runnable released) {
+      return new Refresh(List.of(), List.of(), heldNames, List.of(), requeue, completed, released);
     }
 
     boolean isEmpty() {
-      return entities.isEmpty() && children.isEmpty();
+      return entities.isEmpty() && children.isEmpty() && heldNames.isEmpty() && listings.isEmpty();
     }
 
     String subject() {
-      return children.isEmpty()
-          ? entities.size() + " entities from " + entities.getFirst().getId()
-          : "the children of " + children.getFirst().parentId();
+      String subject;
+      if (!children.isEmpty()) {
+        subject = "the children of " + children.getFirst().parentId();
+      } else if (!heldNames.isEmpty()) {
+        subject = "the entities whose chunks hold " + heldNames.getFirst().value();
+      } else if (!listings.isEmpty()) {
+        subject = listings.getFirst().subject();
+      } else {
+        subject = entities.size() + " entities from " + entities.getFirst().getId();
+      }
+      return subject;
     }
   }
 
@@ -119,6 +253,12 @@ public final class ChildChunkAccessRefresh {
   @FunctionalInterface
   interface ChildPages {
     void forEachPage(Children children, int pageSize, Consumer<List<EntityReference>> page);
+
+    /** Lists the entities whose chunks hold {@code heldName}, a page at a time. */
+    default void forEachHolderPage(
+        HeldName heldName, int pageSize, Consumer<List<EntityReference>> page) {
+      throw new UnsupportedOperationException("This listing does not read the chunk index");
+    }
   }
 
   /** Runs {@code work} on the lifecycle lanes, after what is queued for each entity. */
@@ -224,11 +364,48 @@ public final class ChildChunkAccessRefresh {
 
   /** Whether {@code change} touches a field a child inherits and its chunks are filtered on. */
   public static boolean changesChunkAccess(ChangeDescription change) {
+    return changes(change, ACCESS_FIELDS::contains);
+  }
+
+  /**
+   * Whether {@code change} touches the tags of one of a table's columns ({@code
+   * columns.<name>.tags}), which the test cases on that column inherit. A column whose type changes
+   * is recorded as deleted and added again under {@code columns} (or {@code columns.<parent>} for a
+   * nested one) without a tags change of its own, and a dropped column as deleted; both change the
+   * tags its test cases inherit, so an added or deleted column counts too.
+   */
+  public static boolean changesColumnTags(ChangeDescription change) {
+    return change != null
+        && (anyName(change.getFieldsAdded(), ChildChunkAccessRefresh::isColumnField)
+            || anyName(change.getFieldsDeleted(), ChildChunkAccessRefresh::isColumnField)
+            || anyName(change.getFieldsUpdated(), ChildChunkAccessRefresh::isColumnTagsField));
+  }
+
+  private static boolean isColumnField(String name) {
+    return Entity.FIELD_COLUMNS.equals(name) || name.startsWith(Entity.FIELD_COLUMNS + ".");
+  }
+
+  private static boolean isColumnTagsField(String name) {
+    return name.startsWith(Entity.FIELD_COLUMNS + ".") && name.endsWith("." + Entity.FIELD_TAGS);
+  }
+
+  private static boolean anyName(List<FieldChange> fields, Predicate<String> test) {
+    return listOrEmpty(fields).stream()
+        .map(FieldChange::getName)
+        .anyMatch(name -> name != null && test.test(name));
+  }
+
+  /** Whether {@code change} touches the reviewers, which a test suite's test cases inherit. */
+  public static boolean changesReviewers(ChangeDescription change) {
+    return changes(change, Entity.FIELD_REVIEWERS::equals);
+  }
+
+  private static boolean changes(ChangeDescription change, Predicate<String> field) {
     return change != null
         && Stream.of(change.getFieldsAdded(), change.getFieldsUpdated(), change.getFieldsDeleted())
             .flatMap(fields -> listOrEmpty(fields).stream())
             .map(FieldChange::getName)
-            .anyMatch(ACCESS_FIELDS::contains);
+            .anyMatch(name -> name != null && field.test(name));
   }
 
   /**
@@ -251,6 +428,8 @@ public final class ChildChunkAccessRefresh {
                 ? STOPPED
                 : QUEUE_FULL);
       }
+    } else {
+      refresh.completed().run();
     }
   }
 
@@ -338,58 +517,79 @@ public final class ChildChunkAccessRefresh {
     }
   }
 
-  /** Stops at an interrupt: the queued lane parts still run, the pages not yet listed do not. */
+  /**
+   * Stops at an interrupt: the queued lane parts still run, the pages not yet listed do not. The
+   * children a {@link Listing} names below an entity are listed right after that entity's page, so
+   * nothing but the current page is held, and one scroll is open at a time.
+   */
   void refresh(Refresh refresh) {
-    List<EntityReference> entities = refresh.entities();
+    final List<EntityReference> entities = refresh.entities();
     for (int start = 0; start < entities.size(); start += PAGE_SIZE) {
       refreshPage(entities.subList(start, Math.min(start + PAGE_SIZE, entities.size())));
     }
     boolean everyChildListed = true;
     for (Children parent : refresh.children()) {
-      everyChildListed &= listAndRefresh(parent);
+      everyChildListed &= listAndRefresh(subjectOf(parent), () -> listChildren(parent));
     }
-    if (!everyChildListed) {
+    for (Listing listing : refresh.listings()) {
+      everyChildListed &=
+          listAndRefresh(
+              listing.subject(),
+              () -> listing.pages().forEachPage(PAGE_SIZE, page -> refreshListed(page, listing)));
+    }
+    for (HeldName heldName : refresh.heldNames()) {
+      everyChildListed &=
+          listAndRefresh(
+              heldName.value(),
+              () -> childPages.forEachHolderPage(heldName, PAGE_SIZE, this::refreshPage));
+    }
+    if (everyChildListed) {
+      refresh.completed().run();
+    } else {
       requeue(refresh, LISTING_FAILED);
     }
   }
 
-  private boolean listAndRefresh(Children parent) {
+  private void listChildren(Children parent) {
+    childPages.forEachPage(parent, PAGE_SIZE, this::refreshPage);
+  }
+
+  // A listing failure below one entity throws, ending the listing, whose change is then requeued.
+  private void refreshListed(List<EntityReference> page, Listing listing) {
+    refreshPage(page);
+    page.forEach(entity -> listing.below().apply(entity).forEach(this::listChildren));
+  }
+
+  private static String subjectOf(Children parent) {
+    return parent.parentId() + " in " + parent.indices();
+  }
+
+  private boolean listAndRefresh(String subject, Runnable listing) {
     boolean listed = true;
     try {
-      childPages.forEachPage(parent, PAGE_SIZE, this::refreshPage);
+      listing.run();
     } catch (RefreshInterrupted e) {
       throw e;
     } catch (RuntimeException e) {
       LOG.warn(
-          "Could not list the children of {} in {}; the change goes to the search retry queue: {}",
-          parent.parentId(),
-          parent.indices(),
+          "Could not list the entities of {}; the change goes to the search retry queue: {}",
+          subject,
           e.getMessage());
       listed = false;
     }
     return listed;
   }
 
-  /**
-   * Whether the requeue running on this thread is of a change a server stop dropped, queued or in
-   * progress, rather than one that failed.
-   */
-  public static boolean requeuingDroppedAtStop() {
-    return Boolean.TRUE.equals(DROPPED_AT_STOP.get());
-  }
-
   private static void requeue(Refresh refresh, String reason) {
     Metrics.counter(MISSED_METRIC, "reason", reason).increment();
-    DROPPED_AT_STOP.set(STOPPED.equals(reason));
+    final Runnable handBack = NOT_RUN.contains(reason) ? refresh.released() : refresh.requeue();
     try {
-      refresh.requeue().run();
+      handBack.run();
     } catch (RuntimeException e) {
       LOG.warn(
           "Could not queue a retry of the chunk access refresh of {}: {}",
           refresh.subject(),
           e.getMessage());
-    } finally {
-      DROPPED_AT_STOP.remove();
     }
   }
 

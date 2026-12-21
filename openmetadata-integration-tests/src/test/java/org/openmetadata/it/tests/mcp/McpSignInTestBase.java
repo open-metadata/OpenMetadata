@@ -206,11 +206,15 @@ abstract class McpSignInTestBase extends McpTestBase {
     String authorizeUrl =
         MockHttp.withQuery(onTestServer(server.path("authorization_endpoint").asText()), authorize);
     SsoNavigation navigation = browser.navigate(authorizeUrl);
-    String page = navigation.last().body();
+    return consentPageIn(navigation.last().body(), navigation.describe());
+  }
+
+  /** The consent page's form, read from a page the browser landed on; {@code how} says how. */
+  protected static ConsentPage consentPageIn(String page, String how) {
     Matcher action = CONSENT_ACTION.matcher(page);
     Matcher token = CONSENT_TOKEN.matcher(page);
     assertThat(action.find() && token.find())
-        .as("Expected the consent page:\n%s\n%s", navigation.describe(), page)
+        .as("Expected the consent page:\n%s\n%s", how, page)
         .isTrue();
     return new ConsentPage(onTestServer(action.group(1).replace("&amp;", "&")), token.group(1));
   }

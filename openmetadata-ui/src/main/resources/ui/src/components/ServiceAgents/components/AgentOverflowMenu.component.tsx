@@ -28,6 +28,10 @@ interface AgentOverflowMenuProps {
   permissions?: AgentActionPermissions;
   status: AgentStatus;
   enabled?: boolean;
+  /** False offers Deploy in place of Re-deploy: there is nothing deployed to redo. */
+  deployed?: boolean;
+  /** Offers to copy the service connection's filters onto the agent. */
+  filtersDifferFromConnection?: boolean;
   onAction: (action: string) => void | Promise<void>;
 }
 
@@ -43,7 +47,9 @@ const renderPendingIcon = (isPending: boolean) =>
 
 const AgentOverflowMenu: FC<AgentOverflowMenuProps> = ({
   allowedActions,
+  deployed,
   enabled,
+  filtersDifferFromConnection,
   isDisabled,
   onAction,
   permissions = NO_AGENT_PERMISSIONS,
@@ -96,17 +102,32 @@ const AgentOverflowMenu: FC<AgentOverflowMenuProps> = ({
     ...(isActive
       ? [{ id: 'kill', label: t('label.kill-run'), testId: 'kill-button' }]
       : [
-          {
-            id: 'redeploy',
-            label: t('label.re-deploy-sentence'),
-            testId: 're-deploy-button',
-          },
+          deployed === false
+            ? {
+                id: 'deploy',
+                label: t('label.deploy'),
+                testId: 'deploy-button',
+              }
+            : {
+                id: 'redeploy',
+                label: t('label.re-deploy-sentence'),
+                testId: 're-deploy-button',
+              },
         ]),
     {
       id: 'edit',
       label: t('label.edit-configuration'),
       testId: 'edit-button',
     },
+    ...(filtersDifferFromConnection
+      ? [
+          {
+            id: 'apply-connection-filters',
+            label: t('label.apply-connection-filter-plural'),
+            testId: 'apply-connection-filters-button',
+          },
+        ]
+      : []),
     {
       danger: true,
       id: 'delete',
@@ -117,7 +138,9 @@ const AgentOverflowMenu: FC<AgentOverflowMenuProps> = ({
 
   const PERMISSION_BY_ITEM: Record<string, boolean> = {
     run: permissions.trigger,
+    deploy: permissions.edit,
     redeploy: permissions.edit,
+    'apply-connection-filters': permissions.edit,
     edit: permissions.edit,
     kill: permissions.edit,
     pause: permissions.edit,

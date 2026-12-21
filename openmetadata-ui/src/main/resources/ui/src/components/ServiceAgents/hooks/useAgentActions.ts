@@ -12,6 +12,7 @@
  */
 
 import { AxiosError } from 'axios';
+import type { Operation } from 'fast-json-patch';
 import { useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
@@ -19,6 +20,7 @@ import {
   enableDisableIngestionPipelineById,
   postKillIngestionPipelineById,
   triggerIngestionPipelineById,
+  updateIngestionPipeline,
 } from '../../../rest/ingestionPipelineAPI';
 import { showErrorToast, showSuccessToast } from '../../../utils/ToastUtils';
 import { Agent } from '../AgentsPage.interface';
@@ -30,10 +32,11 @@ interface UseAgentActionsResult {
   redeployAgent: AgentAction;
   killAgent: AgentAction;
   toggleAgent: AgentAction;
+  applyConnectionFilters: (agent: Agent, patch: Operation[]) => Promise<void>;
 }
 
 /**
- * Wraps the ingestion-pipeline action APIs (trigger / deploy / kill / toggle)
+ * Wraps the ingestion-pipeline action APIs (trigger / deploy / kill / toggle / patch)
  * with success + error toasts. `onChanged` is invoked after a successful action
  * so the caller can refresh the list.
  */
@@ -101,5 +104,23 @@ export const useAgentActions = (
     [runAction, t]
   );
 
-  return { runAgent, redeployAgent, killAgent, toggleAgent };
+  // The server redeploys a deployed pipeline whose sourceConfig changes, so the
+  // copied filters reach the pipeline service without a separate deploy.
+  const applyConnectionFilters = useCallback(
+    (agent: Agent, patch: Operation[]) =>
+      runAction(
+        (id) => updateIngestionPipeline(id, patch),
+        agent,
+        t('label.updated-lowercase')
+      ),
+    [runAction, t]
+  );
+
+  return {
+    runAgent,
+    redeployAgent,
+    killAgent,
+    toggleAgent,
+    applyConnectionFilters,
+  };
 };

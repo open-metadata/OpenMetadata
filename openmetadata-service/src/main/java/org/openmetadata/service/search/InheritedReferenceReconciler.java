@@ -74,7 +74,8 @@ import lombok.extern.slf4j.Slf4j;
  * pages that already hold the values are no-ops. A replayed parent goes back to the retry row it
  * was replayed from instead (see {@link ReplayClaim}), and a parent that finishes is reported to
  * it, so that row stays claimed until its reconcile ends. A failed nested chunk refresh counts
- * against the replay's retry budget, even if it reports after the reconcile has ended.
+ * against the replay's retry budget, even if it reports after the reconcile has ended; one that
+ * was not run, because its queue was full or the server stopped, does not.
  */
 @Slf4j
 final class InheritedReferenceReconciler {
@@ -91,7 +92,8 @@ final class InheritedReferenceReconciler {
   /**
    * The search retry row a replayed change was read from. The row stays claimed until the
    * reconcile the replay queued ends: {@link #finished} completes it, {@link #missed} reports
-   * why it did not finish, and {@link #requeue} reports a failed chunk refresh of the replay.
+   * why it did not finish, {@link #requeue} reports a failed chunk refresh of the replay, and
+   * {@link #released} one that was not run because its queue was full or the server stopped.
    */
   interface ReplayClaim {
     void finished();
@@ -99,6 +101,8 @@ final class InheritedReferenceReconciler {
     void missed(String reason);
 
     void requeue();
+
+    void released();
   }
 
   /**
@@ -116,14 +120,31 @@ final class InheritedReferenceReconciler {
    *
    * <p>{@code finished} runs once the parent's descendants are written; a parent that does not
    * finish reports {@code missed} instead. The {@code requeue} callback reports a failed chunk
-   * refresh, either to the replay's claim or to the search retry queue.
+   * refresh, either to the replay's claim or to the search retry queue, and {@code released} one
+   * that was not run; only a replayed parent tells them apart.
    */
-  record Parent(String fqn, UUID id, Runnable requeue, Runnable finished, Consumer<String> missed) {
+  record Parent(
+      String fqn,
+      UUID id,
+      Runnable requeue,
+      Runnable finished,
+      Consumer<String> missed,
+      Runnable released) {
     Parent {
       Objects.requireNonNull(fqn, "fqn");
       Objects.requireNonNull(requeue, "requeue");
       Objects.requireNonNull(finished, "finished");
       Objects.requireNonNull(missed, "missed");
+      Objects.requireNonNull(released, "released");
+    }
+
+    Parent(
+        final String fqn,
+        final UUID id,
+        final Runnable requeue,
+        final Runnable finished,
+        final Consumer<String> missed) {
+      this(fqn, id, requeue, finished, missed, requeue);
     }
 
     Parent(final String fqn, final UUID id, final Runnable requeue) {
@@ -142,7 +163,7 @@ final class InheritedReferenceReconciler {
 
     /** As above, writing its own document too when it has an {@code id}. */
     static Parent replayed(final String fqn, final UUID id, final ReplayClaim claim) {
-      return new Parent(fqn, id, claim::requeue, claim::finished, claim::missed);
+      return new Parent(fqn, id, claim::requeue, claim::finished, claim::missed, claim::released);
     }
 
     boolean writesItself() {
@@ -198,6 +219,11 @@ final class InheritedReferenceReconciler {
     /** Puts the change of each of its parents on the search retry queue. */
     void requeue() {
       parents.forEach(parent -> requeueOne(parent, parent.requeue()));
+    }
+
+    /** As {@link #requeue}, for a chunk refresh of the change that was not run. */
+    void released() {
+      parents.forEach(parent -> requeueOne(parent, parent.released()));
     }
 
     private Reconcile withParents(final List<Parent> others) {

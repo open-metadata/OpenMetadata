@@ -34,6 +34,8 @@ from .baseline import (
     NATIVE_TABLE,
     NATIVE_TABLE_UPDATED_DESCRIPTION,
     NATIVE_VIEW,
+    PARTITIONED_TABLE,
+    STAR_VIEW,
 )
 from .checks import procedure_has_body
 from .expected import mssql_expected
@@ -97,6 +99,22 @@ def test_view_lineage_covers_all_native_columns(cli, mssql):
         )(graph)
 
     expect.poll(lineage_query(mssql.om, view)).satisfies(check)
+
+    # v1's view was `SELECT *`; its column lineage needs the star expanded to every base column.
+    star_source = mssql.table_fqn(PARTITIONED_TABLE)
+    star_view = mssql.table_fqn(STAR_VIEW)
+    columns = [
+        column.name for column in mssql.source.baseline.metadata.tables[f"{mssql.source.schema}.{PARTITIONED_TABLE}"].c
+    ]
+
+    def check_star(graph):
+        lineage_has_edge(star_source, star_view)(graph)
+        lineage_has_columns(
+            tuple(mssql.column_fqn(PARTITIONED_TABLE, name) for name in columns),
+            tuple(mssql.column_fqn(STAR_VIEW, name) for name in columns),
+        )(graph)
+
+    expect.poll(lineage_query(mssql.om, star_view)).satisfies(check_star)
 
 
 @pytest.mark.e2e_contract("classification.tags")
@@ -175,7 +193,7 @@ def test_repeat_ingest_preserves_ids_and_updates_description(cli, mssql):
         ),
         pytest.param(
             {"tableFilterPattern": {"excludes": ["^all_datatypes$"]}},
-            {"customers", "transactions", "persons", "view_all_datatypes"},
+            {"customers", "transactions", "persons", "view_all_datatypes", "view_persons"},
             id="exclude-one",
             marks=pytest.mark.e2e_contract("filter.table.exclude-one"),
         ),
@@ -195,7 +213,13 @@ def test_repeat_ingest_preserves_ids_and_updates_description(cli, mssql):
             {
                 "tableFilterPattern": {
                     "includes": [".*"],
-                    "excludes": ["^customers$", "^transactions$", "^persons$", "^view_all_datatypes$"],
+                    "excludes": [
+                        "^customers$",
+                        "^transactions$",
+                        "^persons$",
+                        "^view_all_datatypes$",
+                        "^view_persons$",
+                    ],
                 }
             },
             {"all_datatypes"},

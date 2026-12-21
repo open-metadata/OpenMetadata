@@ -1323,18 +1323,6 @@ public interface SearchReindexDAOs {
       return savedStatus;
     }
 
-    /** Releases a replay rejected by the reconcile queue without consuming an attempt. */
-    @SqlUpdate(
-        "UPDATE search_index_retry_queue SET status = CASE WHEN retryCount >= 2 "
-            + "THEN 'PENDING_RETRY_2' ELSE 'PENDING_RETRY_1' END, claimedAt = NOW(), claimToken = NULL "
-            + "WHERE entityId = :entityId AND entityFqn = :entityFqn AND status IN "
-            + ACTIVE_CLAIM_STATUSES
-            + " AND claimToken = :claimToken")
-    int deferClaim(
-        @Bind("entityId") String entityId,
-        @Bind("entityFqn") String entityFqn,
-        @Bind("claimToken") String claimToken);
-
     @SqlUpdate(
         "UPDATE search_index_retry_queue SET status = 'PENDING', claimedAt = NULL, claimToken = NULL "
             + "WHERE entityId = :entityId AND entityFqn = :entityFqn "
@@ -1448,15 +1436,36 @@ public interface SearchReindexDAOs {
     int recoverStaleInProgress(@Bind("cutoff") java.sql.Timestamp cutoff);
 
     /**
-     * Keeps the given claims from going stale while the work they wait for, such as a queued
-     * reconcile of a replayed change, has not ended on this server.
+     * Keeps a claim from going stale while the work it waits for, such as a queued reconcile or
+     * chunk refresh of a replayed change, has not ended on this server. A claim whose row was
+     * queued again while it was held is still this server's.
      */
     @SqlUpdate(
         "UPDATE search_index_retry_queue SET claimedAt = NOW() "
-            + "WHERE status IN "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn "
+            + "AND status IN "
             + ACTIVE_CLAIM_STATUSES
-            + " AND claimToken IN (<claimTokens>)")
-    int renewClaims(@BindList("claimTokens") List<String> claimTokens);
+            + " AND claimToken = :claimToken")
+    int renewClaim(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("claimToken") String claimToken);
+
+    /**
+     * Gives a claimed row back without counting an attempt, for work that was not run; a row queued
+     * again while it was claimed keeps the change it joined.
+     */
+    @SqlUpdate(
+        "UPDATE search_index_retry_queue SET status = :status, claimedAt = NOW(), claimToken = NULL "
+            + "WHERE entityId = :entityId AND entityFqn = :entityFqn "
+            + "AND status IN "
+            + ACTIVE_CLAIM_STATUSES
+            + " AND claimToken = :claimToken")
+    int releaseClaim(
+        @Bind("entityId") String entityId,
+        @Bind("entityFqn") String entityFqn,
+        @Bind("status") String status,
+        @Bind("claimToken") String claimToken);
 
     @SqlUpdate(
         "UPDATE search_index_retry_queue SET status = :status, failureReason = :failureReason, "
