@@ -47,9 +47,8 @@ def workflow(name):
     return yaml.load((ROOT / ".github/workflows" / name).read_text(), Loader=yaml.BaseLoader)
 
 
-@pytest.mark.parametrize("project", ["ingestion", "openmetadata-airflow-apis"])
-def test_isolated_build_constraints_use_locked_artifacts(project):
-    project = ROOT / project
+def test_isolated_build_constraints_use_locked_artifacts():
+    project = ROOT / "ingestion"
     uv = tomllib.loads((project / "pyproject.toml").read_text())["tool"]["uv"]
     assert uv["require-build-hashes"]
     lock = tomllib.loads((project / "uv.lock").read_text())

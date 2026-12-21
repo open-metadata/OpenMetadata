@@ -13,7 +13,6 @@
 
 import argparse
 import hashlib
-import os
 import subprocess
 import sys
 import tempfile
@@ -105,21 +104,30 @@ def prepare_build_inputs(uv, project, directory, *, interpreter=sys.executable):
     return constraints
 
 
-def validate(uv, project, directory, selection, artifacts, smoke, *, interpreter=sys.executable):
+def validate_sdk(uv, directory, artifact, interpreter):
     directory.mkdir()
-    constraints = prepare_build_inputs(uv, project, directory, interpreter=interpreter)
+    constraints = prepare_build_inputs(uv, SDK, directory, interpreter=interpreter)
     requirements = directory / "requirements.txt"
-    export(uv, project, requirements, *selection, interpreter=interpreter)
+    export(uv, SDK, requirements, "--extra", "all", interpreter=interpreter)
     with requirements.open("a", encoding="utf-8") as stream:
-        for name, artifact in artifacts:
-            digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
-            stream.write(f"{name} @ {artifact.as_uri()} --hash=sha256:{digest}\n")
+        digest = hashlib.sha256(artifact.read_bytes()).hexdigest()
+        stream.write(f"openmetadata-ingestion[all] @ {artifact.as_uri()} --hash=sha256:{digest}\n")
     python = install(uv, directory / "env", requirements, constraints, cwd=directory, interpreter=interpreter)
-    environment = {**os.environ, "AIRFLOW_HOME": str(directory / "airflow")}
-    subprocess.run([python, "-I", "-c", smoke], check=True, cwd=directory, env=environment)
     subprocess.run(
-        [python, "-I", python.with_name("metadata"), "--version"], check=True, cwd=directory, env=environment
+        [
+            python,
+            "-I",
+            "-c",
+            "import pandas, psycopg2\n"
+            "from metadata.generated.antlr.FqnLexer import FqnLexer\n"
+            "from metadata.generated.schema.entity.data.table import Table\n"
+            "from importlib.resources import files\n"
+            "assert any(files('metadata.examples').joinpath('workflows').iterdir())",
+        ],
+        check=True,
+        cwd=directory,
     )
+    subprocess.run([python, "-I", python.with_name("metadata"), "--version"], check=True, cwd=directory)
 
 
 def distribution(project, pattern):
@@ -132,49 +140,22 @@ def distribution(project, pattern):
 def check(uv, pattern, sdk_interpreters):
     sdk = distribution(SDK, pattern)
     airflow = distribution(AIRFLOW, pattern)
+    sdk_wheel = sdk if pattern == "*.whl" else distribution(SDK, "*.whl")
     for interpreter in sdk_interpreters:
         with tempfile.TemporaryDirectory() as temporary:
-            validate(
-                uv,
-                SDK,
-                Path(temporary) / "sdk",
-                ["--extra", "all"],
-                [("openmetadata-ingestion[all]", sdk)],
-                "import pandas, psycopg2\n"
-                "from metadata.generated.antlr.FqnLexer import FqnLexer\n"
-                "from metadata.generated.schema.entity.data.table import Table\n"
-                "from importlib.resources import files\n"
-                "assert any(files('metadata.examples').joinpath('workflows').iterdir())",
-                interpreter=interpreter,
-            )
-    if pattern == "*.whl":
-        subprocess.run(
-            ["make", "validate_apis", f"SDK_WHEEL={sdk}", f"APIS_WHEEL={airflow}", f"PYTHON={sys.executable}", "ARGS="],
-            check=True,
-            cwd=ROOT,
-        )
-        return
-
-    sdk_wheel = distribution(SDK, "*.whl")
-    with tempfile.TemporaryDirectory() as temporary:
-        validate(
-            uv,
-            AIRFLOW,
-            Path(temporary) / "api",
-            ["--group", "test"],
-            [("openmetadata-ingestion[airflow,pii-processor]", sdk_wheel), ("openmetadata-managed-apis", airflow)],
-            "from importlib.metadata import entry_points, version\n"
-            "from importlib.resources import files\n"
-            "from airflow.plugins_manager import AirflowPlugin\n"
-            "from metadata.ingestion.source.pipeline.airflow.metadata import AirflowSource\n"
-            "from presidio_analyzer import AnalyzerEngine\n"
-            "assert version('openmetadata-ingestion') == version('openmetadata-managed-apis')\n"
-            "plugin, = entry_points(group='airflow.plugins', name='openmetadata_managed_apis')\n"
-            "assert issubclass(plugin.load(), AirflowPlugin)\n"
-            "resources = files('openmetadata_managed_apis')\n"
-            "assert resources.joinpath('resources/dag_runner.j2').is_file()\n"
-            "assert resources.joinpath('views/templates/rest_api/index.html').is_file()",
-        )
+            validate_sdk(uv, Path(temporary) / "sdk", sdk, interpreter)
+    subprocess.run(
+        [
+            "make",
+            "validate_apis",
+            f"SDK_WHEEL={sdk_wheel}",
+            f"APIS_ARTIFACT={airflow}",
+            f"PYTHON={sys.executable}",
+            "ARGS=",
+        ],
+        check=True,
+        cwd=ROOT,
+    )
 
 
 def check_metadata(uv):
@@ -207,7 +188,8 @@ def main():
     try:
         uv = ensure_uv()
         if args.command == "build":
-            build(uv, args.source, args.lock_project or args.source, args.out_dir)
+            lock_project = args.lock_project or (SDK if args.source.resolve() == AIRFLOW else args.source)
+            build(uv, args.source, lock_project, args.out_dir)
         elif args.command == "check":
             sdk_interpreters = args.sdk_versions.split(",") if args.sdk_versions else [sys.executable]
             check(uv, "*.tar.gz" if args.sdist else "*.whl", sdk_interpreters)
