@@ -263,11 +263,14 @@ test.describe.serial('Persona operations', () => {
     await waitForAllLoadersToDisappear(page);
     await page.getByRole('tab', { name: 'Users' }).click();
 
-    await page
-      .locator(
-        `[data-row-key="${user.responseData.name}"] [data-testid="remove-user-btn"]`
-      )
-      .click();
+    const userRow = page
+      .getByRole('row')
+      .filter({ hasText: user.getUserDisplayName() });
+
+    await expect(page.getByTestId(user.responseData.name)).toBeVisible();
+    await expect(userRow).toHaveCount(1);
+
+    await userRow.getByTestId('remove-user-btn').click();
 
     await expect(
       page.locator('[data-testid="remove-confirmation-modal"]')
@@ -286,10 +289,14 @@ test.describe.serial('Persona operations', () => {
       .getByText('Confirm')
       .click();
 
-    expect((await updateResponse).ok()).toBe(true);
-    await expect(
-      page.locator(`[data-row-key="${user.responseData.name}"]`)
-    ).toHaveCount(0);
+    const response = await updateResponse;
+
+    expect(response.ok()).toBe(true);
+    expect(
+      ((await response.json()).users ?? []).map(({ id }: { id: string }) => id)
+    ).not.toContain(user.responseData.id);
+    await expect(page.getByTestId(user.responseData.name)).toHaveCount(0);
+    await expect(userRow).toHaveCount(0);
   });
 
   test('Delete persona should work properly', async ({ page }) => {
@@ -542,17 +549,28 @@ test.describe.serial('Team persona setting flow', () => {
 
       await testTeam.visitTeamPage(adminPage);
 
-      // Click to edit default persona
       const personasLoadResponse = adminPage.waitForResponse((response) =>
         response.url().includes('/api/v1/personas')
       );
       await adminPage.getByTestId('default-edit-user-persona').click();
 
-      // Wait for dropdown to open and options to load
       await adminPage.getByTestId('default-persona-select-list').waitFor();
       await adminPage.getByRole('listbox').waitFor({ state: 'visible' });
       const personaResponse = await personasLoadResponse;
       expect(personaResponse.status()).toBe(200);
+
+      // The picker lists only the first page of personas; search so the
+      // test's persona is in the options however many personas exist.
+      const firstSearchResponse = adminPage.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/personas/search') &&
+          response.request().method() === 'GET'
+      );
+      await adminPage
+        .getByTestId('default-persona-select-list')
+        .getByRole('combobox')
+        .fill(teamPersona.responseData.displayName);
+      expect((await firstSearchResponse).status()).toBe(200);
 
       const option = adminPage.getByRole('option', {
         name: teamPersona.responseData.displayName,
@@ -565,28 +583,23 @@ test.describe.serial('Team persona setting flow', () => {
         .getByTestId('default-persona-select-list')
         .getByTestId('autocomplete-selected-item');
 
-      // Verify the selected option is correct
       await expect(selectedPersona).toContainText(
         teamPersona.responseData.displayName
       );
 
       const teamPatchResponse = adminPage.waitForResponse('/api/v1/teams/*');
 
-      // Save the default persona for team
       await adminPage
         .getByTestId('user-profile-default-persona-edit-save')
         .click();
       await teamPatchResponse;
 
-      // Ensure dropdown closed
       await expect(adminPage.getByRole('listbox')).not.toBeVisible();
 
-      // Verify persona renders in team UI
       await expect(adminPage.getByTestId('team-persona')).toContainText(
         teamPersona.responseData.displayName
       );
 
-      // Verify switching to a different persona in the single-select dropdown replaces the first one
       const personasLoadResponse2 = adminPage.waitForResponse((response) =>
         response.url().includes('/api/v1/personas')
       );
@@ -611,20 +624,17 @@ test.describe.serial('Team persona setting flow', () => {
       const searchResponse = await personaSearchResponse;
       expect(searchResponse.status()).toBe(200);
 
-      // Click the new persona (teamPersona2)
       const userPersonaOption = adminPage.getByRole('option', {
         name: teamPersona2.responseData.displayName,
       });
       await expect(userPersonaOption).toBeVisible();
       await userPersonaOption.click();
 
-      // Verify the new option replaces the old option in the selection display
       await expect(selectedPersona).toHaveCount(1);
       await expect(selectedPersona).toContainText(
         teamPersona2.responseData.displayName
       );
 
-      // Save it and re-verify
       const teamPatchSwitchResponse =
         adminPage.waitForResponse('/api/v1/teams/*');
       await adminPage
@@ -636,17 +646,23 @@ test.describe.serial('Team persona setting flow', () => {
         teamPersona2.responseData.displayName
       );
 
-      // Revert it back to teamPersona for the rest of the test
+      // The next step checks the member against teamPersona, so it must be the team default again.
       const personasLoadResponse3 = adminPage.waitForResponse((response) =>
         response.url().includes('/api/v1/personas')
       );
       await adminPage.getByTestId('default-edit-user-persona').click();
       await personasLoadResponse3;
       await selectedPersona.getByRole('button').click();
+      const revertSearchResponse = adminPage.waitForResponse(
+        (response) =>
+          response.url().includes('/api/v1/personas/search') &&
+          response.request().method() === 'GET'
+      );
       await adminPage
         .getByTestId('default-persona-select-list')
         .getByRole('combobox')
-        .click();
+        .fill(teamPersona.responseData.displayName);
+      expect((await revertSearchResponse).status()).toBe(200);
       const revertOption = adminPage.getByRole('option', {
         name: teamPersona.responseData.displayName,
       });
@@ -662,10 +678,8 @@ test.describe.serial('Team persona setting flow', () => {
     });
 
     await test.step('Team persona is not auto-applied as the user default persona', async () => {
-      // Navigate to the Users tab in the Team page
       await adminPage.getByTestId('users').click();
 
-      // Wait for list to load and click on the specific user
       const userProfileResponse = adminPage.waitForResponse(
         (response) =>
           response.url().includes('/api/v1/users/name/') &&
@@ -697,7 +711,6 @@ test.describe.serial('Team persona setting flow', () => {
         teamPersona.responseData.displayName
       );
 
-      // The misleading inherited icon must not be rendered on the default persona
       await expect(
         adminPage.locator('[data-testid="default-persona-chip"] .inherit-icon')
       ).toHaveCount(0);
@@ -709,7 +722,6 @@ test.describe.serial('Team persona setting flow', () => {
     browser,
   }) => {
     await test.step('Admin removes the default persona for a team', async () => {
-      // Ensure the team has a default persona set via API before attempting removal
       const { apiContext, afterAction } = await createNewPage(browser);
       await testTeam.patch(apiContext, [
         {
@@ -726,7 +738,6 @@ test.describe.serial('Team persona setting flow', () => {
       await redirectToHomePage(adminPage);
       await testTeam.visitTeamPage(adminPage);
 
-      // Verify persona is displayed before trying to remove
       await expect(adminPage.getByTestId('team-persona')).toContainText(
         teamPersona.responseData.displayName
       );
@@ -752,12 +763,10 @@ test.describe.serial('Team persona setting flow', () => {
       const defaultPersonaChangeResponse =
         adminPage.waitForResponse('/api/v1/teams/*');
 
-      // Save the changes
       await adminPage
         .locator('[data-testid="user-profile-default-persona-edit-save"]')
         .click();
 
-      // Wait for the API call to complete and verify no default persona is shown
       await defaultPersonaChangeResponse;
       await expect(adminPage.getByTestId('team-persona')).toContainText(
         'No persona assigned'

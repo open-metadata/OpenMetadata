@@ -101,9 +101,10 @@ test.describe.serial('Persona AI Context', () => {
       await adminPage.getByTestId('persona-context-version').click();
       const drawer = adminPage.getByTestId('persona-context-version-history');
       await expect(drawer).toBeVisible();
-      await expect(drawer.getByText('Current')).toBeVisible();
       await expect(
-        adminPage.getByTestId(`version-dot-${formatVersion(currentVersion)}`)
+        adminPage.getByTestId(
+          `version-selector-v${formatVersion(currentVersion)}`
+        )
       ).toBeVisible();
       await expect(drawer.getByText(`Rule '${RULE_NAME}' added`)).toBeVisible();
 

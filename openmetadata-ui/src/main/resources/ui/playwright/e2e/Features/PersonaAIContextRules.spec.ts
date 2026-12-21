@@ -14,23 +14,21 @@
 /**
  * E2E tests for Context Center → AI Context → [persona] → Rule builder.
  *
- * Coverage: Rule CRUD (create / edit / delete) against the real server. Filter
- * validation, the #31564 regression, entity-type reset and duplicate-name checks
- * are page behaviour, covered in PersonaAIContextRules.browser.test.tsx.
+ * Coverage: Rule CRUD (create / edit / delete), and a rule whose filter the
+ * query builder built (regression #31564), saved against the real server.
+ * Entity-type reset and duplicate-name checks are page behaviour, covered in
+ * PersonaAIContextRules.browser.test.tsx.
  */
 
-import { Page } from '@playwright/test';
+import { Locator, Page } from '@playwright/test';
 import { expect, test as base } from '../../support/fixtures/base';
 import { PersonaClass } from '../../support/persona/PersonaClass';
 import { AdminClass } from '../../support/user/AdminClass';
 import { performAdminLogin } from '../../utils/admin';
+import { selectOption } from '../../utils/advancedSearch';
 import { toastNotification } from '../../utils/common';
 import { openPersonaAIContext } from '../../utils/personaAIContext';
 import { waitForResponseWithStatus } from '../../utils/waitHelpers';
-
-// ---------------------------------------------------------------------------
-// Fixtures and shared state
-// ---------------------------------------------------------------------------
 
 const persona = new PersonaClass();
 
@@ -44,9 +42,15 @@ const test = base.extend<{ adminPage: Page }>({
   },
 });
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+// Post antd->core migration each rule field/operator renders a core
+// Select.ComboBox (OMFieldSelect). The default "owners" rule leaves an empty,
+// hidden `<div class="rule--field">` first in the DOM, so scope to the
+// container that actually holds a combobox — the pre-migration
+// `[data-testid=advanced-search-field-select] .ant-select` selector filtered these out implicitly.
+// The filter this used to carry excluded RAQB's non-combobox field markup.
+// The canvas renders one combobox per control, so the testid is exact.
+const comboboxField = (scope: Page | Locator, testId: string): Locator =>
+  scope.getByTestId(testId);
 
 const openPersonaContext = async (page: Page) =>
   openPersonaAIContext(page, persona.data.name);
@@ -179,6 +183,95 @@ test.describe.serial('Persona AI Context — Rule Builder', () => {
       await deleteRuleByName(page, RULE_NAME_EDITED);
       await toastNotification(page, /AI context rule deleted\./);
       await expect(page.getByTestId('empty-add-context-rule')).toBeVisible();
+    });
+  });
+
+  test.describe('Persona AI Context — Filter validation', () => {
+    /**
+     * Regression for issue #31564 / PR #31565.
+     *
+     * Before the fix, `elasticSearchFormat` forwarded the raw `config` (not
+     * `extendedConfig`) to `buildEsRule` in the single-value path, so
+     * `getWidgetForFieldOp` returned `undefined` and the rule appeared "empty" to
+     * `hasUnfinishedRule`. This caused any fully-completed normal field condition
+     * (Description Contains, Service Is, Owner Is, …) to be rejected at save time
+     * with the "unfinished condition" message.
+     *
+     * We use the `Description` field (type: 'text', operator: 'Contains') because
+     * its value is a plain text input — no async dropdown fetch — so the test is
+     * deterministic across environments regardless of what entities exist.
+     */
+    test('fully-completed Description Contains condition allows save — regression #31564', async ({
+      adminPage: page,
+    }) => {
+      await openPersonaContext(page);
+      await openAddRuleDrawer(page);
+      await page
+        .getByTestId('context-rule-name')
+        .fill('filter-regression-31564');
+
+      await test.step('add a condition row', async () => {
+        await page.getByTestId('add-context-condition').click();
+        // Wait for the condition row's field selector to appear instead of a fixed delay
+        await expect(
+          comboboxField(page, 'advanced-search-field-select').filter({
+            visible: true,
+          })
+        ).not.toHaveCount(0);
+      });
+
+      await test.step('select the Description field (text type, no async fetch)', async () => {
+        // Scope to the container that actually holds a combobox — the default
+        // "owners" rule leaves an empty hidden .rule--field first in the DOM.
+        await selectOption(
+          page,
+          comboboxField(page, 'advanced-search-field-select').filter({
+            visible: true,
+          }),
+          'Description',
+          true
+        );
+      });
+
+      await test.step('select Contains operator (required before text widget appears)', async () => {
+        // Description field uses match_phrase operators; text widget only renders
+        // after an operator is chosen — select "Contains" (match_phrase)
+        const operatorLocator = comboboxField(
+          page,
+          'advanced-search-operator-select'
+        ).filter({ visible: true });
+        await expect(operatorLocator).toBeVisible({ timeout: 5000 });
+        await selectOption(page, operatorLocator, 'Contains', false);
+      });
+
+      await test.step('type a value in the text widget', async () => {
+        const textInput = page
+          .locator(
+            '[data-testid=advanced-search-value] input[type="text"]:not([role="combobox"])'
+          )
+          .filter({ visible: true });
+        await textInput.waitFor({ state: 'visible' });
+        await textInput.fill('important data asset');
+      });
+
+      await test.step('Save Rule must NOT show the filter error — condition is complete', async () => {
+        await page.getByRole('button', { name: 'Save Rule' }).click();
+        // If the pre-fix bug is present the error testid appears; with the fix it must not.
+        await expect(
+          page.getByTestId('context-rule-filter-error')
+        ).not.toBeVisible();
+      });
+
+      await test.step('rule saves successfully', async () => {
+        await toastNotification(page, /AI context rule saved\./);
+        await expect(
+          page
+            .getByTestId('context-rule-card')
+            .filter({ hasText: 'filter-regression-31564' })
+        ).toContainText('important data asset');
+      });
+
+      await deleteRuleByName(page, 'filter-regression-31564');
     });
   });
 });
