@@ -929,6 +929,32 @@ class ChangeRequestAdmissionIT extends BaseWorkflowDefinitionIT {
         admin.glossaries().get(glossary.getId().toString()).getDescription());
   }
 
+  /** An edit of the field the filter reads that keeps the glossary excluded publishes at once. */
+  @Test
+  void test_anEditThatStaysOutsideTheFilterIsNotHeld(TestNamespace ns) throws Exception {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Glossary glossary = createReviewedGlossary(ns, "staysOutsideFilter");
+    admin
+        .glossaries()
+        .patch(
+            glossary.getId().toString(),
+            JsonUtils.readTree(descriptionPatch("First, no-approval")));
+    deployEntityGate(
+        admin,
+        "glossary",
+        glossary.getFullyQualifiedName(),
+        List.of("description"),
+        List.of(),
+        NO_APPROVAL_MARKER_RULE);
+
+    patchEntityAs(user2().client(), glossary, descriptionPatch("Second, no-approval"));
+
+    assertEquals(
+        "Second, no-approval",
+        admin.glossaries().get(glossary.getId().toString()).getDescription());
+    assertEquals(0, changeRequestsOf(admin, glossary.getId()).size());
+  }
+
   @Test
   void test_customPropertyChangeIsHeldForApproval(TestNamespace ns) throws Exception {
     OpenMetadataClient client = SdkClients.adminClient();
