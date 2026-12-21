@@ -169,7 +169,8 @@ def _(model: LookmlModelExplore) -> list[LookmlModelExploreField]:
 def _(model: LookMlView) -> list[LookMlField]:
     fields = list(model.dimensions or [])
     for group in model.dimension_groups or []:
-        if group.type not in (None, "time"):
+        # An untyped group in a view that `extends` another may inherit its type, which is not resolved here.
+        if group.type != "time" and (group.type is not None or model.extends__all):
             fields.append(group)
             continue
         for timeframe in dict.fromkeys(group.timeframes or DEFAULT_TIMEFRAMES):

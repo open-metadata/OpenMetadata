@@ -171,6 +171,20 @@ view: orders {{
     }
 
 
+def test_untyped_group_in_an_extending_view_is_not_expanded(looker_source: LookerSource) -> None:
+    view = _parse_view(
+        """
+view: orders_child {
+  extends: [orders]
+  dimension_group: created { label: "Ordered" }
+}
+"""
+    )
+
+    assert [model_str(column.name) for column in get_columns_from_model(view)] == ["created"]
+    assert looker_source._extract_column_lineage(view) == []
+
+
 LABEL_COLLISION_VIEW = """
 view: orders {
   dimension: created { label: "created_date" sql: ${TABLE}.created_flag ;; }
