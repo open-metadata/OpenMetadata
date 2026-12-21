@@ -152,72 +152,70 @@ test.describe(
       await redirectToHomePage(page);
     });
 
-    test(
-      'admin links assets from the header and sees them on the Assets tab',
-      BROWSER_TEST,
-      async ({ page }) => {
-        test.slow();
+    test('admin links assets from the header and sees them on the Assets tab', async ({
+      page,
+    }) => {
+      test.slow();
 
-        await test.step('Open the asset picker from the metric header', async () => {
-          await metricToAdd.visitEntityPage(page);
-          await page.getByTestId('metric-add-assets-button').click();
+      await test.step('Open the asset picker from the metric header', async () => {
+        await metricToAdd.visitEntityPage(page);
+        await page.getByTestId('metric-add-assets-button').click();
 
-          await expect(assetSelectionModal(page)).toBeVisible();
-        });
+        await expect(assetSelectionModal(page)).toBeVisible();
+      });
 
-        await test.step('Link a table and a topic', async () => {
-          await selectAssetInPicker(page, table);
-          await selectAssetInPicker(page, topic);
+      await test.step('Link a table and a topic', async () => {
+        await selectAssetInPicker(page, table);
+        await selectAssetInPicker(page, topic);
 
-          const addResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/assets/add') &&
-              response.request().method() === 'PUT'
-          );
-          const linkedAssetsSearch = page.waitForResponse(isLinkedAssetsSearch);
-          await assetSelectionModal(page).getByTestId('save-btn').click();
+        const addResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/assets/add') &&
+            response.request().method() === 'PUT'
+        );
+        const linkedAssetsSearch = page.waitForResponse(isLinkedAssetsSearch);
+        await assetSelectionModal(page).getByTestId('save-btn').click();
 
-          expect((await addResponse).status()).toBe(200);
+        expect((await addResponse).status()).toBe(200);
 
-          await linkedAssetsSearch;
-          await expect(assetSelectionModal(page)).not.toBeVisible();
-        });
+        await linkedAssetsSearch;
+        await expect(assetSelectionModal(page)).not.toBeVisible();
+      });
 
-        await test.step('Land on the Assets tab with both assets listed', async () => {
-          await expect(page).toHaveURL(/\/assets$/);
-          await expect(
-            page.getByTestId('assets').getByTestId('count')
-          ).toContainText('2');
-          await expect(assetCard(page, table)).toBeVisible();
-          await expect(assetCard(page, topic)).toBeVisible();
-        });
+      await test.step('Land on the Assets tab with both assets listed', async () => {
+        await expect(page).toHaveURL(/\/assets$/);
+        await expect(
+          page.getByTestId('assets').getByTestId('count')
+        ).toContainText('2');
+        await expect(assetCard(page, table)).toBeVisible();
+        await expect(assetCard(page, topic)).toBeVisible();
+      });
 
-        await test.step('Keep linked assets out of the picker', async () => {
-          await page.getByTestId('metric-add-assets-button').click();
-          await expect(assetSelectionModal(page)).toBeVisible();
+      await test.step('Keep linked assets out of the picker', async () => {
+        await page.getByTestId('metric-add-assets-button').click();
+        await expect(assetSelectionModal(page)).toBeVisible();
 
-          const searchResponse = page.waitForResponse(
-            isPickerSearch(table.entityResponseData.name)
-          );
-          await assetSelectionModal(page)
-            .getByTestId('searchbar')
-            .fill(table.entityResponseData.name);
-          await searchResponse;
-          await waitForAllLoadersToDisappear(page);
+        const searchResponse = page.waitForResponse(
+          isPickerSearch(table.entityResponseData.name)
+        );
+        await assetSelectionModal(page)
+          .getByTestId('searchbar')
+          .fill(table.entityResponseData.name);
+        await searchResponse;
+        await waitForAllLoadersToDisappear(page);
 
-          await expect(
-            assetSelectionModal(page).getByTestId(
-              `table-data-card_${assetFqn(table)}`
-            )
-          ).not.toBeVisible();
+        await expect(
+          assetSelectionModal(page).getByTestId(
+            `table-data-card_${assetFqn(table)}`
+          )
+        ).not.toBeVisible();
 
-          await assetSelectionModal(page)
-            .getByRole('button', { name: 'Cancel' })
-            .click();
-          await expect(assetSelectionModal(page)).not.toBeVisible();
-        });
-      }
-    );
+        await assetSelectionModal(page)
+          .getByRole('button', { name: 'Cancel' })
+          .click();
+        await expect(assetSelectionModal(page)).not.toBeVisible();
+      });
+    });
 
     test(
       'metric tabs keep Assets between Lineage and Activity Feed',
@@ -264,85 +262,79 @@ test.describe(
       }
     );
 
-    test(
-      'admin unlinks assets one at a time and in bulk',
-      BROWSER_TEST,
-      async ({ page }) => {
-        test.slow();
+    test('admin unlinks assets one at a time and in bulk', async ({ page }) => {
+      test.slow();
 
-        await openAssetsTab(page, metricToRemove);
+      await openAssetsTab(page, metricToRemove);
 
-        await test.step('Unlink one asset from its card menu', async () => {
-          await page
-            .getByTestId(`manage-button-${assetFqn(secondTable)}`)
-            .click();
-          await page.getByTestId('delete-button').click();
+      await test.step('Unlink one asset from its card menu', async () => {
+        await page
+          .getByTestId(`manage-button-${assetFqn(secondTable)}`)
+          .click();
+        await page.getByTestId('delete-button').click();
 
-          const removeResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/assets/remove') &&
-              response.request().method() === 'PUT'
-          );
-          await page.getByRole('dialog').getByTestId('save-button').click();
+        const removeResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/assets/remove') &&
+            response.request().method() === 'PUT'
+        );
+        await page.getByRole('dialog').getByTestId('save-button').click();
 
-          expect((await removeResponse).status()).toBe(200);
+        expect((await removeResponse).status()).toBe(200);
 
-          await expect(assetCard(page, secondTable)).not.toBeVisible();
-          await expect(
-            page.getByTestId('assets').getByTestId('count')
-          ).toContainText('1');
-        });
-
-        await test.step('Unlinked asset stays gone after reload', async () => {
-          const linkedAssetsSearch = page.waitForResponse(isLinkedAssetsSearch);
-          await page.reload();
-          await linkedAssetsSearch;
-          await waitForAllLoadersToDisappear(page);
-
-          await expect(assetCard(page, table)).toBeVisible();
-          await expect(assetCard(page, secondTable)).not.toBeVisible();
-        });
-
-        await test.step('Bulk unlink the remaining asset', async () => {
-          await assetCard(page, table).getByTestId('asset-checkbox').click();
-
-          const removeResponse = page.waitForResponse(
-            (response) =>
-              response.url().includes('/assets/remove') &&
-              response.request().method() === 'PUT'
-          );
-          await page.getByTestId('delete-all-button').click();
-
-          expect((await removeResponse).status()).toBe(200);
-
-          await expect(page.getByText('No assets linked yet')).toBeVisible();
-          await expect(
-            page.getByTestId('assets').getByTestId('count')
-          ).toContainText('0');
-        });
-      }
-    );
-
-    test(
-      'data consumer sees linked assets but cannot change them',
-      BROWSER_TEST,
-      async ({ dataConsumerPage }) => {
-        await redirectToHomePage(dataConsumerPage);
-        await openAssetsTab(dataConsumerPage, metricWithAssets);
-
-        await expect(assetCard(dataConsumerPage, table)).toBeVisible();
-        await expect(assetCard(dataConsumerPage, topic)).toBeVisible();
+        await expect(assetCard(page, secondTable)).not.toBeVisible();
         await expect(
-          dataConsumerPage.getByTestId('metric-add-assets-button')
-        ).not.toBeVisible();
+          page.getByTestId('assets').getByTestId('count')
+        ).toContainText('1');
+      });
+
+      await test.step('Unlinked asset stays gone after reload', async () => {
+        const linkedAssetsSearch = page.waitForResponse(isLinkedAssetsSearch);
+        await page.reload();
+        await linkedAssetsSearch;
+        await waitForAllLoadersToDisappear(page);
+
+        await expect(assetCard(page, table)).toBeVisible();
+        await expect(assetCard(page, secondTable)).not.toBeVisible();
+      });
+
+      await test.step('Bulk unlink the remaining asset', async () => {
+        await assetCard(page, table).getByTestId('asset-checkbox').click();
+
+        const removeResponse = page.waitForResponse(
+          (response) =>
+            response.url().includes('/assets/remove') &&
+            response.request().method() === 'PUT'
+        );
+        await page.getByTestId('delete-all-button').click();
+
+        expect((await removeResponse).status()).toBe(200);
+
+        await expect(page.getByText('No assets linked yet')).toBeVisible();
         await expect(
-          dataConsumerPage.getByTestId(`manage-button-${assetFqn(table)}`)
-        ).not.toBeVisible();
-        // The input is visually hidden by react-aria, so assert it isn't rendered.
-        await expect(
-          assetCard(dataConsumerPage, table).getByRole('checkbox')
-        ).toHaveCount(0);
-      }
-    );
+          page.getByTestId('assets').getByTestId('count')
+        ).toContainText('0');
+      });
+    });
+
+    test('data consumer sees linked assets but cannot change them', async ({
+      dataConsumerPage,
+    }) => {
+      await redirectToHomePage(dataConsumerPage);
+      await openAssetsTab(dataConsumerPage, metricWithAssets);
+
+      await expect(assetCard(dataConsumerPage, table)).toBeVisible();
+      await expect(assetCard(dataConsumerPage, topic)).toBeVisible();
+      await expect(
+        dataConsumerPage.getByTestId('metric-add-assets-button')
+      ).not.toBeVisible();
+      await expect(
+        dataConsumerPage.getByTestId(`manage-button-${assetFqn(table)}`)
+      ).not.toBeVisible();
+      // The input is visually hidden by react-aria, so assert it isn't rendered.
+      await expect(
+        assetCard(dataConsumerPage, table).getByRole('checkbox')
+      ).toHaveCount(0);
+    });
   }
 );
