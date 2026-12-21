@@ -187,7 +187,7 @@
     <dependency>
       <groupId>org.awaitility</groupId>
       <artifactId>awaitility</artifactId>
-      <version>4.4.0</version>
+      <version>4.4.1</version>
       <scope>test</scope>
     </dependency>
     <!-- ArchUnit for integration test architecture guardrails -->
@@ -208,7 +208,7 @@
     <dependency>
       <groupId>com.microsoft.playwright</groupId>
       <artifactId>playwright</artifactId>
-      <version>1.65.2</version>
+      <version>1.66.0</version>
       <scope>test</scope>
     </dependency>
     <!--

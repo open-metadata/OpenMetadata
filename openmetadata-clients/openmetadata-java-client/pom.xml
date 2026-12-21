@@ -87,7 +87,7 @@
         <dependency>
             <groupId>com.google.auth</groupId>
             <artifactId>google-auth-library-oauth2-http</artifactId>
-            <version>1.59.0</version>
+            <version>1.61.0</version>
         </dependency>
         <dependency>
             <groupId>com.microsoft.azure</groupId>
