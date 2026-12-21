@@ -22,7 +22,7 @@ from typing import Any, cast
 
 from pydantic import BaseModel
 from sqlalchemy.engine import Connection
-from sqlalchemy.engine.base import Engine  # noqa: TC002
+from sqlalchemy.engine.base import Engine
 from sqlalchemy.engine.reflection import Inspector
 from sqlalchemy.inspection import inspect
 
