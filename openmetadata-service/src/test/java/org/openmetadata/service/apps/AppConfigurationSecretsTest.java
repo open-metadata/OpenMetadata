@@ -2,9 +2,16 @@ package org.openmetadata.service.apps;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 import static org.openmetadata.service.secrets.masker.PasswordEntityMasker.PASSWORD_MASK;
 
+import jakarta.json.Json;
+import jakarta.json.JsonPatchBuilder;
 import jakarta.ws.rs.BadRequestException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -19,9 +26,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.openmetadata.schema.entity.app.App;
+import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnection;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.fernet.Fernet;
+import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.resources.apps.PasswordTestApp;
+import org.openmetadata.service.search.SearchRepository;
+import org.openmetadata.service.security.Authorizer;
 
 class AppConfigurationSecretsTest {
   private static final String TEST_FERNET_KEY = "GhtAEzEb5WD6bTLvwa24JA6ePHxfVLDjb8X4hMShmVY=";
@@ -51,7 +62,7 @@ class AppConfigurationSecretsTest {
                 List.of(Map.of("host", "replica", "password", encrypt("replica-secret")))));
 
     Map<String, Object> masked =
-        JsonUtils.getMap(AppConfigurationSecrets.masked(app).getAppConfiguration());
+        JsonUtils.getMap(AppConfigurationSecrets.asPerson(app).getAppConfiguration());
 
     assertEquals("db.example.com", masked.get("host"));
     assertEquals(PASSWORD_MASK, masked.get("password"));
@@ -60,16 +71,127 @@ class AppConfigurationSecretsTest {
         List.of(Map.of("host", "replica", "password", PASSWORD_MASK)), masked.get("replicas"));
   }
 
-  @Test
-  void anEncryptedValueIsMaskedEvenWhenTheAppClassCannotBeLoaded() {
+  /** An app that cannot say which values it encrypts is read with every string masked. */
+  @ParameterizedTest(name = "{0}")
+  @MethodSource("appsThatCannotEncrypt")
+  void everyStringIsMaskedWhenTheAppCannotSayWhatItEncrypts(String name, String className) {
     App app =
-        app(Map.of("token", encrypt("secret"), "channel", "general"))
-            .withClassName("org.example.MissingApp");
+        app(Map.of("token", encrypt("secret"), "channel", "general", "batchSize", 100))
+            .withClassName(className);
 
     Map<String, Object> masked =
-        JsonUtils.getMap(AppConfigurationSecrets.masked(app).getAppConfiguration());
+        JsonUtils.getMap(AppConfigurationSecrets.asPerson(app).getAppConfiguration());
 
-    assertEquals(Map.of("token", PASSWORD_MASK, "channel", "general"), masked);
+    assertEquals(
+        Map.of("token", PASSWORD_MASK, "channel", PASSWORD_MASK, "batchSize", 100), masked);
+  }
+
+  static Stream<Arguments> appsThatCannotEncrypt() {
+    return Stream.of(
+        Arguments.of("its class cannot be loaded", "org.example.MissingApp"),
+        Arguments.of("its construction throws", UnbuildableApp.class.getName()),
+        Arguments.of("its encryption throws", FailingEncryptionApp.class.getName()));
+  }
+
+  /**
+   * Every value of an app that cannot be built reads as the mask, so a caller who cannot read stored
+   * secrets saves a change by entering every value again; an unchanged save, or an admin's, keeps
+   * the stored values.
+   */
+  @Test
+  void anAppThatCannotBeBuiltIsSavedWithEveryValueEnteredAgain() {
+    App stored =
+        app(Map.of("host", "db", "password", encrypt("secret"))).withClassName("org.example.Gone");
+    Map<String, Object> retyped = Map.of("host", "elsewhere", "password", "secret");
+
+    assertEquals(Map.of("host", PASSWORD_MASK, "password", PASSWORD_MASK), maskedConfig(stored));
+    assertThrows(
+        BadRequestException.class,
+        () -> savedByEditor(stored, config -> with(config, "host", "elsewhere")));
+    assertEquals(retyped, savedByEditor(stored, config -> retyped));
+    assertEquals(
+        JsonUtils.getMap(stored.getAppConfiguration()), savedByEditor(stored, config -> config));
+    assertEquals(
+        with(JsonUtils.getMap(stored.getAppConfiguration()), "host", "elsewhere"),
+        savedByAdmin(stored, config -> with(config, "host", "elsewhere")));
+  }
+
+  public static class UnbuildableApp extends AbstractNativeApplication {
+    public UnbuildableApp(CollectionDAO collectionDAO, SearchRepository searchRepository) {
+      super(collectionDAO, searchRepository);
+      throw new IllegalStateException("cannot be built");
+    }
+  }
+
+  public static class FailingEncryptionApp extends AbstractNativeApplication {
+    public FailingEncryptionApp(CollectionDAO collectionDAO, SearchRepository searchRepository) {
+      super(collectionDAO, searchRepository);
+    }
+
+    @Override
+    public Map<String, Object> encryptConfiguration(Map<String, Object> appConfig) {
+      throw new IllegalStateException("cannot encrypt");
+    }
+  }
+
+  @Test
+  void aPersonIsShownTheSecretsMaskedAndABotAsStoredNeitherWithTheRuntimeValues() {
+    String secret = encrypt("secret");
+
+    App person = AppConfigurationSecrets.view(caller(true), null, appWithRuntimeValues(secret));
+    App bot = AppConfigurationSecrets.view(caller(false), null, appWithRuntimeValues(secret));
+
+    assertEquals(
+        Map.of("host", "db", "password", PASSWORD_MASK),
+        JsonUtils.getMap(person.getAppConfiguration()));
+    assertEquals(
+        Map.of("host", "db", "password", secret), JsonUtils.getMap(bot.getAppConfiguration()));
+    for (App shown : List.of(person, bot)) {
+      assertNull(shown.getOpenMetadataServerConnection());
+      assertNull(shown.getPrivateConfiguration());
+    }
+  }
+
+  @Test
+  void aPatchThatCopiesMovesOrTestsASecretReadsIt() {
+    String secret = encrypt("secret");
+    App stored = app(Map.of("host", "db", "password", secret));
+
+    assertTrue(readsSecret(stored, patch().copy("/description", "/appConfiguration/password")));
+    assertTrue(readsSecret(stored, patch().move("/description", "/appConfiguration/password")));
+    assertTrue(readsSecret(stored, patch().test("/appConfiguration/password", PASSWORD_MASK)));
+    assertTrue(readsSecret(stored, patch().test("/appConfiguration/password", secret)));
+  }
+
+  @Test
+  void aPatchOfOtherValuesOrOfASecretAtItsOwnPathReadsNoSecret() {
+    App stored = app(Map.of("host", "db", "password", encrypt("secret")));
+
+    assertFalse(readsSecret(stored, patch().replace("/appConfiguration/password", "rotated")));
+    assertFalse(readsSecret(stored, patch().replace("/appConfiguration/password", PASSWORD_MASK)));
+    assertFalse(readsSecret(stored, patch().replace("/appConfiguration/host", "elsewhere")));
+    assertFalse(readsSecret(stored, patch().copy("/description", "/appConfiguration/host")));
+    assertFalse(readsSecret(stored, patch().add("/description", "a description")));
+  }
+
+  private static boolean readsSecret(App stored, JsonPatchBuilder patch) {
+    return AppConfigurationSecrets.readsSecret(stored, patch.build());
+  }
+
+  private static JsonPatchBuilder patch() {
+    return Json.createPatchBuilder();
+  }
+
+  private static Authorizer caller(boolean masked) {
+    Authorizer authorizer = mock(Authorizer.class);
+    when(authorizer.shouldMaskPasswords(null)).thenReturn(masked);
+    return authorizer;
+  }
+
+  private static App appWithRuntimeValues(String secret) {
+    return app(Map.of("host", "db", "password", secret))
+        .withOpenMetadataServerConnection(new OpenMetadataConnection())
+        .withPrivateConfiguration(Map.of("token", "runtime"));
   }
 
   @Test
@@ -254,7 +376,7 @@ class AppConfigurationSecretsTest {
   /** A PUT from a caller who cannot read the stored secrets, as {@code AppResource} handles it. */
   private static Map<String, Object> savedByEditor(
       App stored, UnaryOperator<Map<String, Object>> edit) {
-    App incoming = app(edit.apply(maskedConfig(stored)));
+    App incoming = app(edit.apply(maskedConfig(stored))).withClassName(stored.getClassName());
     AppConfigurationSecrets.requireSecretsReenteredOnChange(incoming, stored);
     AppConfigurationSecrets.restoreMasked(incoming, stored);
     return JsonUtils.getMap(incoming.getAppConfiguration());
@@ -262,14 +384,14 @@ class AppConfigurationSecretsTest {
 
   private static Map<String, Object> savedByAdmin(
       App stored, UnaryOperator<Map<String, Object>> edit) {
-    App incoming = app(edit.apply(maskedConfig(stored)));
+    App incoming = app(edit.apply(maskedConfig(stored))).withClassName(stored.getClassName());
     AppConfigurationSecrets.restoreMasked(incoming, stored);
     return JsonUtils.getMap(incoming.getAppConfiguration());
   }
 
   private static Map<String, Object> maskedConfig(App stored) {
     return JsonUtils.getMap(
-        AppConfigurationSecrets.masked(JsonUtils.deepCopy(stored, App.class))
+        AppConfigurationSecrets.asPerson(JsonUtils.deepCopy(stored, App.class))
             .getAppConfiguration());
   }
 
@@ -372,7 +494,7 @@ class AppConfigurationSecretsTest {
                 app(Map.of("batchSize", 200)), stored));
     assertEquals(
         Map.of("batchSize", 100),
-        JsonUtils.getMap(AppConfigurationSecrets.masked(stored).getAppConfiguration()));
+        JsonUtils.getMap(AppConfigurationSecrets.asPerson(stored).getAppConfiguration()));
   }
 
   private static App app(Map<String, Object> config) {

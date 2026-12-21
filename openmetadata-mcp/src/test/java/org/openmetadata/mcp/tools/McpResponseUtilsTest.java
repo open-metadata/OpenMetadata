@@ -70,6 +70,7 @@ import org.openmetadata.schema.type.TableJoins;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.apps.AbstractNativeApplication;
 import org.openmetadata.service.jdbi3.DatabaseServiceRepository;
 import org.openmetadata.service.jdbi3.TestSuiteRepository;
 import org.openmetadata.service.resources.ai.AISkillVisibility;
@@ -346,7 +347,7 @@ class McpResponseUtilsTest {
     App app =
         new App()
             .withName("exporter")
-            .withClassName("org.example.ExporterApp")
+            .withClassName(AbstractNativeApplication.class.getName())
             .withAppConfiguration(
                 Map.of("connectionConfig", Map.of("account", "acme", "password", STORED_SECRET)));
 
@@ -357,6 +358,21 @@ class McpResponseUtilsTest {
         PasswordEntityMasker.PASSWORD_MASK,
         masked.at("/appConfiguration/connectionConfig/password").asText());
     assertTrue(JsonUtils.pojoToJson(app).contains(STORED_SECRET), MUST_NOT_MUTATE);
+  }
+
+  @Test
+  void readsMaskEveryValueOfAnAppThatCannotBeBuilt() {
+    App app =
+        new App()
+            .withName("exporter")
+            .withClassName("org.example.ExporterApp")
+            .withAppConfiguration(Map.of("connectionConfig", Map.of("account", "acme")));
+
+    JsonNode masked = JsonUtils.valueToTree(McpResponseUtils.maskSecrets(app));
+
+    assertEquals(
+        PasswordEntityMasker.PASSWORD_MASK,
+        masked.at("/appConfiguration/connectionConfig/account").asText());
   }
 
   @Test

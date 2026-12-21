@@ -74,6 +74,7 @@ import org.openmetadata.schema.CreateEntity;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.FieldInterface;
 import org.openmetadata.schema.api.VoteRequest;
+import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.type.AIContext;
 import org.openmetadata.schema.type.ApiStatus;
 import org.openmetadata.schema.type.ChangeDescription;
@@ -161,6 +162,7 @@ import org.openmetadata.service.util.WebsocketNotificationHandler;
 @LatencyPhase
 public abstract class EntityResource<T extends EntityInterface<?>, K extends EntityRepository<T>> {
   private static final String INCLUDE_PERMISSIONS_PARAM = "includePermissions";
+  private static final String REDACTED_VERSION = "{}";
   protected final Class<T> entityClass;
   protected final String entityType;
   protected final Set<String> allowedFields;
@@ -1362,14 +1364,26 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             redaction ->
                 history.setVersions(
                     history.getVersions().stream()
-                        .map(
-                            version ->
-                                (Object)
-                                    JsonUtils.pojoToJson(
-                                        redaction.apply(
-                                            JsonUtils.readValue((String) version, entityClass))))
+                        .map(version -> redactedVersion(version, entityClass, redaction))
                         .collect(Collectors.toList())));
     return history;
+  }
+
+  /**
+   * A version snapshot as {@code redaction} shows it. One that cannot be read as the entity is
+   * returned without its body, never as stored.
+   */
+  public static <E> Object redactedVersion(
+      Object version, Class<E> entityClass, UnaryOperator<E> redaction) {
+    Object result;
+    try {
+      result =
+          JsonUtils.pojoToJson(redaction.apply(JsonUtils.readValue((String) version, entityClass)));
+    } catch (JsonParsingException | ClassCastException e) {
+      LOG.warn("Failed to read a version snapshot to redact it; dropping its body", e);
+      result = REDACTED_VERSION;
+    }
+    return result;
   }
 
   protected ResultList<T> listEntityHistoryByTimestampInternal(

@@ -118,7 +118,7 @@ public class ChangeEventHandler implements EventHandler {
   private static Object recordedEntity(Object entity) {
     return switch (entity) {
       case IngestionPipeline pipeline -> IngestionPipelineSecrets.asPerson(pipeline);
-      case App app -> AppConfigurationSecrets.masked(JsonUtils.deepCopy(app, App.class));
+      case App app -> AppConfigurationSecrets.asPerson(JsonUtils.deepCopy(app, App.class));
       default -> entity;
     };
   }

@@ -132,7 +132,7 @@ public final class McpResponseUtils {
     return switch (entity) {
       case McpServer server -> maskedCopy(server, McpServerMasker::mask);
       case App app -> withStoredSecretsMasked(
-          AppConfigurationSecrets.masked(JsonUtils.deepCopy(app, App.class)));
+          AppConfigurationSecrets.asPerson(JsonUtils.deepCopy(app, App.class)));
       case WorkflowDefinition definition -> WorkflowDefinitionMasker.mask(definition);
       case IngestionPipeline pipeline -> IngestionPipelineSecrets.asPerson(
           maskedCopy(pipeline, masker::maskIngestionPipeline));

@@ -11,6 +11,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -35,6 +36,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.AppConfigurationSecrets;
+import org.openmetadata.service.apps.ApplicationHandler;
 import org.openmetadata.service.exception.AppException;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.exception.EntityNotFoundException;
@@ -55,6 +57,8 @@ public class AppRepository extends EntityRepository<App> {
   // record: the list is filled from it on every read, never stored, and cannot be patched
   // (ADR:2026-10-26-an-apps-alerts-come-from-its-code).
   private static final String EVENT_SUBSCRIPTIONS = "eventSubscriptions";
+  static final String PATCH_READS_SECRET =
+      "A patch cannot copy, move or test a secret of the app configuration.";
   private static final Set<Class<?>> LENIENT_EXTENSIONS = Set.of(McpToolCallUsage.class);
 
   public AppRepository() {
@@ -113,7 +117,7 @@ public class AppRepository extends EntityRepository<App> {
   /** A change event records the app with the secrets of its configuration masked. */
   @Override
   protected App forChangeEvent(App entity) {
-    return AppConfigurationSecrets.masked(JsonUtils.deepCopy(entity, App.class));
+    return AppConfigurationSecrets.asPerson(JsonUtils.deepCopy(entity, App.class));
   }
 
   /** A patch that sends the mask back for a secret of the configuration keeps the stored one. */
@@ -259,6 +263,15 @@ public class AppRepository extends EntityRepository<App> {
     if (JsonUtils.extractPatchedFields(patch).contains(EVENT_SUBSCRIPTIONS)) {
       throw new BadRequestException(
           "An app's eventSubscriptions are the alerts its own code created and cannot be patched");
+    }
+    if (AppConfigurationSecrets.readsSecret(original, patch)) {
+      throw new BadRequestException(PATCH_READS_SECRET);
+    }
+    // Checked here, once restorePatchSecrets has put back the secrets the patch sent masked.
+    if (!Objects.equals(original.getAppConfiguration(), updated.getAppConfiguration())) {
+      ApplicationHandler.getInstance()
+          .validateConfigurationForSave(
+              updated, Entity.getCollectionDAO(), Entity.getSearchRepository());
     }
   }
 
