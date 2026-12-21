@@ -4,10 +4,10 @@ source:
   serviceConnection:
     config:
       type: Lobster
-      # Folder that holds the QuickReport and ExportProfiles XML files.
-      exportConnection: /opt/lobster/exports
-      # # For an S3 bucket, swap exportConnection with:
-      # exportConnection:
+      # Folder that holds only Lobster QuickReport and ExportProfiles XML files: every .xml file is read.
+      connection: /opt/lobster/exports
+      # # For an S3 bucket, swap connection with:
+      # connection:
       #   awsConfig:
       #     awsAccessKeyId: aws_access_key_id
       #     awsSecretAccessKey: aws_secret_access_key
@@ -15,17 +15,23 @@ source:
       #   bucketNames:
       #     - lobster-exports
       # # For an Azure Blob container:
-      # exportConnection:
+      # connection:
       #   credentials:
       #     clientId: client_id
       #     clientSecret: client_secret
       #     tenantId: tenant_id
       #     accountName: account_name
       #   containerName: lobster-exports
-      # exportFileFilterPattern:
-      #   includes:
-      #     - ^quickreport/.*
+      # # For a Lobster database, which also holds the run history:
+      # connection:
+      #   type: Mssql
+      #   hostPort: lobster-db:1433
+      #   database: lobster
+      #   username: username
+      #   password: password
       hostPort: https://lobster.example.com
+      # Lobster database alias to the service, or service.database, that holds its tables.
+      # databaseAliasMap: '{"erp_alias": "erp_mssql.ERP"}'
   sourceConfig:
     config:
       type: PipelineMetadata
