@@ -1464,12 +1464,12 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
   }
 
   @Test
-  void test_changesAnyTagInNamingAnUnknownClassificationIsRejected(TestNamespace ns) {
+  void test_matchAnyClassificationNamingAnUnknownClassificationIsRejected(TestNamespace ns) {
     assertMissingReferenceRejected(
         () ->
             createEntity(
                 conditionPolicy(
-                    ns, "badClassification", "changesAnyTagIn('NoSuchClassification')")),
+                    ns, "badClassification", "matchAnyClassification('NoSuchClassification')")),
         "NoSuchClassification",
         "a condition naming a classification that does not exist must be rejected");
   }
@@ -1483,7 +1483,9 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
                 conditionPolicy(
                     ns,
                     "renamedGuard",
-                    "changesAnyTagIn(" + spelLiteral(classification.getFullyQualifiedName()) + ")"))
+                    "matchAnyClassification("
+                        + spelLiteral(classification.getFullyQualifiedName())
+                        + ")"))
             .getId()
             .toString();
 
@@ -1492,7 +1494,7 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
         client.classifications().update(classification.getId().toString(), classification);
 
     assertEquals(
-        "changesAnyTagIn(" + spelLiteral(renamed.getFullyQualifiedName()) + ")",
+        "matchAnyClassification(" + spelLiteral(renamed.getFullyQualifiedName()) + ")",
         getEntity(policyId).getRules().get(0).getCondition());
   }
 
@@ -1505,7 +1507,9 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
                 conditionPolicy(
                     ns,
                     "deletedGuard",
-                    "changesAnyTagIn(" + spelLiteral(classification.getFullyQualifiedName()) + ")"))
+                    "matchAnyClassification("
+                        + spelLiteral(classification.getFullyQualifiedName())
+                        + ")"))
             .getId()
             .toString();
 
@@ -1518,7 +1522,7 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
   }
 
   /**
-   * changesAnyTagIn names only classifications, so deleting a glossary that shares the name must not
+   * matchAnyClassification names only classifications, so deleting a glossary that shares the name must not
    * rewrite it to false and switch the deny off.
    */
   @Test
@@ -1534,7 +1538,7 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
                     .withName(classification.getName())
                     .withDescription("Glossary named like a classification"));
     String condition =
-        "changesAnyTagIn(" + spelLiteral(classification.getFullyQualifiedName()) + ")";
+        "matchAnyClassification(" + spelLiteral(classification.getFullyQualifiedName()) + ")";
     String policyId = createEntity(conditionPolicy(ns, "sharedName", condition)).getId().toString();
 
     client
@@ -1550,7 +1554,7 @@ public class PolicyResourceIT extends BaseEntityIT<Policy, CreatePolicy> {
         .create(
             new CreateClassification()
                 .withName(ns.prefix(name))
-                .withDescription("Classification named by changesAnyTagIn"));
+                .withDescription("Classification named by matchAnyClassification"));
   }
 
   /**

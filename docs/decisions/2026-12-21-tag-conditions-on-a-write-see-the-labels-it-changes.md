@@ -1,10 +1,10 @@
-# A label edit is authorized again with the labels it changes, for changesAnyTagIn
+# A label edit is authorized again with the labels it changes, for matchAnyClassification
 
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-21 (initial)
 - **Deciders:** Sonika Shah
 - **Guard:** `TagEditAuthorizationIT`; `AssetsTabAuthorizationIT`; `PolicyResourceIT`
-  (`changesAnyTagIn` cases); `RuleEvaluatorTest`; `JsonPatchUtilsTest`; `PolicyPushdownTest`
+  (`matchAnyClassification` cases); `RuleEvaluatorTest`; `JsonPatchUtilsTest`; `PolicyPushdownTest`
 - **Related:** #33192, ADR:2026-10-21-domain-moves-are-authorized-in-the-write-pipeline,
   ADR:2026-10-30-deleted-policy-condition-references-become-false
 
@@ -17,10 +17,12 @@ to pick its operations, then dropped. A PUT, a bulk PUT and a CSV row ask only f
 a deny on `EditTags` never matches, so they were not checked for labels at all.
 
 ## Decision
-- `changesAnyTagIn('<classification>', ...)` is true when the write adds or removes a label of a
+- `matchAnyClassification('<classification>', ...)` is true when the write adds or removes a label of a
   named classification, at any depth (`C.Tag`, `C.Tag.Child`), including tags created after the
   policy. It reads `ResourceContextInterface.getChangedTags()`, empty for a read and for a write
-  authorized before its entity is built, so it is false there.
+  authorized before its entity is built, so it is false there. It is named like its siblings
+  (`matchAnyTag`, `matchAnyCertification`), as #33192 asks, but unlike them it reads the labels
+  the write changes, not the labels the entity carries.
 - `EntityRepository` authorizes the label operations of the labels a write changes
   (`JsonPatchUtils.mapTagToOperation`) once more, against `ChangedTagsResourceContext`: the stored
   resource plus those labels. It runs where the domain move is checked: `admit` (PATCH, PUT, CSV
@@ -40,10 +42,10 @@ a deny on `EditTags` never matches, so they were not checked for labels at all.
   stored labels it does not send, so it is checked for the labels it adds; an override PUT also for
   those it replaces within the classifications it sends; a CSV row imported as a PUT for those it
   replaces on the entity itself; a PATCH and the CSV batch for every label they add or remove.
-- The changed labels are known only once the write's entity is built, so `changesAnyTagIn` belongs
+- The changed labels are known only once the write's entity is built, so `matchAnyClassification` belongs
   in a Deny rule on the operation those labels map to (`EditTags`; `EditTier` for Tier). An Allow
-  rule with it grants nothing, and a Deny on `!changesAnyTagIn(...)` refuses every label edit.
-- `changesAnyTagIn` names classifications only. A classification's rename and hard delete rewrite
+  rule with it grants nothing, and a Deny on `!matchAnyClassification(...)` refuses every label edit.
+- `matchAnyClassification` names classifications only. A classification's rename and hard delete rewrite
   it (`PolicyConditionUpdater.CLASSIFICATION_FUNCTIONS`); a glossary's do not, so a glossary that
   shares the name cannot rewrite the deny to `false`. List filtering translates it to `false`.
 
@@ -54,9 +56,9 @@ a deny on `EditTags` never matches, so they were not checked for labels at all.
   labels now also meets existing denies on `EditTags`, `EditTier` or `EditGlossaryTerms`, as the
   same change made by PATCH already did.
 - Certification is stored apart from `tags` (`certification.tagLabel`), so it is not one of a
-  write's labels: `changesAnyTagIn` never matches it. Guard it with a deny on `EditCertification`.
+  write's labels: `matchAnyClassification` never matches it. Guard it with a deny on `EditCertification`.
 - A create is authorized by the `Create` operation alone, as before, so the labels a new entity
-  starts with are not checked: `changesAnyTagIn` guards edits of existing entities.
+  starts with are not checked: `matchAnyClassification` guards edits of existing entities.
 - A PUT or import that drops a column drops that column's labels with it, and they count as
   removed labels.
 - Bots are checked like users. A deny that should not reach ingestion or auto-classification (which

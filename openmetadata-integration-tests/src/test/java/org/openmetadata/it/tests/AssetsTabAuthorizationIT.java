@@ -230,7 +230,7 @@ public class AssetsTabAuthorizationIT {
             .withOperations(List.of(MetadataOperation.EDIT_TAGS))
             .withEffect(Rule.Effect.DENY)
             .withCondition(
-                "changesAnyTagIn('"
+                "matchAnyClassification('"
                     + FullyQualifiedName.getRoot(target.fqn())
                     + "') && !isOwner()");
     Requester requester = requester(ns, "guardcls", List.of(guardClassification));

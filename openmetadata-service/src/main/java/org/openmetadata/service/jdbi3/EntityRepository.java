@@ -11305,7 +11305,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   /**
    * Refuses a write that adds or removes labels its author may not change: the label operations of
-   * those labels, evaluated with them so changesAnyTagIn() sees what the write changes. Every way of
+   * those labels, evaluated with them so matchAnyClassification() sees what the write changes. Every way of
    * writing an entity calls this beside the domain move check. A system write is not checked. See
    * ADR:2026-12-21-tag-conditions-on-a-write-see-the-labels-it-changes.
    */

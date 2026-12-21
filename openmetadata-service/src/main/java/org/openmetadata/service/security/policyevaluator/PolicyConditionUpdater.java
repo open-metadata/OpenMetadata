@@ -66,7 +66,7 @@ public final class PolicyConditionUpdater {
    * glossary rename or delete also rewrites: a glossary sharing a classification's name must not
    * turn a deny on that classification into {@code false}.
    */
-  public static final Set<String> CLASSIFICATION_FUNCTIONS = Set.of("changesAnyTagIn");
+  public static final Set<String> CLASSIFICATION_FUNCTIONS = Set.of("matchAnyClassification");
 
   public static final Set<String> ROLE_FUNCTIONS = Set.of("hasAnyRole");
   public static final Set<String> TEAM_FUNCTIONS = Set.of("inAnyTeam");

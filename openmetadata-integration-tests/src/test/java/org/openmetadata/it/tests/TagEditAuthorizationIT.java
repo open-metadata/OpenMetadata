@@ -66,7 +66,7 @@ import org.openmetadata.sdk.network.HttpMethod;
 import org.openmetadata.service.Entity;
 
 /**
- * A deny on {@code changesAnyTagIn('<classification>')} refuses a write that adds or removes a
+ * A deny on {@code matchAnyClassification('<classification>')} refuses a write that adds or removes a
  * label of that classification, on every way of writing an entity, and leaves every other label
  * editable. The condition reads the labels the write changes, not the ones the entity carries. See
  * ADR:2026-12-21-tag-conditions-on-a-write-see-the-labels-it-changes.
@@ -525,7 +525,7 @@ public class TagEditAuthorizationIT {
                                     .withOperations(List.of(MetadataOperation.EDIT_TAGS))
                                     .withEffect(Rule.Effect.DENY)
                                     .withCondition(
-                                        ("changesAnyTagIn('"
+                                        ("matchAnyClassification('"
                                                 + guarded.getFullyQualifiedName()
                                                 + "') "
                                                 + conditionSuffix)

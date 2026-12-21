@@ -76,7 +76,7 @@ class PolicyPushdownTest {
                 new PolicyRules(
                     Entity.ROLE,
                     "Reader",
-                    List.of(allow(null), deny("changesAnyTagIn('PersonalData')")))));
+                    List.of(allow(null), deny("matchAnyClassification('PersonalData')")))));
 
     RowFilter expected = new RowFilterCompiler(allowOnly, emptyTree(), List.of()).compile(tables);
     RowFilter compiled = new RowFilterCompiler(guarded, emptyTree(), List.of()).compile(tables);

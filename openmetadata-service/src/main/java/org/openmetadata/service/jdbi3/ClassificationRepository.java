@@ -79,7 +79,7 @@ import org.openmetadata.service.util.FullyQualifiedName;
 
 @Slf4j
 public class ClassificationRepository extends EntityRepository<Classification> {
-  // A classification is the prefix of its tags' FQNs and the argument of changesAnyTagIn.
+  // A classification is the prefix of its tags' FQNs and the argument of matchAnyClassification.
   private static final Set<String> CONDITION_FUNCTIONS =
       Stream.concat(
               PolicyConditionUpdater.TAG_FUNCTIONS.stream(),

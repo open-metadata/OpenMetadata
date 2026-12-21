@@ -551,22 +551,23 @@ public class RuleEvaluator {
   }
 
   @Function(
-      name = "changesAnyTagIn",
+      name = "matchAnyClassification",
       input = "List of comma separated classification fully qualified names",
       description =
           "Returns true if the write being authorized adds or removes a tag of any of the given "
-              + "classifications, including tags created in them later. Tags that a parent or a "
+              + "classifications, including tags created in them later. Unlike matchAnyTag, it "
+              + "does not read the tags the resource already has. Tags that a parent or a "
               + "glossary term implies are not counted, nor is certification, which is stored "
               + "apart from tags (guard it with EditCertification). False for reads and for writes that "
               + "change no tags. The changed tags are known only once the write is built, so use "
               + "it in a Deny rule on the operation that edits those tags (EditTags; EditTier "
               + "for Tier): an Allow rule with it grants nothing.",
       examples = {
-        "changesAnyTagIn('PersonalData')",
-        "changesAnyTagIn('PersonalData') && !hasAnyRole('DataSteward')"
+        "matchAnyClassification('PersonalData')",
+        "matchAnyClassification('PersonalData') && !hasAnyRole('DataSteward')"
       })
   @SuppressWarnings("unused")
-  public boolean changesAnyTagIn(String... classificationFQNs) {
+  public boolean matchAnyClassification(String... classificationFQNs) {
     boolean changes = false;
     if (expressionValidation) {
       for (String classificationFqn : classificationFQNs) {

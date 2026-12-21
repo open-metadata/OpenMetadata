@@ -609,42 +609,43 @@ class RuleEvaluatorTest {
   }
 
   @Test
-  void test_changesAnyTagIn_matchesAClassificationLabelTheWriteAddsOrRemoves() {
-    assertTrue(changesAnyTagIn("'PII'", classificationLabel("PII.Sensitive")));
-    assertTrue(changesAnyTagIn("'PII'", classificationLabel("PII.Sensitive.Restricted")));
-    assertTrue(changesAnyTagIn("'Tier', 'PII'", classificationLabel("PII.Sensitive")));
+  void test_matchAnyClassification_matchesAClassificationLabelTheWriteAddsOrRemoves() {
+    assertTrue(matchAnyClassification("'PII'", classificationLabel("PII.Sensitive")));
+    assertTrue(matchAnyClassification("'PII'", classificationLabel("PII.Sensitive.Restricted")));
+    assertTrue(matchAnyClassification("'Tier', 'PII'", classificationLabel("PII.Sensitive")));
     assertTrue(
-        changesAnyTagIn("'\"Data.Class\"'", classificationLabel("\"Data.Class\".Confidential")));
+        matchAnyClassification(
+            "'\"Data.Class\"'", classificationLabel("\"Data.Class\".Confidential")));
   }
 
   @Test
-  void test_changesAnyTagIn_ignoresLabelsOutsideTheClassification() {
-    assertFalse(changesAnyTagIn("'PII'", classificationLabel("PersonalData.Personal")));
-    assertFalse(changesAnyTagIn("'PII'", classificationLabel("PIIX.Sensitive")));
+  void test_matchAnyClassification_ignoresLabelsOutsideTheClassification() {
+    assertFalse(matchAnyClassification("'PII'", classificationLabel("PersonalData.Personal")));
+    assertFalse(matchAnyClassification("'PII'", classificationLabel("PIIX.Sensitive")));
     assertFalse(
-        changesAnyTagIn(
+        matchAnyClassification(
             "'PII'",
             new TagLabel().withTagFQN("PII.Term").withSource(TagLabel.TagSource.GLOSSARY)));
     assertFalse(
-        changesAnyTagIn(
+        matchAnyClassification(
             "'PII'",
             classificationLabel("PII.Sensitive").withLabelType(TagLabel.LabelType.DERIVED)));
   }
 
   /** Before a write is built there are no changed labels, so the condition does not match. */
   @Test
-  void test_changesAnyTagIn_isFalseWhenTheRequestChangesNoLabels() {
+  void test_matchAnyClassification_isFalseWhenTheRequestChangesNoLabels() {
     ResourceContextInterface stored = mock(ResourceContextInterface.class);
     Mockito.when(stored.getTags()).thenReturn(List.of(classificationLabel("PII.Sensitive")));
     ResourceContextInterface unchanged = new UpdatedDomainsResourceContext(stored, List.of());
 
     assertFalse(
-        parseExpression("changesAnyTagIn('PII')")
+        parseExpression("matchAnyClassification('PII')")
             .getValue(
                 new StandardEvaluationContext(new RuleEvaluator(null, subjectContext, unchanged)),
                 Boolean.class));
     assertFalse(
-        parseExpression("changesAnyTagIn('PII')")
+        parseExpression("matchAnyClassification('PII')")
             .getValue(
                 new StandardEvaluationContext(new RuleEvaluator(null, subjectContext, null)),
                 Boolean.class));
@@ -677,10 +678,10 @@ class RuleEvaluatorTest {
     assertEquals(changed, context.getChangedTags());
   }
 
-  private Boolean changesAnyTagIn(String classifications, TagLabel changed) {
+  private Boolean matchAnyClassification(String classifications, TagLabel changed) {
     ResourceContextInterface context =
         new ChangedTagsResourceContext(mock(ResourceContextInterface.class), List.of(changed));
-    return parseExpression("changesAnyTagIn(" + classifications + ")")
+    return parseExpression("matchAnyClassification(" + classifications + ")")
         .getValue(
             new StandardEvaluationContext(new RuleEvaluator(null, subjectContext, context)),
             Boolean.class);

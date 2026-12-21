@@ -116,7 +116,7 @@ public final class ExpressionValidator {
           "matchAllTags",
           "matchAnyTag",
           "matchAnyCertification",
-          "changesAnyTagIn",
+          "matchAnyClassification",
           "matchTeam",
           "inAnyTeam",
           "hasAnyRole",

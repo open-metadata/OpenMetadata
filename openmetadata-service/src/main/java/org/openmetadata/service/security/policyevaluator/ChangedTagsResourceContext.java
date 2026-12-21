@@ -24,7 +24,7 @@ import org.openmetadata.schema.type.TagLabel;
  *
  * <p>An update is authorized against the stored entity, so a condition can see the tags the asset
  * carries but not the ones the request is about to add or take away. Re-running the decision
- * against this context lets {@code changesAnyTagIn()} answer from the write itself. Every other
+ * against this context lets {@code matchAnyClassification()} answer from the write itself. Every other
  * attribute delegates to the stored resource, as {@link UpdatedDomainsResourceContext} does, so the
  * second pass can only differ on conditions that read the changed labels.
  */
