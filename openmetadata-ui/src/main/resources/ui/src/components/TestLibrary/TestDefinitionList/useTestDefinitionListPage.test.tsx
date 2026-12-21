@@ -269,15 +269,23 @@ describe('useTestDefinitionListPage', () => {
       });
     });
 
-    it('should empty the permission map for an empty list', async () => {
+    it('should clear the permission map when a refetch lists no rows', async () => {
+      const { rerender, result } = await renderAndSettle();
+
+      expect(
+        Object.keys(result.current.testDefinitionPermissions)
+      ).toHaveLength(2);
+
       (getListTestDefinitions as jest.Mock).mockResolvedValue({
         data: [],
         paging: MOCK_PAGING,
       });
+      mockUrlFilters = { entityType: 'column' };
+      rerender();
 
-      const { result } = await renderAndSettle();
-
-      expect(result.current.testDefinitionPermissions).toEqual({});
+      await waitFor(() => {
+        expect(result.current.testDefinitionPermissions).toEqual({});
+      });
     });
   });
 
@@ -356,6 +364,20 @@ describe('useTestDefinitionListPage', () => {
       const { rerender, result } = await renderAndSettle();
 
       (getListTestDefinitions as jest.Mock).mockClear();
+      // The refetched page lists one row, which the caller may now edit.
+      (getListTestDefinitions as jest.Mock).mockResolvedValue({
+        data: [MOCK_TEST_DEFINITIONS[1]],
+        paging: MOCK_PAGING,
+        entityPermissions: {
+          'id-2': {
+            ...MOCK_PERMISSION_API_RESPONSE,
+            permissions: [
+              ...MOCK_PERMISSION_API_RESPONSE.permissions,
+              { operation: 'EditAll', access: Access.Allow },
+            ],
+          },
+        },
+      });
       mockUrlFilters = { entityType: 'table', testPlatforms: 'OpenMetadata' };
 
       rerender();
@@ -375,7 +397,9 @@ describe('useTestDefinitionListPage', () => {
       });
 
       await waitFor(() => {
-        expect(result.current.permissionLoading).toBe(false);
+        expect(result.current.testDefinitionPermissions).toEqual({
+          tableRowCountToEqual: { ...MOCK_PERMISSION, EditAll: true },
+        });
       });
     });
   });

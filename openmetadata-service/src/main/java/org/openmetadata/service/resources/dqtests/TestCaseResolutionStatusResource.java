@@ -925,7 +925,8 @@ public class TestCaseResolutionStatusResource
 
   /**
    * Incident rows are gated by the permissions of the test case each one belongs to, so the map is
-   * keyed by test case id rather than by incident id.
+   * keyed by test case id rather than by incident id
+   * (ADR:2026-12-21-incident-lists-return-each-rows-test-case-permissions-when-asked).
    */
   private ResultList<TestCaseResolutionStatus> withTestCasePermissions(
       SecurityContext securityContext,
