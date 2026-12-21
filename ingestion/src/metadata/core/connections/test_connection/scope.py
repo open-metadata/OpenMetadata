@@ -52,13 +52,23 @@ class ProbeScope:
     @classmethod
     def of_connection(cls, connection: Any) -> ProbeScope:
         """The connection's own patterns, for a test run outside an ingestion pipeline."""
-        return cls(**_patterns(connection))
+        return cls._of(connection, service_name=None)
 
     @classmethod
     def of_pipeline(cls, pipeline: Any, service_name: str | None) -> ProbeScope:
         """The patterns an ingestion run filters by, which can differ from the connection's."""
         use_fqn = bool(getattr(pipeline, "useFqnForFiltering", False))
-        return cls(**_patterns(pipeline), service_name=service_name if use_fqn else None)
+        return cls._of(pipeline, service_name=service_name if use_fqn else None)
+
+    @classmethod
+    def _of(cls, config: Any, service_name: str | None) -> ProbeScope:
+        return cls(
+            database=getattr(config, "databaseFilterPattern", None),
+            schema=getattr(config, "schemaFilterPattern", None),
+            table=getattr(config, "tableFilterPattern", None),
+            project=getattr(config, "projectFilterPattern", None),
+            service_name=service_name,
+        )
 
     def keeps_database(self, database: str) -> bool:
         return not filter_by_database(self.database, self._qualify(Database, database, database_name=database))
@@ -79,15 +89,6 @@ class ProbeScope:
         if self.service_name is None or parts.get("database_name") is None:
             return name
         return fqn.build(None, entity_type=entity_type, service_name=self.service_name, **parts) or name
-
-
-def _patterns(config: Any) -> dict[str, FilterPattern | None]:
-    return {
-        "database": getattr(config, "databaseFilterPattern", None),
-        "schema": getattr(config, "schemaFilterPattern", None),
-        "table": getattr(config, "tableFilterPattern", None),
-        "project": getattr(config, "projectFilterPattern", None),
-    }
 
 
 @dataclass
