@@ -71,6 +71,7 @@ describe('SlideoutMenu', () => {
 
       expect(title).toHaveAttribute('data-testid', 'form-heading');
       expect(title).toHaveClass(
+        'tw:m-0',
         'tw:text-sm',
         'tw:font-semibold',
         'tw:truncate'

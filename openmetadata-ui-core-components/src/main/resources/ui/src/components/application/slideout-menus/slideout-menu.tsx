@@ -300,7 +300,8 @@ const SlideoutHeading = ({
     <div className="tw:flex tw:min-w-0 tw:flex-col">
       {title && (
         <AriaHeading
-          className="tw:truncate tw:text-sm tw:font-semibold tw:text-primary"
+          // `m-0`: the app's legacy base CSS gives every heading a 0.5em bottom margin.
+          className="tw:m-0 tw:truncate tw:text-sm tw:font-semibold tw:text-primary"
           data-testid={titleTestId}
           level={2}
           slot="title">
