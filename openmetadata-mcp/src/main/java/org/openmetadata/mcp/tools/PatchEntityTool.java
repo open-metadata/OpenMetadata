@@ -62,7 +62,7 @@ public class PatchEntityTool implements McpTool {
   //   document             requirePublic - private doc types are not editable; authorizeAdmin
   //                        on email templates
   //   eventsubscription    scheduler re-registration
-  //   ingestionPipeline    secret decryptOrNullify on the response
+  //   ingestionPipeline    the caller's view of its secrets on the response
   //   intakeForm           authorizeAdmin
   //   notificationTemplate provider-aware EDIT_ALL authorization
   //   ontologyChangeSet    edit lease and scope authorization, and evidence shown per reader,

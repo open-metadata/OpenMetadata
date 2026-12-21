@@ -54,7 +54,6 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
@@ -132,8 +131,7 @@ class ServiceProgressSubscriberTest {
   }
 
   private ServiceProgressSubscriber subscriber() {
-    return new ServiceProgressSubscriber(
-        authorizer, caller, new OpenMetadataApplicationConfig(), service);
+    return new ServiceProgressSubscriber(authorizer, caller, service);
   }
 
   private ServiceProgressSnapshot event() {

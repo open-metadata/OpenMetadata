@@ -33,8 +33,8 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.limits.Limits;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
-import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineSecrets;
 import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineTriggers;
+import org.openmetadata.service.secrets.IngestionPipelineSecrets;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.policyevaluator.OperationContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContext;
@@ -153,7 +153,7 @@ public class EntityPipelineRunner {
       IngestionPipeline pipeline,
       RunOptions options) {
     IngestionPipelineSecrets.decryptOrNullify(
-        authorizer, securityContext, repository.getOpenMetadataApplicationConfig(), pipeline, true);
+        authorizer, securityContext, repository.getOpenMetadataApplicationConfig(), pipeline);
     return repository.runIngestionPipeline(uriInfo, pipeline, options);
   }
 }

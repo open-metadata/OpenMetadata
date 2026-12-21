@@ -30,7 +30,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.apps.AppConfigurationSecrets;
-import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineSecrets;
+import org.openmetadata.service.secrets.IngestionPipelineSecrets;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.SecurityUtil;
 import org.openmetadata.service.util.WebsocketNotificationHandler;
@@ -117,8 +117,7 @@ public class ChangeEventHandler implements EventHandler {
 
   private static Object recordedEntity(Object entity) {
     return switch (entity) {
-      case IngestionPipeline pipeline -> IngestionPipelineSecrets.withoutApplicationConfig(
-          pipeline);
+      case IngestionPipeline pipeline -> IngestionPipelineSecrets.asPerson(pipeline);
       case App app -> AppConfigurationSecrets.masked(JsonUtils.deepCopy(app, App.class));
       default -> entity;
     };

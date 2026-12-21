@@ -454,9 +454,10 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    * The response with the entity it carries shown as a read shows it, whether the entity is the
    * body or the entity of the change event a vote or a follower change answers with. The change
    * event of the write still records the entity as it was handed in: the copy is for the caller.
+   * For a resource's own write endpoints whose response the shared write paths do not build.
    */
   @SuppressWarnings("unchecked")
-  private Response withViewableValues(SecurityContext securityContext, Response response) {
+  protected final Response withViewableValues(SecurityContext securityContext, Response response) {
     Object body = response.getEntity();
     Response shown = response;
     if (entityClass.isInstance(body)) {

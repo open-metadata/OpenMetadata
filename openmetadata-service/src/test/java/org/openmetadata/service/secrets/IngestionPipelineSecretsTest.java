@@ -11,13 +11,16 @@
  *  limitations under the License.
  */
 
-package org.openmetadata.service.resources.services.ingestionpipelines;
+package org.openmetadata.service.secrets;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockConstruction;
 import static org.mockito.Mockito.mockStatic;
@@ -43,9 +46,8 @@ import org.openmetadata.schema.services.connections.metadata.OpenMetadataConnect
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
-import org.openmetadata.service.secrets.SecretsManager;
-import org.openmetadata.service.secrets.SecretsManagerFactory;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.util.OpenMetadataConnectionBuilder;
@@ -112,7 +114,7 @@ class IngestionPipelineSecretsTest {
     IngestionPipeline pipeline = storedPipeline();
 
     IngestionPipelineSecrets.decryptOrNullify(
-        mock(Authorizer.class), mock(SecurityContext.class), config, pipeline, true);
+        mock(Authorizer.class), mock(SecurityContext.class), config, pipeline);
 
     assertSame(encryptedConnection, pipeline.getOpenMetadataServerConnection());
     assertEquals(List.of(List.of(config, pipeline)), builderArguments);
@@ -120,15 +122,28 @@ class IngestionPipelineSecretsTest {
   }
 
   @Test
-  void responsePreparationNeverCarriesTheConnection() {
+  void aViewNeverCarriesTheConnection() {
     IngestionPipeline pipeline =
         storedPipeline().withOpenMetadataServerConnection(new OpenMetadataConnection());
 
-    IngestionPipelineSecrets.decryptOrNullify(
-        mock(Authorizer.class), mock(SecurityContext.class), config, pipeline, false);
+    IngestionPipelineSecrets.view(mock(Authorizer.class), mock(SecurityContext.class), pipeline);
 
     assertNull(pipeline.getOpenMetadataServerConnection());
     assertTrue(builderArguments.isEmpty());
+  }
+
+  @Test
+  void aViewOfAPipelineThatIsNoLongerStoredLeavesOutItsSourceConfig() {
+    Authorizer authorizer = mock(Authorizer.class);
+    SecurityContext caller = mock(SecurityContext.class);
+    doThrow(EntityNotFoundException.byMessage("hard deleted"))
+        .when(authorizer)
+        .authorize(eq(caller), any(), any());
+    IngestionPipeline pipeline = applicationPipeline(Map.of("a", "b"), Map.of("c", "d"));
+
+    IngestionPipelineSecrets.view(authorizer, caller, pipeline);
+
+    assertNull(pipeline.getSourceConfig().getConfig());
   }
 
   private static IngestionPipeline applicationPipeline(Object appConfig, Object privateConfig) {
@@ -157,7 +172,7 @@ class IngestionPipelineSecretsTest {
         applicationPipeline(Map.of("type", "MetadataExporter"), Map.of("token", "t"));
     EntityMaskerFactory.createEntityMasker();
 
-    IngestionPipelineSecrets.decryptOrNullify(authorizer, person, config, pipeline, false);
+    IngestionPipelineSecrets.view(authorizer, person, pipeline);
 
     assertNull(config(pipeline).getAppConfig());
     assertNull(config(pipeline).getAppPrivateConfig());
@@ -173,8 +188,8 @@ class IngestionPipelineSecretsTest {
     IngestionPipeline forBot = applicationPipeline(Map.of("type", "Exporter"), Map.of("k", "v"));
     IngestionPipeline forDeploy = applicationPipeline(Map.of("type", "Exporter"), Map.of("k", "v"));
 
-    IngestionPipelineSecrets.decryptOrNullify(authorizer, bot, config, forBot, false);
-    IngestionPipelineSecrets.decryptOrNullify(authorizer, person, config, forDeploy, true);
+    IngestionPipelineSecrets.view(authorizer, bot, forBot);
+    IngestionPipelineSecrets.decryptOrNullify(authorizer, person, config, forDeploy);
 
     for (IngestionPipeline pipeline : List.of(forBot, forDeploy)) {
       assertEquals(Map.of("type", "Exporter"), config(pipeline).getAppConfig());
@@ -183,16 +198,17 @@ class IngestionPipelineSecretsTest {
   }
 
   @Test
-  void forCallerLeavesOutTheApplicationConfigForAPersonOnly() {
+  void aViewLeavesOutTheApplicationConfigForAPersonOnly() {
     Authorizer authorizer = mock(Authorizer.class);
     SecurityContext person = mock(SecurityContext.class);
     when(authorizer.shouldMaskPasswords(person)).thenReturn(true);
+    EntityMaskerFactory.createEntityMasker();
 
     IngestionPipeline toPerson =
-        IngestionPipelineSecrets.forCaller(
+        IngestionPipelineSecrets.view(
             authorizer, person, applicationPipeline(Map.of("a", "b"), Map.of("c", "d")));
     IngestionPipeline toBot =
-        IngestionPipelineSecrets.forCaller(
+        IngestionPipelineSecrets.view(
             authorizer,
             mock(SecurityContext.class),
             applicationPipeline(Map.of("a", "b"), Map.of("c", "d")));
@@ -240,12 +256,12 @@ class IngestionPipelineSecretsTest {
     IngestionPipeline pipeline = applicationPipeline(Map.of("a", "b"), Map.of("c", "d"));
     IngestionPipeline lineage = storedPipeline();
 
-    IngestionPipeline recorded = IngestionPipelineSecrets.withoutApplicationConfig(pipeline);
+    IngestionPipeline recorded = IngestionPipelineSecrets.asPerson(pipeline);
 
     assertNull(config(recorded).getAppConfig());
     assertNull(config(recorded).getAppPrivateConfig());
     assertEquals(Map.of("a", "b"), config(pipeline).getAppConfig());
-    assertSame(lineage, IngestionPipelineSecrets.withoutApplicationConfig(lineage));
+    assertSame(lineage, IngestionPipelineSecrets.asPerson(lineage));
   }
 
   @Test

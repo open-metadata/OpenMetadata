@@ -2782,6 +2782,10 @@ public class IngestionPipelineResourceIT
   }
 
   private IngestionPipeline createDbtPipelineWithSecret(TestNamespace ns, String secret) {
+    return createEntity(dbtS3Request(ns, "dbt_conditional_credentials", secret));
+  }
+
+  private CreateIngestionPipeline dbtS3Request(TestNamespace ns, String name, String secret) {
     assertTrue(Fernet.getInstance().isKeyDefined(), "The test server must encrypt secrets at rest");
     AWSCredentials credentials =
         new AWSCredentials()
@@ -2790,11 +2794,10 @@ public class IngestionPipelineResourceIT
             .withAwsRegion("us-east-1");
     DbtPipeline dbt =
         new DbtPipeline().withDbtConfigSource(new DbtS3Config().withDbtSecurityConfig(credentials));
-    return createEntity(
-        createMinimalRequest(ns)
-            .withName(ns.prefix("dbt_conditional_credentials"))
-            .withPipelineType(PipelineType.DBT)
-            .withSourceConfig(new SourceConfig().withConfig(dbt)));
+    return createMinimalRequest(ns)
+        .withName(ns.prefix(name))
+        .withPipelineType(PipelineType.DBT)
+        .withSourceConfig(new SourceConfig().withConfig(dbt));
   }
 
   private static ArrayNode descriptionPatch(String description) {
@@ -3821,15 +3824,115 @@ public class IngestionPipelineResourceIT
         .execute(HttpMethod.PUT, INGESTION_PIPELINES_PATH, putRequest, IngestionPipeline.class);
   }
 
+  /**
+   * Every endpoint that answers with a pipeline shows its secrets masked to a person and to an
+   * administrator, and in plain text to a bot; none of them carries ciphertext.
+   */
+  @Test
+  void test_everyPipelineResponseShowsSecretsByCaller(TestNamespace ns) {
+    User person = pipelineUser(ns, "pipelineOperator", List.of(MetadataOperation.ALL));
+    List<PipelineCaller> callers =
+        List.of(
+            new PipelineCaller(
+                "person",
+                SdkClients.createClient(person.getEmail(), person.getEmail(), new String[] {}),
+                person.getId(),
+                false),
+            new PipelineCaller("admin", SdkClients.adminClient(), userId("admin"), false),
+            new PipelineCaller(
+                "bot", SdkClients.ingestionBotClient(), userId("ingestion-bot"), true));
+
+    for (PipelineCaller caller : callers) {
+      String secret = "dbt-caller-secret-" + caller.name() + "-" + ns.uniqueShortId();
+      for (String response : pipelineResponses(ns, caller, secret)) {
+        if (caller.bot()) {
+          assertTrue(response.contains(secret), response);
+          assertFalse(response.contains(Fernet.FERNET_PREFIX), response);
+        } else {
+          assertDbtSecretMasked(response, secret);
+        }
+      }
+    }
+  }
+
+  private record PipelineCaller(String name, OpenMetadataClient client, UUID userId, boolean bot) {}
+
+  private static UUID userId(String name) {
+    return SdkClients.adminClient().users().getByName(name).getId();
+  }
+
+  private List<String> pipelineResponses(TestNamespace ns, PipelineCaller caller, String secret) {
+    CreateIngestionPipeline request = dbtS3Request(ns, "dbt_caller_" + caller.name(), secret);
+    List<String> responses = new ArrayList<>();
+    String createdJson = call(caller, HttpMethod.POST, INGESTION_PIPELINES_PATH, request);
+    responses.add(createdJson);
+    IngestionPipeline created = JsonUtils.readValue(createdJson, IngestionPipeline.class);
+    String path = INGESTION_PIPELINES_PATH + "/" + created.getId();
+    String byName = INGESTION_PIPELINES_PATH + "/name/" + created.getFullyQualifiedName();
+    String status =
+        INGESTION_PIPELINES_PATH + "/" + created.getFullyQualifiedName() + "/pipelineStatus";
+    String restore = INGESTION_PIPELINES_PATH + "/restore";
+    RestoreEntity restoreBody = new RestoreEntity().withId(created.getId());
+
+    responses.add(call(caller, HttpMethod.PATCH, path, descriptionPatch("Patched by caller")));
+    IngestionPipeline read = caller.client().ingestionPipelines().get(created.getId());
+    responses.add(call(caller, HttpMethod.PUT, INGESTION_PIPELINES_PATH, putBack(read)));
+    responses.add(call(caller, HttpMethod.GET, path, null));
+    responses.add(call(caller, HttpMethod.GET, byName, null));
+    responses.add(
+        call(
+            caller,
+            HttpMethod.GET,
+            INGESTION_PIPELINES_PATH
+                + "?limit=1000000&service="
+                + request.getService().getFullyQualifiedName(),
+            null));
+    responses.add(call(caller, HttpMethod.GET, path + "/versions", null));
+    responses.add(call(caller, HttpMethod.GET, path + "/versions/0.1", null));
+    responses.add(call(caller, HttpMethod.PUT, path + "/followers", caller.userId()));
+    responses.add(call(caller, HttpMethod.DELETE, path + "/followers/" + caller.userId(), null));
+    responses.add(call(caller, HttpMethod.PUT, status, runningStatus()));
+    responses.add(call(caller, HttpMethod.DELETE, path + "/pipelineStatus", null));
+    responses.add(call(caller, HttpMethod.DELETE, path, null));
+    responses.add(call(caller, HttpMethod.PUT, restore, restoreBody));
+    responses.add(call(caller, HttpMethod.DELETE, byName, null));
+    responses.add(call(caller, HttpMethod.PUT, restore, restoreBody));
+    asAdmin(HttpMethod.DELETE, path + "?hardDelete=true", null);
+    return responses;
+  }
+
+  private static String call(PipelineCaller caller, HttpMethod method, String path, Object body) {
+    return caller.client().getHttpClient().executeForString(method, path, body);
+  }
+
+  private static CreateIngestionPipeline putBack(IngestionPipeline read) {
+    return new CreateIngestionPipeline()
+        .withName(read.getName())
+        .withPipelineType(read.getPipelineType())
+        .withDescription(PUT_BACK_DESCRIPTION)
+        .withService(
+            new EntityReference()
+                .withId(read.getService().getId())
+                .withType(read.getService().getType()))
+        .withSourceConfig(read.getSourceConfig())
+        .withAirflowConfig(read.getAirflowConfig());
+  }
+
   /** A user who edits and views ingestion pipelines, and is neither an administrator nor a bot. */
   private static User pipelineEditor(TestNamespace ns) {
+    return pipelineUser(
+        ns, "pipelineEditor", List.of(MetadataOperation.EDIT_ALL, MetadataOperation.VIEW_ALL));
+  }
+
+  private static User pipelineUser(
+      TestNamespace ns, String name, List<MetadataOperation> operations) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Rule rule =
         new Rule()
-            .withName("editPipelines")
+            .withName("pipelineRights")
             .withEffect(Rule.Effect.ALLOW)
             .withResources(List.of(Entity.INGESTION_PIPELINE))
-            .withOperations(List.of(MetadataOperation.EDIT_ALL, MetadataOperation.VIEW_ALL));
+            .withOperations(operations);
     Policy policy =
         ns.trackRoot(
             Entity.POLICY,
@@ -3837,7 +3940,7 @@ public class IngestionPipelineResourceIT
                 .policies()
                 .create(
                     new CreatePolicy()
-                        .withName(ns.shortPrefix("pipelineEditorPolicy"))
+                        .withName(ns.shortPrefix(name + "Policy"))
                         .withRules(List.of(rule))));
     Role role =
         ns.trackRoot(
@@ -3846,7 +3949,7 @@ public class IngestionPipelineResourceIT
                 .roles()
                 .create(
                     new CreateRole()
-                        .withName(ns.shortPrefix("pipelineEditorRole"))
+                        .withName(ns.shortPrefix(name + "Role"))
                         .withPolicies(List.of(policy.getFullyQualifiedName()))));
     return ns.trackRoot(
         Entity.USER,
@@ -3854,8 +3957,8 @@ public class IngestionPipelineResourceIT
             .users()
             .create(
                 new CreateUser()
-                    .withName(ns.shortPrefix("pipelineEditor"))
-                    .withEmail(ns.shortPrefix("pipelineEditor") + "@example.com")
+                    .withName(ns.shortPrefix(name))
+                    .withEmail(ns.shortPrefix(name) + "@example.com")
                     .withRoles(List.of(role.getId()))));
   }
 

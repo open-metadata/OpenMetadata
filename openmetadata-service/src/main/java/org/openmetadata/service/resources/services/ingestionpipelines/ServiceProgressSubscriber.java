@@ -24,9 +24,9 @@ import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
-import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.monitoring.IngestionProgressTracker.ServiceProgressSnapshot;
+import org.openmetadata.service.secrets.IngestionPipelineSecrets;
 import org.openmetadata.service.security.ActivePersonaContext;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
@@ -41,19 +41,14 @@ final class ServiceProgressSubscriber
     implements Function<ServiceProgressSnapshot, Optional<ServiceProgressEvent>> {
   private final Authorizer authorizer;
   private final SecurityContext securityContext;
-  private final OpenMetadataApplicationConfig config;
   private final EntityReference service;
   private final String impersonatedBy;
   private final String activePersona;
 
   ServiceProgressSubscriber(
-      Authorizer authorizer,
-      SecurityContext securityContext,
-      OpenMetadataApplicationConfig config,
-      EntityReference service) {
+      Authorizer authorizer, SecurityContext securityContext, EntityReference service) {
     this.authorizer = authorizer;
     this.securityContext = securityContext;
-    this.config = config;
     this.service = service;
     this.impersonatedBy = ImpersonationContext.getImpersonatedBy();
     this.activePersona = ActivePersonaContext.getActivePersona();
@@ -84,7 +79,7 @@ final class ServiceProgressSubscriber
     }
     IngestionPipeline pipeline =
         JsonUtils.deepCopy(event.getIngestionPipeline(), IngestionPipeline.class);
-    IngestionPipelineSecrets.decryptOrNullify(authorizer, securityContext, config, pipeline, false);
+    IngestionPipelineSecrets.view(authorizer, securityContext, pipeline);
     return Optional.of(
         new ServiceProgressEvent()
             .withPipelineFqn(event.getPipelineFqn())

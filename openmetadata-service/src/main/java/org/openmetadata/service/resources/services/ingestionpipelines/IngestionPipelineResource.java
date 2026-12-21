@@ -14,7 +14,6 @@
 package org.openmetadata.service.resources.services.ingestionpipelines;
 
 import static org.openmetadata.common.utils.CommonUtil.listOf;
-import static org.openmetadata.common.utils.CommonUtil.listOrEmpty;
 import static org.openmetadata.common.utils.CommonUtil.nullOrEmpty;
 import static org.openmetadata.schema.type.MetadataOperation.CREATE;
 import static org.openmetadata.service.Entity.FIELD_OWNERS;
@@ -110,8 +109,8 @@ import org.openmetadata.service.monitoring.StreamableLogsMetrics;
 import org.openmetadata.service.resources.Collection;
 import org.openmetadata.service.resources.EntityResource;
 import org.openmetadata.service.resources.services.ingestionpipelines.run.EntityPipelineRunner;
+import org.openmetadata.service.secrets.IngestionPipelineSecrets;
 import org.openmetadata.service.secrets.masker.ConnectionSecretsGuard;
-import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.security.AuthRequest;
 import org.openmetadata.service.security.AuthorizationLogic;
 import org.openmetadata.service.security.Authorizer;
@@ -252,6 +251,7 @@ public class IngestionPipelineResource
         new CreateResourceContext<>(entityType, entity);
     limits.enforceLimits(securityContext, createResourceContext, operationContext);
     authorizer.authorize(securityContext, operationContext, createResourceContext);
+    authorizeCreateOrUpdate(securityContext, entity, null);
     entity = addHref(uriInfo, repository.create(uriInfo, entity));
     return Response.created(entity.getHref()).entity(entity).build();
   }
@@ -408,10 +408,6 @@ public class IngestionPipelineResource
     ResultList<IngestionPipeline> ingestionPipelines =
         super.listInternal(
             uriInfo, securityContext, fieldsParam, filter, limitParam, before, after);
-
-    for (IngestionPipeline ingestionPipeline : listOrEmpty(ingestionPipelines.getData())) {
-      decryptOrNullify(securityContext, ingestionPipeline, false);
-    }
     return ingestionPipelines;
   }
 
@@ -542,10 +538,7 @@ public class IngestionPipelineResource
               schema = @Schema(type = "string", example = "owners:non-deleted,followers:all"))
           @QueryParam("includeRelations")
           String includeRelations) {
-    IngestionPipeline ingestionPipeline =
-        getInternal(uriInfo, securityContext, id, fieldsParam, include, includeRelations);
-    decryptOrNullify(securityContext, ingestionPipeline, false);
-    return ingestionPipeline;
+    return getInternal(uriInfo, securityContext, id, fieldsParam, include, includeRelations);
   }
 
   @GET
@@ -626,10 +619,7 @@ public class IngestionPipelineResource
               schema = @Schema(type = "string", example = "owners:non-deleted,followers:all"))
           @QueryParam("includeRelations")
           String includeRelations) {
-    IngestionPipeline ingestionPipeline =
-        getByNameInternal(uriInfo, securityContext, fqn, fieldsParam, include, includeRelations);
-    decryptOrNullify(securityContext, ingestionPipeline, false);
-    return ingestionPipeline;
+    return getByNameInternal(uriInfo, securityContext, fqn, fieldsParam, include, includeRelations);
   }
 
   @POST
@@ -653,13 +643,9 @@ public class IngestionPipelineResource
       @Valid CreateIngestionPipeline create) {
     IngestionPipeline ingestionPipeline =
         mapper.createToEntity(create, securityContext.getUserPrincipal().getName());
-    EntityMaskerFactory.getEntityMasker().requireNoEncryptedSecrets(ingestionPipeline);
-    IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
-        authorizer, securityContext, ingestionPipeline, null);
     Response response = create(uriInfo, securityContext, ingestionPipeline);
     validateProfileSample(ingestionPipeline);
-    decryptOrNullify(securityContext, (IngestionPipeline) response.getEntity(), false);
-    return response;
+    return withViewableValues(securityContext, response);
   }
 
   @PATCH
@@ -688,9 +674,7 @@ public class IngestionPipelineResource
                         @ExampleObject("[{op:remove, path:/a},{op:add, path: /b, value: val}]")
                       }))
           JsonPatch patch) {
-    Response response = patchInternal(uriInfo, securityContext, id, patch);
-    decryptOrNullify(securityContext, (IngestionPipeline) response.getEntity(), false);
-    return response;
+    return patchInternal(uriInfo, securityContext, id, patch);
   }
 
   @PATCH
@@ -719,9 +703,7 @@ public class IngestionPipelineResource
                         @ExampleObject("[{op:remove, path:/a},{op:add, path: /b, value: val}]")
                       }))
           JsonPatch patch) {
-    Response response = patchInternal(uriInfo, securityContext, fqn, patch);
-    decryptOrNullify(securityContext, (IngestionPipeline) response.getEntity(), false);
-    return response;
+    return patchInternal(uriInfo, securityContext, fqn, patch);
   }
 
   @PUT
@@ -746,10 +728,8 @@ public class IngestionPipelineResource
       @Valid CreateIngestionPipeline update) {
     IngestionPipeline ingestionPipeline =
         mapper.createToEntity(update, securityContext.getUserPrincipal().getName());
-    unmask(securityContext, ingestionPipeline);
     Response response = createOrUpdate(uriInfo, securityContext, ingestionPipeline);
     validateProfileSample(ingestionPipeline);
-    decryptOrNullify(securityContext, (IngestionPipeline) response.getEntity(), false);
     return response;
   }
 
@@ -924,13 +904,10 @@ public class IngestionPipelineResource
     }
     ServiceEntityInterface service =
         Entity.getEntity(pipeline.getService(), "", Include.NON_DELETED);
-    decryptOrNullify(securityContext, pipeline, true);
+    decryptOrNullify(securityContext, pipeline);
     repository.toggleIngestionPipeline(pipeline, service);
-    Response response =
-        createOrUpdateAfterPipelineOperation(
-            uriInfo, securityContext, pipeline, MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS);
-    decryptOrNullify(securityContext, (IngestionPipeline) response.getEntity(), false);
-    return response;
+    return createOrUpdateAfterPipelineOperation(
+        uriInfo, securityContext, pipeline, MetadataOperation.EDIT_INGESTION_PIPELINE_STATUS);
   }
 
   @POST
@@ -959,9 +936,8 @@ public class IngestionPipelineResource
     OperationContext operationContext =
         new OperationContext(entityType, MetadataOperation.EDIT_ALL);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
-    IngestionPipeline ingestionPipeline =
-        getInternal(uriInfo, securityContext, id, FIELDS, Include.NON_DELETED);
-    decryptOrNullify(securityContext, ingestionPipeline, true);
+    IngestionPipeline ingestionPipeline = repository.get(uriInfo, id, getFields(FIELDS));
+    decryptOrNullify(securityContext, ingestionPipeline);
     return repository.killIngestionPipeline(uriInfo, ingestionPipeline);
   }
 
@@ -1065,7 +1041,7 @@ public class IngestionPipelineResource
     ForcedDeleteResult result = repository.forceDelete(userName, id);
     limits.invalidateCache(entityType);
     addHref(uriInfo, result.response().entity());
-    return withRedactedEntity(toForceDeleteResponse(result), forCaller(securityContext));
+    return withViewableValues(securityContext, toForceDeleteResponse(result));
   }
 
   private void authorizeForceDelete(SecurityContext securityContext, UUID id) {
@@ -1427,9 +1403,8 @@ public class IngestionPipelineResource
     // triggeredBy is an audit field recorded from the trigger request itself; whoever reports
     // run progress must not be able to set it or change it.
     pipelineStatus.setTriggeredBy(null);
-    return withRedactedEntity(
-        repository.addPipelineStatus(uriInfo, fqn, pipelineStatus).toResponse(),
-        forCaller(securityContext));
+    return withViewableValues(
+        securityContext, repository.addPipelineStatus(uriInfo, fqn, pipelineStatus).toResponse());
   }
 
   @GET
@@ -1565,28 +1540,7 @@ public class IngestionPipelineResource
     OperationContext operationContext = new OperationContext(entityType, MetadataOperation.DELETE);
     authorizer.authorize(securityContext, operationContext, getResourceContextById(id));
     IngestionPipeline ingestionPipeline = repository.deletePipelineStatus(id);
-    return addHref(uriInfo, forCaller(securityContext).apply(ingestionPipeline));
-  }
-
-  /**
-   * Restores the stored secrets a write sends back masked. A caller who sees them masked keeps them
-   * only while the source they belong to points where it did; see {@link ConnectionSecretsGuard}.
-   */
-  private void unmask(SecurityContext securityContext, IngestionPipeline ingestionPipeline) {
-    repository.setFullyQualifiedName(ingestionPipeline);
-    IngestionPipeline originalIngestionPipeline =
-        repository.findByNameOrNull(ingestionPipeline.getFullyQualifiedName(), Include.NON_DELETED);
-    if (originalIngestionPipeline != null
-        && !ConnectionSecretsGuard.readsStoredSecrets(securityContext)) {
-      ConnectionSecretsGuard.requireSecretsReenteredOnRetarget(
-          ingestionPipeline, originalIngestionPipeline);
-    }
-    IngestionPipelineSecrets.keepStoredApplicationConfig(
-        ingestionPipeline, originalIngestionPipeline);
-    IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
-        authorizer, securityContext, ingestionPipeline, originalIngestionPipeline);
-    EntityMaskerFactory.getEntityMasker()
-        .unmaskIngestionPipeline(ingestionPipeline, originalIngestionPipeline);
+    return addHref(uriInfo, viewableValues(securityContext, ingestionPipeline));
   }
 
   @Override
@@ -1670,7 +1624,7 @@ public class IngestionPipelineResource
         new CreateResourceContext<>(entityType, ingestionPipeline);
     OperationContext operationContext = new OperationContext(entityType, MetadataOperation.DEPLOY);
     limits.enforceLimits(securityContext, createResourceContext, operationContext);
-    decryptOrNullify(securityContext, ingestionPipeline, true);
+    decryptOrNullify(securityContext, ingestionPipeline);
     ServiceEntityInterface service =
         Entity.getEntity(ingestionPipeline.getService(), "ingestionRunner", Include.NON_DELETED);
     PipelineServiceClientResponse status =
@@ -1716,6 +1670,8 @@ public class IngestionPipelineResource
       SecurityContext securityContext,
       IngestionPipeline ingestionPipeline,
       MetadataOperation operation) {
+    // The run is prepared; storage never keeps the bot connection it signed in with.
+    ingestionPipeline.setOpenMetadataServerConnection(null);
     return createOrUpdate(
         uriInfo,
         securityContext,
@@ -1730,82 +1686,59 @@ public class IngestionPipelineResource
     IngestionPipeline ingestionPipeline = repository.get(uriInfo, id, getFields(FIELD_OWNERS));
     IngestionPipelineTriggers.authorizeTrigger(
         authorizer, limits, securityContext, ingestionPipeline);
-    decryptOrNullify(securityContext, ingestionPipeline, true);
+    decryptOrNullify(securityContext, ingestionPipeline);
     return repository.runIngestionPipeline(uriInfo, ingestionPipeline, RunOptions.NONE);
   }
 
   private void decryptOrNullify(
-      SecurityContext securityContext, IngestionPipeline ingestionPipeline, boolean forceNotMask) {
+      SecurityContext securityContext, IngestionPipeline ingestionPipeline) {
     IngestionPipelineSecrets.decryptOrNullify(
-        authorizer,
-        securityContext,
-        openMetadataApplicationConfig,
-        ingestionPipeline,
-        forceNotMask);
+        authorizer, securityContext, openMetadataApplicationConfig, ingestionPipeline);
   }
 
-  private IngestionPipeline masked(
-      SecurityContext securityContext, IngestionPipeline ingestionPipeline) {
-    decryptOrNullify(securityContext, ingestionPipeline, false);
-    return ingestionPipeline;
+  @Override
+  protected void retainViewableValues(
+      SecurityContext securityContext, Fields fields, List<IngestionPipeline> entities) {
+    entities.forEach(
+        pipeline -> IngestionPipelineSecrets.view(authorizer, securityContext, pipeline));
+  }
+
+  @Override
+  protected IngestionPipeline viewableValues(
+      SecurityContext securityContext, IngestionPipeline entity) {
+    return IngestionPipelineSecrets.view(
+        authorizer, securityContext, JsonUtils.deepCopy(entity, IngestionPipeline.class));
   }
 
   @Override
   protected Optional<UnaryOperator<IngestionPipeline>> snapshotRedaction(
       SecurityContext securityContext) {
-    return Optional.of(pipeline -> masked(securityContext, pipeline));
+    return Optional.of(
+        pipeline -> IngestionPipelineSecrets.view(authorizer, securityContext, pipeline));
   }
 
-  /** For a response that carries the pipeline as stored rather than as a read returns it. */
-  private UnaryOperator<IngestionPipeline> forCaller(SecurityContext securityContext) {
-    return pipeline -> IngestionPipelineSecrets.forCaller(authorizer, securityContext, pipeline);
-  }
-
+  /** Read again: restoring rewrites the stored pipeline it reads, and the update still diffs it. */
   @Override
-  public Response delete(
-      UriInfo uriInfo,
-      SecurityContext securityContext,
-      UUID id,
-      boolean recursive,
-      boolean hardDelete) {
-    return withRedactedEntity(
-        super.delete(uriInfo, securityContext, id, recursive, hardDelete),
-        forCaller(securityContext));
+  protected void keepHiddenValues(
+      SecurityContext securityContext, IngestionPipeline entity, IngestionPipeline stored) {
+    IngestionPipelineSecrets.restore(
+        securityContext,
+        entity,
+        repository.findByNameOrNull(entity.getFullyQualifiedName(), Include.NON_DELETED));
   }
 
+  /**
+   * A create, which {@link #keepHiddenValues} does not see, may carry no encrypted secret; and on
+   * every write only a bot sets an application pipeline's configuration.
+   */
   @Override
-  public Response deleteByName(
-      UriInfo uriInfo,
-      SecurityContext securityContext,
-      String name,
-      boolean recursive,
-      boolean hardDelete) {
-    return withRedactedEntity(
-        super.deleteByName(uriInfo, securityContext, name, recursive, hardDelete),
-        forCaller(securityContext));
-  }
-
-  @Override
-  public Response restoreEntity(
-      UriInfo uriInfo, SecurityContext securityContext, UUID id, boolean async) {
-    return withRedactedEntity(
-        super.restoreEntity(uriInfo, securityContext, id, async), forCaller(securityContext));
-  }
-
-  @Override
-  protected Response addFollowerInternal(
-      SecurityContext securityContext, UUID entityId, UUID userId) {
-    return withRedactedEntity(
-        super.addFollowerInternal(securityContext, entityId, userId),
-        pipeline -> masked(securityContext, pipeline));
-  }
-
-  @Override
-  protected Response deleteFollowerInternal(
-      SecurityContext securityContext, UUID entityId, UUID userId) {
-    return withRedactedEntity(
-        super.deleteFollowerInternal(securityContext, entityId, userId),
-        pipeline -> masked(securityContext, pipeline));
+  protected void authorizeCreateOrUpdate(
+      SecurityContext securityContext, IngestionPipeline entity, IngestionPipeline stored) {
+    if (stored == null) {
+      IngestionPipelineSecrets.restore(securityContext, entity, null);
+    }
+    IngestionPipelineSecrets.acceptApplicationConfigOnlyFromBots(
+        authorizer, securityContext, entity, stored);
   }
 
   @POST
@@ -2166,7 +2099,6 @@ public class IngestionPipelineResource
         new ServiceProgressSubscriber(
             authorizer,
             securityContext,
-            openMetadataApplicationConfig,
             Entity.getEntityReferenceByName(serviceType, serviceFqn, Include.NON_DELETED));
     if (!repository.isProgressTrackingEnabled()) {
       throw new ServiceUnavailableException("Progress tracking is not configured");

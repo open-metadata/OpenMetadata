@@ -29,19 +29,46 @@ import jakarta.ws.rs.BadRequestException;
 import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.SecurityContext;
 import java.security.Principal;
+import java.util.Map;
 import java.util.UUID;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.services.ingestionPipelines.IngestionPipeline;
+import org.openmetadata.schema.metadataIngestion.SourceConfig;
+import org.openmetadata.schema.security.secrets.SecretsManagerConfiguration;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository;
 import org.openmetadata.service.jdbi3.IngestionPipelineRepository.ForcedDeleteResult;
 import org.openmetadata.service.limits.Limits;
+import org.openmetadata.service.secrets.SecretsManager;
+import org.openmetadata.service.secrets.SecretsManagerFactory;
+import org.openmetadata.service.secrets.masker.EntityMasker;
+import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.util.RestUtil.DeleteResponse;
 
 class IngestionPipelineResourceDeleteTest {
+  private SecretsManager originalManager;
+  private EntityMasker originalMasker;
+
+  @BeforeEach
+  void setUp() {
+    originalManager = SecretsManagerFactory.getSecretsManager();
+    originalMasker = EntityMaskerFactory.getEntityMasker();
+    SecretsManagerFactory.setSecretsManager(null);
+    SecretsManagerFactory.createSecretsManager(new SecretsManagerConfiguration(), "delete-tests");
+    EntityMaskerFactory.setEntityMasker(null);
+    EntityMaskerFactory.createEntityMasker();
+  }
+
+  @AfterEach
+  void tearDown() {
+    SecretsManagerFactory.setSecretsManager(originalManager);
+    EntityMaskerFactory.setEntityMasker(originalMasker);
+  }
 
   @Test
   void forceDeleteAuthorizesBeforeValidatingHardDelete() {
@@ -162,7 +189,8 @@ class IngestionPipelineResourceDeleteTest {
     return new IngestionPipeline()
         .withId(pipelineId)
         .withName("pipeline")
-        .withFullyQualifiedName("service.pipeline");
+        .withFullyQualifiedName("service.pipeline")
+        .withSourceConfig(new SourceConfig().withConfig(Map.of("type", "DatabaseMetadata")));
   }
 
   private SecurityContext securityContext(String userName) {

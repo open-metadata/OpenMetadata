@@ -99,9 +99,9 @@ import org.openmetadata.service.monitoring.IngestionProgressTracker.ProgressStat
 import org.openmetadata.service.monitoring.IngestionProgressTracker.ServiceProgressSnapshot;
 import org.openmetadata.service.monitoring.ServiceProgressStreamer;
 import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineResource;
-import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineSecrets;
 import org.openmetadata.service.resources.services.ingestionpipelines.ProgressSseManager;
 import org.openmetadata.service.secrets.DBSecretsManager;
+import org.openmetadata.service.secrets.IngestionPipelineSecrets;
 import org.openmetadata.service.secrets.SecretMapOwnership;
 import org.openmetadata.service.secrets.SecretMapOwnership.WriteContext;
 import org.openmetadata.service.secrets.SecretsManager;
@@ -207,7 +207,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    */
   @Override
   protected IngestionPipeline forChangeEvent(IngestionPipeline entity) {
-    return IngestionPipelineSecrets.withoutApplicationConfig(entity);
+    return IngestionPipelineSecrets.asPerson(entity);
   }
 
   /**

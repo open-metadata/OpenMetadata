@@ -38,7 +38,7 @@ import org.openmetadata.service.alerting.channel.ProfileWebhookSecrets;
 import org.openmetadata.service.apps.AppConfigurationSecrets;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.ServiceEntityRepository;
-import org.openmetadata.service.resources.services.ingestionpipelines.IngestionPipelineSecrets;
+import org.openmetadata.service.secrets.IngestionPipelineSecrets;
 import org.openmetadata.service.secrets.SecretsManager;
 import org.openmetadata.service.secrets.masker.EntityMasker;
 import org.openmetadata.service.secrets.masker.EntityMaskerFactory;
@@ -134,12 +134,8 @@ public final class McpResponseUtils {
       case App app -> withStoredSecretsMasked(
           AppConfigurationSecrets.masked(JsonUtils.deepCopy(app, App.class)));
       case WorkflowDefinition definition -> WorkflowDefinitionMasker.mask(definition);
-      case IngestionPipeline pipeline -> maskedCopy(
-          pipeline,
-          copy -> {
-            masker.maskIngestionPipeline(copy);
-            IngestionPipelineSecrets.removeApplicationConfig(copy);
-          });
+      case IngestionPipeline pipeline -> IngestionPipelineSecrets.asPerson(
+          maskedCopy(pipeline, masker::maskIngestionPipeline));
       case User user -> maskedCopy(
           user, copy -> ProfileWebhookSecrets.mask(copy.withAuthenticationMechanism(null)));
       case Team team -> maskedCopy(team, ProfileWebhookSecrets::mask);
