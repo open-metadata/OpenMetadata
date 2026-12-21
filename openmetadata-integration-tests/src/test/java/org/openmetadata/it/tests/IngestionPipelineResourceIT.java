@@ -58,10 +58,14 @@ import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.RestoreEntity;
+import org.openmetadata.schema.api.policies.CreatePolicy;
 import org.openmetadata.schema.api.services.DatabaseConnection;
 import org.openmetadata.schema.api.services.ingestionPipelines.CreateIngestionPipeline;
+import org.openmetadata.schema.api.teams.CreateRole;
 import org.openmetadata.schema.api.teams.CreateUser;
 import org.openmetadata.schema.api.tests.CreateTestSuite;
+import org.openmetadata.schema.entity.policies.Policy;
+import org.openmetadata.schema.entity.policies.accessControl.Rule;
 import org.openmetadata.schema.entity.services.DashboardService;
 import org.openmetadata.schema.entity.services.DatabaseService;
 import org.openmetadata.schema.entity.services.MessagingService;
@@ -75,6 +79,7 @@ import org.openmetadata.schema.entity.services.ingestionPipelines.PipelineType;
 import org.openmetadata.schema.entity.services.ingestionPipelines.Progress;
 import org.openmetadata.schema.entity.services.ingestionPipelines.ProgressProperty;
 import org.openmetadata.schema.entity.services.ingestionPipelines.StepSummary;
+import org.openmetadata.schema.entity.teams.Role;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.metadataIngestion.ApplicationPipeline;
 import org.openmetadata.schema.metadataIngestion.DashboardServiceMetadataPipeline;
@@ -104,6 +109,7 @@ import org.openmetadata.schema.tests.TestSuite;
 import org.openmetadata.schema.type.ClassificationLanguage;
 import org.openmetadata.schema.type.EntityHistory;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.ProviderType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.schema.utils.ResultList;
@@ -3723,6 +3729,98 @@ public class IngestionPipelineResourceIT
     String asBot = botPipelineJson(pipeline.getId());
     assertTrue(asBot.contains(secret) && asBot.contains(privateSecret), asBot);
     assertEquals(PUT_BACK_DESCRIPTION, readMasked(pipeline.getId()).getDescription());
+  }
+
+  /**
+   * What an administrator and an editor do to an application pipeline as they read it, without its
+   * configuration: patch its description, schedule, enabled flag and owners as a diff of the read,
+   * and PUT it back. Each is saved, and the stored configuration stays as it was.
+   */
+  @Test
+  void test_editsOfAnApplicationPipelineAsReadKeepItsConfig(TestNamespace ns) {
+    String secret = "exporter-key-" + ns.uniqueShortId();
+    String privateSecret = "exporter-private-" + ns.uniqueShortId();
+    IngestionPipeline pipeline = createExporterShapedPipeline(ns, secret, privateSecret);
+    User editor = pipelineEditor(ns);
+    OpenMetadataClient editorClient =
+        SdkClients.createClient(editor.getEmail(), editor.getEmail(), new String[] {});
+
+    for (OpenMetadataClient client : List.of(SdkClients.adminClient(), editorClient)) {
+      IngestionPipeline read =
+          client.ingestionPipelines().get(pipeline.getId().toString(), "owners");
+      IngestionPipeline edited = JsonUtils.deepCopy(read, IngestionPipeline.class);
+      edited.setDescription("Patched");
+      edited.getAirflowConfig().setScheduleInterval("0 3 * * *");
+      edited.setEnabled(Boolean.FALSE.equals(read.getEnabled()));
+      edited.setOwners(List.of(editor.getEntityReference()));
+      client
+          .ingestionPipelines()
+          .patch(
+              pipeline.getId(),
+              JsonUtils.readTree(JsonUtils.getJsonPatch(read, edited).toJsonArray().toString()));
+      putAsRead(client, client.ingestionPipelines().get(pipeline.getId()));
+
+      String asBot = botPipelineJson(pipeline.getId());
+      assertTrue(asBot.contains(secret) && asBot.contains(privateSecret), asBot);
+      IngestionPipeline stored = readMasked(pipeline.getId());
+      assertEquals(PUT_BACK_DESCRIPTION, stored.getDescription());
+      assertEquals("0 3 * * *", stored.getAirflowConfig().getScheduleInterval());
+    }
+  }
+
+  private static void putAsRead(OpenMetadataClient client, IngestionPipeline read) {
+    CreateIngestionPipeline putRequest =
+        new CreateIngestionPipeline()
+            .withName(read.getName())
+            .withPipelineType(read.getPipelineType())
+            .withDescription(PUT_BACK_DESCRIPTION)
+            .withService(
+                new EntityReference()
+                    .withId(read.getService().getId())
+                    .withType(read.getService().getType()))
+            .withSourceConfig(read.getSourceConfig())
+            .withAirflowConfig(read.getAirflowConfig());
+    client
+        .getHttpClient()
+        .execute(HttpMethod.PUT, INGESTION_PIPELINES_PATH, putRequest, IngestionPipeline.class);
+  }
+
+  /** A user who edits and views ingestion pipelines, and is neither an administrator nor a bot. */
+  private static User pipelineEditor(TestNamespace ns) {
+    OpenMetadataClient admin = SdkClients.adminClient();
+    Rule rule =
+        new Rule()
+            .withName("editPipelines")
+            .withEffect(Rule.Effect.ALLOW)
+            .withResources(List.of(Entity.INGESTION_PIPELINE))
+            .withOperations(List.of(MetadataOperation.EDIT_ALL, MetadataOperation.VIEW_ALL));
+    Policy policy =
+        ns.trackRoot(
+            Entity.POLICY,
+            admin
+                .policies()
+                .create(
+                    new CreatePolicy()
+                        .withName(ns.shortPrefix("pipelineEditorPolicy"))
+                        .withRules(List.of(rule))));
+    Role role =
+        ns.trackRoot(
+            Entity.ROLE,
+            admin
+                .roles()
+                .create(
+                    new CreateRole()
+                        .withName(ns.shortPrefix("pipelineEditorRole"))
+                        .withPolicies(List.of(policy.getFullyQualifiedName()))));
+    return ns.trackRoot(
+        Entity.USER,
+        admin
+            .users()
+            .create(
+                new CreateUser()
+                    .withName(ns.shortPrefix("pipelineEditor"))
+                    .withEmail(ns.shortPrefix("pipelineEditor") + "@example.com")
+                    .withRoles(List.of(role.getId()))));
   }
 
   /**
