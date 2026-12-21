@@ -10159,6 +10159,14 @@ public abstract class EntityRepository<T extends EntityInterface> {
           || GOVERNANCE_BOT.equals(entity.getImpersonatedBy());
     }
 
+    /**
+     * True on the pass of a session consolidation that diffs from the version before the user's
+     * session, rather than this request's own change.
+     */
+    protected boolean isDiffFromSessionStart() {
+      return previous != null && original == previous;
+    }
+
     public static void checkUpdatedByReviewer(EntityInterface entity, String updatedBy) {
       // Only list of allowed reviewers can change the status from DRAFT to APPROVED
       List<EntityReference> reviewers = entity.getReviewers();
