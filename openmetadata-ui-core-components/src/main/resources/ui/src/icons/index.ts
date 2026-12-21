@@ -649,6 +649,7 @@ export { Successful } from './Successful';
 export { Suggestions02 } from './Suggestions02';
 export { Suggestions03 } from './Suggestions03';
 export { Suggestions } from './Suggestions';
+export { SuggestionsActive } from './SuggestionsActive';
 export { SummaryChart } from './SummaryChart';
 export { Swap } from './Swap';
 export { SwitchHorizontal01 } from './SwitchHorizontal01';
