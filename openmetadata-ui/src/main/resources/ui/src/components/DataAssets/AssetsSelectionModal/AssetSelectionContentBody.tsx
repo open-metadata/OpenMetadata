@@ -21,7 +21,6 @@ import { Loading01 } from '@openmetadata/ui-core-components/icons';
 import { isUndefined } from 'lodash';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { SearchIndex } from '../../../enums/search.enum';
 import NoDataPlaceholder from '../../common/EmptyPlaceholder/NoDataPlaceholder';
 import Loader from '../../common/Loader/Loader';
 import Searchbar from '../../common/SearchBarComponent/SearchBar.component';
@@ -34,6 +33,7 @@ export interface AssetSelectionContentBodyProps
   extends Pick<
     UseAssetSelectionStateReturn,
     | 'assetsFilter'
+    | 'activeFilter'
     | 'search'
     | 'setSearch'
     | 'isExactName'
@@ -66,6 +66,7 @@ export interface AssetSelectionContentBodyProps
 type AssetSelectionHeaderProps = Pick<
   AssetSelectionContentBodyProps,
   | 'assetsFilter'
+  | 'activeFilter'
   | 'infoBannerText'
   | 'search'
   | 'setSearch'
@@ -115,6 +116,7 @@ const AssetSelectionHeader = ({
   handleQuickFiltersValueSelect,
   clearFilters,
   assetsFilter,
+  activeFilter,
 }: AssetSelectionHeaderProps) => {
   const { t } = useTranslation();
 
@@ -155,15 +157,16 @@ const AssetSelectionHeader = ({
       </Box>
 
       <Box align="center" data-testid="asset-filters" gap={4} justify="between">
+        {/* Option counts follow the list. POST, since a metric's filter lists every linked asset id. */}
         <ExploreQuickFilters
+          independent
           untitledDropdown
           aggregations={aggregations}
-          // The option counts of each filter follow the list: a port picker offers no columns.
           defaultQueryFilter={
             assetsFilter as Record<string, unknown> | undefined
           }
           fields={filters}
-          index={SearchIndex.ALL}
+          index={activeFilter}
           showDeleted={false}
           onFieldValueSelect={handleQuickFiltersValueSelect}
         />
@@ -299,6 +302,7 @@ const AssetSelectionContentBody = ({
   handleQuickFiltersValueSelect,
   clearFilters,
   assetsFilter,
+  activeFilter,
 }: AssetSelectionContentBodyProps) => {
   const { t } = useTranslation();
 
@@ -308,6 +312,7 @@ const AssetSelectionContentBody = ({
       direction="col"
       gap={4}>
       <AssetSelectionHeader
+        activeFilter={activeFilter}
         aggregations={aggregations}
         assetJobResponse={assetJobResponse}
         assetsFilter={assetsFilter}
