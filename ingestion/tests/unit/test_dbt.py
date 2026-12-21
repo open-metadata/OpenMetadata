@@ -33,6 +33,7 @@ from metadata.generated.schema.metadataIngestion.workflow import (
     OpenMetadataWorkflowConfig,
 )
 from metadata.generated.schema.tests.basic import TestCaseStatus
+from metadata.generated.schema.tests.testDefinition import EntityType
 from metadata.generated.schema.type import entityReference
 from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
@@ -913,7 +914,7 @@ class DbtUnitTest(TestCase):
                 SimpleNamespace(column_name=expression),
                 SimpleNamespace(column_name=None, test_metadata=SimpleNamespace(kwargs={"column_name": expression})),
             ):
-                self.assertIsNone(get_manifest_column_name(node))
+                assert get_manifest_column_name(node) is None
         # Backtick quoting is SQL syntax, so it resolves to the name OpenMetadata stores
         for column, expected in (
             ("`limit`", "limit"),
@@ -928,7 +929,7 @@ class DbtUnitTest(TestCase):
                 SimpleNamespace(column_name=column),
                 SimpleNamespace(column_name=None, test_metadata=SimpleNamespace(kwargs={"column_name": column})),
             ):
-                self.assertEqual(get_manifest_column_name(node), expected)
+                assert get_manifest_column_name(node) == expected
 
     def test_dbt_compiled_query(self):
         expected_query = "sample customers compile code"
@@ -4589,10 +4590,16 @@ class TestDbtTestOnMissingColumn:
                 Column(name="ORDER_TOTAL", dataType=DataType.INT),
                 Column(name="limit", dataType=DataType.INT),
                 Column(name='a"b', dataType=DataType.STRING),
+                Column(name="order total", dataType=DataType.INT),
+                Column(name="order-id", dataType=DataType.INT),
+                Column(name="a`b`c", dataType=DataType.STRING),
                 Column(
                     name="ADDRESS",
                     dataType=DataType.STRUCT,
-                    children=[Column(name="CITY", dataType=DataType.STRING)],
+                    children=[
+                        Column(name="CITY", dataType=DataType.STRING),
+                        Column(name='a"b.c', dataType=DataType.STRING),
+                    ],
                 ),
             ],
         )
@@ -4645,24 +4652,46 @@ class TestDbtTestOnMissingColumn:
         assert source.status.warnings == []
 
     @pytest.mark.parametrize(
-        "column_name, entity_link",
+        "column_name, column_path",
         [
-            ("`limit`", f"<#E::table::{TABLE_FQN}::columns::limit>"),
-            ('`a"b`', f"<#E::table::{TABLE_FQN}::columns::a__reserved__quote__b>"),
-            ('JSON_VALUE(attributes, "$.uid")', f"<#E::table::{TABLE_FQN}>"),
+            ("`limit`", "limit"),
+            ('`a"b`', "a__reserved__quote__b"),
+            ('JSON_VALUE(attributes, "$.uid")', None),
+            ("order total", "order total"),
+            ("order-id", "order-id"),
+            ('"a`b`c"', '"a`b`c"'),
+            ('address.`a"b.c`', 'address."a__reserved__quote__b.c"'),
         ],
-        ids=["backtick_quoted_column", "backtick_quoted_column_with_double_quote", "sql_expression"],
+        ids=[
+            "backtick_quoted_column",
+            "backtick_quoted_column_with_double_quote",
+            "sql_expression",
+            "column_with_space",
+            "column_with_hyphen",
+            "column_with_literal_backticks",
+            "nested_column_with_double_quote_and_dot",
+        ],
     )
-    def test_sql_column_name_is_resolved(self, column_name, entity_link):
+    def test_sql_column_name_is_resolved(self, column_name, column_path):
         source = self._source(self._table())
         dbt_test = self._dbt_test(column_name)
-        dbt_test[DbtCommonEnum.MANIFEST_NODE.value].name = "not_null_orders"
+        test_name = "not_null_orders"
+        dbt_test[DbtCommonEnum.MANIFEST_NODE.value].name = test_name
 
-        results = list(source.create_dbt_test_case(dbt_test))
+        [definition] = source.create_dbt_tests_definition(dbt_test)
+        [case] = source.create_dbt_test_case(dbt_test)
+        source.add_dbt_test_result(dbt_test)
 
-        assert len(results) == 1
-        assert results[0].right is not None, results[0].left
-        assert results[0].right.entityLink.root == entity_link
+        assert definition.right is not None, definition.left
+        assert definition.right.entityType == (EntityType.COLUMN if column_path else EntityType.TABLE)
+        assert case.right is not None, case.left
+        column_link = f"::columns::{column_path}" if column_path else ""
+        assert case.right.entityLink.root == f"<#E::table::{self.TABLE_FQN}{column_link}>"
+        case_owner_fqn = f"{self.TABLE_FQN}.{column_path}" if column_path else self.TABLE_FQN
+        assert (
+            source.metadata.add_test_case_results.call_args.kwargs["test_case_fqn"] == f"{case_owner_fqn}.{test_name}"
+        )
+        assert source.status.failures == []
         assert source.status.warnings == []
 
     @pytest.mark.parametrize("columns_known", [False, True], ids=["unknown_table", "table_without_columns"])
