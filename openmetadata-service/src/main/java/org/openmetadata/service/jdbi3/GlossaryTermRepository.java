@@ -614,36 +614,45 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
       TermRelationMetadata metadata,
       RelationshipType relationshipType,
       boolean hasInversePartner) {
-    Optional<GlossaryTermRelationGraphEdge> edge = Optional.empty();
-    if (relationshipType != null) {
-      // Canonical storage sorts endpoints and flips the type to its inverse when it swaps them.
-      // A directed type without an inverse partner keeps its authored type, so a swapped row
-      // would render backwards; metadata still carries the authored source, restore that
-      // direction. Whether storage flipped the type is recorded as authoredRelationType, so
-      // later inverse edits cannot reverse an existing edge either way. Rows written before
-      // that was recorded fall back to the live inverse configuration. Symmetric
-      // (self-inverse) types read correctly in canonical form.
-      final UUID storedFrom = UUID.fromString(relation.fromId());
-      final UUID storedTo = UUID.fromString(relation.toId());
-      final boolean swappedWithoutInverse =
-          storedTo.equals(metadata.getSourceTermId())
-              && storageKeptAuthoredType(metadata, relationshipType, hasInversePartner);
-      edge =
-          Optional.of(
-              new GlossaryTermRelationGraphEdge()
-                  .withId(
-                      Objects.requireNonNullElseGet(
-                          metadata.getId(), () -> ontologyEdgeId(relation)))
-                  .withFrom(swappedWithoutInverse ? storedTo : storedFrom)
-                  .withTo(swappedWithoutInverse ? storedFrom : storedTo)
-                  .withRelationType(metadata.getRelationType())
-                  .withRelationshipType(relationshipType.getEntityReference())
-                  .withProvenance(metadata.getProvenance())
-                  .withStatus(metadata.getStatus())
-                  .withCreatedBy(metadata.getCreatedBy())
-                  .withCreatedAt(metadata.getCreatedAt()));
-    }
-    return edge;
+    return relationshipType == null
+        ? Optional.empty()
+        : Optional.of(semanticEdge(relation, metadata, relationshipType, hasInversePartner));
+  }
+
+  // Canonical storage sorts endpoints and flips the type to its inverse when it swaps them. A
+  // directed type without an inverse partner keeps its authored type, so a swapped row would
+  // render backwards; metadata still carries the authored source, restore that direction.
+  // Whether storage flipped the type is recorded as authoredRelationType, so later inverse
+  // edits cannot reverse an existing edge either way. Rows written before that was recorded
+  // fall back to the live inverse configuration. Symmetric types read correctly as stored.
+  private static GlossaryTermRelationGraphEdge semanticEdge(
+      OntologyRelationRow relation,
+      TermRelationMetadata metadata,
+      RelationshipType relationshipType,
+      boolean hasInversePartner) {
+    final UUID storedFrom = UUID.fromString(relation.fromId());
+    final UUID storedTo = UUID.fromString(relation.toId());
+    final boolean swapped =
+        swappedWithoutInverse(storedTo, metadata, relationshipType, hasInversePartner);
+    return new GlossaryTermRelationGraphEdge()
+        .withId(Objects.requireNonNullElseGet(metadata.getId(), () -> ontologyEdgeId(relation)))
+        .withFrom(swapped ? storedTo : storedFrom)
+        .withTo(swapped ? storedFrom : storedTo)
+        .withRelationType(metadata.getRelationType())
+        .withRelationshipType(relationshipType.getEntityReference())
+        .withProvenance(metadata.getProvenance())
+        .withStatus(metadata.getStatus())
+        .withCreatedBy(metadata.getCreatedBy())
+        .withCreatedAt(metadata.getCreatedAt());
+  }
+
+  private static boolean swappedWithoutInverse(
+      UUID storedTo,
+      TermRelationMetadata metadata,
+      RelationshipType relationshipType,
+      boolean hasInversePartner) {
+    return storedTo.equals(metadata.getSourceTermId())
+        && storageKeptAuthoredType(metadata, relationshipType, hasInversePartner);
   }
 
   private static boolean storageKeptAuthoredType(
@@ -1637,51 +1646,90 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
     if (metadata == null) {
       storeTermRelation(term.getId(), relation, updatedBy);
     } else {
-      // The stored row keeps its original id and audit fields, so the relation handed back to
-      // the caller must carry them too; an id-less edit otherwise returns the id prepare()
-      // generated, which was never stored and 404s on the next update or delete. A legacy row
-      // without them adopts the prepared values so storage and response agree.
-      final TermRelationMetadata restoredMetadata =
-          metadata
-              .withId(
-                  Objects.requireNonNullElseGet(
-                      metadata.getId(),
-                      () -> Objects.requireNonNullElseGet(relation.getId(), UUID::randomUUID)))
-              .withCreatedBy(
-                  Objects.requireNonNullElse(metadata.getCreatedBy(), relation.getCreatedBy()))
-              .withCreatedAt(
-                  Objects.requireNonNullElse(metadata.getCreatedAt(), relation.getCreatedAt()));
-      restoreStoredRelation(term.getId(), relation.getTerm().getId(), restoredMetadata);
-      relation.setId(restoredMetadata.getId());
-      relation.setCreatedBy(restoredMetadata.getCreatedBy());
-      relation.setCreatedAt(restoredMetadata.getCreatedAt());
-      relation.setProvenance(restoredMetadata.getProvenance());
-      relation.setStatus(restoredMetadata.getStatus());
+      restoreExistingRelation(term, relation, metadata);
     }
   }
 
+  private void restoreExistingRelation(
+      GlossaryTerm term, TermRelation relation, TermRelationMetadata metadata) {
+    final TermRelationMetadata restoredMetadata = withStoredIdentity(metadata, relation);
+    restoreStoredRelation(term.getId(), relation.getTerm().getId(), restoredMetadata);
+    applyRestoredIdentity(relation, restoredMetadata);
+  }
+
+  // The stored row keeps its original id and audit fields, so the relation handed back to the
+  // caller must carry them too; an id-less edit otherwise returns the id prepare() generated,
+  // which was never stored and 404s on the next update or delete. A legacy row without them
+  // adopts the prepared values so storage and response agree.
+  private static TermRelationMetadata withStoredIdentity(
+      TermRelationMetadata metadata, TermRelation relation) {
+    return metadata
+        .withId(
+            Objects.requireNonNullElseGet(
+                metadata.getId(),
+                () -> Objects.requireNonNullElseGet(relation.getId(), UUID::randomUUID)))
+        .withCreatedBy(Objects.requireNonNullElse(metadata.getCreatedBy(), relation.getCreatedBy()))
+        .withCreatedAt(Objects.requireNonNullElse(metadata.getCreatedAt(), relation.getCreatedAt()));
+  }
+
+  private static void applyRestoredIdentity(
+      TermRelation relation, TermRelationMetadata restoredMetadata) {
+    relation.setId(restoredMetadata.getId());
+    relation.setCreatedBy(restoredMetadata.getCreatedBy());
+    relation.setCreatedAt(restoredMetadata.getCreatedAt());
+    relation.setProvenance(restoredMetadata.getProvenance());
+    relation.setStatus(restoredMetadata.getStatus());
+  }
+
   private void restoreStoredRelation(UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
+    insertRestoredRelation(termId, otherTermId, metadata);
+    addRestoredRelationToRdf(termId, otherTermId, metadata);
+    invalidateTermRelationCache(termId, otherTermId);
+  }
+
+  private void insertRestoredRelation(
+      UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
     final RelationshipType relationshipType =
         relationshipTypeResolver.require(metadata.getRelationType());
     daoCollection
         .relationshipDAO()
         .insertOntologyRelationship(
             relationshipRow(termId, otherTermId, relationshipType, metadata));
-    final UUID authoredSource = metadata.getSourceTermId();
-    if (authoredSource != null
-        && (authoredSource.equals(termId) || authoredSource.equals(otherTermId))
-        && metadata.getAuthoredRelationType() != null) {
-      RdfUpdater.addGlossaryTermRelation(
-          authoredSource,
-          authoredSource.equals(termId) ? otherTermId : termId,
-          metadata.getAuthoredRelationType());
+  }
+
+  private static void addRestoredRelationToRdf(
+      UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
+    if (hasAuthoredSource(termId, otherTermId, metadata)) {
+      addAuthoredRelationToRdf(termId, otherTermId, metadata);
     } else {
-      RdfUpdater.addGlossaryTermRelation(
-          termId.compareTo(otherTermId) < 0 ? termId : otherTermId,
-          termId.compareTo(otherTermId) < 0 ? otherTermId : termId,
-          metadata.getRelationType());
+      addCanonicalRelationToRdf(termId, otherTermId, metadata);
     }
-    invalidateTermRelationCache(termId, otherTermId);
+  }
+
+  private static boolean hasAuthoredSource(
+      UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
+    final UUID authoredSource = metadata.getSourceTermId();
+    return authoredSource != null
+        && (authoredSource.equals(termId) || authoredSource.equals(otherTermId))
+        && metadata.getAuthoredRelationType() != null;
+  }
+
+  private static void addAuthoredRelationToRdf(
+      UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
+    final UUID authoredSource = metadata.getSourceTermId();
+    RdfUpdater.addGlossaryTermRelation(
+        authoredSource,
+        authoredSource.equals(termId) ? otherTermId : termId,
+        metadata.getAuthoredRelationType());
+  }
+
+  private static void addCanonicalRelationToRdf(
+      UUID termId, UUID otherTermId, TermRelationMetadata metadata) {
+    final boolean termFirst = termId.compareTo(otherTermId) < 0;
+    RdfUpdater.addGlossaryTermRelation(
+        termFirst ? termId : otherTermId,
+        termFirst ? otherTermId : termId,
+        metadata.getRelationType());
   }
 
   /**
