@@ -108,7 +108,7 @@ const serveMyData = () => {
 };
 
 const mountHome = async () => {
-  mountApp('/', DefaultAppMode.AI);
+  await mountApp('/', DefaultAppMode.AI);
 
   await expect
     .element(page.getByTestId('home-landing-page'), {

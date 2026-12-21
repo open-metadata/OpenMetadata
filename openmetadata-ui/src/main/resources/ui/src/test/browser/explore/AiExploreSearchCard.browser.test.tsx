@@ -62,7 +62,7 @@ const serve = () => {
 };
 
 const openExplore = async () => {
-  mountApp('/explore', DefaultAppMode.AI);
+  await mountApp('/explore', DefaultAppMode.AI);
 
   await expect.element(searchCard(), { timeout: scaled(60_000) }).toBeVisible();
   await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
