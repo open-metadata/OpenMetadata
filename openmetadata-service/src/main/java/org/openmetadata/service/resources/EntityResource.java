@@ -849,10 +849,17 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             fields,
             filter.withAccessScope(scope),
             limit,
-            ListCursors.unseal(before),
-            ListCursors.unseal(after),
+            openCursor(scope, before),
+            openCursor(scope, after),
             scope);
     return readScopedPage(uriInfo, securityContext, page);
+  }
+
+  /** A listing checked row by row seals its cursors, so it takes back only cursors it sealed. */
+  private String openCursor(CallerScope scope, String cursor) {
+    return scope.exact() || ListAccess.isRegistryListing(entityType)
+        ? ListCursors.unseal(cursor)
+        : ListCursors.unsealIssued(cursor);
   }
 
   private ResultList<T> readPage(UriInfo uriInfo, CursorPage page, String before, String after) {
@@ -932,9 +939,10 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   /**
    * The page as the caller may read it. Rows the caller may not read are dropped and replaced from
    * the pages that follow, within {@link #MAX_FILTERED_PAGE_READS} reads and
-   * {@link #MAX_FILTERED_ROWS_SCANNED} rows; past that the page comes back short. The total counts
-   * the rows the query's condition selects, including the rows dropped here, and the cursors are
-   * sealed because one may point at a dropped row.
+   * {@link #MAX_FILTERED_ROWS_SCANNED} rows; past that the page comes back short, unless it has no
+   * readable row yet, when the scan goes on to the first one. The total counts the rows the query's
+   * condition selects, including the rows dropped here. The cursors are built from the rows
+   * returned and sealed, and a cursor that was not sealed is refused.
    */
   private ResultList<T> readableRowsPage(
       UriInfo uriInfo, SecurityContext securityContext, CursorPage page) {
@@ -956,35 +964,44 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
       reads++;
       scanned += read.getData().size();
       onward = backward ? read.getPaging().getBefore() : read.getPaging().getAfter();
-      if (kept.size() >= page.limit()
-          || onward == null
-          || reads >= MAX_FILTERED_PAGE_READS
-          || scanned >= MAX_FILTERED_ROWS_SCANNED) {
+      // A page with no readable row keeps scanning, so no cursor has to stand on a row left out.
+      boolean full =
+          kept.size() >= page.limit()
+              || reads >= MAX_FILTERED_PAGE_READS
+              || scanned >= MAX_FILTERED_ROWS_SCANNED;
+      if (onward == null || (full && !kept.isEmpty())) {
         break;
       }
       read =
           backward ? readPage(uriInfo, page, onward, null) : readPage(uriInfo, page, null, onward);
     }
-    if (kept.size() > page.limit()) {
+    boolean trimmed = kept.size() > page.limit();
+    if (trimmed) {
       kept =
           new ArrayList<>(
               backward
                   ? kept.subList(kept.size() - page.limit(), kept.size())
                   : kept.subList(0, page.limit()));
-      onward = cursorOf(backward ? kept.getFirst() : kept.getLast(), page.filter());
     }
-    // The repository leaves this cursor null when no page lies that way (the first page); it stays
-    // null, so a client does not offer a page that would come back empty.
+    // Both cursors are built from rows returned to the caller; the repository's own cursors can
+    // stand on a row that was left out. A cursor the repository leaves null stays null: no page
+    // lies that way, and a client does not offer a page that would come back empty.
     String repositoryBackAgain = backward ? first.getAfter() : first.getBefore();
+    String onwardCursor =
+        (onward == null && !trimmed) || kept.isEmpty()
+            ? onward
+            : cursorOf(backward ? kept.getFirst() : kept.getLast(), page.filter());
     String backAgain =
-        repositoryBackAgain == null || kept.isEmpty()
-            ? repositoryBackAgain
-            : cursorOf(backward ? kept.getLast() : kept.getFirst(), page.filter());
+        repositoryBackAgain == null
+            ? null
+            : kept.isEmpty()
+                ? (backward ? page.before() : page.after())
+                : cursorOf(backward ? kept.getLast() : kept.getFirst(), page.filter());
     ResultList<T> result = new ResultList<>(kept, null, null, first.getTotal());
     result
         .getPaging()
-        .withBefore(ListCursors.seal(backward ? onward : backAgain))
-        .withAfter(ListCursors.seal(backward ? backAgain : onward));
+        .withBefore(ListCursors.seal(backward ? onwardCursor : backAgain))
+        .withAfter(ListCursors.seal(backward ? backAgain : onwardCursor));
     return result;
   }
 
@@ -1061,8 +1078,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             fields,
             filter.withAccessScope(scope),
             limitParam,
-            ListCursors.unseal(before),
-            ListCursors.unseal(after),
+            openCursor(scope, before),
+            openCursor(scope, after),
             scope));
   }
 
@@ -1094,8 +1111,8 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
             fields,
             filter.withAccessScope(scope),
             limitParam,
-            ListCursors.unseal(before),
-            ListCursors.unseal(after),
+            openCursor(scope, before),
+            openCursor(scope, after),
             scope));
   }
 
