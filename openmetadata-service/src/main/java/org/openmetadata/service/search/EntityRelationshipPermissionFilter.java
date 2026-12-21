@@ -27,13 +27,17 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
 import org.openmetadata.schema.api.entityRelationship.EsEntityRelationshipData;
 import org.openmetadata.schema.api.entityRelationship.RelationshipRef;
 import org.openmetadata.schema.api.entityRelationship.SearchEntityRelationshipResult;
 import org.openmetadata.schema.api.entityRelationship.SearchSchemaEntityRelationshipResult;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.LayerPaging;
 import org.openmetadata.schema.type.entityRelationship.NodeInformation;
+import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.ViewPermissionFilter;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -59,14 +63,33 @@ public class EntityRelationshipPermissionFilter {
   private static final String TYPE = "type";
   private static final String UPSTREAM_RELATIONSHIPS = "upstreamEntityRelationship";
 
+  private static final int MAX_OUTSIDE_TABLES = 200;
+
   private final ViewPermissionFilter viewFilter;
+  private final Function<String, EntityReference> tableByName;
 
   public EntityRelationshipPermissionFilter(Authorizer authorizer) {
-    this(new ViewPermissionFilter(authorizer));
+    this(new ViewPermissionFilter(authorizer), EntityRelationshipPermissionFilter::findTable);
   }
 
   EntityRelationshipPermissionFilter(ViewPermissionFilter viewFilter) {
+    this(viewFilter, fqn -> null);
+  }
+
+  EntityRelationshipPermissionFilter(
+      ViewPermissionFilter viewFilter, Function<String, EntityReference> tableByName) {
     this.viewFilter = viewFilter;
+    this.tableByName = tableByName;
+  }
+
+  private static EntityReference findTable(String fqn) {
+    EntityReference table = null;
+    try {
+      table = Entity.getEntityReferenceByName(Entity.TABLE, fqn, Include.NON_DELETED);
+    } catch (EntityNotFoundException e) {
+      table = null;
+    }
+    return table;
   }
 
   /**
@@ -119,10 +142,21 @@ public class EntityRelationshipPermissionFilter {
 
   /** What the caller may view among the nodes and edge ends of a graph. */
   private record Visibility(
-      Map<String, UUID> nodeIds, Set<UUID> graphIds, Set<UUID> viewable, Set<UUID> reachable) {
+      Map<String, UUID> nodeIds,
+      Map<String, UUID> outsideIds,
+      Set<UUID> graphIds,
+      Set<UUID> viewable,
+      Set<UUID> reachable,
+      Set<UUID> keptIds) {
     /** A node of this graph is kept by reachability; any other asset by its own view decision. */
     boolean keepsEntryEnd(UUID id) {
       return graphIds.contains(id) ? reachable.contains(id) : viewable.contains(id);
+    }
+
+    /** A table of this graph is kept by reachability; one outside it by its own view decision. */
+    boolean keepsTable(String fqn) {
+      UUID id = nodeIds.containsKey(fqn) ? nodeIds.get(fqn) : outsideIds.get(fqn);
+      return id != null && keepsEntryEnd(id);
     }
 
     boolean keeps(String fqn) {
@@ -138,6 +172,7 @@ public class EntityRelationshipPermissionFilter {
       boolean rootsAreAuthorized) {
     Map<String, UUID> nodeIds = nodeIds(graph);
     Map<UUID, EntityReference> references = references(graph);
+    Map<String, UUID> outsideIds = addOutsideTables(graph, nodeIds, references);
     Set<UUID> rootIds = new HashSet<>();
     rootFqns.forEach(fqn -> addIfPresent(rootIds, nodeIds.get(fqn)));
     List<EntityReference> toCheck =
@@ -153,11 +188,48 @@ public class EntityRelationshipPermissionFilter {
     }
     Set<UUID> startingPoints = new HashSet<>(rootIds);
     startingPoints.retainAll(viewable);
-    return new Visibility(
-        nodeIds,
-        new HashSet<>(nodeIds.values()),
-        viewable,
-        reachableFrom(startingPoints, viewable, graph));
+    Set<UUID> graphIds = new HashSet<>(nodeIds.values());
+    Set<UUID> reachable = reachableFrom(startingPoints, viewable, graph);
+    Set<UUID> kept = new HashSet<>(viewable);
+    kept.removeIf(id -> graphIds.contains(id) && !reachable.contains(id));
+    return new Visibility(nodeIds, outsideIds, graphIds, viewable, reachable, kept);
+  }
+
+  /**
+   * Tables the kept documents name that are not nodes of this graph are decided in the same batch;
+   * one that cannot be resolved, or past the bound, is not decided and so is not kept.
+   */
+  private Map<String, UUID> addOutsideTables(
+      SearchEntityRelationshipResult graph,
+      Map<String, UUID> nodeIds,
+      Map<UUID, EntityReference> references) {
+    Set<String> outside = new LinkedHashSet<>();
+    nodeDocuments(graph).forEach(doc -> outside.addAll(TableDocumentReferences.targetTables(doc)));
+    outside.removeAll(nodeIds.keySet());
+    Map<String, UUID> ids = new HashMap<>();
+    outside.stream()
+        .limit(MAX_OUTSIDE_TABLES)
+        .forEach(
+            fqn -> {
+              EntityReference table = tableByName.apply(fqn);
+              if (table != null && table.getId() != null) {
+                ids.put(fqn, table.getId());
+                references.putIfAbsent(table.getId(), table);
+              }
+            });
+    nodeDocuments(graph)
+        .forEach(doc -> TableDocumentReferences.addLineageReferences(doc, references));
+    return ids;
+  }
+
+  private static List<Map<?, ?>> nodeDocuments(SearchEntityRelationshipResult graph) {
+    List<Map<?, ?>> documents = new ArrayList<>();
+    if (graph.getNodes() != null) {
+      graph.getNodes().values().stream()
+          .filter(node -> node != null && node.getEntity() instanceof Map<?, ?>)
+          .forEach(node -> documents.add((Map<?, ?>) node.getEntity()));
+    }
+    return documents;
   }
 
   private static void addIfPresent(Set<UUID> ids, UUID id) {
@@ -245,19 +317,23 @@ public class EntityRelationshipPermissionFilter {
 
   private static void withoutHiddenRelationships(
       NodeInformation node, Visibility visibility, Set<UUID> upstreamNeighbours) {
-    if (node.getEntity() instanceof Map<?, ?> entity
-        && entity.get(UPSTREAM_RELATIONSHIPS) instanceof List<?> entries) {
-      List<?> kept = entries.stream().filter(entry -> isViewableEntry(entry, visibility)).toList();
-      Map<Object, Object> cleaned = new HashMap<>(entity);
-      cleaned.put(UPSTREAM_RELATIONSHIPS, kept);
+    if (node.getEntity() instanceof Map<?, ?> entity) {
+      Map<String, Object> cleaned =
+          TableDocumentReferences.restrict(entity, visibility::keepsTable, visibility.keptIds());
+      if (cleaned.get(UPSTREAM_RELATIONSHIPS) instanceof List<?> entries) {
+        List<?> kept =
+            entries.stream().filter(entry -> isViewableEntry(entry, visibility)).toList();
+        cleaned.put(UPSTREAM_RELATIONSHIPS, kept);
+        kept.forEach(entry -> addUpstreamNeighbour(entry, upstreamNeighbours));
+      }
       node.setEntity(cleaned);
-      kept.forEach(
-          entry -> {
-            UUID upstreamId = entry instanceof Map<?, ?> map ? endId(map.get("entity")) : null;
-            if (upstreamId != null) {
-              upstreamNeighbours.add(upstreamId);
-            }
-          });
+    }
+  }
+
+  private static void addUpstreamNeighbour(Object entry, Set<UUID> upstreamNeighbours) {
+    UUID upstreamId = entry instanceof Map<?, ?> map ? endId(map.get("entity")) : null;
+    if (upstreamId != null) {
+      upstreamNeighbours.add(upstreamId);
     }
   }
 

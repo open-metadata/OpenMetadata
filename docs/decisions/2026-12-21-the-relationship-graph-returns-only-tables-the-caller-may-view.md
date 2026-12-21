@@ -16,7 +16,8 @@ and the graph is a listing of tables, so it follows the same rule.
 ## Decision
 - Both routes leave out every table the caller may not view: as a node, as either end of an edge,
   and as a neighbour counted or referenced by a node that is returned. A table that is not
-  returned is not named anywhere in the response.
+  returned is not named anywhere in the response, including the foreign-key fields of the tables
+  that are returned.
 - Each node's upstream and downstream counts are capped independently to the neighbours that are
   returned.
 - The schema route pages with the caller's access scope. With Search policy enforcement on, its

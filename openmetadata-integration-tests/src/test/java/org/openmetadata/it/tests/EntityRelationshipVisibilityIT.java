@@ -266,6 +266,7 @@ class EntityRelationshipVisibilityIT {
     for (String route : List.of("", "/Upstream", "/Downstream")) {
       String path = TABLE_ROUTE + route + query(f.root());
       JsonNode everything = get(admin, path);
+      assertForeignKeysAreNamedInFull("admin " + path, everything, f);
       Set<String> reachable = new TreeSet<>(nodes(everything));
       reachable.removeAll(f.deniedTables());
       reachable.removeAll(f.tablesBehindDenied());
@@ -278,6 +279,7 @@ class EntityRelationshipVisibilityIT {
     }
 
     JsonNode everything = get(admin, schemaRoute(f));
+    assertForeignKeysAreNamedInFull("admin schema", everything, f);
     Set<String> kept = new TreeSet<>(nodes(everything.path("data")));
     kept.removeAll(f.deniedTables());
     JsonNode schema = get(caller, schemaRoute(f));
@@ -308,6 +310,9 @@ class EntityRelationshipVisibilityIT {
       assertThat(relationshipEntries(actual.has("data") ? actual.path("data") : actual))
           .as(label + " " + path)
           .isEqualTo(relationshipEntries(expected.has("data") ? expected.path("data") : expected));
+      assertThat(foreignKeyFields(actual.has("data") ? actual.path("data") : actual))
+          .as(label + " " + path + " foreign keys")
+          .isEqualTo(foreignKeyFields(expected.has("data") ? expected.path("data") : expected));
     }
   }
 
@@ -322,6 +327,24 @@ class EntityRelationshipVisibilityIT {
                     node.getKey(),
                     node.getValue().path("entity").path("upstreamEntityRelationship").toString()));
     return entries;
+  }
+
+  private static Map<String, List<JsonNode>> foreignKeyFields(JsonNode graph) {
+    Map<String, List<JsonNode>> fields = new TreeMap<>();
+    graph
+        .path("nodes")
+        .fields()
+        .forEachRemaining(
+            node -> {
+              JsonNode entity = node.getValue().path("entity");
+              fields.put(
+                  node.getKey(),
+                  List.of(
+                      entity.path("tableConstraints"),
+                      entity.path("aiContext"),
+                      entity.path("aiContextForeignKeyTargets")));
+            });
+    return fields;
   }
 
   /** A node never reports more neighbours than the graph and its own document still show. */
@@ -385,16 +408,20 @@ class EntityRelationshipVisibilityIT {
     return among;
   }
 
-  /** The nodes, the edges, and the references each kept node's document holds to other tables. */
+  /**
+   * The whole response, with every kept node's document: no table the caller may not view, and no
+   * column of one, is named anywhere in it.
+   */
   private static void assertNothingDeniedIsNamed(String label, JsonNode graph, Fixture f) {
-    JsonNode data = graph.has("data") ? graph.path("data") : graph;
-    StringBuilder named = new StringBuilder();
-    data.path("nodes")
-        .forEach(node -> named.append(node.path("entity").path("upstreamEntityRelationship")));
-    named.append(data.path("upstreamEdges")).append(data.path("downstreamEdges"));
-    nodeNames(data).forEach(named::append);
+    String response = graph.toString();
     f.deniedTables()
-        .forEach(denied -> assertThat(named.toString()).as(label).doesNotContain(denied));
+        .forEach(
+            denied -> assertThat(response).as(label + " names " + denied).doesNotContain(denied));
+  }
+
+  private static void assertForeignKeysAreNamedInFull(String label, JsonNode graph, Fixture f) {
+    String response = graph.toString();
+    assertThat(response).as(label).contains(f.deniedUp().getFullyQualifiedName() + ".id");
   }
 
   private static Set<String> nodeNames(JsonNode graph) {

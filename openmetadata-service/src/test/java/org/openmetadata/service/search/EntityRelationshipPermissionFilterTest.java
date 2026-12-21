@@ -181,6 +181,158 @@ class EntityRelationshipPermissionFilterTest {
     assertSame(null, filter.filter(securityContext, subject(false), null, Set.of()));
   }
 
+  @Test
+  void aConstraintKeepsOnlyTheReferredColumnsOfKeptTablesAndGoesWhenNoneRemain() {
+    SearchEntityRelationshipResult graph = graph();
+    rootDocument(graph)
+        .put(
+            "tableConstraints",
+            List.of(
+                constraint(column("viewable"), column("denied")),
+                constraint(column("denied")),
+                constraint(column("viewable")),
+                Map.<String, Object>of("constraintType", "PRIMARY_KEY", "columns", List.of("id"))));
+    viewableAre(viewableId, behindDeniedId);
+
+    filter.filter(securityContext, subject(false), graph, Set.of(fqn("root")));
+
+    List<?> constraints = (List<?>) rootDocument(graph).get("tableConstraints");
+    assertEquals(3, constraints.size());
+    assertEquals(
+        List.of(column("viewable")), ((Map<?, ?>) constraints.get(0)).get("referredColumns"));
+    assertEquals(
+        List.of(column("viewable")), ((Map<?, ?>) constraints.get(1)).get("referredColumns"));
+    assertEquals(false, ((Map<?, ?>) constraints.get(2)).containsKey("referredColumns"));
+  }
+
+  @Test
+  void aForeignKeyOfTheAiContextFollowsTheSameRule() {
+    SearchEntityRelationshipResult graph = graph();
+    rootDocument(graph)
+        .put(
+            "aiContext",
+            Map.of(
+                "table",
+                Map.of(
+                    "foreignKeys",
+                    List.of(
+                        constraint(column("viewable"), column("denied")),
+                        constraint(column("denied"))),
+                    "frequentJoins",
+                    List.of(
+                        Map.of("column", "id", "joinedWith", column("denied"), "joinCount", 3),
+                        Map.of(
+                            "column", "id", "joinedWith", column("viewable"), "joinCount", 2)))));
+    viewableAre(viewableId, behindDeniedId);
+
+    filter.filter(securityContext, subject(false), graph, Set.of(fqn("root")));
+
+    Map<?, ?> table = (Map<?, ?>) ((Map<?, ?>) rootDocument(graph).get("aiContext")).get("table");
+    List<?> foreignKeys = (List<?>) table.get("foreignKeys");
+    assertEquals(1, foreignKeys.size());
+    assertEquals(
+        List.of(column("viewable")), ((Map<?, ?>) foreignKeys.get(0)).get("referredColumns"));
+    List<?> joins = (List<?>) table.get("frequentJoins");
+    assertEquals(1, joins.size());
+    assertEquals(column("viewable"), ((Map<?, ?>) joins.get(0)).get("joinedWith"));
+  }
+
+  @Test
+  void foreignKeyTargetsNameOnlyKeptTables() {
+    SearchEntityRelationshipResult graph = graph();
+    rootDocument(graph)
+        .put(
+            "aiContextForeignKeyTargets",
+            List.of(column("viewable"), column("denied"), column("root"), column("behind")));
+    viewableAre(viewableId, behindDeniedId);
+
+    filter.filter(securityContext, subject(false), graph, Set.of(fqn("root")));
+
+    assertEquals(
+        List.of(column("viewable"), column("root")),
+        rootDocument(graph).get("aiContextForeignKeyTargets"));
+  }
+
+  @Test
+  void aTargetOutsideTheGraphIsDecidedInTheSameBatchAndAnUnknownOneIsDropped() {
+    UUID outsideViewable = UUID.randomUUID();
+    UUID outsideDenied = UUID.randomUUID();
+    Map<String, EntityReference> known =
+        Map.of(
+            fqn("outsideViewable"), table(outsideViewable, "outsideViewable"),
+            fqn("outsideDenied"), table(outsideDenied, "outsideDenied"));
+    EntityRelationshipPermissionFilter resolving =
+        new EntityRelationshipPermissionFilter(viewFilter, known::get);
+    SearchEntityRelationshipResult graph = graph();
+    rootDocument(graph)
+        .put(
+            "aiContextForeignKeyTargets",
+            List.of(
+                column("outsideViewable"),
+                column("outsideDenied"),
+                column("unknown"),
+                "not-a-column"));
+    viewableAre(viewableId, behindDeniedId, outsideViewable);
+
+    resolving.filter(securityContext, subject(false), graph, Set.of(fqn("root")));
+
+    assertEquals(
+        List.of(column("outsideViewable")), rootDocument(graph).get("aiContextForeignKeyTargets"));
+  }
+
+  @Test
+  void aForeignKeyOfAnAdminIsNotChanged() {
+    SearchEntityRelationshipResult graph = graph();
+    List<Object> constraints = List.of(constraint(column("denied")));
+    rootDocument(graph).put("tableConstraints", constraints);
+
+    filter.filter(securityContext, subject(true), graph, Set.of(fqn("root")));
+
+    assertEquals(constraints, rootDocument(graph).get("tableConstraints"));
+  }
+
+  @Test
+  void anUpstreamLineageEntryNamesOnlyKeptAssets() {
+    SearchEntityRelationshipResult graph = graph();
+    rootDocument(graph)
+        .put(
+            "upstreamLineage",
+            List.of(
+                Map.of("fromEntity", ref(viewableId, "viewable")),
+                Map.of("fromEntity", ref(deniedId, "denied"))));
+    viewableAre(viewableId, behindDeniedId);
+
+    filter.filter(securityContext, subject(false), graph, Set.of(fqn("root")));
+
+    List<?> lineage = (List<?>) rootDocument(graph).get("upstreamLineage");
+    assertEquals(1, lineage.size());
+    assertEquals(
+        viewableId.toString(),
+        ((Map<?, ?>) ((Map<?, ?>) lineage.get(0)).get("fromEntity")).get("id"));
+  }
+
+  private static Map<String, Object> rootDocument(SearchEntityRelationshipResult graph) {
+    return (Map<String, Object>) graph.getNodes().get(fqn("root")).getEntity();
+  }
+
+  private static String column(String table) {
+    return fqn(table) + ".id";
+  }
+
+  private static Map<String, Object> constraint(String... referredColumns) {
+    return Map.of(
+        "constraintType",
+        "FOREIGN_KEY",
+        "columns",
+        List.of("id"),
+        "referredColumns",
+        List.of(referredColumns));
+  }
+
+  private static EntityReference table(UUID id, String name) {
+    return new EntityReference().withId(id).withType("table").withFullyQualifiedName(fqn(name));
+  }
+
   private void viewableAre(UUID... ids) {
     Set<UUID> viewable = Set.of(ids);
     when(viewFilter.viewableIds(any(SecurityContext.class), any(List.class)))
