@@ -32,6 +32,7 @@ import {
   PageType,
 } from '../../../interface/knowledge-center.interface';
 import { queryClient } from '../../../queryClient';
+import { serveShellChrome } from '../../../test/browser/app-mode/appMode';
 import {
   AUTHOR,
   MEMORIES_API,
@@ -45,7 +46,11 @@ import { ADMIN } from '../../../test/browser/fixtures/personas';
 import { serveSearch } from '../../../test/browser/fixtures/search';
 import { EMPTY_LIST, worker } from '../../../test/browser/msw';
 import { networkIdle } from '../../../test/browser/network';
-import { currentUrl, renderApp } from '../../../test/browser/renderWithApp';
+import {
+  currentUrl,
+  renderAiApp,
+  renderApp,
+} from '../../../test/browser/renderWithApp';
 import { scaled, suiteTimeout } from '../../../test/browser/timeouts';
 
 const PAGES_API = '/api/v1/contextCenter/pages';
@@ -188,6 +193,9 @@ const serveDashboard = ({
   worker.use(
     http.get(`${MEMORIES_API}/name/:name`, ({ params }) =>
       found(memoryServer.memories, (memory) => memory.name === params.name)
+    ),
+    http.get(`${PAGES_API}/name/:fqn`, ({ params }) =>
+      found(pages, (stored) => stored.fullyQualifiedName === params.fqn)
     ),
     http.get(`${MEMORIES_API}/extractedApproval`, () =>
       HttpResponse.json({ approved: 0, needsDecision: [] })
@@ -433,4 +441,58 @@ describe('Context Center dashboard', suiteTimeout(90_000), () => {
 
     await arrivesAt(to, () => currentUrl().split('?')[0]);
   });
+});
+
+// AskCollateContextCenter.spec.ts (Collate) runs the same calls to action in
+// the AI shell: each must land on its list page inside the shell.
+describe('Context Center dashboard in AI mode', suiteTimeout(90_000), () => {
+  beforeEach(() => {
+    queryClient.clear();
+  });
+
+  test.each([
+    [
+      'article-detail-card',
+      'View All Articles',
+      '/context-center/articles',
+      'context-center-articles-page',
+    ],
+    [
+      'document-detail-card',
+      'View All Documents',
+      '/context-center/documents',
+      'context-center-documents-page',
+    ],
+    [
+      'memory-detail-card',
+      'View All Memories',
+      '/context-center/memories',
+      'context-center-memories-page',
+    ],
+  ])(
+    'the %s call to action opens its list page in the AI shell',
+    async (testId, cta, to, destination) => {
+      serveShellChrome();
+      serveDashboard();
+      // The AI sub-nav's bookmarks read the signed-in user.
+      worker.use(
+        http.get('/api/v1/users/:id', () => HttpResponse.json(ADMIN.user))
+      );
+
+      await renderAiApp('/context-center/overview', ADMIN.user);
+
+      await expect
+        .element(card(testId), { timeout: scaled(60_000) })
+        .toBeVisible();
+
+      await userEvent.click(card(testId).getByRole('button', { name: cta }));
+
+      await arrivesAt(to, () => currentUrl().split('?')[0]);
+
+      await expect
+        .element(page.getByTestId(destination), { timeout: scaled(30_000) })
+        .toBeVisible();
+      await expect.element(page.getByTestId('ask-sidebar')).toBeVisible();
+    }
+  );
 });

@@ -16,6 +16,8 @@ import { Locator, page, userEvent } from 'vitest/browser';
 import { DefaultAppMode } from '../../generated/api/configuration/appConfiguration';
 import {
   IngestionPipeline,
+  PipelineState,
+  PipelineStatus,
   PipelineType,
 } from '../../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import {
@@ -67,7 +69,7 @@ const agentCard = (pipeline: IngestionPipeline) =>
  * The pipeline list pages by the requested `limit` and hands back an `after` cursor while rows
  * remain, the way `/services/ingestionPipelines` does. Records each request it serves.
  */
-const servePipelinePages = () => {
+const servePipelinePages = (pipelines: IngestionPipeline[] = PIPELINES) => {
   const requests: URL[] = [];
   worker.use(
     http.get('/api/v1/services/ingestionPipelines', ({ request }) => {
@@ -75,13 +77,13 @@ const servePipelinePages = () => {
       requests.push(url);
       const limit = Number(url.searchParams.get('limit') ?? 10);
       const start = Number(url.searchParams.get('after') ?? 0);
-      const end = Math.min(start + limit, PIPELINES.length);
+      const end = Math.min(start + limit, pipelines.length);
 
       return HttpResponse.json({
-        data: PIPELINES.slice(start, end),
+        data: pipelines.slice(start, end),
         paging: {
-          total: PIPELINES.length,
-          ...(end < PIPELINES.length && { after: String(end) }),
+          total: pipelines.length,
+          ...(end < pipelines.length && { after: String(end) }),
         },
       });
     }),
@@ -180,6 +182,168 @@ describe('Service Agents tab reads every agent and pages them on screen', () => 
       );
 
       await expectEveryAgentPaged(requests, page.getByTestId('agents-tab'));
+    });
+  });
+});
+
+// AgentsStatusDegradation.spec.ts (Collate): `/ingestionPipelines/status` says whether the
+// pipeline service is reachable. It gates the agents' actions, never the list or the run history,
+// which are read from OpenMetadata's own tables.
+describe('Service Agents tab when the pipeline-service status degrades', () => {
+  const RUN: PipelineStatus = {
+    runId: uid('a9e7c0de', 1),
+    pipelineState: PipelineState.Success,
+    startDate: Date.now() - 60_000,
+    timestamp: Date.now() - 60_000,
+    endDate: Date.now(),
+  };
+  const AGENT: IngestionPipeline = {
+    ...PIPELINES[0],
+    pipelineStatuses: [RUN],
+  };
+  const STATUS_API = '/api/v1/services/ingestionPipelines/status';
+  const card = () => agentCard(AGENT);
+
+  const serveAgent = () => {
+    servePipelinePages([AGENT]);
+    const runReads: URL[] = [];
+    worker.use(
+      http.get(
+        '/api/v1/services/ingestionPipelines/:fqn/pipelineStatus',
+        ({ request }) => {
+          runReads.push(new URL(request.url));
+
+          return HttpResponse.json({ data: [RUN], paging: { total: 1 } });
+        }
+      )
+    );
+
+    return runReads;
+  };
+
+  const failStatus = () =>
+    worker.use(
+      http.get(STATUS_API, () =>
+        HttpResponse.json(
+          {
+            code: 503,
+            reason: 'Airflow is not reachable from this deployment.',
+          },
+          { status: 503 }
+        )
+      )
+    );
+
+  const openAgents = () =>
+    renderApp(`/service/databaseServices/${SERVICE.name}/agents`);
+
+  it('lists the agents while the status call is in flight', async () => {
+    serveAgent();
+    let release = () => undefined as void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    worker.use(
+      http.get(STATUS_API, async () => {
+        await held;
+
+        return HttpResponse.json({ code: 200, platform: 'Airflow' });
+      })
+    );
+
+    await openAgents();
+
+    // A failed assertion must not leave the request hanging for later tests.
+    try {
+      await expect.element(card(), firstRender).toBeVisible();
+      await expect
+        .element(card().getByTestId('agent-card-actions-skeleton'))
+        .toBeVisible();
+      await expect
+        .element(page.getByTestId('add-agent-skeleton'))
+        .toBeVisible();
+      await expect
+        .element(card().getByTestId('logs-button'))
+        .not.toBeInTheDocument();
+      await expect
+        .element(card().getByTestId('more-actions'))
+        .not.toBeInTheDocument();
+
+      release();
+
+      await expect.element(card().getByTestId('logs-button')).toBeEnabled();
+      await expect.element(card().getByTestId('more-actions')).toBeEnabled();
+      await expect
+        .element(page.getByTestId('add-new-ingestion-button'))
+        .toBeEnabled();
+      await expect
+        .element(card().getByTestId('agent-card-actions-skeleton'))
+        .not.toBeInTheDocument();
+    } finally {
+      release();
+    }
+  });
+
+  it('lists the agents with their actions disabled when the status call fails', async () => {
+    serveAgent();
+    failStatus();
+
+    await openAgents();
+
+    await expect.element(card(), firstRender).toBeVisible();
+    // A 503's body never reaches the banner, so it always explains itself.
+    await expect
+      .element(page.getByTestId('no-airflow-placeholder'))
+      .toHaveTextContent('The pipeline service cannot be reached.');
+    await expect.element(card().getByTestId('logs-button')).toBeDisabled();
+    await expect.element(card().getByTestId('more-actions')).toBeDisabled();
+    await expect
+      .element(page.getByTestId('add-new-ingestion-button'))
+      .toBeDisabled();
+  });
+
+  it('keeps the run history reachable when the status call fails', async () => {
+    const runReads = serveAgent();
+    failStatus();
+
+    await openAgents();
+
+    // Disabled logs mean the failed status has settled, not that it is pending.
+    await expect
+      .element(card().getByTestId('logs-button'), firstRender)
+      .toBeDisabled();
+
+    await userEvent.click(card().getByTestId('view-run-history-button'));
+
+    const drawer = page.getByTestId('run-history-drawer');
+
+    await expect.element(drawer).toBeVisible();
+    await expect.element(drawer.getByTestId('run-history-item')).toBeVisible();
+    await expect.element(drawer.getByTestId('raw-logs-button')).toBeDisabled();
+    await expect
+      .poll(() => runReads.map((url) => decodeURIComponent(url.pathname)))
+      .toContain(
+        `/api/v1/services/ingestionPipelines/${AGENT.fullyQualifiedName}/pipelineStatus`
+      );
+  });
+
+  describe('AI-mode service page', () => {
+    beforeEach(serveShellChrome);
+
+    it('disables AutoPilot with the agent actions when the status call fails', async () => {
+      serveAgent();
+      failStatus();
+
+      await mountApp(
+        `/connections/databaseServices/${SERVICE.name}/agents`,
+        DefaultAppMode.AI
+      );
+
+      await expect.element(card(), firstRender).toBeVisible();
+      await expect.element(card().getByTestId('logs-button')).toBeDisabled();
+      await expect
+        .element(page.getByTestId('trigger-auto-pilot-application-button'))
+        .toBeDisabled();
     });
   });
 });
