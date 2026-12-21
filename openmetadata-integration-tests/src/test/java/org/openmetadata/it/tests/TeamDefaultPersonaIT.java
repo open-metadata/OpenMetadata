@@ -1319,6 +1319,26 @@ public class TeamDefaultPersonaIT {
   }
 
   @Test
+  void test_aDefaultChosenAfterAnUnassignmentSurvivesALaterUserEdit(TestNamespace ns) {
+    Persona teamPersona = createPersona(ns, "chosenAfterUserUnassignTeamPersona");
+    Persona ownPersona = createPersona(ns, "chosenAfterUserUnassignOwnPersona");
+    Team team = createGroupTeam(ns, "chosenAfterUserUnassignTeam", teamPersona.getId());
+    User user = createUserHoldingDefault(ns, "chosenAfterUserUnassignUser", team, ownPersona);
+
+    patchUser(user, "[{\"op\":\"remove\",\"path\":\"/personas/0\"}]");
+    patchUser(
+        user,
+        "[{\"op\":\"add\",\"path\":\"/defaultPersona\",\"value\":"
+            + personaRefJson(ownPersona)
+            + "}]");
+    patchUser(user, "[{\"op\":\"add\",\"path\":\"/displayName\",\"value\":\"Edited\"}]");
+    EntityReference afterRead = defaultPersonaOf(user);
+
+    assertEquals(ownPersona.getId(), afterRead.getId());
+    assertNotEquals(Boolean.TRUE, afterRead.getInherited());
+  }
+
+  @Test
   void test_unassigningTheOwnDefaultPersonaStaysDroppedAcrossSessionEdits(TestNamespace ns) {
     Persona teamPersona = createPersona(ns, "unassignSessionTeamPersona");
     Persona ownPersona = createPersona(ns, "unassignSessionOwnPersona");
