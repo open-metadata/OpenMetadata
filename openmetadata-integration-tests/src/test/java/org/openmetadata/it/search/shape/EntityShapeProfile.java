@@ -18,6 +18,6 @@ import org.openmetadata.schema.EntityInterface;
 public interface EntityShapeProfile {
   String entityType();
 
-  /** An instance with each of the type's own fields set once: one element per collection. */
-  EntityInterface<?> everyField(ShapeContext ctx);
+  /** An instance with the type-specific fields this profile covers set, one element per collection. */
+  EntityInterface<?> typeFields(ShapeContext ctx);
 }

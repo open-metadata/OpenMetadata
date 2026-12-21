@@ -28,7 +28,7 @@ public final class MlModelShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> everyField(final ShapeContext ctx) {
+  public EntityInterface<?> typeFields(final ShapeContext ctx) {
     return new MlModel()
         .withId(ctx.id())
         .withName("model")

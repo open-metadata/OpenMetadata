@@ -26,7 +26,7 @@ public final class DataProductShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> everyField(final ShapeContext ctx) {
+  public EntityInterface<?> typeFields(final ShapeContext ctx) {
     return new DataProduct()
         .withId(ctx.id())
         .withName("dataProduct")

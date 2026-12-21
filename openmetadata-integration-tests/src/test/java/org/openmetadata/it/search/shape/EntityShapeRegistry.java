@@ -41,7 +41,7 @@ import org.openmetadata.schema.type.TagLabel;
 
 /**
  * The entity types {@code EntityShapeIT} indexes, and the fields every entity type shares. A new
- * entity type gets a profile here; a new shared field gets a line in {@link #everyFieldOnce}.
+ * entity type gets a profile here; a new shared field gets a line in {@link #document}.
  */
 public final class EntityShapeRegistry {
   private final List<EntityShapeProfile> profiles =
@@ -72,8 +72,8 @@ public final class EntityShapeRegistry {
   }
 
   /** The profile's entity with every shared field also set once. */
-  public static EntityInterface<?> everyFieldOnce(final EntityShapeProfile profile) {
-    final EntityInterface<?> entity = profile.everyField(new ShapeContext());
+  public static EntityInterface<?> document(final EntityShapeProfile profile) {
+    final EntityInterface<?> entity = profile.typeFields(new ShapeContext());
     entity.setDescription("description");
     entity.setDisplayName("display name");
     entity.setTags(

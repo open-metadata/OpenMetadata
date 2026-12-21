@@ -26,7 +26,7 @@ public final class DomainShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> everyField(final ShapeContext ctx) {
+  public EntityInterface<?> typeFields(final ShapeContext ctx) {
     return new Domain()
         .withId(ctx.id())
         .withName("domain")

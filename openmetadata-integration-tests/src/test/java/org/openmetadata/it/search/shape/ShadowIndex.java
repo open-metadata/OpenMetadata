@@ -27,8 +27,8 @@ import org.slf4j.LoggerFactory;
  * Provisions a throwaway "shadow" index cloned from an entity's real mapping so each canary case
  * runs in isolation.
  *
- * <p>The shared {@code <entity>_search_index} accumulates dynamic mapping fields (e.g. from
- * {@code customProperties.breadth}) that a doc-delete cleanup cannot remove, which pollutes the
+ * <p>The shared {@code <entity>_search_index} accumulates dynamic mapping fields (for example from
+ * custom properties) that a doc-delete cleanup cannot remove, which pollutes the
  * index and makes outcomes order-dependent across ITs. Cloning the real mapping into a uniquely
  * named index per case, then dropping it, keeps each measurement deterministic.
  */

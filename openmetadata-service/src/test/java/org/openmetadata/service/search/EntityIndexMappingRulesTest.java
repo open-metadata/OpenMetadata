@@ -28,7 +28,7 @@ import org.openmetadata.schema.type.IndexMappingLanguage;
 /**
  * Rules of the entity search mappings that can be read from the mapping files, checked for every
  * entity type and language. A shape that only matters because of its size (thousands of custom
- * properties, owners or nested columns) is caught here by the mapping rule that makes the size safe,
+ * properties, tags, columns or nested struct levels) is caught here by the mapping rule that makes the size safe,
  * instead of by writing that many elements to a search engine. {@code EntityShapeIT} checks, on a
  * real engine, that one document per entity type fits its mapping.
  */

@@ -29,7 +29,7 @@ public final class SearchIndexShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> everyField(final ShapeContext ctx) {
+  public EntityInterface<?> typeFields(final ShapeContext ctx) {
     return new SearchIndex()
         .withId(ctx.id())
         .withName("index")

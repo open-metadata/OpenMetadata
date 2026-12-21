@@ -29,7 +29,7 @@ public final class TableShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> everyField(final ShapeContext ctx) {
+  public EntityInterface<?> typeFields(final ShapeContext ctx) {
     final Column leaf = new Column().withName("leaf").withDataType(ColumnDataType.STRING);
     return new Table()
         .withId(ctx.id())

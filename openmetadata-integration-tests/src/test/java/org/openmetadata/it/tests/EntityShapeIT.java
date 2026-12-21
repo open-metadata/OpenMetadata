@@ -32,11 +32,12 @@ import org.openmetadata.service.Entity;
 
 /**
  * For each entity type with a profile in {@code EntityShapeRegistry}, the served search mapping
- * accepts, stores and returns its document, built by the server's own index builder with every field
- * set once (description, display name, a tag, an owner, a follower, a custom property, one element
- * of each child collection such as columns or schema fields). It needs the search engine because the
- * engine decides whether the builder's output fits the mapping. A failure names the entity type and
- * carries the engine's error.
+ * accepts, stores and returns its document, built by the server's own index builder. The document
+ * sets the shared fields once (description, display name, a tag, an owner, a follower and, where the
+ * type supports them, a custom property) plus the type-specific fields its profile sets, with one
+ * element per collection such as columns or schema fields. A field no profile sets is not covered
+ * here. It needs the search engine because the engine decides whether the builder's output fits the
+ * mapping. A failure names the entity type and carries the engine's error.
  *
  * <p>Each case writes to its own throwaway copy of the live index, so cases share nothing and run
  * concurrently.
@@ -67,9 +68,9 @@ class EntityShapeIT {
 
   @ParameterizedTest(name = "{0}")
   @MethodSource("profiles")
-  void mappingIndexesEveryField(final EntityShapeProfile profile) {
+  void mappingAcceptsTheDocument(final EntityShapeProfile profile) {
     final ShapeResult result =
-        canary.index(profile.entityType(), EntityShapeRegistry.everyFieldOnce(profile));
+        canary.index(profile.entityType(), EntityShapeRegistry.document(profile));
     assertEquals(
         Outcome.OK,
         result.outcome(),

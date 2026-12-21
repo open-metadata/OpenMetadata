@@ -28,7 +28,7 @@ public final class PipelineShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> everyField(final ShapeContext ctx) {
+  public EntityInterface<?> typeFields(final ShapeContext ctx) {
     return new Pipeline()
         .withId(ctx.id())
         .withName("pipeline")

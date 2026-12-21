@@ -30,7 +30,7 @@ public final class ContainerShapeProfile implements EntityShapeProfile {
   }
 
   @Override
-  public EntityInterface<?> everyField(final ShapeContext ctx) {
+  public EntityInterface<?> typeFields(final ShapeContext ctx) {
     return new Container()
         .withId(ctx.id())
         .withName("container")
