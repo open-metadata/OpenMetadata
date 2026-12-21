@@ -70,6 +70,13 @@ class Customers(Base):
     money = Column(PostgresMoney)
     score = Column(Float, nullable=False)
     amount = Column(DECIMAL(10, 2), nullable=False)
+    # Scale-zero ``DECIMAL`` columns whose declared precision fits in ``BIGINT``
+    # (<= 18) or overflows it (> 18). Hive's ``percentile`` UDAF coerces its
+    # argument to BIGINT, so the fitting case can use it exactly while the
+    # oversized case must fall back to ``percentile_approx`` (casts to BIGINT
+    # would nullify values past ``9223372036854775807``).
+    decimal_integral = Column(DECIMAL(8, 0), nullable=False)
+    decimal_oversized = Column(DECIMAL(38, 0), nullable=False)
 
 
 # ---------------------------------------------------------------------------
@@ -468,12 +475,26 @@ def test_hive_fractional_dimensional_uses_percentile_approx(col):
     assert "median_inner" not in sql
 
 
-def test_hive_integral_column_keeps_percentile_with_cast():
+@pytest.mark.parametrize(
+    "col",
+    [Customers.value, Customers.decimal_integral],
+    ids=["integer", "decimal-scale-zero"],
+)
+def test_hive_integral_column_keeps_percentile_with_cast(col):
     """An integral Hive column keeps the ``percentile(cast(col as BIGINT), p)``
-    form: the BIGINT cast is harmless on integral input and ``percentile`` is
-    exact (unlike ``percentile_approx``). This is unchanged behaviour.
+    form: the BIGINT cast is harmless on integral input (no fractional part to
+    truncate) and ``percentile`` is exact (unlike ``percentile_approx``, which
+    returns a sampled value). This covers both ``INTEGER`` columns and
+    ``DECIMAL(p, 0)`` columns whose declared precision fits in ``BIGINT``
+    (<= 18): casting either to BIGINT preserves the value so Hive's exact
+    ``percentile`` UDAF can be used.
+
+    The ``DECIMAL(8, 0)`` case is a regression for a prior fix that routed
+    *every* ``Numeric`` column through ``percentile_approx`` and lost the exact
+    median on scale-zero decimals: a group with values ``[1, 3]`` had a true
+    median of ``2.0`` but ``percentile_approx`` returned ``1.0``.
     """
-    sql = _compile("hive", Customers.value, "customers", 0.5)
+    sql = _compile("hive", col, "customers", 0.5)
     assert sql.startswith("percentile(cast(")
     assert "as BIGINT), 0.5)" in sql
     assert "percentile_approx" not in sql
@@ -508,3 +529,75 @@ def test_hive_fractional_grouped_regression_asserts_median_and_verdict(col):
     # the group would FAIL rather than pass. The column value is referenced
     # uncast, confirming Hive sees the real fractional value for the comparison.
     assert col.name in sql
+
+
+# ---------------------------------------------------------------------------
+# 10. Hive: keep exact medians for scale-zero decimals
+#
+# A prior fix for the fractional-value case (section 9) routed *every*
+# ``Numeric`` column through ``percentile_approx``. That broke scale-zero
+# ``DECIMAL(p, 0)`` columns: Hive's ``percentile_approx`` returns a *sample*
+# value (e.g. ``1.0`` for ``[1, 3]``) instead of the true median (``2.0``),
+# so a group whose exact median ``2.0`` is in ``[1.5, 2.5]`` was wrongly
+# marked Failed. Scale-zero ``DECIMAL(p, 0)`` with ``p <= 18`` fits in BIGINT,
+# so it must keep ``percentile(cast(... as BIGINT), p)`` (exact). For
+# ``p > 18`` the BIGINT cast would overflow, so it must fall back to
+# ``percentile_approx``.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "with_dimension",
+    [pytest.param(False, id="non-dimensional"), pytest.param(True, id="dimensional")],
+)
+def test_hive_oversized_scale_zero_decimal_uses_percentile_approx(with_dimension):
+    """A scale-zero ``DECIMAL`` whose precision overflows ``BIGINT`` (e.g.
+    ``DECIMAL(38, 0)``) cannot be safely routed through ``percentile``: the
+    ``cast(... as BIGINT)`` would silently nullify values larger than
+    ``9223372036854775807``. Fall back to ``percentile_approx`` so the value
+    is preserved rather than lost to overflow. Both the profiler (3-clause) and
+    the dimensional validator (4-clause) paths need this fallback.
+    """
+    clauses = [Customers.decimal_oversized, "customers", 0.5]
+    if with_dimension:
+        clauses.append("normalized_dim")
+    sql = _compile("hive", *clauses)
+    assert "percentile_approx" in sql
+    assert "as BIGINT" not in sql
+    if with_dimension:
+        # Still an aggregate, so GROUP BY can scope it per dimension.
+        assert "OVER()" not in sql
+        assert "median_inner" not in sql
+
+
+def test_hive_scale_zero_decimal_grouped_regression_asserts_median_and_verdict():
+    """Grouped regression: a scale-zero ``DECIMAL`` dimension group with values
+    ``[1, 3]`` and bounds ``[1.5, 2.5]``.
+
+    A prior fix (for the fractional-value case in section 9) routed *every*
+    ``Numeric`` column through ``percentile_approx``. On a scale-zero
+    ``DECIMAL(8, 0)`` column Hive's ``percentile_approx`` returns a *sample* of
+    the values (``1.0``) rather than the true median (``2.0``) -- so the group
+    *failed* the ``[1.5, 2.5]`` lower bound even though ``2.0`` is in range.
+    With ``percentile(cast(col_value as BIGINT), 0.5)`` Hive computes the exact
+    median ``2.0`` and the group correctly *passes*.
+
+    This is a compilation test (no live Hive): we assert the SQL form that would
+    compute the exact median (``percentile(cast(... as BIGINT))``, never
+    ``percentile_approx``) and that the 4-clause form is an aggregate (no
+    ``OVER()``) that respects the validator's outer ``GROUP BY``.
+    """
+    # Build the dimensional median the validator issues for the bounded group.
+    sql = _compile("hive", Customers.decimal_integral, "customers", 0.5, "normalized_dim")
+    # ``percentile(cast(... as BIGINT))`` computes the exact median (2.0 for
+    # [1, 3], not the approx 1.0 ``percentile_approx`` would return).
+    assert "percentile(cast(" in sql
+    assert "as BIGINT)" in sql
+    assert "percentile_approx" not in sql
+    # The median is an aggregate so GROUP BY scopes it per dimension.
+    assert "OVER()" not in sql
+    assert "median_inner" not in sql
+    # Verdict: with the exact median 2.0 in [1.5, 2.5] the group would PASS
+    # rather than fail. The column value is referenced through the BIGINT cast
+    # Hive uses for exact integral medians.
+    assert Customers.decimal_integral.name in sql

@@ -183,18 +183,37 @@ def _(elements, compiler, **kwargs):
 def _(elements, compiler, **kwargs):
     """Median computation for Hive
 
-    ``percentile`` is an aggregate and respects the outer GROUP BY, but it only
-    accepts integral input: its argument is coerced to BIGINT, so a fractional
-    column (FLOAT/DOUBLE/DECIMAL) would be truncated (a group whose only value is
-    ``1.75`` would get a median of ``1``). Use ``percentile_approx`` for
-    ``Numeric`` columns to preserve fractional values, and keep ``percentile``
-    with the BIGINT cast for integral input.
+    ``percentile`` is an exact aggregate (respects the outer GROUP BY), but it
+    only accepts integral ``BIGINT`` input: its argument is coerced to BIGINT,
+    so a fractional column (FLOAT/DOUBLE/DECIMAL with scale > 0) would be
+    truncated (a group whose only value is ``1.75`` would get a median of
+    ``1``). Keep ``percentile`` with the BIGINT cast for integral input --
+    INTEGER/BIGINT, and scale-zero ``DECIMAL`` whose declared precision fits in
+    ``BIGINT`` (<= 18 digits) so the exact median is preserved instead of
+    approximated. For fractional ``Numeric`` columns (FLOAT/DOUBLE/DECIMAL with
+    scale > 0) and for scale-zero ``DECIMAL`` whose precision overflows
+    ``BIGINT`` (which would nullify values past ``9223372036854775807``), fall
+    back to ``percentile_approx`` so the value is preserved rather than
+    truncated or lost.
     """
-    # ``percentile`` / ``percentile_approx`` are aggregates and respect the outer
-    # GROUP BY, yielding one median per dimension column without correlation.
+    # ``percentile`` / ``percentile_approx`` are aggregates and respect the
+    # outer GROUP BY, yielding one median per dimension column without
+    # correlation.
     col = compiler.process(elements.clauses.clauses[0], **kwargs)
     percentile = compiler.process(elements.clauses.clauses[2], **kwargs)
-    if isinstance(elements.clauses.clauses[0].type, Numeric):
+    col_type = elements.clauses.clauses[0].type
+    # Scale-zero DECIMAL(p, 0) with p <= 18 is integral and fits in BIGINT, so
+    # Hive's exact ``percentile`` UDAF can be used. Other ``Numeric`` types
+    # carry fractional values (FLOAT/DOUBLE/DECIMAL with scale > 0) or would
+    # overflow BIGINT (scale-zero DECIMAL with p > 18), so they must use
+    # ``percentile_approx`` to preserve the actual value.
+    exact_integral_decimal = (
+        isinstance(col_type, DECIMAL)
+        and col_type.scale == 0
+        and col_type.precision is not None
+        and col_type.precision <= 18
+    )
+    if isinstance(col_type, Numeric) and not exact_integral_decimal:
         return "percentile_approx(%s, %s)" % (col, percentile)  # noqa: UP031
     return "percentile(cast(%s as BIGINT), %s)" % (col, percentile)  # noqa: UP031
 
