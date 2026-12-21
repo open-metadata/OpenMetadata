@@ -282,10 +282,11 @@ test('GlossaryTerm', async ({ page }) => {
           .getByTestId(reviewer.getUserDisplayName())
       ).toBeVisible();
 
-      const reviewerVersionResponse = waitForVersionResponse(
-        page,
-        termPath,
-        await reviewerVersion
+      await reviewerVersion;
+      // The reviewer PATCH returns the consolidated version (0.2), but the term
+      // is at 0.3 by the reload, so wait for whichever version the page opens.
+      const reviewerVersionResponse = page.waitForResponse((res) =>
+        res.url().includes(`${termPath}/versions/`)
       );
       await page.click('[data-testid="version-button"]');
       await reviewerVersionResponse;
