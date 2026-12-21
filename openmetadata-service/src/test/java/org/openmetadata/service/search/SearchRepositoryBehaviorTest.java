@@ -1281,6 +1281,65 @@ class SearchRepositoryBehaviorTest {
         scheduled.getValue().children());
   }
 
+  /**
+   * A column whose type changes is recorded as deleted and added again, and a dropped column as
+   * deleted, with no tags change of their own; the tags the column's test cases inherit change all
+   * the same.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"columns", "columns.address"})
+  void aReplacedOrDroppedColumnRefreshesTheChunksOfTheTablesTestCases(String field)
+      throws Exception {
+    final ChildChunkAccessRefresh chunkAccess = mock(ChildChunkAccessRefresh.class);
+    setPrivateField(repository, "childChunkAccess", chunkAccess);
+    vectorSearchOn(repository);
+    final UUID tableId = UUID.randomUUID();
+    final EntityInterface<?> table = mockEntity(Entity.TABLE, tableId, "orders");
+    final SearchRepository spied = spy(repository);
+    doReturn(true).when(spied).tableHasTestCases(tableId);
+
+    spied.refreshDependentChunkAccess(
+        Entity.TABLE,
+        table,
+        changeDescription(
+            List.of(new FieldChange().withName(field)),
+            List.of(),
+            List.of(new FieldChange().withName(field))));
+    spied.refreshDependentChunkAccess(
+        Entity.TABLE,
+        table,
+        changeDescription(List.of(), List.of(), List.of(new FieldChange().withName(field))));
+
+    verify(chunkAccess, times(2)).schedule(any());
+  }
+
+  /**
+   * The change a refresh that cannot run is queued with keeps each field in its list: an added or
+   * deleted column survives next to an updated column tag, and nothing else does.
+   */
+  @Test
+  void theQueuedColumnChangeKeepsEachColumnFieldInItsOwnList() {
+    final ChangeDescription kept =
+        SearchRepository.onlyFields(
+            changeDescription(
+                List.of(
+                    new FieldChange().withName("columns"),
+                    new FieldChange().withName(Entity.FIELD_DESCRIPTION)),
+                List.of(
+                    new FieldChange().withName("columns.id.tags"),
+                    new FieldChange().withName("columns.id.description")),
+                List.of(new FieldChange().withName("columns.address"))),
+            ChildChunkAccessRefresh::changesColumnTags);
+
+    assertEquals(List.of("columns"), names(kept.getFieldsAdded()));
+    assertEquals(List.of("columns.id.tags"), names(kept.getFieldsUpdated()));
+    assertEquals(List.of("columns.address"), names(kept.getFieldsDeleted()));
+  }
+
+  private static List<String> names(List<FieldChange> fields) {
+    return fields.stream().map(FieldChange::getName).toList();
+  }
+
   /** A table without test cases has no test-case chunks to refresh, so none are listed. */
   @Test
   void aColumnTagChangeOfATableWithoutTestCasesSchedulesNothing() throws Exception {

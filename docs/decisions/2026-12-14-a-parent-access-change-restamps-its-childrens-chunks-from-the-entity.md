@@ -10,7 +10,8 @@
   from the database a page at a time; a queued rename keyed by the name it left; the own chunks of
   the domains below a renamed domain; a column-tag change of a table without test cases); v5 2026-12-21 (a queued rename or
   delete refresh kept in a retry row of its own and replayed from its change); v6 2026-12-21
-  (the holder listing refreshes the chunk index first)
+  (the holder listing refreshes the chunk index first; a replaced or dropped column counts as a
+  column-tag change)
 - **Deciders:** Search and vector search maintainers
 - **Guard:** `VectorChunkParentChangeIT` (both engine pairs: schema, sub-domains at two levels
   and their data products, data product move, domain / tag / classification / glossary-term
@@ -131,7 +132,9 @@ chunks of a table with an owner of its own.
   domain on it. The refresh holds one page at a time, however wide or deep the tree; no frontier
   or visited set is kept.
 - Changes that no update-by-query carries are refreshed the same way, from the same queue:
-  - a table change of a column's tags (`columns.<name>.tags`) lists the table's test cases
+  - a table change of a column's tags (`columns.<name>.tags`), or a column added or deleted (a
+    column whose type changes is recorded as deleted and added again, without a tags entry of its
+    own; a nested one under `columns.<parent>`), lists the table's test cases
     (`table.id`), which inherit the tags of the column they test; a table with no test case
     (no `contains` row to a test suite that contains one) schedules nothing;
   - a test suite's reviewer change refreshes its test cases, read from the suite's `contains`

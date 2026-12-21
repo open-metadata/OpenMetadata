@@ -426,6 +426,46 @@ class VectorChunkParentChangeIT {
   }
 
   /**
+   * A column whose type changes is recorded as deleted and added again, not as a change of its
+   * tags. When the same update gives it other tags, the tags its test case inherits change, and the
+   * test case's chunks must follow.
+   */
+  @Test
+  void aColumnWhoseTypeAndTagsChangeTogetherReachesTheChunksOfItsTestCases(TestNamespace ns)
+      throws Exception {
+    String classification = classification(ns);
+    String onlyAllow =
+        user(ns, "tc_type_only", "!matchAnyTag('" + classification + ".allow')", List.of());
+    String denied =
+        user(ns, "tc_type_denied", "matchAnyTag('" + classification + ".other')", List.of());
+    String schemaFqn = schema(ns, null, null);
+    String table = table(ns, schemaFqn, "tc_type_table", null, null);
+    String testCase = testCase(ns, fqnOf("/v1/tables/", table), "id");
+    awaitChunks(List.of(testCase));
+    patchPath("tables", table, "/columns/0/tags", tags(classification + ".other"));
+    Audience gaining = testCases(client(onlyAllow), testCase);
+    Audience losing = testCases(client(denied), testCase);
+    awaitVectorSearchAgreesWithThePermissionCheck(gaining, Set.of());
+    awaitVectorSearchAgreesWithThePermissionCheck(losing, Set.of());
+
+    ArrayNode operations = MAPPER.createArrayNode();
+    operations
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/columns/0/dataType")
+        .put("value", "INT");
+    operations
+        .addObject()
+        .put("op", "replace")
+        .put("path", "/columns/0/tags")
+        .set("value", tags(classification + ".allow"));
+    applyPatch("tables", table, operations);
+
+    awaitVectorSearchAgreesWithThePermissionCheck(gaining, Set.of(testCase));
+    awaitVectorSearchAgreesWithThePermissionCheck(losing, Set.of(testCase));
+  }
+
+  /**
    * A test case inherits the reviewers of its test suites, and vector search checks each test-case
    * hit against the test case. Adding the caller as a reviewer of the suite must let a caller
    * allowed only as a reviewer find the test case, and removing them must hide it again, total
@@ -943,6 +983,11 @@ class VectorChunkParentChangeIT {
       throws Exception {
     ArrayNode operations = MAPPER.createArrayNode();
     operations.addObject().put("op", "add").put("path", path).set("value", value);
+    applyPatch(collection, id, operations);
+  }
+
+  private static void applyPatch(String collection, String id, ArrayNode operations)
+      throws Exception {
     SdkClients.adminClient()
         .getHttpClient()
         .executeForString(

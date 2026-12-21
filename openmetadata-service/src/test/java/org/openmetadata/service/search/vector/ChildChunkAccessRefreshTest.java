@@ -92,10 +92,23 @@ class ChildChunkAccessRefreshTest {
   }
 
   @ParameterizedTest(name = "a table change of {0} leaves the test cases' chunks")
-  @ValueSource(strings = {"columns.id.description", Entity.FIELD_TAGS, "columns", "tags.columns"})
+  @ValueSource(strings = {"columns.id.description", Entity.FIELD_TAGS, "tags.columns"})
   void otherTableChangesAreNotColumnTagChanges(String field) {
     assertFalse(ChildChunkAccessRefresh.changesColumnTags(updated(field)));
     assertFalse(ChildChunkAccessRefresh.changesColumnTags(null));
+  }
+
+  /**
+   * A column whose type changes is recorded as deleted and added again under {@code columns}, or
+   * under {@code columns.<parent>} when it is nested, and a dropped column as deleted; neither has a
+   * {@code .tags} entry, yet the tags its test cases inherit change.
+   */
+  @ParameterizedTest(name = "an added or deleted {0} is a change of the columns' tags")
+  @ValueSource(strings = {"columns", "columns.address", "columns.\"order.id\""})
+  void aReplacedOrDroppedColumnIsAChangeOfTheColumnsTags(String field) {
+    assertTrue(ChildChunkAccessRefresh.changesColumnTags(added(field)));
+    assertTrue(ChildChunkAccessRefresh.changesColumnTags(deleted(field)));
+    assertFalse(ChildChunkAccessRefresh.changesColumnTags(updated(field)));
   }
 
   @Test

@@ -319,13 +319,30 @@ public final class ChildChunkAccessRefresh {
 
   /**
    * Whether {@code change} touches the tags of one of a table's columns ({@code
-   * columns.<name>.tags}), which the test cases on that column inherit.
+   * columns.<name>.tags}), which the test cases on that column inherit. A column whose type changes
+   * is recorded as deleted and added again under {@code columns} (or {@code columns.<parent>} for a
+   * nested one) without a tags change of its own, and a dropped column as deleted; both change the
+   * tags its test cases inherit, so an added or deleted column counts too.
    */
   public static boolean changesColumnTags(ChangeDescription change) {
-    return changes(
-        change,
-        name ->
-            name.startsWith(Entity.FIELD_COLUMNS + ".") && name.endsWith("." + Entity.FIELD_TAGS));
+    return change != null
+        && (anyName(change.getFieldsAdded(), ChildChunkAccessRefresh::isColumnField)
+            || anyName(change.getFieldsDeleted(), ChildChunkAccessRefresh::isColumnField)
+            || anyName(change.getFieldsUpdated(), ChildChunkAccessRefresh::isColumnTagsField));
+  }
+
+  private static boolean isColumnField(String name) {
+    return Entity.FIELD_COLUMNS.equals(name) || name.startsWith(Entity.FIELD_COLUMNS + ".");
+  }
+
+  private static boolean isColumnTagsField(String name) {
+    return name.startsWith(Entity.FIELD_COLUMNS + ".") && name.endsWith("." + Entity.FIELD_TAGS);
+  }
+
+  private static boolean anyName(List<FieldChange> fields, Predicate<String> test) {
+    return listOrEmpty(fields).stream()
+        .map(FieldChange::getName)
+        .anyMatch(name -> name != null && test.test(name));
   }
 
   /** Whether {@code change} touches the reviewers, which a test suite's test cases inherit. */

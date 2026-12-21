@@ -4009,20 +4009,24 @@ public class SearchRepository {
     replayChunkAccessAfterDelete(queued, change);
   }
 
-  // The field changes of {@code change} that {@code test} selects, one change at a time, so a
-  // replay of the queued change carries only what the chunk refresh needs.
-  private static ChangeDescription onlyFields(
-      ChangeDescription change, Predicate<ChangeDescription> test) {
-    Function<List<FieldChange>, List<FieldChange>> kept =
-        fields ->
-            listOrEmpty(fields).stream()
+  // The field changes of {@code change} that {@code test} selects, one change at a time and each in
+  // its own list, so a replay of the queued change carries only what the chunk refresh needs.
+  static ChangeDescription onlyFields(ChangeDescription change, Predicate<ChangeDescription> test) {
+    return new ChangeDescription()
+        .withFieldsAdded(
+            listOrEmpty(change.getFieldsAdded()).stream()
+                .filter(field -> test.test(new ChangeDescription().withFieldsAdded(List.of(field))))
+                .toList())
+        .withFieldsUpdated(
+            listOrEmpty(change.getFieldsUpdated()).stream()
                 .filter(
                     field -> test.test(new ChangeDescription().withFieldsUpdated(List.of(field))))
-                .toList();
-    return new ChangeDescription()
-        .withFieldsAdded(kept.apply(change.getFieldsAdded()))
-        .withFieldsUpdated(kept.apply(change.getFieldsUpdated()))
-        .withFieldsDeleted(kept.apply(change.getFieldsDeleted()));
+                .toList())
+        .withFieldsDeleted(
+            listOrEmpty(change.getFieldsDeleted()).stream()
+                .filter(
+                    field -> test.test(new ChangeDescription().withFieldsDeleted(List.of(field))))
+                .toList());
   }
 
   private static final Set<String> LABEL_TYPES =
