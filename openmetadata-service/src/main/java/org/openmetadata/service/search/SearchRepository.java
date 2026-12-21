@@ -4485,7 +4485,11 @@ public class SearchRepository {
         fqn, upstreamDepth, downstreamDepth, queryFilter, deleted);
   }
 
-  /** The lineage search an export runs: the whole lineage within its depths, not a graph page. */
+  /**
+   * The lineage search an export runs: the whole lineage within its depths, not a graph page. Each
+   * layer asks for as many nodes as one search can return, rather than the graph view's default
+   * page of 1,000.
+   */
   public static SearchLineageRequest exportRequest(
       String fqn,
       int upstreamDepth,
@@ -4499,7 +4503,8 @@ public class SearchRepository {
         .withDownstreamDepth(downstreamDepth)
         .withQueryFilter(queryFilter)
         .withIncludeDeleted(deleted)
-        .withIsConnectedVia(isConnectedVia(entityType));
+        .withIsConnectedVia(isConnectedVia(entityType))
+        .withLayerSize(AbstractLineageGraphBuilder.MAX_SEARCH_HITS);
   }
 
   public Response searchByField(
