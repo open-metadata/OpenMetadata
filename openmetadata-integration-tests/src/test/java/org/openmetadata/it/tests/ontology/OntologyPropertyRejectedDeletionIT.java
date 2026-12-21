@@ -41,8 +41,11 @@ class OntologyPropertyRejectedDeletionIT {
           final var rejected =
               new OntologyPropertyRepository() {
                 @Override
-                protected void preDelete(final OntologyProperty property, final String deletedBy) {
-                  super.preDelete(property, deletedBy);
+                protected void preDelete(
+                    final OntologyProperty property,
+                    final String deletedBy,
+                    final boolean hardDelete) {
+                  super.preDelete(property, deletedBy, hardDelete);
                   throw new BadRequestException("Rejected delete");
                 }
               };

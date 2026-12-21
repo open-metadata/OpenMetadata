@@ -15,7 +15,7 @@ import { useLimitStore } from '../context/LimitsProvider/useLimitsStore';
 import { LineageSettings } from '../generated/configuration/lineageSettings';
 import { SettingType } from '../generated/settings/settings';
 import { getLimitConfig } from '../rest/limitsAPI';
-import { getSettingsByType } from '../rest/settingConfigAPI';
+import { getBootstrapSettingsByType } from '../rest/settingConfigAPI';
 import { usePersistentStorage } from './currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from './useApplicationStore';
 import { useLineageStore } from './useLineageStore';
@@ -67,7 +67,7 @@ export const useAppConfigurations = () => {
       try {
         const [response, lineageConfig] = await Promise.all([
           getLimitConfig(),
-          getSettingsByType(SettingType.LineageSettings),
+          getBootstrapSettingsByType(SettingType.LineageSettings),
         ]);
 
         const defaultLineageConfig = lineageConfig as LineageSettings;

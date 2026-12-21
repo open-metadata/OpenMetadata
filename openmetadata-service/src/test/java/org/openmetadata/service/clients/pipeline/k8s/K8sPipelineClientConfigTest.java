@@ -24,15 +24,63 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.sdk.exception.PipelineServiceClientException;
 
 class K8sPipelineClientConfigTest {
+
+  @Test
+  void parsesStructuredVolumesAndMounts() {
+    final var config =
+        new K8sPipelineClientConfig(
+            Map.of(
+                "extraVolumes",
+                    List.of(Map.of("name", "config", "configMap", Map.of("name", "krb5"))),
+                "extraVolumeMounts",
+                    List.of(
+                        Map.of(
+                            "name",
+                            "config",
+                            "mountPath",
+                            "/conf/krb5.conf",
+                            "subPath",
+                            "krb5.conf",
+                            "readOnly",
+                            true))));
+    assertEquals("krb5", config.getExtraVolumes().getFirst().getConfigMap().getName());
+    final var mount = config.getExtraVolumeMounts().getFirst();
+    assertEquals("krb5.conf", mount.getSubPath());
+    assertTrue(mount.getReadOnly());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"", "  \t\n"})
+  void blankVolumeSettingsUseEmptyDefaults(final String blank) {
+    final var config =
+        new K8sPipelineClientConfig(Map.of("extraVolumes", blank, "extraVolumeMounts", blank));
+
+    assertEquals(List.of(), config.getExtraVolumes());
+    assertEquals(List.of(), config.getExtraVolumeMounts());
+  }
+
+  @Test
+  void rejectsMalformedVolumeConfiguration() {
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new K8sPipelineClientConfig(Map.of("extraVolumes", "{}")));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new K8sPipelineClientConfig(Map.of("extraVolumeMounts", "[null]")));
+  }
 
   @Test
   void testDefaultConfiguration() {
     // Test with empty parameters
     K8sPipelineClientConfig config = new K8sPipelineClientConfig(null);
 
+    assertTrue(config.getExtraVolumes().isEmpty());
+    assertTrue(config.getExtraVolumeMounts().isEmpty());
     assertEquals("openmetadata-pipelines", config.getNamespace());
     assertEquals("docker.getcollate.io/openmetadata/ingestion:latest", config.getIngestionImage());
     assertEquals("IfNotPresent", config.getImagePullPolicy());
