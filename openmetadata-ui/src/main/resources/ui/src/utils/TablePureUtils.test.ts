@@ -95,6 +95,7 @@ describe('searchInFields', () => {
 describe('getColumnPageForFqn', () => {
   type FieldStub = {
     name: string;
+    displayName?: string;
     ordinalPosition?: number;
     fullyQualifiedName: string;
     children?: FieldStub[];
@@ -159,5 +160,41 @@ describe('getColumnPageForFqn', () => {
     expect(
       getColumnPageForFqn([column('a')], 't.missing', 'name', 'asc', 1)
     ).toBeUndefined();
+  });
+
+  it('sorts by the label shown, falling back to name, like the backend displayName sort', () => {
+    const columns: FieldStub[] = [
+      { ...column('id_0121'), displayName: 'Revenue' },
+      column('alpha'),
+      { ...column('id_9f2c'), displayName: ' ' },
+      { ...column('id_77ab'), displayName: 'beta report' },
+    ];
+
+    expect(
+      getColumnPageForFqn(columns, 't.alpha', 'displayName', 'asc', 1)
+    ).toBe(1);
+    expect(
+      getColumnPageForFqn(columns, 't.id_9f2c', 'displayName', 'asc', 1)
+    ).toBe(3);
+    expect(
+      getColumnPageForFqn(columns, 't.id_77ab', 'displayName', 'asc', 1)
+    ).toBe(2);
+    expect(
+      getColumnPageForFqn(columns, 't.id_0121', 'displayName', 'asc', 1)
+    ).toBe(4);
+    expect(
+      getColumnPageForFqn(columns, 't.id_0121', 'displayName', 'desc', 1)
+    ).toBe(1);
+  });
+
+  it('breaks equal display names on name for the displayName sort', () => {
+    const columns: FieldStub[] = [
+      { ...column('b'), displayName: 'Same' },
+      { ...column('a'), displayName: 'same' },
+    ];
+
+    expect(getColumnPageForFqn(columns, 't.a', 'displayName', 'asc', 1)).toBe(
+      1
+    );
   });
 });

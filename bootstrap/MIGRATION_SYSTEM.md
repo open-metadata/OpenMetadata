@@ -37,6 +37,20 @@ still probe every registered entity table when it treats one the database report
 empty — see `EntityFqnHolders` and
 ADR:2026-11-17-a-migration-entity-lookup-treats-only-a-missing-table-as-empty.
 
+## Test result search index rebuilds
+
+When an upgrade changes the test result domain mapping, `migrate` builds a replacement search
+index from the retained results in the database. Allow time for the full history to be read and
+its search fields refreshed before the index is promoted.
+
+Stop older server instances and pause result ingestion during the inline rebuild. Those
+instances can continue writing to the live index while the replacement is being built, so a
+result written during that window can be missing from search after the alias swap. The database
+retains the result. Pause domain edits until the upgraded background workers are running across
+the deployment. If ingestion continued during a rolling upgrade, run **Search Indexing**
+with **Recreate Indexes** for test case results after all servers have been upgraded to restore
+any missing search documents.
+
 ## Migration Tracking Tables
 
 ### SERVER_CHANGE_LOG

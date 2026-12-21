@@ -18,6 +18,7 @@ import { INVALID_NAMES, NAME_VALIDATION_ERROR } from '../constant/common';
 import {
   dismissToasts,
   fillDescriptionBox,
+  getDescriptionBox,
   scrollIntoViewAndSettle,
 } from './common';
 import { GlossaryTermRef, pickGlossaryTermInField } from './glossaryPicker';
@@ -335,6 +336,17 @@ export const setMutuallyExclusive = async (form: Locator, enabled: boolean) => {
   await expect(alert).toBeVisible({ visible: enabled });
 };
 
+export const replaceFormDescription = async (
+  form: Locator,
+  description: string
+) => {
+  const editor = getDescriptionBox(form);
+
+  await expect(editor).toHaveCount(1);
+  await editor.clear();
+  await editor.fill(description);
+};
+
 // Fill
 
 const fillSharedFields = async (
@@ -515,6 +527,17 @@ export const validateGlossaryFormRequiredFields = async (form: Locator) => {
   await expect(
     form.getByText(NAME_VALIDATION_ERROR, { exact: true })
   ).toBeVisible();
+};
+
+/** Opens, fills and saves the Add Glossary drawer; resolves the create response. */
+export const createGlossaryFromForm = async (
+  page: Page,
+  fields: AddGlossaryFormFields
+) => {
+  const form = await openAddGlossaryForm(page);
+  await fillGlossaryForm(page, form, fields);
+
+  return saveGlossaryForm(page);
 };
 
 /** Opens, fills and saves the Add Glossary Term drawer; resolves the create response. */

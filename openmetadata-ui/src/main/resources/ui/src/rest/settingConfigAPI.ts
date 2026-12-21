@@ -27,6 +27,7 @@ import {
   SettingSource,
   SettingsSourceResponse,
 } from '../generated/system/settingsSourceResponse';
+import { getCachedBootstrapRequest } from '../utils/BootstrapRequestCache';
 import axiosClient from './axiosClient';
 
 const JSON_PATCH_CONTENT_TYPE = 'application/json-patch+json';
@@ -161,6 +162,10 @@ export const updateGlossarySettings = async (
   return response.data.config_value as GlossarySettings;
 };
 
+/**
+ * Never cached: the theme editors start from the value loaded here and save it back whole, so a
+ * cached copy would overwrite another admin's change.
+ */
 export const getCustomUiThemePreference = async () => {
   const response = await axiosClient.get<UIThemePreference>(
     `system/config/customUiThemePreference`
@@ -226,15 +231,40 @@ export const testEmailConnection = async (data: { email: string }) => {
   return response;
 };
 
-export const getSettingsByType = async (
-  settingType: SettingType
+const fetchSettingsByType = async (
+  settingType: SettingType,
+  signal?: AbortSignal
 ): Promise<SearchSettings | LineageSettings> => {
   const response = await axiosClient.get<Settings>(
-    `/system/settings/${settingType}`
+    `/system/settings/${settingType}`,
+    { signal }
   );
 
   return response.data.config_value as SearchSettings | LineageSettings;
 };
+
+/**
+ * Always reads the server. Settings editors save the whole value they loaded, so they must
+ * never start from a cached copy.
+ */
+export const getSettingsByType = (
+  settingType: SettingType
+): Promise<SearchSettings | LineageSettings> =>
+  fetchSettingsByType(settingType);
+
+/**
+ * For readers that run on every app load. Shared within the page load (one request for
+ * concurrent callers) and never persisted, so a reload always reflects the server.
+ * ADR:2026-12-18-ui-bootstrap-reads-cache-config-across-reloads-and-settings-per-page-load
+ */
+export const getBootstrapSettingsByType = (
+  settingType: SettingType
+): Promise<SearchSettings | LineageSettings> =>
+  getCachedBootstrapRequest(
+    `system:settings:${settingType}`,
+    (signal) => fetchSettingsByType(settingType, signal),
+    { persist: false, staleWhileRevalidateMs: 0 }
+  );
 
 export const restoreSettingsConfig = async (settingType: SettingType) => {
   const response = await axiosClient.put<Settings>(
@@ -244,14 +274,15 @@ export const restoreSettingsConfig = async (settingType: SettingType) => {
   return response;
 };
 
-export const getSystemConfig = async () => {
-  const response = await axiosClient.get<{
-    basePath: string;
-    rdfEnabled: boolean;
-  }>(`system/config/rdf`);
+export const getSystemConfig = () =>
+  getCachedBootstrapRequest('system:config:rdf', async (signal) => {
+    const response = await axiosClient.get<{
+      basePath: string;
+      rdfEnabled: boolean;
+    }>(`system/config/rdf`, { signal });
 
-  return response.data;
-};
+    return response.data;
+  });
 
 export const getGlossaryTermRelationSettings =
   async (): Promise<GlossaryTermRelationSettings> => {

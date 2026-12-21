@@ -33,6 +33,7 @@ describePaginatedList({
   search: { index: 'topic', urlParam: 'schema', term: 'pw' },
   deletedToggleTestId: 'show-deleted',
   sortColumn: 'Name',
+  sortsOnServer: true,
   setup: () => {
     serveEntities([['/api/v1/services/messagingServices', MESSAGING_SERVICE]]);
   },
