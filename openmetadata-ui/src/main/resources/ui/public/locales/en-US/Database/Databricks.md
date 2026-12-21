@@ -72,22 +72,13 @@ $$note
 Access to `system.access` tables is restricted by default. These grants must be executed by an **account administrator** in the Databricks account console. Regular workspace admins cannot grant access to system tables.
 $$
 
-### Usage & Lineage from Query History
+### Usage
+
+Usage is counted from the read and write events in `system.access.table_lineage`, so it needs only the lineage grant above. The count runs on your SQL warehouse, and only the number of reads and writes per table and day is sent to OpenMetadata. Reads and writes by the ingestion's own user or service principal are not counted.
 
 $$note
-To get Query Usage and Lineage details from query history, you need a **Databricks Premium account**, since we will be extracting this information from your SQL Warehouse's history API.
+Query text is never read: `system.query.history` is not used and needs no grant. The Queries tab, frequently joined tables and query cost are not populated for this connector.
 $$
-
-The user or service principal needs appropriate permissions to access the SQL History API:
-
-- **SQL Warehouse Access**: The user must have **CAN USE** or higher permission level on the SQL Warehouse (assigned via Databricks UI, API, or Terraform - not via SQL GRANT commands)
-- **Query History Access**: Permission to view query history via the `/api/2.0/sql/history/queries` endpoint
-- **API Authentication**: Valid authentication token (Personal Access Token) or OAuth credentials with API access enabled
-
-$$note
-SQL warehouse permissions are managed through the Databricks UI (SQL Warehouses → Permissions), REST API, or infrastructure-as-code tools. They cannot be granted using SQL GRANT statements.
-$$
-
 
 ### Profiler & Data Quality
 
@@ -188,7 +179,7 @@ $$
 
 $$section
 ### Query History Table $(id="queryHistoryTable")
-Table name to fetch the query history.
+Not used. Query history is never read, so this setting is ignored.
 $$
 
 $$section
