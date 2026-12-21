@@ -335,8 +335,7 @@ class EntityRelationshipVisibilityIT {
               JsonNode paging = node.getValue().path("paging");
               Set<String> upstream = new TreeSet<>();
               Set<String> downstream = new TreeSet<>();
-              for (String edge : edges(data)) {
-                String[] ends = edge.split("\\|");
+              for (String[] ends : directedEdges(data)) {
                 if (ends[1].equals(fqn)) {
                   upstream.add(ends[0]);
                 }
@@ -357,6 +356,22 @@ class EntityRelationshipVisibilityIT {
                   .as(label + " downstream count of " + fqn)
                   .isLessThanOrEqualTo(downstream.size());
             });
+  }
+
+  private static List<String[]> directedEdges(JsonNode graph) {
+    List<String[]> edges = new ArrayList<>();
+    for (String side : List.of("upstreamEdges", "downstreamEdges")) {
+      graph
+          .path(side)
+          .forEach(
+              edge ->
+                  edges.add(
+                      new String[] {
+                        edge.path("entity").path("fullyQualifiedName").asText(),
+                        edge.path("relatedEntity").path("fullyQualifiedName").asText()
+                      }));
+    }
+    return edges;
   }
 
   private static Set<String> edgesAmong(JsonNode graph, Set<String> kept) {
