@@ -63,9 +63,11 @@ import org.openmetadata.schema.governance.changeRequest.DecisionType;
 import org.openmetadata.schema.governance.changeRequest.LifecycleEventType;
 import org.openmetadata.schema.governance.changeRequest.MutationOp;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -88,6 +90,7 @@ class ChangeRequestServiceTest {
   private MockedStatic<Entity> entity;
   private MockedStatic<ChangeApplyService> apply;
   private MockedStatic<ChangeRequestTasks> tasks;
+  private MockedStatic<WorkflowUnit> units;
   private ChangeRequestDAO requests;
   private ChangeRevisionDAO revisions;
   private ApprovalDecisionDAO decisions;
@@ -118,10 +121,12 @@ class ChangeRequestServiceTest {
     entity.when(() -> Entity.getEntityRepository(anyString())).thenAnswer(i -> repository);
     apply = mockStatic(ChangeApplyService.class);
     tasks = mockStatic(ChangeRequestTasks.class);
+    units = mockStatic(WorkflowUnit.class);
   }
 
   @AfterEach
   void tearDown() {
+    units.close();
     tasks.close();
     apply.close();
     entity.close();
@@ -529,6 +534,12 @@ class ChangeRequestServiceTest {
 
       ApprovalDecisionService.recordAutomaticApproval(request.getId(), 2);
 
+      units.verify(
+          () ->
+              WorkflowUnit.lockSubject(
+                  new EntityReference()
+                      .withType(request.getEntityType())
+                      .withId(request.getEntityId())));
       ArgumentCaptor<ApprovalDecision> decision = ArgumentCaptor.forClass(ApprovalDecision.class);
       verify(decisions).insert(decision.capture());
       assertEquals(DecisionType.APPROVE, decision.getValue().getDecision());

@@ -39,9 +39,10 @@ import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 import org.openmetadata.schema.governance.changeRequest.ChangeRevision;
 import org.openmetadata.schema.governance.changeRequest.DecisionType;
 import org.openmetadata.schema.governance.changeRequest.MutationOp;
-import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.security.ImpersonationContext;
@@ -119,7 +120,6 @@ public final class ApprovalDecisionService {
           repository.executeInTransaction(
               () ->
                   recordLocked(
-                      repository,
                       request,
                       new Proposed(
                           decision,
@@ -355,7 +355,7 @@ public final class ApprovalDecisionService {
             .formatted(request.getEntityFullyQualifiedName());
     repository.executeInTransaction(
         () -> {
-          repository.getDao().findJsonByIdForUpdate(request.getEntityId(), Include.ALL);
+          WorkflowUnit.lockSubject(subjectOf(request));
           ChangeRequest locked =
               ChangeRequestService.dao().changeRequestDAO().findByIdForUpdate(request.getId());
           if (locked.getStatus() == ChangeRequestStatus.PENDING
@@ -388,7 +388,7 @@ public final class ApprovalDecisionService {
     EntityRepository<?> repository = Entity.getEntityRepository(request.getEntityType());
     repository.executeInTransaction(
         () -> {
-          repository.getDao().findJsonByIdForUpdate(request.getEntityId(), Include.ALL);
+          WorkflowUnit.lockSubject(subjectOf(request));
           ChangeRequest locked =
               ChangeRequestService.dao().changeRequestDAO().findByIdForUpdate(request.getId());
           ApprovalDecision automatic =
@@ -402,6 +402,10 @@ public final class ApprovalDecisionService {
           }
           return locked;
         });
+  }
+
+  private static EntityReference subjectOf(ChangeRequest request) {
+    return new EntityReference().withType(request.getEntityType()).withId(request.getEntityId());
   }
 
   public static List<ApprovalDecision> decisions(UUID revisionId) {
@@ -423,9 +427,8 @@ public final class ApprovalDecisionService {
   // the whole revision is recorded once per reviewer, and repeating it is a no-op.
   // The outcome is read under the same locks as the decision, so two reviewers deciding at once
   // each see the other's vote in the order the database records them.
-  private static ReviewOutcome recordLocked(
-      EntityRepository<?> repository, ChangeRequest snapshot, Proposed submitted) {
-    repository.getDao().findJsonByIdForUpdate(snapshot.getEntityId(), Include.ALL);
+  private static ReviewOutcome recordLocked(ChangeRequest snapshot, Proposed submitted) {
+    WorkflowUnit.lockSubject(subjectOf(snapshot));
     ChangeRequest request =
         ChangeRequestService.dao().changeRequestDAO().findByIdForUpdate(snapshot.getId());
     requireDecidable(request, submitted);

@@ -75,6 +75,11 @@ public final class WorkflowUnit {
     return OM.subject(subject, fields);
   }
 
+  /** Locks the entity a workflow is about without reading it; only inside a unit of work. */
+  public static void lockSubject(EntityReference subject) {
+    OM.lockSubjects(List.of(subject));
+  }
+
   /**
    * The open tasks of a run, as {@code openTasks} lists them. Outside a unit of work its method
    * opens one, on the thread's pool.
@@ -101,9 +106,12 @@ public final class WorkflowUnit {
   }
 
   <T> T subject(EntityLink link, String fields) {
-    UnitOfWork unit = openUnit();
-    new LockPlan(List.of(rows.subjectOf(link)), List.of()).take(unit, rows);
+    lockSubjects(List.of(rows.subjectOf(link)));
     return rows.readSubject(link, fields);
+  }
+
+  void lockSubjects(List<EntityReference> subjects) {
+    new LockPlan(subjects, List.of()).take(openUnit(), rows);
   }
 
   private Task lockTask(UUID taskId) {

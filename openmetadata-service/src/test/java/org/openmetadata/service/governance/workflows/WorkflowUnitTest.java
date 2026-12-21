@@ -213,6 +213,20 @@ class WorkflowUnitTest {
         rows.statements);
   }
 
+  @Test
+  void aSubjectCanBeLockedWithoutBeingRead() {
+    EntityReference subject = new EntityReference().withType(Entity.GLOSSARY_TERM).withId(TERM);
+    List<EntityReference> subjects = List.of(subject);
+
+    assertThrows(IllegalStateException.class, () -> workflowUnit.lockSubjects(subjects));
+    assertTrue(rows.statements.isEmpty());
+
+    units.open = RecordingRows.unitHolding();
+    workflowUnit.lockSubjects(subjects);
+
+    assertEquals(List.of("lock glossaryTerm [%s]".formatted(TERM)), rows.statements);
+  }
+
   private Task storedTask(TaskEntityStatus status) {
     Task stored = task(status);
     rows.tasks.put(TASK, stored);
