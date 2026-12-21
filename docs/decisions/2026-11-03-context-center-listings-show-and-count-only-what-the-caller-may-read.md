@@ -1,11 +1,13 @@
 # Context Center listings show and count only what the caller may read
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-03 (initial) · v2 2026-11-11 (file listings count the same way)
+- **Revisions:** v1 2026-11-03 (initial) · v2 2026-11-11 (file listings count the same way) · v3 2026-12-21 (file listings refill and build
+  their cursors from the files returned)
 - **Deciders:** Pere Miquel Brull
 - **Guard:** `ContextMemoryVisibilityTest`, `ContextMemorySearchVisibilityTest`,
   `ContextMemoryResourceTest`, `ContextFileIT.testListingCountsOnlyFilesTheCallerMaySee`,
   `ContextFileIT.testCountsAgreeWithTheListingForEverySharing`,
+  `ContextFileIT.testPagingTheDocumentListingNamesOnlyFilesTheCallerMaySee`,
   `ListRowAuthorizationIT.aFileListingOrderedByUpdateTimeLeavesOutAndDoesNotCountRowsADenyRuleRefuses`,
   `ListRowAuthorizationIT.aFolderContentsLeavesOutAndDoesNotCountFilesADenyRuleRefuses`,
   `ListRowAuthorizationIT.aFolderContentsLeavesOutSubfoldersADenyRuleRefuses`,
@@ -87,10 +89,13 @@ no single value is right for every reader.
 
 ### v3 2026-12-21 — file listings refill and build their cursors from the files returned
 
-This replaces the refill and cursor rule of v2's last paragraph.
+This replaces the refill and cursor rule of v2's paragraph on the listing ordered by update time.
 
 The file listing, with and without `orderBy`, checks each file for every caller but an admin and
 refills a page past the files left out, within the scan bounds of
 ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read. Both cursors are built from the
 files returned and sealed; while a Fernet key is configured the listing takes back only sealed
-cursors and answers any other with 400. An admin keeps plain cursors. The total is counted as in v2. The file listing accepts a limit from 0 to 1,000,000 and answers any other with 400.
+cursors and answers any other with 400. An admin keeps plain cursors. The total is counted as in
+v2. The file listing accepts a limit from 0 to 1,000,000 and answers any other with 400. The
+per-file sharing check applies to these two listings only: a file's version history and its other
+reads are decided as before.

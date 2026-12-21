@@ -14,15 +14,27 @@ import org.openmetadata.sdk.config.OpenMetadataConfig;
  * for tests of rules that apply only to impersonated requests ({@code isImpersonated()}).
  */
 public final class ImpersonatingClients {
-  private static final String IMPERSONATE_HEADER = "X-Impersonate-User";
+  public static final String IMPERSONATE_HEADER = "X-Impersonate-User";
 
   private ImpersonatingClients() {}
 
   /** Creates a bot allowed to impersonate and returns its client acting as {@code targetUser}. */
   public static OpenMetadataClient actingAs(TestNamespace ns, String targetUserName) {
+    return new OpenMetadataClient(
+        OpenMetadataConfig.builder()
+            .serverUrl(SdkClients.baseUrl())
+            .accessToken(impersonatingBotToken(ns.shortPrefix()))
+            .header(IMPERSONATE_HEADER, targetUserName)
+            .readTimeout(300000)
+            .writeTimeout(300000)
+            .build());
+  }
+
+  /** The token of a new bot, named with {@code uniqueSuffix}, allowed to impersonate; send {@link #IMPERSONATE_HEADER} with it. */
+  public static String impersonatingBotToken(String uniqueSuffix) {
     OpenMetadataClient admin = SdkClients.adminClient();
     // JwtFilter names a bot after its email's local part, so the stored name must be that part.
-    String botName = "impbot" + ns.shortPrefix();
+    String botName = "impbot" + uniqueSuffix;
     User botUser =
         admin
             .users()
@@ -44,14 +56,6 @@ public final class ImpersonatingClients {
                 .withName(botName + "_bot")
                 .withBotUser(botUser.getName())
                 .withAllowImpersonation(true));
-    String token = admin.users().generateToken(botUser.getId(), JWTTokenExpiry.Seven).getJWTToken();
-    return new OpenMetadataClient(
-        OpenMetadataConfig.builder()
-            .serverUrl(SdkClients.baseUrl())
-            .accessToken(token)
-            .header(IMPERSONATE_HEADER, targetUserName)
-            .readTimeout(300000)
-            .writeTimeout(300000)
-            .build());
+    return admin.users().generateToken(botUser.getId(), JWTTokenExpiry.Seven).getJWTToken();
   }
 }

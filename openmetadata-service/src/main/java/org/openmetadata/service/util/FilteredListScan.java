@@ -50,14 +50,31 @@ public final class FilteredListScan {
       ResultList<T> firstRead,
       UnaryOperator<List<T>> readable,
       Reader<T> reader) {
-    List<T> kept = new ArrayList<>();
+    final Progress<T> progress = new Progress<>(backward);
     ResultList<T> read = firstRead;
-    String onward;
-    int reads = 0;
-    int scanned = 0;
-    boolean going;
-    do {
-      List<T> found = readable.apply(read.getData());
+    while (read != null) {
+      progress.add(read, readable.apply(read.getData()));
+      read =
+          progress.goesOn(limit)
+              ? reader.read(progress.nextReadSize(limit), progress.onward)
+              : null;
+    }
+    return new Scan<>(progress.kept, progress.onward);
+  }
+
+  /** What the scan has read so far; the budget restarts at the read that finds a readable row. */
+  private static final class Progress<T> {
+    private final boolean backward;
+    private final List<T> kept = new ArrayList<>();
+    private String onward;
+    private int reads;
+    private int scanned;
+
+    Progress(boolean backward) {
+      this.backward = backward;
+    }
+
+    void add(ResultList<T> read, List<T> found) {
       if (kept.isEmpty() && !found.isEmpty()) {
         reads = 0;
         scanned = 0;
@@ -65,17 +82,24 @@ public final class FilteredListScan {
       kept.addAll(backward ? 0 : kept.size(), found);
       reads++;
       scanned += read.getData().size();
-      onward = backward ? read.getPaging().getBefore() : read.getPaging().getAfter();
-      boolean ended =
-          read.getData().isEmpty()
-              || (kept.isEmpty() && scanned >= MAX_ROWS_SCANNED_FOR_A_FIRST_ROW);
-      onward = ended ? null : onward;
-      going = onward != null && (kept.isEmpty() || !isFull(kept.size(), limit, reads, scanned));
-      if (going) {
-        read = reader.read(kept.isEmpty() ? readSize(limit, scanned) : limit, onward);
-      }
-    } while (going);
-    return new Scan<>(kept, onward);
+      onward =
+          endsListing(read)
+              ? null
+              : backward ? read.getPaging().getBefore() : read.getPaging().getAfter();
+    }
+
+    private boolean endsListing(ResultList<T> read) {
+      return read.getData().isEmpty()
+          || (kept.isEmpty() && scanned >= MAX_ROWS_SCANNED_FOR_A_FIRST_ROW);
+    }
+
+    boolean goesOn(int limit) {
+      return onward != null && (kept.isEmpty() || !isFull(kept.size(), limit, reads, scanned));
+    }
+
+    int nextReadSize(int limit) {
+      return kept.isEmpty() ? readSize(limit, scanned) : limit;
+    }
   }
 
   private static boolean isFull(int kept, int limit, int reads, int scanned) {

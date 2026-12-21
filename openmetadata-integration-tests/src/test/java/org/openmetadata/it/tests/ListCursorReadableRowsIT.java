@@ -57,6 +57,9 @@ import org.openmetadata.service.util.ListCursors;
 public class ListCursorReadableRowsIT {
   private static final Pattern ROW_NAME = Pattern.compile("t\\d\\d_(?:vis|hid)");
 
+  /** The layout entry of a row the restricted caller may not read. */
+  private static final String UNREADABLE = "hid";
+
   /** Row layout in name order: runs of unreadable rows at the start, middle and end. */
   private static final String LAYOUT =
       "hid hid hid vis hid hid hid hid hid hid hid vis vis hid vis vis hid hid hid hid hid hid hid";
@@ -128,8 +131,8 @@ public class ListCursorReadableRowsIT {
   }
 
   private static List<String> allRows() {
-    String[] kinds = LAYOUT.split(" ");
-    List<String> every = new ArrayList<>();
+    final String[] kinds = LAYOUT.split(" ");
+    final List<String> every = new ArrayList<>();
     for (int i = 0; i < kinds.length; i++) {
       every.add(rowName(i, kinds[i]));
     }
@@ -263,7 +266,7 @@ public class ListCursorReadableRowsIT {
     String[] kinds = layout.split(" ");
     List<String> visible = new ArrayList<>();
     for (int i = 0; i < kinds.length; i++) {
-      boolean hidden = kinds[i].equals("hid");
+      boolean hidden = kinds[i].equals(UNREADABLE);
       String name = rowName(i, kinds[i]);
       admin
           .tables()

@@ -937,6 +937,14 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   }
 
   /**
+   * The rows of a batch read for a cursor listing that the caller may read. Only the listings that
+   * refill their pages decide on this; other reads of the entity keep {@link #rowAuthorization}.
+   */
+  protected List<T> listedRows(SecurityContext securityContext, Fields fields, List<T> rows) {
+    return rowAuthorization(fields).readable().apply(securityContext, rows);
+  }
+
+  /**
    * The page as the caller may read it. Rows the caller may not read are dropped and replaced from
    * the pages that follow, within the bounds of {@link FilteredListScan}. The total counts the rows the query's
    * condition selects, including the rows dropped here. The cursors are built from the rows
@@ -945,14 +953,13 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
   private ResultList<T> readableRowsPage(
       UriInfo uriInfo, SecurityContext securityContext, CursorPage page) {
     boolean backward = page.before() != null;
-    RowAuthorization<T> rows = rowAuthorization(page.fields());
     return filledPage(
         backward,
         page.limit(),
         backward ? page.before() : page.after(),
         readPage(uriInfo, page, page.before(), page.after()),
         new RowSource<>(
-            batch -> rows.readable().apply(securityContext, batch),
+            batch -> listedRows(securityContext, page.fields(), batch),
             (size, cursor) -> {
               CursorPage next = page.withLimit(size);
               return backward
@@ -978,37 +985,50 @@ public abstract class EntityResource<T extends EntityInterface<?>, K extends Ent
    */
   protected final ResultList<T> filledPage(
       boolean backward, int limit, String requested, ResultList<T> first, RowSource<T> source) {
-    FilteredListScan.Scan<T> scan =
+    final FilteredListScan.Scan<T> scan =
         FilteredListScan.scan(backward, limit, first, source.readable(), source.reader());
-    List<T> kept = scan.kept();
-    String onward = scan.onward();
-    boolean trimmed = kept.size() > limit;
-    if (trimmed) {
-      kept =
-          new ArrayList<>(
-              backward ? kept.subList(kept.size() - limit, kept.size()) : kept.subList(0, limit));
-    }
+    final boolean trimmed = scan.kept().size() > limit;
+    final List<T> kept = trimmed ? cutToLimit(scan.kept(), backward, limit) : scan.kept();
     // Both cursors are built from rows returned to the caller; the repository's own cursors can
     // stand on a row that was left out. A cursor the repository leaves null stays null: no page
     // lies that way, and a client does not offer a page that would come back empty.
-    Paging firstPaging = first.getPaging();
-    String repositoryBackAgain = backward ? firstPaging.getAfter() : firstPaging.getBefore();
-    String onwardCursor =
-        kept.isEmpty() || (onward == null && !trimmed)
+    final Paging firstPaging = first.getPaging();
+    final String onwardCursor =
+        kept.isEmpty() || (scan.onward() == null && !trimmed)
             ? null
             : source.cursorOf().apply(backward ? kept.getFirst() : kept.getLast());
-    String backAgain =
-        repositoryBackAgain == null
-            ? null
-            : kept.isEmpty()
-                ? requested
-                : source.cursorOf().apply(backward ? kept.getLast() : kept.getFirst());
+    final String backAgain =
+        backCursor(
+            backward ? firstPaging.getAfter() : firstPaging.getBefore(),
+            requested,
+            kept,
+            backward,
+            source);
     ResultList<T> result = new ResultList<>(kept, null, null, firstPaging.getTotal());
     result
         .getPaging()
         .withBefore(ListCursors.seal(backward ? onwardCursor : backAgain))
         .withAfter(ListCursors.seal(backward ? backAgain : onwardCursor));
     return result;
+  }
+
+  private static <E> List<E> cutToLimit(List<E> kept, boolean backward, int limit) {
+    return new ArrayList<>(
+        backward ? kept.subList(kept.size() - limit, kept.size()) : kept.subList(0, limit));
+  }
+
+  /** The cursor back to where the page came from: null when the repository offered none. */
+  private String backCursor(
+      String repositoryCursor,
+      String requested,
+      List<T> kept,
+      boolean backward,
+      RowSource<T> source) {
+    return repositoryCursor == null
+        ? null
+        : kept.isEmpty()
+            ? requested
+            : source.cursorOf().apply(backward ? kept.getLast() : kept.getFirst());
   }
 
   private String cursorOf(T row, ListFilter filter) {

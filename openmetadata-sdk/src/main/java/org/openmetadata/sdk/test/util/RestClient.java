@@ -20,6 +20,7 @@ import jakarta.ws.rs.client.WebTarget;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.time.Duration;
+import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import org.apache.http.client.HttpResponseException;
@@ -78,6 +79,17 @@ public class RestClient {
     String url = SdkClients.getServerUrl();
     String token = JwtAuthProvider.tokenFor(email.split("@")[0], email, roles, 3600);
     return new RestClient(url, Map.of("Authorization", "Bearer " + token));
+  }
+
+  public static RestClient forToken(String token) {
+    return new RestClient(SdkClients.getServerUrl(), Map.of("Authorization", "Bearer " + token));
+  }
+
+  /** This client's requests with one more header, as a bot sends to act for a user. */
+  public RestClient withHeader(String name, String value) {
+    Map<String, String> headers = new HashMap<>(authHeaders);
+    headers.put(name, value);
+    return new RestClient(baseUrl, Map.copyOf(headers));
   }
 
   public <T> T create(String path, Object request, Class<T> responseType)

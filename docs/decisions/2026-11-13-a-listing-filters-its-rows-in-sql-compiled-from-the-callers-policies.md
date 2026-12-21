@@ -105,8 +105,14 @@ v5 2026-12-21: a listing checked row by row builds both cursors from the rows it
 from the last, `before` from the first. A page with no readable row keeps reading, 200 rows at a
 time, up to 10,000 rows (`FilteredListScan`); past that it returns empty with no onward cursor, and
 the rows beyond are not reachable by paging for that caller. A page that has rows keeps the budget of
-5 reads and 1,000 rows. While a Fernet key is set, such a listing takes back only cursors the server
+5 reads and 1,000 rows, counted from the read that finds the first readable row. While a Fernet key is set, such a listing takes back only cursors the server
 sealed and answers any other cursor with 400; exact and registry listings keep plain cursors and
 accept them. An empty page offers back the cursor it was given. A caller whose scope changes between
 two requests, through a policy change or a different `fields`, can get 400 on a cursor from before
 and starts again from the first page.
+
+The context-file listing, with and without `orderBy`, follows this rule: every caller but an admin
+has each file checked against its sharing as well as the caller's policies, a page is refilled past
+the files left out, and its cursors are built from the files returned and sealed. The sharing check
+belongs to these two listings; a file's version history is decided as before. The listing accepts a
+limit from 0 to 1,000,000 and answers any other with 400.

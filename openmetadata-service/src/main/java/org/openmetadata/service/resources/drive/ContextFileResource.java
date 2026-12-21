@@ -317,14 +317,13 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
       String requested,
       boolean backward,
       ResultList<ContextFile> first) {
-    RowAuthorization<ContextFile> rows = rowAuthorization(read.fields());
     return filledPage(
         backward,
         read.limit(),
         requested,
         first,
         new RowSource<>(
-            batch -> rows.readable().apply(securityContext, batch),
+            batch -> listedRows(securityContext, read.fields(), batch),
             (size, cursor) ->
                 repository.listByUpdatedAt(
                     read.uriInfo(),
@@ -352,25 +351,22 @@ public class ContextFileResource extends EntityResource<ContextFile, ContextFile
 
   /** As the file's own endpoint decides: the rules of its policies, then its sharing. */
   @Override
-  protected RowAuthorization<ContextFile> rowAuthorization(Fields fields) {
-    RowAuthorization<ContextFile> rules = super.rowAuthorization(fields);
-    return new RowAuthorization<>(
-        rules.resource(),
-        rules.operations(),
-        (securityContext, files) ->
-            ContextFileVisibility.filterVisible(
-                RowDecisionGate.mayDiffer(
-                        getSubjectContext(securityContext), rules.resource(), rules.operations())
-                    ? rules.readable().apply(securityContext, files)
-                    : files,
-                securityContext));
+  protected List<ContextFile> listedRows(
+      SecurityContext securityContext, Fields fields, List<ContextFile> files) {
+    RowAuthorization<ContextFile> rules = rowAuthorization(fields);
+    return ContextFileVisibility.filterVisible(
+        RowDecisionGate.mayDiffer(
+                getSubjectContext(securityContext), rules.resource(), rules.operations())
+            ? rules.readable().apply(securityContext, files)
+            : files,
+        securityContext);
   }
 
   /**
    * Reports the total of the files this caller may see. A listing that checks its rows has dropped
    * the others already and built its cursors from the files it returns. The total counts only
-   * files the caller may see, as Context
-   * Center memories do (ADR:2026-11-03-context-center-listings-show-and-count-only-what-the-caller-may-read).
+   * files the caller may see, as Context Center memories do
+   * (ADR:2026-11-03-context-center-listings-show-and-count-only-what-the-caller-may-read).
    */
   private ResultList<ContextFile> visibleOnly(
       SecurityContext securityContext,
