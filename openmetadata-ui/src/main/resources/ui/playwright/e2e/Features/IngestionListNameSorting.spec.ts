@@ -168,7 +168,7 @@ test.describe('Ingestion agent list Name column sorting', () => {
     migratedTo.split(
       'src/components/Settings/Services/Ingestion/IngestionPipelineList/IngestionPipelineListSorting.browser.test.tsx',
       // Both directions: …_ascending and …_descending.
-      'IngestionPipelineSortIT'
+      'IngestionPipelineSortIT#test_listSortedByDisplayName_ascending'
     ),
     async ({ page }) => {
       test.slow();
