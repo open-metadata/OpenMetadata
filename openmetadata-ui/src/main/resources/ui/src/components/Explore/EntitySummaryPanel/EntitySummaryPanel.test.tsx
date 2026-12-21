@@ -2190,6 +2190,14 @@ describe('EntitySummaryPanel component tests', () => {
           DRAWER_NAVIGATION_OPTIONS.lineage,
         ],
       },
+      ...['label.owner-plural', 'label.tier', 'label.domain-plural'].map(
+        (name) => ({
+          name,
+          value: name,
+          isLink: false,
+          visible: [DRAWER_NAVIGATION_OPTIONS.lineage],
+        })
+      ),
     ];
 
     beforeEach(() => {
@@ -2225,6 +2233,14 @@ describe('EntitySummaryPanel component tests', () => {
       expect(screen.getByTestId('Rows-label')).toBeInTheDocument();
       // Common items (visible in both Explore and Lineage) are also shown.
       expect(screen.getByTestId('Type-label')).toBeInTheDocument();
+      // Owners, Tier and Domains have their own sections, so the overview must not repeat them.
+      expect(
+        screen.queryByTestId('label.owner-plural-label')
+      ).not.toBeInTheDocument();
+      expect(screen.queryByTestId('label.tier-label')).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId('label.domain-plural-label')
+      ).not.toBeInTheDocument();
     });
 
     it('hides lineage-gated overview rows when panelPath is not "lineage" (Explore context)', async () => {
