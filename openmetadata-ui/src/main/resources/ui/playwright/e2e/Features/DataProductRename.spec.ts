@@ -122,7 +122,6 @@ test.describe('Data Product Rename', () => {
     await page.getByTestId('save-button').click();
     await patchResponse;
 
-    // Wait for navigation to new URL (URL should change to new name)
     await page.waitForURL(`**/dataProduct/${newName}/**`, {
       waitUntil: 'domcontentloaded',
     });
@@ -164,7 +163,6 @@ test.describe('Data Product Rename', () => {
   }) => {
     const { apiContext, afterAction } = await getApiContext(page);
 
-    // Create a new data product for this test
     const testDataProduct = new DataProduct([domain]);
     await testDataProduct.create(apiContext);
 
@@ -184,15 +182,12 @@ test.describe('Data Product Rename', () => {
 
       await expect(page.getByTestId('header')).toContainText('Edit Name');
 
-      // Only update display name, keep the actual name
       const displayNameInput = page.locator('input[id="displayName"]');
       await displayNameInput.clear();
       await displayNameInput.fill(newDisplayName);
 
-      // Capture current URL before saving
       const urlBeforeSave = page.url();
 
-      // Save the changes
       const patchResponse = page.waitForResponse(
         (response) =>
           response.url().includes('/api/v1/dataProducts/') &&

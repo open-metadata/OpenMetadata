@@ -52,7 +52,8 @@ const addRule = async (
   page: Page,
   rulename: string,
   ruleDescription: string,
-  descriptionIndex: number
+  descriptionIndex: number,
+  rejectsInvalidCondition = false
 ) => {
   await page.getByTestId('rule-name').getByRole('textbox').fill(rulename);
 
@@ -77,6 +78,21 @@ const addRule = async (
     page.getByRole('option', { name: 'All', exact: true })
   );
   await operations.getByRole('combobox').press('Escape');
+
+  if (rejectsInvalidCondition) {
+    const invalidResponse = page.waitForResponse(
+      '/api/v1/policies/validation/condition/*'
+    );
+    await page
+      .getByTestId('condition')
+      .getByRole('combobox')
+      .fill(RULE_DETAILS.inValidCondition);
+    await invalidResponse;
+
+    await expect(page.getByTestId('condition-error')).toContainText(
+      '❌ Invalid condition'
+    );
+  }
 
   // Typing the condition validates it, so the listener goes up first.
   const conditionResponse = page.waitForResponse(
@@ -136,7 +152,7 @@ test.describe(
 
         await getDescriptionBox(page).nth(0).fill(DESCRIPTION);
 
-        await addRule(page, RULE_NAME, RULE_DESCRIPTION, 1);
+        await addRule(page, RULE_NAME, RULE_DESCRIPTION, 1, true);
 
         await expect(page.locator('[data-testid="inactive-link"]')).toHaveText(
           POLICY_NAME
