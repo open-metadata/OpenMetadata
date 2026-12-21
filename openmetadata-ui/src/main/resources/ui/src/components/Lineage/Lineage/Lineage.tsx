@@ -2134,7 +2134,10 @@ export const Lineage = ({
     () =>
       isGroupedLayout
         ? getLayerIndexById(
-            [...(entityLineage.nodes ?? []), entityLineage.entity],
+            [
+              ...(entityLineage.nodes ?? []),
+              ...(entityLineage.entity ? [entityLineage.entity] : []),
+            ],
             matchLayer
           )
         : NO_LAYER_INDEXES,

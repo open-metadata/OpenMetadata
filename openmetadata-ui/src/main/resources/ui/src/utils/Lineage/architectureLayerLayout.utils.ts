@@ -188,12 +188,13 @@ export const getArchitectureLayerBands = (
 
 /** Each asset's layer position, or -1 when it has no layer, keyed by asset id. */
 export const getLayerIndexById = (
-  assets: Array<LayerSubject & { id?: string }>,
+  assets: Array<(LayerSubject & { id?: string }) | undefined>,
   matchLayer: ArchitectureLayerMatcher
 ): Map<string, number> => {
   const byId = new Map<string, number>();
   assets.forEach((asset) => {
-    if (asset.id) {
+    // An empty lineage response has no entity.
+    if (asset?.id) {
       byId.set(asset.id, matchLayer(asset)?.index ?? -1);
     }
   });

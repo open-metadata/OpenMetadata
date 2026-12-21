@@ -215,6 +215,12 @@ describe('getLayerIndexById and hasAssetChangedLayer', () => {
     expect(hasAssetChangedLayer(before, after)).toBe(true);
   });
 
+  it('skips a missing asset, such as the entity of an empty response', () => {
+    expect([
+      ...getLayerIndexById([undefined, asset('a', 'Tier.Gold')], matchByTag),
+    ]).toEqual([['a', 1]]);
+  });
+
   it('ignores assets that were added or removed', () => {
     const before = getLayerIndexById(
       [asset('a', 'Tier.Bronze'), asset('b')],

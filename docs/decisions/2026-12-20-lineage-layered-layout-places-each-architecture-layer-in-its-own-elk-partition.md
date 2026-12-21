@@ -1,7 +1,8 @@
 # The lineage layered layout places each architecture layer in its own ELK partition
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-20 (initial)
+- **Revisions:** v1 2026-12-20 (initial); v2 2026-12-21 (columns drawn on the edge canvas;
+  faster ELK options for the grouped layout, with measurements; relayout when an asset changes layer)
 - **Deciders:** muyanli
 - **Guard:** `architectureLayerLayout.utils.test.ts` (a node's column is its layer's position; a node
   with no layer takes the column of its nearest layered upstream node, else its nearest layered

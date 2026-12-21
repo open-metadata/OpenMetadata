@@ -98,7 +98,8 @@ const getGroupingPartitions = (nodes: Node[], edges: Edge[]) => {
 // minimization much slower: on a 500-node lineage graph the grouped layout
 // took about 7 times as long as the plain one. Longest-path layering and a
 // lower thoroughness bring it to about 2 times; partitions still keep the
-// layers in order.
+// layers in order. Measurements:
+// ADR:2026-12-20-lineage-layered-layout-places-each-architecture-layer-in-its-own-elk-partition
 const GROUPED_LAYOUT_OPTIONS: LayoutOptions = {
   'elk.partitioning.activate': 'true',
   'elk.layered.layering.strategy': 'LONGEST_PATH',
