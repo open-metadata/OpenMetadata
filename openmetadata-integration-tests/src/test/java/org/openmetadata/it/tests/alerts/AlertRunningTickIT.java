@@ -13,7 +13,10 @@ import java.util.UUID;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.entity.events.EventSubscription;
@@ -27,7 +30,11 @@ import org.quartz.Trigger;
 /**
  * What happens to an alert while one of its ticks is running. The tick keeps no state of its own
  * in the job, so nothing it writes at the end can undo what a user did in the meantime.
+ *
+ * <p>Its alerts send while it runs, and the webhook secrets migration encrypts their endpoints
+ * again, so the class holds {@link SharedResourceLocks#WEBHOOK_SECRETS_MIGRATION} for reading.
  */
+@ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertRunningTickIT {
 

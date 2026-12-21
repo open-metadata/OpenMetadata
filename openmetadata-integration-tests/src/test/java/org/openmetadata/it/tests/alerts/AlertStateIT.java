@@ -66,7 +66,11 @@ import org.quartz.SchedulerException;
 /**
  * The stored alert is the authority, its job is kept in step from every write path, and what its
  * runs leave behind lives in rows that edits and restarts never reset.
+ *
+ * <p>Its alerts send while it runs, and the webhook secrets migration encrypts their endpoints
+ * again, so the class holds {@link SharedResourceLocks#WEBHOOK_SECRETS_MIGRATION} for reading.
  */
+@ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
 @ResourceLock(value = SharedResourceLocks.ALERT_RECONCILER, mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertStateIT {

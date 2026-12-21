@@ -14,7 +14,10 @@ import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.events.AlertFilteringInput;
@@ -47,7 +50,11 @@ import org.openmetadata.service.events.consumer.ledger.LedgerKeys;
  * What an alert sends over the change events a test writes. Each alert matches only the test's own
  * entities, or the test counts only what was sent for its own event, so other tests' events change
  * nothing it checks.
+ *
+ * <p>Its alerts send while it runs, and the webhook secrets migration encrypts their endpoints
+ * again, so the class holds {@link SharedResourceLocks#WEBHOOK_SECRETS_MIGRATION} for reading.
  */
+@ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertDeliveryIT {
 

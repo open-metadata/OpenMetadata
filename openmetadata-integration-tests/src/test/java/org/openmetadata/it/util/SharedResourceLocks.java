@@ -40,7 +40,11 @@ public final class SharedResourceLocks {
   /** An alert reconcile round repairs the job and trigger of every alert on the server. */
   public static final String ALERT_RECONCILER = "alertReconciler";
 
-  /** The 2.1.0 webhook secrets data steps rewrite every alert, user and team row in legacy form. */
+  /**
+   * The 2.1.0 webhook secrets data steps rewrite every alert, user and team row in legacy form, and
+   * encrypt again the endpoint of every alert, also one the server stored encrypted. A class whose
+   * alerts send while it runs holds this for reading.
+   */
   public static final String WEBHOOK_SECRETS_MIGRATION = "migration:webhookSecrets";
 
   /** The shared Data Insights snapshot streams, their aliases and the capture checkpoints. */

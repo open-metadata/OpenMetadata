@@ -40,7 +40,11 @@ import org.quartz.TriggerKey;
  * The repairs the reconciler makes between restarts, and what it must leave alone. A round repairs
  * every alert on the server, so the classes that leave an alert unrepaired on purpose, or run
  * rounds themselves, share a lock with this one.
+ *
+ * <p>Its alerts send while it runs, and the webhook secrets migration encrypts their endpoints
+ * again, so the class holds {@link SharedResourceLocks#WEBHOOK_SECRETS_MIGRATION} for reading.
  */
+@ResourceLock(value = SharedResourceLocks.WEBHOOK_SECRETS_MIGRATION, mode = ResourceAccessMode.READ)
 @ResourceLock(value = SharedResourceLocks.ALERT_RECONCILER, mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 class AlertReconcilerIT {
