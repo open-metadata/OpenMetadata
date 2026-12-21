@@ -15,7 +15,7 @@ import { useState } from 'react';
 import {
   BarChart01,
   BookOpen01,
-  Database01,
+  Database,
   File06,
   Grid01,
   Home01,
@@ -27,6 +27,7 @@ import {
 } from '../icons';
 import { ButtonUtility } from '../components/base/buttons/button-utility';
 import { NavAccountCard } from '../components/application/app-navigation/base-components/nav-account-card';
+import { NavItemBase } from '../components/application/app-navigation/base-components/nav-item';
 import { NavItemButton } from '../components/application/app-navigation/base-components/nav-item-button';
 import { NavList } from '../components/application/app-navigation/base-components/nav-list';
 
@@ -48,7 +49,7 @@ const sampleNavItems = [
   {
     label: 'Data Assets',
     href: '/data-assets',
-    icon: Database01,
+    icon: Database,
     items: [
       { label: 'Tables', href: '/data-assets/tables' },
       { label: 'Topics', href: '/data-assets/topics' },
@@ -69,7 +70,7 @@ const sampleNavItemsCompact = [
   { label: 'Home', href: '/home', icon: Home01 },
   { label: 'Dashboard', href: '/dashboard', icon: BarChart01 },
   { label: 'Explore', href: '/explore', icon: Grid01 },
-  { label: 'Data Assets', href: '/data-assets', icon: Database01 },
+  { label: 'Data Assets', href: '/data-assets', icon: Database },
   { label: 'Governance', href: '/governance', icon: Tag01 },
   { label: 'Quality', href: '/quality', icon: PieChart03 },
   { label: 'Insights', href: '/insights', icon: File06 },
@@ -327,5 +328,30 @@ export const NavItemButtonSizes: Story = {
         </div>
       ))}
     </div>
+  ),
+};
+
+export const CompactSidebar: Story = {
+  parameters: { theme: 'both' },
+  render: () => (
+    <nav className="tw:flex tw:w-58 tw:flex-col tw:gap-0.5 tw:bg-canvas tw:p-2.5">
+      <NavItemBase
+        href="/home"
+        icon={Home01}
+        size="compact"
+        type="link"
+        variant="subtle">
+        Home
+      </NavItemBase>
+      <NavItemBase
+        current
+        href="/explore"
+        icon={Grid01}
+        size="compact"
+        type="link"
+        variant="subtle">
+        Explore
+      </NavItemBase>
+    </nav>
   ),
 };

@@ -19,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.openmetadata.it.tests.ChangeRequestITSupport.*;
+import static org.openmetadata.service.secrets.masker.PasswordEntityMasker.PASSWORD_MASK;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.time.Duration;
@@ -42,7 +43,9 @@ import org.openmetadata.it.factories.TableTestFactory;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
+import org.openmetadata.schema.api.ai.CreateAISkill;
 import org.openmetadata.schema.api.ai.CreateMcpServer;
+import org.openmetadata.schema.api.data.CreateGlossary;
 import org.openmetadata.schema.api.governance.WithdrawChangeRequest;
 import org.openmetadata.schema.api.services.CreateMcpService;
 import org.openmetadata.schema.api.teams.CreateUser;
@@ -72,6 +75,7 @@ import org.openmetadata.sdk.exceptions.ConflictException;
 import org.openmetadata.sdk.exceptions.ForbiddenException;
 import org.openmetadata.sdk.exceptions.InvalidRequestException;
 import org.openmetadata.sdk.network.HttpMethod;
+import org.openmetadata.sdk.network.RequestOptions;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.approval.ChangeRequestKeys;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
@@ -83,7 +87,67 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 @ExtendWith(TestNamespaceExtension.class)
 class ChangeRequestResourceIT {
   @Test
-  void mcpApprovalOutputsAreMaskedWhileTheApprovedConnectionIsPreserved(TestNamespace ns)
+  void reviewerCanFindTheRegistryTaskWhileAMetadataEditIsHeld(TestNamespace ns) throws Exception {
+    final var skill =
+        ns.trackRoot(
+            Entity.AI_SKILL,
+            SdkClients.adminClient()
+                .aiSkills()
+                .create(
+                    new CreateAISkill()
+                        .withName(ns.shortPrefix("concurrentReviews"))
+                        .withInstructions("Review the documentation.")
+                        .withReviewers(List.of(SharedEntities.get().USER1_REF))));
+    final var submission =
+        sendAsAdmin(
+            "POST",
+            "/v1/aiGovernance/aiSkill/" + skill.getId() + "/submitForReview",
+            "application/json",
+            "{}");
+    assertEquals(200, submission.statusCode(), submission.body());
+    final Task registryReview = awaitOpenApprovalTask(skill.getFullyQualifiedName());
+
+    deployHookWorkflowFor(
+        ns,
+        Entity.AI_SKILL,
+        INCLUDE_DESCRIPTION,
+        "",
+        filterScopedTo(Entity.AI_SKILL, skill.getFullyQualifiedName()));
+    final var edit =
+        sendAsAdmin(
+            "PATCH",
+            "/v1/aiSkills/" + skill.getId(),
+            "application/json-patch+json",
+            """
+        [{"op":"add","path":"/description","value":"Proposed metadata edit"}]
+        """);
+    assertEquals(202, edit.statusCode(), edit.body());
+    awaitApprovalTaskCount(skill.getFullyQualifiedName(), 2);
+
+    final var page =
+        SdkClients.user1Client()
+            .tasks()
+            .listWithFilters(
+                Map.of(
+                    "aboutEntityIds",
+                    skill.getId().toString(),
+                    "status",
+                    "Open",
+                    "category",
+                    "Approval",
+                    "type",
+                    "RequestApproval",
+                    "limit",
+                    "1",
+                    "workflowDefinitionName",
+                    "AIAssetApprovalWorkflow"));
+    assertEquals(1, page.getTotal());
+    assertEquals(
+        List.of(registryReview.getId()), page.getData().stream().map(Task::getId).toList());
+  }
+
+  @Test
+  void mcpApprovalKeepsTheConnectionMaskedFromProposalToApproval(TestNamespace ns)
       throws Exception {
     final String secret = "mcp-approval-secret";
     final McpConnectionConfig config =
@@ -156,7 +220,9 @@ class ChangeRequestResourceIT {
               .executeForString(HttpMethod.GET, path, null)
               .contains(secret));
     }
-    assertTrue(
+    // The request is staged from the saved server, whose connection is stored masked.
+    // ADR:2026-12-15-an-mcp-servers-connection-is-stored-masked
+    assertFalse(
         JsonUtils.pojoToJson(
                 Entity.getCollectionDAO()
                     .changeRevisionDAO()
@@ -175,12 +241,15 @@ class ChangeRequestResourceIT {
                         .getConnectionConfig()
                         .getTimeout()
                     == 4000);
-    assertEquals(
-        config.withTimeout(4000),
+    final McpConnectionConfig stored =
         Entity.getCollectionDAO()
             .mcpServerDAO()
             .findEntityById(server.getId())
-            .getConnectionConfig());
+            .getConnectionConfig();
+    assertEquals(4000, stored.getTimeout());
+    assertEquals(List.of(PASSWORD_MASK, PASSWORD_MASK), stored.getArgs());
+    assertEquals(Map.of("SETTING", PASSWORD_MASK), stored.getEnv().getAdditionalProperties());
+    assertEquals(PASSWORD_MASK, stored.getUrl());
   }
 
   private Glossary gated(TestNamespace ns) {
@@ -465,6 +534,112 @@ class ChangeRequestResourceIT {
     assertEquals(1, visibleCount(SdkClients.user3Client(), glossary.getId()));
     assertThrows(ForbiddenException.class, () -> getAs(SdkClients.user2Client(), requestId));
     assertEquals(0, visibleCount(SdkClients.user2Client(), glossary.getId()));
+  }
+
+  @Test
+  void theReviewTaskCarriesTheRequestFieldsOnlyForThoseWhoMayViewTheRequest(TestNamespace ns) {
+    Glossary glossary = gated(ns);
+    String fqn = glossary.getFullyQualifiedName();
+    String staged = ns.prefix("staged-description");
+    patchAs(
+        SdkClients.user2Client(),
+        glossary.getId(),
+        "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"%s\"}]".formatted(staged));
+    UUID requestId = onlyPendingRequest(glossary.getId()).getId();
+    Task task = awaitOpenApprovalTask(fqn);
+
+    for (OpenMetadataClient client :
+        List.of(SdkClients.adminClient(), SdkClients.user2Client(), SdkClients.user1Client())) {
+      assertTrue(taskJsonAs(client, task.getId()).contains(staged));
+      assertTrue(openEntityTasksJsonAs(client, fqn).contains(staged));
+    }
+    String single = taskJsonAs(SdkClients.user3Client(), task.getId());
+    String listed = openEntityTasksJsonAs(SdkClients.user3Client(), fqn);
+    // A comment's response carries the whole task, so commenting is refused rather than redacted.
+    assertThrows(
+        ForbiddenException.class,
+        () ->
+            SdkClients.user3Client()
+                .tasks()
+                .addComment(task.getId().toString(), "Looks fine to me"));
+    assertTrue(listed.contains(task.getId().toString()));
+    for (String body : List.of(single, listed)) {
+      assertFalse(body.contains(staged));
+      assertFalse(body.contains(requestId.toString()));
+    }
+  }
+
+  @Test
+  void anAssigneeOfTheReviewTaskReadsItsRequestFieldsButOthersDoNot(TestNamespace ns) {
+    Glossary glossary = gatedGlossary(ns, "dn");
+    String fqn = glossary.getFullyQualifiedName();
+    deployWorkflowAssigning(
+        ns,
+        Entity.GLOSSARY,
+        "\"description\"",
+        "",
+        filterScopedTo(fqn),
+        SharedEntities.get().USER3.getEntityReference());
+    String staged = ns.prefix("staged-description");
+    patchDescription(glossary.getId(), staged);
+    onlyPendingRequest(glossary.getId());
+    Task task = awaitOpenApprovalTask(fqn);
+
+    assertTrue(taskJsonAs(SdkClients.user3Client(), task.getId()).contains(staged));
+    assertTrue(openEntityTasksJsonAs(SdkClients.user3Client(), fqn).contains(staged));
+    assertFalse(taskJsonAs(SdkClients.user2Client(), task.getId()).contains(staged));
+    assertFalse(openEntityTasksJsonAs(SdkClients.user2Client(), fqn).contains(staged));
+  }
+
+  @Test
+  void theDomainTaskListCarriesTheRequestFieldsOnlyForThoseWhoMayViewTheRequest(TestNamespace ns) {
+    String domainFqn = SharedEntities.get().DOMAIN.getFullyQualifiedName();
+    Glossary glossary =
+        ns.trackRoot(
+            Entity.GLOSSARY,
+            SdkClients.adminClient()
+                .glossaries()
+                .create(
+                    new CreateGlossary()
+                        .withName(ns.shortPrefix("domainGlossary"))
+                        .withDescription("Glossary in a domain")
+                        .withOwners(List.of(SharedEntities.get().USER2.getEntityReference()))
+                        .withReviewers(List.of(SharedEntities.get().USER1.getEntityReference()))
+                        .withDomains(List.of(domainFqn))));
+    deployHookWorkflow(ns, "\"description\"", "", filterScopedTo(glossary.getFullyQualifiedName()));
+    String staged = ns.prefix("staged-description");
+    patchAs(
+        SdkClients.user2Client(),
+        glossary.getId(),
+        "[{\"op\":\"replace\",\"path\":\"/description\",\"value\":\"%s\"}]".formatted(staged));
+    onlyPendingRequest(glossary.getId());
+    awaitOpenApprovalTask(glossary.getFullyQualifiedName());
+
+    assertTrue(domainTasksJsonAs(SdkClients.adminClient(), domainFqn).contains(staged));
+    assertFalse(domainTasksJsonAs(SdkClients.user3Client(), domainFqn).contains(staged));
+  }
+
+  private static String domainTasksJsonAs(OpenMetadataClient client, String domainFqn) {
+    return client
+        .getHttpClient()
+        .executeForString(
+            HttpMethod.GET,
+            "/v1/domains/%s/tasks?limit=100".formatted(domainFqn),
+            null,
+            RequestOptions.builder().build());
+  }
+
+  private static String taskJsonAs(OpenMetadataClient client, UUID taskId) {
+    return JsonUtils.pojoToJson(client.tasks().get(taskId.toString()));
+  }
+
+  private static String openEntityTasksJsonAs(OpenMetadataClient client, String entityFqn) {
+    return JsonUtils.pojoToJson(
+        client
+            .tasks()
+            .listWithFilters(
+                Map.of("aboutEntity", entityFqn, "statusGroup", "open", "limit", "100"))
+            .getData());
   }
 
   private static ChangeRequest getAs(OpenMetadataClient client, UUID id) {

@@ -16,7 +16,7 @@
  * diff of each changed field (description, tags, owners, reviewers, synonyms,
  * references, related terms), moving between versions and closing the
  * history. That a write bumps the version and records the change is
- * GlossaryResourceIT's and GlossaryTermResourceIT's job.
+ * GlossaryResourceIT's and the GlossaryTerm*IT classes' job.
  */
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';

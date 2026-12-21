@@ -54,6 +54,14 @@ on:
         required: false
         type: boolean
         default: true
+      selection_mode:
+        description: >-
+          `shadow` runs the complete suite on merge_group and records the
+          computed plan beside it; `enforce` runs the plan. Other events are
+          unaffected (ADR:2026-12-04-playwright-specs-are-selected-by-product-area-and-the-queue-runs-the-plan).
+        required: false
+        type: string
+        default: shadow
       protocol:
         description: Application protocol used by Playwright (http | h2).
         required: false
@@ -108,12 +116,6 @@ on:
       check_changes_result:
         description: Aggregate result of check-changes.
         value: ${{ jobs.check-changes.result }}
-      check_changes_e2e:
-        description: dorny/paths-filter e2e flag.
-        value: ${{ jobs.check-changes.outputs.e2e }}
-      check_changes_docker_compose:
-        description: dorny/paths-filter docker-compose flag.
-        value: ${{ jobs.check-changes.outputs.docker-compose }}
       cache_keys_result:
         description: Aggregate result of cache-keys.
         value: ${{ jobs.cache-keys.result }}
@@ -161,12 +163,13 @@ env:
   PLAYWRIGHT_DATABASE: ${{ inputs.database }}
 
 concurrency:
-  # PR and manual runs for the same branch supersede stale commits. This also
-  # lets a manually dispatched full-suite run replace the automatic PR subset.
+  # Pushes and manual runs for the same branch supersede stale commits.
   # Include event_name AND database in the group so a postgres run and a mysql
   # run for the same ref don't fight — the caller workflows drive different
   # events/schedules and share this reusable.
-  group: playwright-ci-${{ inputs.database }}-${{ github.event_name }}-${{ github.event.pull_request.head.ref || github.ref_name }}
+  # The cache warmer gets its own group, so a warm and a full run started by the same
+  # event on main never cancel each other.
+  group: playwright-${{ inputs.warm_caches_only && 'warm' || 'ci' }}-${{ inputs.database }}-${{ github.event_name }}-${{ github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -176,8 +179,6 @@ jobs:
     if: ${{ contains(fromJSON('["merge_group", "schedule", "workflow_dispatch", "push"]'), github.event_name) }}
     runs-on: ubuntu-latest
     outputs:
-      e2e: ${{ steps.filter.outputs.e2e }}
-      docker-compose: ${{ steps.filter.outputs.docker-compose }}
       # The RDF lane runs a whole project, switched on by its filter rather
       # than by spec impact; manual and nightly runs always take it. It does
       # not run on h2: it starts a plain-HTTP Docker server.
@@ -197,66 +198,10 @@ jobs:
           persist-credentials: false
       - uses: dorny/paths-filter@v4
         id: filter
-        if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+        if: ${{ github.event_name == 'merge_group' }}
         with:
-          base: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || '' }}
+          base: ${{ github.event.merge_group.base_sha }}
           filters: |
-            e2e:
-              - 'openmetadata-service/**'
-              - 'openmetadata-ui/**'
-              - 'openmetadata-spec/**'
-              - 'openmetadata-integration-tests/**'
-              - 'openmetadata-dist/**'
-              - 'ingestion/**'
-              - 'bootstrap/**'
-              - 'conf/**'
-              - 'docker/development/**'
-              - 'docker/run_local_docker.sh'
-              - 'docker/run_local_docker_common.sh'
-              - 'openmetadata-clients/**'
-              - 'openmetadata-airflow-apis/**'
-              - 'openmetadata-mcp/**'
-              - 'openmetadata-sdk/**'
-              - 'openmetadata-shaded-deps/**'
-              - 'openmetadata-ui-core-components/**'
-              - 'openmetadata-k8s-operator/**'
-              - 'common/**'
-              - 'openspec/**'
-              - 'pom.xml'
-              - 'Makefile'
-              - '.github/actions/setup-openmetadata-test-environment/**'
-              - '.github/playwright/**'
-              - '.github/scripts/build_playwright_shards.py'
-              - '.github/scripts/capture_playwright_server_output.py'
-              - '.github/scripts/classify_playwright_outcome.py'
-              - '.github/scripts/create_playwright_fixture.sh'
-              - '.github/scripts/playwright_cache_fingerprint.py'
-              - '.github/scripts/playwright_fixture_profile.sh'
-              - '.github/scripts/pull_playwright_fixture_images.sh'
-              - '.github/scripts/pack_playwright_ingestion_image.sh'
-              - '.github/scripts/playwright_distribution_cache.sh'
-              - '.github/scripts/rotate_playwright_auth_state.py'
-              - '.github/scripts/serve_playwright_ui.cjs'
-              - '.github/scripts/evaluate_playwright_performance.py'
-              - '.github/scripts/import_playwright_json_timings.py'
-              - '.github/scripts/merge_playwright_timings.py'
-              - '.github/scripts/render_playwright_summary.cjs'
-              - '.github/scripts/select_playwright_tests.py'
-              - '.github/scripts/start_playwright_fast_environment.sh'
-              - '.github/scripts/stop_playwright_fast_environment.sh'
-              - '.github/scripts/summarize_playwright_requests.py'
-              - '.github/scripts/validate_playwright_fixture.sh'
-              - '.github/scripts/validate_playwright_ingestion_image.sh'
-              - '.github/scripts/tests/test_playwright_ci_planning.py'
-              - '.github/scripts/tests/test_playwright_cache_assets.py'
-              - '.github/scripts/verify_playwright_coverage.py'
-              - '.github/workflows/reusable-playwright-e2e.yml'
-              - '.github/workflows/playwright-postgresql-e2e.yml'
-              - '.github/workflows/playwright-postgresql-nightly.yml'
-              - '.github/workflows/playwright-mysql-nightly.yml'
-            docker-compose:
-              - 'docker/development/docker-compose.yml'
-              - 'docker/development/docker-compose-postgres.yml'
             visual:
               - 'openmetadata-ui/pom.xml'
               - 'openmetadata-ui/src/main/resources/ui/src/**'
@@ -321,7 +266,6 @@ jobs:
   cache-keys:
     needs: check-changes
     runs-on: ubuntu-latest
-    if: ${{ !github.event.pull_request.draft }}
     outputs:
       bundle_mode: ${{ steps.fingerprints.outputs.bundle_mode }}
       distribution: ${{ steps.fingerprints.outputs.distribution }}
@@ -361,7 +305,6 @@ jobs:
   build:
     needs: [check-changes, cache-keys]
     runs-on: ubuntu-latest
-    if: ${{ !github.event.pull_request.draft }}
     env:
       DISTRIBUTION_FINGERPRINT: ${{ needs.cache-keys.outputs.distribution }}
       BUNDLE_MODE: ${{ needs.cache-keys.outputs.bundle_mode }}
@@ -514,8 +457,7 @@ jobs:
     runs-on: ubuntu-latest
     if: |
       needs.check-changes.outputs.visual == 'true' &&
-      !inputs.warm_caches_only &&
-      !github.event.pull_request.draft
+      !inputs.warm_caches_only
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -569,10 +511,8 @@ jobs:
   detect-changes:
     needs: check-changes
     runs-on: ubuntu-latest
-    if: ${{ !github.event.pull_request.draft }}
     outputs:
       mode: ${{ steps.select.outputs.mode }}
-      selected_count: ${{ steps.select.outputs.selected_count }}
       direct_changed_specs: ${{ steps.select.outputs.direct_changed_specs }}
       entity_matrix: ${{ steps.select.outputs.entity_matrix }}
     steps:
@@ -586,33 +526,50 @@ jobs:
 
       - name: Get all changed files
         id: all-changes
-        if: ${{ github.event_name == 'pull_request' }}
+        if: ${{ github.event_name == 'merge_group' }}
         uses: tj-actions/changed-files@9426d40962ed5378910ee2e21d5f8c6fcbf2dd96 # v47.0.6
+        with:
+          # merge_group plans from the candidate diff, base_sha..head.
+          base_sha: ${{ github.event.merge_group.base_sha }}
 
-      - name: Select PR coverage
+      - name: Select Playwright coverage
         id: select
         env:
           ALL_FILES: ${{ steps.all-changes.outputs.all_changed_files }}
+          SELECTION_MODE: ${{ inputs.selection_mode }}
+          FULL_SUITE: ${{ inputs.full_suite }}
         run: |
-          mkdir -p "$RUNNER_TEMP/playwright-selection"
+          out="$RUNNER_TEMP/playwright-selection"
+          mkdir -p "$out"
           # shellcheck disable=SC2086
-          printf '%s\n' $ALL_FILES > "$RUNNER_TEMP/playwright-selection/changed-files.txt"
+          printf '%s\n' $ALL_FILES > "$out/changed-files.txt"
+          python3 .github/scripts/generate_playwright_impact_map.py \
+            --output "$out/impact-map.generated.json"
           python3 .github/scripts/select_playwright_tests.py \
             --event-name "${{ github.event_name }}" \
-            --changed-files "$RUNNER_TEMP/playwright-selection/changed-files.txt" \
+            --changed-files "$out/changed-files.txt" \
             --impact-map .github/playwright/impact-map.json \
-            --full-suite "${{ inputs.full_suite }}" \
-            --output "$RUNNER_TEMP/playwright-selection/selection.json" \
+            --generated-impact-map "$out/impact-map.generated.json" \
+            --full-suite "$FULL_SUITE" \
+            --selection-mode "$SELECTION_MODE" \
+            --output "$out/selection.json" \
+            --plan-output "$out/plan.json" \
+            --summary-output "$out/plan.md" \
             --github-output "$GITHUB_OUTPUT"
-          jq '{mode, reason, selected: (.selectors | length)}' \
-            "$RUNNER_TEMP/playwright-selection/selection.json"
+          cat "$out/plan.md" >> "$GITHUB_STEP_SUMMARY"
+          jq '{mode, reason, selected: (.selectors | length)}' "$out/selection.json"
 
+      # selection.json is what runs; plan.json is the computed plan (they differ
+      # for merge_group in shadow mode); the generated map is kept for audit.
       - name: Upload Playwright selection
         uses: actions/upload-artifact@v7
         with:
           name: playwright-selection
-          path: ${{ runner.temp }}/playwright-selection/selection.json
-          retention-days: 1
+          path: |
+            ${{ runner.temp }}/playwright-selection/selection.json
+            ${{ runner.temp }}/playwright-selection/plan.json
+            ${{ runner.temp }}/playwright-selection/impact-map.generated.json
+          retention-days: 7
 
   plan-playwright:
     # Planning reads no build output, so it runs alongside `build` instead of
@@ -621,7 +578,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
-      shard_count: ${{ steps.plan.outputs.shard_count }}
       requires_airflow: ${{ steps.plan.outputs.requires_airflow }}
     steps:
       - name: Checkout
@@ -668,7 +624,7 @@ jobs:
       - name: Install dependencies
         working-directory: openmetadata-ui/src/main/resources/ui
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           # Retry transient registry failures (5xx on tarball fetches) —
           # Yarn retries each request, but not a sustained outage.
           for attempt in 1 2 3; do
@@ -722,11 +678,16 @@ jobs:
           # workflow's run history the API's status filter returns runs days to
           # months old, in a different set per call, so the planner would get
           # stale timings or none at all depending on when it ran.
-          gh run list \
-            --workflow ${{ inputs.workflow_filename }} \
-            --limit 100 \
-            --json databaseId,createdAt,conclusion \
-            --jq '[.[] | select(.conclusion == "success")] | sort_by(.createdAt) | reverse | .[].databaseId' | while read -r run_id; do
+          # List by event: only scheduled and manual runs upload full-suite timings,
+          # and PR and queue runs would fill any list of recent runs.
+          for event in schedule workflow_dispatch; do
+            gh run list \
+              --workflow ${{ inputs.workflow_filename }} \
+              --event "$event" \
+              --limit 20 \
+              --json databaseId,createdAt,conclusion \
+              --jq '.[] | select(.conclusion == "success") | "\(.createdAt) \(.databaseId)"'
+          done | sort -r | while read -r _ run_id; do
               full_count=$(find "$RUNNER_TEMP/playwright-history" -name 'playwright-timing-history.json' -type f -print0 2>/dev/null | xargs -0 -I{} jq -r 'select(.mode == "full") | .sourceSha' {} | wc -l | tr -d ' ')
               [[ "$full_count" -ge 3 ]] && break
               run_dir="$RUNNER_TEMP/playwright-history/$run_id"
@@ -761,6 +722,9 @@ jobs:
           mkdir -p "$core_output/node_modules" "$core_output/dist" "$core_output/vite-temp"
           # Dependency installation can execute repository-controlled package-manager
           # configuration even with lifecycle scripts disabled. Keep it off the runner.
+          # node:26 images ship no Yarn, so run the release .yarnrc.yml pins with node directly;
+          # the read-only container cannot `npm install -g` one.
+          yarn_release="/workspace/$(sed -n 's/^yarnPath: *//p' .yarnrc.yml)"
           # Retry transient registry failures — Yarn retries each request, but not a sustained outage.
           for attempt in 1 2 3; do
             docker run --rm --read-only \
@@ -774,7 +738,7 @@ jobs:
               --env YARN_INSTALL_STATE_PATH=/tmp/install-state.gz \
               --env YARN_HTTP_TIMEOUT=100000 \
               "node:$(sed 's/^v//' "$GITHUB_WORKSPACE/openmetadata-ui/src/main/resources/ui/.nvmrc")-bookworm-slim" \
-              yarn install --immutable --mode=skip-build && break
+              node "$yarn_release" install --immutable --mode=skip-build && break
             if [[ "$attempt" -eq 3 ]]; then
               echo "yarn install failed after 3 attempts" >&2
               exit 1
@@ -1118,7 +1082,7 @@ jobs:
         if: ${{ needs.restore-playwright-fixture.outputs.fixture_cache_hit != 'true' }}
         working-directory: openmetadata-ui/src/main/resources/ui
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           for attempt in 1 2 3; do
             YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
@@ -1157,7 +1121,7 @@ jobs:
       - name: Cache Playwright system deps
         id: apt-deps-cache
         if: ${{ needs.restore-playwright-fixture.outputs.fixture_cache_hit != 'true' }}
-        uses: awalsh128/cache-apt-pkgs-action@v2.0.0
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.4
         continue-on-error: true
         timeout-minutes: 10
         with:
@@ -1499,6 +1463,8 @@ jobs:
       # long-lived storageState session the page fixtures rely on and 401 every request. Raise
       # the cap for E2E only; docker compose reads this for ${AUTHENTICATION_MAX_ACTIVE_SESSIONS_PER_USER:-5}.
       AUTHENTICATION_MAX_ACTIVE_SESSIONS_PER_USER: "10000"
+      # Same reason: admin's import/export jobs share one per-user job limit.
+      BACKGROUND_JOB_MAX_ACTIVE_PER_USER: "10000"
       PW_EXECUTION_MODE: ${{ needs.detect-changes.outputs.mode }}
       PW_ENTITY_MATRIX: ${{ needs.detect-changes.outputs.entity_matrix }}
       PW_DIRECT_CHANGED_SPECS: ${{ needs.detect-changes.outputs.direct_changed_specs }}
@@ -1693,7 +1659,7 @@ jobs:
         id: install-dependencies
         working-directory: openmetadata-ui/src/main/resources/ui/
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           for attempt in 1 2 3; do
             YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then
@@ -1726,7 +1692,7 @@ jobs:
       - name: Cache Playwright system deps
         id: apt-deps-cache
         if: ${{ matrix.lane != 'visual' }}
-        uses: awalsh128/cache-apt-pkgs-action@v2.0.0
+        uses: awalsh128/cache-apt-pkgs-action@v2.0.4
         continue-on-error: true
         timeout-minutes: 10
         with:
@@ -1902,8 +1868,7 @@ jobs:
           # 3.1x tail, so only a genuinely wedged process reaches it.
           #
           # Slow shards are not silent: exceeding the 1500 s budget already
-          # annotates the run and upserts the tracked issue "Playwright CI
-          # over time budget" via the `Signal Playwright budget breaches`
+          # annotates the run via the `Signal Playwright budget breaches`
           # step. Alert there, do not kill here.
           set +e
           runner=(npx)
@@ -2329,7 +2294,7 @@ jobs:
       - name: Install dependencies
         working-directory: openmetadata-ui/src/main/resources/ui/
         run: |
-          corepack enable
+          npm install -g yarn@1.22.22
           for attempt in 1 2 3; do
             YARN_HTTP_TIMEOUT=100000 yarn install --mode=skip-build --immutable && break
             if [[ "$attempt" -eq 3 ]]; then

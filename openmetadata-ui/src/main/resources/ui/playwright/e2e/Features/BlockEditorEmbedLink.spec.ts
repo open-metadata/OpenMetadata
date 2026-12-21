@@ -15,6 +15,7 @@ import {
   SHORTCUTS,
   SLASH_COMMANDS,
 } from '../../constant/KnowledgeCenter.constant';
+import { migratedTo } from '../../constant/migration';
 import { TableClass } from '../../support/entity/TableClass';
 import {
   createNewPage,
@@ -47,29 +48,33 @@ test.beforeEach(async ({ page }) => {
 });
 
 test.describe('BlockEditor embed-link form', { tag: ['@Discovery'] }, () => {
-  test('entering an invalid URL shows validation error and does not crash the editor', async ({
-    page,
-  }) => {
-    await page.getByTestId('edit-description').click();
+  test(
+    'entering an invalid URL shows validation error and does not crash the editor',
+    migratedTo.browser(
+      'src/test/browser/entity-matrix/DescriptionBlockEditor.browser.test.tsx'
+    ),
+    async ({ page }) => {
+      await page.getByTestId('edit-description').click();
 
-    const editor = await resolveDescriptionBox(page);
-    await editor.click();
-    await page.keyboard.press(SHORTCUTS.enter);
-    await executeSlashCommand(page, SLASH_COMMANDS.image);
-    await page.getByTestId('add-image-container').click();
+      const editor = await resolveDescriptionBox(page);
+      await editor.click();
+      await page.keyboard.press(SHORTCUTS.enter);
+      await executeSlashCommand(page, SLASH_COMMANDS.image);
+      await page.getByTestId('add-image-container').click();
 
-    const embedForm = page.getByTestId('embed-link-form');
-    await expect(embedForm).toBeVisible();
+      const embedForm = page.getByTestId('embed-link-form');
+      await expect(embedForm).toBeVisible();
 
-    const urlInput = page.getByTestId('embed-input');
-    await urlInput.clear();
-    await urlInput.fill('not-a-valid-url');
+      const urlInput = page.getByTestId('embed-input');
+      await urlInput.clear();
+      await urlInput.fill('not-a-valid-url');
 
-    await embedForm.getByRole('button', { name: /embed image/i }).click();
+      await embedForm.getByRole('button', { name: /embed image/i }).click();
 
-    await expect(embedForm.getByText('Invalid URL')).toBeVisible();
+      await expect(embedForm.getByText('Invalid URL')).toBeVisible();
 
-    // Editor must still be alive — not replaced by an error boundary.
-    await expect(editor).toBeVisible();
-  });
+      // Editor must still be alive — not replaced by an error boundary.
+      await expect(editor).toBeVisible();
+    }
+  );
 });

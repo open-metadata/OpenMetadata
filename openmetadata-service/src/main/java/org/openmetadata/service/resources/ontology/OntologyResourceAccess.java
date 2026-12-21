@@ -34,7 +34,7 @@ import org.openmetadata.service.security.policyevaluator.ResourceContext;
 import org.openmetadata.service.security.policyevaluator.ResourceContextInterface;
 
 /** Applies current policies to the definition snapshot actually being read. */
-final class OntologyResourceAccess {
+public final class OntologyResourceAccess {
   private static final Set<String> CONTENT_FIELDS = Set.of("description", "tags");
 
   private OntologyResourceAccess() {}
@@ -90,7 +90,7 @@ final class OntologyResourceAccess {
    * needs here what applying a stamped library change set needs: edit on the ontology and create
    * on each kind of definition the install adds.
    */
-  static void requireLibraryInstall(
+  public static void requireLibraryInstall(
       final Authorizer authorizer, final SecurityContext context, final Ontology ontology) {
     authorizer.authorize(
         context,

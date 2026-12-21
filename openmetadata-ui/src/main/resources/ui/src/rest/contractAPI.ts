@@ -22,6 +22,7 @@ import {
 } from '../generated/entity/data/dataContract';
 import { ContractValidation } from '../generated/entity/datacontract/contractValidation';
 import { DataContractResult } from '../generated/entity/datacontract/dataContractResult';
+import { EntityHistory } from '../generated/type/entityHistory';
 import { ListParams } from '../interface/API.interface';
 import {
   ContractAllResult,
@@ -79,11 +80,45 @@ export const getContract = async (fqn: string, params?: ListParams) => {
   return response.data;
 };
 
+export const getContractById = async (
+  contractId: string,
+  fields: string[] = []
+) => {
+  const response = await APIClient.get<DataContract>(
+    `${BASE_URL}/${contractId}`,
+    { params: fields.length > 0 ? { fields: fields.join(',') } : undefined }
+  );
+
+  return response.data;
+};
+
+export const getContractVersions = async (id: string) => {
+  const response = await APIClient.get<EntityHistory>(
+    `${BASE_URL}/${id}/versions`
+  );
+
+  return response.data;
+};
+
 export const createContract = async (contract: CreateDataContract) => {
   const response = await APIClient.post<CreateDataContract>(
     `/dataContracts`,
     contract
   );
+
+  return response.data;
+};
+
+/**
+ * Create a data contract, or update the one with the same name on the same entity,
+ * in a single request. The server checks the contract before it writes anything, so
+ * a rejected request leaves an existing contract as it was.
+ */
+export const createOrUpdateContract = async (contract: CreateDataContract) => {
+  const response = await APIClient.put<
+    CreateDataContract,
+    AxiosResponse<DataContract>
+  >(BASE_URL, contract);
 
   return response.data;
 };

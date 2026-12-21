@@ -158,15 +158,6 @@ jest.mock('../../../../assets/svg/upstream.svg', () => ({
   ),
 }));
 
-jest.mock('../../../../assets/svg/ic-task-empty.svg', () => ({
-  __esModule: true,
-  ReactComponent: (props: React.SVGProps<SVGSVGElement>) => (
-    <svg data-testid="no-data-icon" {...props}>
-      <title>NoDataIcon</title>
-    </svg>
-  ),
-}));
-
 // Mock ErrorPlaceHolderNew component
 // Mock ERROR_PLACEHOLDER_TYPE enum
 jest.mock('../../../../enums/common.enum', () => ({

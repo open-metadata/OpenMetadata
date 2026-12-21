@@ -37,6 +37,23 @@ export interface HoverCardBadge {
   color: 'blue' | 'gray' | 'success' | 'warning' | 'error';
 }
 
+/**
+ * A bar under the header, such as a test suite's pass rate or a KPI's progress
+ * towards its target. `value` is a share of `max`.
+ */
+export interface HoverCardProgress {
+  id: string;
+  /** Above the bar on the left; omitted, the value text sits beside the bar. */
+  label?: string;
+  valueText: string;
+  value: number;
+  max: number;
+  /** The bar's colour; the brand colour when omitted. */
+  tone?: 'success' | 'warning' | 'error';
+  /** A bar (the default), or a ring with the value text inside, such as a KPI's. */
+  shape?: 'bar' | 'circle';
+}
+
 /** A labelled row. Empty rows are hidden by the card, and only the first two stay. */
 export type HoverCardRow =
   | {
@@ -81,6 +98,20 @@ export type HoverCardRow =
     };
 
 /**
+ * The entity a pill's value names. The card turns it into a link to that
+ * entity's page, so configs need neither React nor the app's routes.
+ */
+export interface HoverCardLinkTarget {
+  type: string;
+  fqn: string;
+}
+
+/** A pill links through `linksTo` only; the card builds the `href` itself. */
+export interface HoverCardPill extends Omit<ContextCardPill, 'href'> {
+  linksTo?: HoverCardLinkTarget;
+}
+
+/**
  * What one card shows, as data. A config builds it from the entity; the card
  * component turns it into `ContextCard` slots, so configs stay free of React.
  */
@@ -91,12 +122,20 @@ export interface HoverCardView {
   iconSrc?: string;
   /** A person's login: the card shows their avatar in place of the icon tile. */
   avatarName?: string;
+  /** An app's name: the tile shows that app's own icon, as its settings page does. */
+  appName?: string;
   typeLabel: string;
   title: string;
   /** Beside the title, such as a user's "Admin". */
   titleBadge?: HoverCardBadge;
   path: string[];
   status?: HoverCardStatus;
+  /**
+   * The wash and icon tile take the status tone (error, warning, success) in
+   * place of the family colour, as the quality cards do: what failed is the
+   * first thing to see.
+   */
+  tintByStatus?: boolean;
   description?: string;
   badges?: HoverCardBadge[];
   /** Text beside the badges, such as an endpoint's path after its method. */
@@ -105,7 +144,8 @@ export interface HoverCardView {
   visualTags?: TagLabel[];
   /** A one-line code preview, such as a query's SQL. */
   code?: string;
-  pills: ContextCardPill[];
+  progress?: HoverCardProgress;
+  pills: HoverCardPill[];
   rows: HoverCardRow[];
   strip?: HoverCardStrip;
 }
@@ -146,8 +186,10 @@ export interface HoverCardConfig<E = unknown> {
   /**
    * Where View more leads, when it is not `getEntityLink(entityType, fqn)`
    * (a column opens its table's schema tab). Return undefined for no View more.
+   * `entity` is there once it has loaded, for a type whose page depends on it
+   * (an observability alert and a notification alert live on different pages).
    */
-  viewMoreHref?: (fqn: string) => string | undefined;
+  viewMoreHref?: (fqn: string, entity?: E) => string | undefined;
   toCard: (entity: E, fqn: string, t: TFunction) => HoverCardView;
   liveFacts?: Array<HoverCardLiveFact<E>>;
 }

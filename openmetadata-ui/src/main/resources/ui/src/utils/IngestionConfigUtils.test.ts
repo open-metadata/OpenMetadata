@@ -11,12 +11,19 @@
  *  limitations under the License.
  */
 import { AI_APP_MODE, DEFAULT_APP_MODE } from '../constants/appMode.constants';
+import { ServiceCategory } from '../enums/service.enum';
 import { PipelineType } from '../generated/api/services/ingestionPipelines/createIngestionPipeline';
-import { StepSummary } from '../generated/entity/services/ingestionPipelines/ingestionPipeline';
+import {
+  IngestionPipeline,
+  PipelineType as IngestionPipelineType,
+  StepSummary,
+} from '../generated/entity/services/ingestionPipelines/ingestionPipeline';
 import { useAppModeStore } from '../hooks/useAppMode';
 import {
   getIngestionStatusCountData,
+  getPipelineFilterPatternPatch,
   getSettingsPathFromPipelineType,
+  getSyncedFilterFields,
 } from './IngestionConfigUtils';
 
 const valueByType = (summary: StepSummary | undefined, type: string) =>
@@ -94,5 +101,208 @@ describe('getSettingsPathFromPipelineType', () => {
     expect(
       getSettingsPathFromPipelineType(PipelineType.ElasticSearchReindex)
     ).toBe('#applications/SearchIndexingApplication');
+  });
+});
+
+describe('getPipelineFilterPatternPatch', () => {
+  const connectionFilterFields = [
+    'databaseFilterPattern',
+    'schemaFilterPattern',
+    'tableFilterPattern',
+  ];
+
+  const buildPipeline = (config: Record<string, unknown>) =>
+    ({
+      id: 'pipeline-id',
+      name: 'metadata_pipeline',
+      pipelineType: IngestionPipelineType.Metadata,
+      sourceConfig: { config },
+    } as unknown as IngestionPipeline);
+
+  it('should replace the filters the connection form offers and keep the rest of the config', () => {
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      markDeletedTables: true,
+      tableFilterPattern: { includes: [], excludes: ['old'] },
+    });
+
+    const patch = getPipelineFilterPatternPatch({
+      pipeline,
+      connectionConfig: {
+        hostPort: 'localhost:5432',
+        tableFilterPattern: { includes: [], excludes: ['.*big_ctas_data.*'] },
+      },
+      connectionFilterFields,
+      serviceCategory: ServiceCategory.DATABASE_SERVICES,
+    });
+
+    expect(patch).toEqual([
+      {
+        op: 'add',
+        path: '/sourceConfig/config/tableFilterPattern',
+        value: { includes: [], excludes: ['.*big_ctas_data.*'] },
+      },
+    ]);
+  });
+
+  it('should add a filter the pipeline does not have yet, even when it is null', () => {
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      databaseFilterPattern: null,
+    });
+    const databaseFilterPattern = { includes: ['prod'], excludes: [] };
+
+    const patch = getPipelineFilterPatternPatch({
+      pipeline,
+      connectionConfig: { databaseFilterPattern },
+      connectionFilterFields,
+      serviceCategory: ServiceCategory.DATABASE_SERVICES,
+    });
+
+    expect(patch).toEqual([
+      {
+        op: 'add',
+        path: '/sourceConfig/config/databaseFilterPattern',
+        value: databaseFilterPattern,
+      },
+    ]);
+  });
+
+  it('should keep a pipeline filter the connection does not set', () => {
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      schemaFilterPattern: { includes: ['public'], excludes: [] },
+    });
+
+    const patch = getPipelineFilterPatternPatch({
+      pipeline,
+      connectionConfig: { schemaFilterPattern: null },
+      connectionFilterFields,
+      serviceCategory: ServiceCategory.DATABASE_SERVICES,
+    });
+
+    expect(patch).toEqual([]);
+  });
+
+  it('should keep a tuned pipeline filter when the connection leaves it empty', () => {
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      schemaFilterPattern: { includes: ['public'], excludes: [] },
+    });
+
+    const patch = getPipelineFilterPatternPatch({
+      pipeline,
+      connectionConfig: {
+        schemaFilterPattern: { includes: [], excludes: [] },
+        tableFilterPattern: { includes: [], excludes: ['^tmp_'] },
+      },
+      connectionFilterFields,
+      serviceCategory: ServiceCategory.DATABASE_SERVICES,
+    });
+
+    expect(patch).toEqual([
+      {
+        op: 'add',
+        path: '/sourceConfig/config/tableFilterPattern',
+        value: { includes: [], excludes: ['^tmp_'] },
+      },
+    ]);
+  });
+
+  it('should still send a filter the page sees as already matching', () => {
+    const tableFilterPattern = { includes: [], excludes: ['tmp'] };
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      tableFilterPattern,
+    });
+
+    const patch = getPipelineFilterPatternPatch({
+      pipeline,
+      connectionConfig: { tableFilterPattern: { ...tableFilterPattern } },
+      connectionFilterFields,
+      serviceCategory: ServiceCategory.DATABASE_SERVICES,
+    });
+
+    expect(patch).toEqual([
+      {
+        op: 'add',
+        path: '/sourceConfig/config/tableFilterPattern',
+        value: tableFilterPattern,
+      },
+    ]);
+  });
+
+  it('should add the whole config to a pipeline that has none', () => {
+    const pipeline = {
+      id: 'pipeline-id',
+      name: 'metadata_pipeline',
+      pipelineType: IngestionPipelineType.Metadata,
+      sourceConfig: {},
+    } as unknown as IngestionPipeline;
+    const tableFilterPattern = { includes: [], excludes: ['^tmp_'] };
+
+    const patch = getPipelineFilterPatternPatch({
+      pipeline,
+      connectionConfig: { tableFilterPattern },
+      connectionFilterFields,
+      serviceCategory: ServiceCategory.DATABASE_SERVICES,
+    });
+
+    expect(patch).toEqual([
+      {
+        op: 'add',
+        path: '/sourceConfig/config',
+        value: { tableFilterPattern },
+      },
+    ]);
+  });
+
+  it('should leave a pipeline filter the connection form does not offer', () => {
+    const pipeline = buildPipeline({
+      type: 'DatabaseMetadata',
+      storedProcedureFilterPattern: { includes: [], excludes: ['tmp_.*'] },
+    });
+
+    const patch = getPipelineFilterPatternPatch({
+      pipeline,
+      connectionConfig: {},
+      connectionFilterFields,
+      serviceCategory: ServiceCategory.DATABASE_SERVICES,
+    });
+
+    expect(patch).toEqual([]);
+  });
+});
+
+describe('getSyncedFilterFields', () => {
+  const connectionFilterFields = ['schemaFilterPattern', 'tableFilterPattern'];
+
+  it('should keep only the fields the connection form also offers', () => {
+    expect(
+      getSyncedFilterFields(
+        { pipelineType: IngestionPipelineType.Metadata } as IngestionPipeline,
+        ServiceCategory.DATABASE_SERVICES,
+        connectionFilterFields
+      )
+    ).toEqual(expect.arrayContaining(connectionFilterFields));
+    expect(
+      getSyncedFilterFields(
+        { pipelineType: IngestionPipelineType.Metadata } as IngestionPipeline,
+        ServiceCategory.DATABASE_SERVICES,
+        connectionFilterFields
+      )
+    ).not.toContain('storedProcedureFilterPattern');
+  });
+
+  it('should be empty for a pipeline type with no filter patterns', () => {
+    expect(
+      getSyncedFilterFields(
+        {
+          pipelineType: IngestionPipelineType.DataInsight,
+        } as IngestionPipeline,
+        ServiceCategory.DATABASE_SERVICES,
+        connectionFilterFields
+      )
+    ).toEqual([]);
   });
 });

@@ -345,6 +345,7 @@ export interface CoverImage {
  * Type of task determining the workflow and required payload.
  */
 export enum TaskType {
+    ContextHealthFix = "ContextHealthFix",
     CustomTask = "CustomTask",
     DataAccessRequest = "DataAccessRequest",
     DataQualityReview = "DataQualityReview",
@@ -358,6 +359,7 @@ export enum TaskType {
     PipelineReview = "PipelineReview",
     RecognizerFeedbackApproval = "RecognizerFeedbackApproval",
     RequestApproval = "RequestApproval",
+    StatusUpdate = "StatusUpdate",
     Suggestion = "Suggestion",
     TagUpdate = "TagUpdate",
     TestCaseResolution = "TestCaseResolution",

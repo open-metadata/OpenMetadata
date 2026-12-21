@@ -42,7 +42,6 @@ import DeleteEntityModal from '../../DeleteWidget/DeleteEntityModal';
 import { DeleteType } from '../../DeleteWidget/DeleteWidget.interface';
 import { ManageButtonItemLabel } from '../../ManageButtonContentItem/ManageButtonContentItem.component';
 import { ManageButtonProps } from './ManageButton.interface';
-import './ManageButton.less';
 import { ManageMenu, ManageMenuItem, toManageMenuItems } from './ManageMenu';
 
 const ManageButton: FC<ManageButtonProps> = ({

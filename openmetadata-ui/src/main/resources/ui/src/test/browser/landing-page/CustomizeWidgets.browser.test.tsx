@@ -29,6 +29,7 @@ import {
   serveDocStore,
   switchToPersonaUser,
 } from '../customize-page/customizePage';
+import { KpiServer, makeKpi, serveKpis } from '../fixtures/dataInsight';
 import { uid } from '../fixtures/entities';
 import { searchPage } from '../fixtures/paging';
 import { worker } from '../msw';
@@ -38,7 +39,6 @@ import { suiteTimeout } from '../timeouts';
 import {
   addWidget,
   CHARTS_PATH,
-  DAY_MS,
   openLandingPage,
   openLandingPageEditor,
   pickFilter,
@@ -133,22 +133,11 @@ const ACTIVITY_EVENT = {
   timestamp: Date.now() - 60_000,
 };
 
-const KPI = {
-  id: uid('c0ffee00', 1),
-  name: 'owner_coverage',
-  displayName: 'Widget Owner KPI',
-  fullyQualifiedName: 'owner_coverage',
-  startDate: Date.now() - 10 * DAY_MS,
-  endDate: Date.now() + 20 * DAY_MS,
-  targetValue: 60,
-  metricType: 'PERCENTAGE',
-  dataInsightChart: { id: uid('c4a27000', 1), type: 'dataInsightCustomChart' },
-};
+const KPI = makeKpi(1, 'owner', 'Widget Owner KPI');
 
 interface WidgetData {
   feeds: URL[];
-  kpiLists: URL[];
-  kpiResults: URL[];
+  kpis: KpiServer;
 }
 
 /**
@@ -157,28 +146,13 @@ interface WidgetData {
  * days of results, assets in the totals chart, domains and data products.
  */
 const serveWidgetData = (): WidgetData => {
-  const data: WidgetData = { feeds: [], kpiLists: [], kpiResults: [] };
+  const data: WidgetData = { feeds: [], kpis: serveKpis([KPI]) };
   serveDomainsAndProducts();
   worker.use(
     http.get('/api/v1/activity/my-feed', ({ request }) => {
       data.feeds.push(new URL(request.url));
 
       return HttpResponse.json({ data: [ACTIVITY_EVENT], paging: {} });
-    }),
-    http.get('/api/v1/kpi', ({ request }) => {
-      data.kpiLists.push(new URL(request.url));
-
-      return HttpResponse.json({ data: [KPI], paging: { total: 1 } });
-    }),
-    http.get('/api/v1/kpi/:fqn/kpiResult', ({ request }) => {
-      data.kpiResults.push(new URL(request.url));
-
-      return HttpResponse.json({
-        results: [
-          { day: Date.now() - DAY_MS, count: 40 },
-          { day: Date.now(), count: 45 },
-        ],
-      });
     }),
     http.get(CHARTS_PATH, () =>
       HttpResponse.json({
@@ -238,7 +212,9 @@ describe('Landing page widgets', suiteTimeout(150_000), () => {
 
   test('KPI lists each KPI and re-reads its results over a new range', async () => {
     serveLandingPage(USER);
-    const { kpiLists: lists, kpiResults: results } = serveWidgetData();
+    const {
+      kpis: { lists, results },
+    } = serveWidgetData();
     await openHome();
     const card = widgetCell('KnowledgePanel.KPI');
 

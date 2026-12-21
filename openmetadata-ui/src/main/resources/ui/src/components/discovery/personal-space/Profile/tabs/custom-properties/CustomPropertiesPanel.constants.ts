@@ -50,6 +50,7 @@ export const ENTITY_GROUP_MAP: Record<string, string> = {
   tableColumn: GROUP_DATABASE_STORAGE,
   team: GROUP_USERS_TEAMS,
   topic: GROUP_PIPELINES_ML,
+  topicField: GROUP_PIPELINES_ML,
   user: GROUP_USERS_TEAMS,
   worksheet: GROUP_DASHBOARDS_REPORTING,
 };

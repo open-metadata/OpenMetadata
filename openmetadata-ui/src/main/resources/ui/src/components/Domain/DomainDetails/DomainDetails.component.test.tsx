@@ -18,6 +18,7 @@ import { ResourceEntity } from '../../../enums/permissions.enum';
 import { EntityStatus } from '../../../generated/entity/domains/domain';
 import { MOCK_DOMAIN } from '../../../mocks/Domains.mock';
 import { ENTITY_PERMISSIONS } from '../../../mocks/Permissions.mock';
+import { renderWithQueryClient } from '../../../test/unit/test-utils';
 import entityUtilClassBase from '../../../utils/EntityUtilClassBase';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { showErrorToast } from '../../../utils/ToastUtils';
@@ -215,9 +216,11 @@ const defaultProps = {
 };
 
 const renderComponent = (props = {}) =>
-  render(<DomainDetails {...defaultProps} {...props} />, {
-    wrapper: MemoryRouter,
-  });
+  renderWithQueryClient(
+    <MemoryRouter>
+      <DomainDetails {...defaultProps} {...props} />
+    </MemoryRouter>
+  );
 
 describe('DomainDetails permissions', () => {
   beforeEach(() => {
@@ -410,7 +413,7 @@ describe('DomainDetails lifecycle stage', () => {
 
     await waitFor(() => expect(EntityHeader).toHaveBeenCalled());
     const { suffix } = (EntityHeader as jest.Mock).mock.calls.at(-1)[0];
-    render(suffix);
+    render(suffix, { wrapper: MemoryRouter });
 
     expect(screen.getByText('Draft')).toBeInTheDocument();
   });

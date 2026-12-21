@@ -33,6 +33,7 @@ import org.jdbi.v3.sqlobject.config.RegisterRowMapper;
 import org.jdbi.v3.sqlobject.customizer.Bind;
 import org.jdbi.v3.sqlobject.customizer.BindList;
 import org.jdbi.v3.sqlobject.customizer.BindMap;
+import org.jdbi.v3.sqlobject.customizer.BindMethods;
 import org.jdbi.v3.sqlobject.customizer.Define;
 import org.jdbi.v3.sqlobject.statement.BatchChunkSize;
 import org.jdbi.v3.sqlobject.statement.SqlQuery;
@@ -335,6 +336,48 @@ public interface EntityDAO<T extends EntityInterface<?>> {
     String prefixPattern = FullyQualifiedName.buildHash(scopeFqn) + ".%";
     return listIdFqnByPrefixHashNonDeleted(getTableName(), getNameHashColumn(), prefixPattern);
   }
+
+  /**
+   * One page, in name-hash order after {@code afterHash}, of the non-deleted entities under {@code
+   * scopeFqn}; empty for entity types whose name-hash column is not {@code fqnHash}. Paging by the
+   * hash follows its index, so a page reads only its own rows however many sit under the scope.
+   */
+  default List<EntityIdFqnPair> listDescendantsAfter(String scopeFqn, String afterHash, int limit) {
+    List<EntityIdFqnPair> page = List.of();
+    if (getNameHashColumn().equals("fqnHash")) {
+      page =
+          listIdFqnByPrefixHashAfter(
+              getTableName(),
+              getNameHashColumn(),
+              FullyQualifiedName.buildHash(scopeFqn) + ".%",
+              afterHash == null ? "" : afterHash,
+              limit);
+    }
+    return page;
+  }
+
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(json, '$.fullyQualifiedName')) AS fqn FROM <table> "
+              + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
+              + "AND (JSON_EXTRACT(json, '$.deleted') IS NULL "
+              + "OR JSON_UNQUOTE(JSON_EXTRACT(json, '$.deleted')) = 'false') "
+              + "ORDER BY <nameHashColumn> LIMIT :limit",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT id, json->>'fullyQualifiedName' AS fqn FROM <table> "
+              + "WHERE <nameHashColumn> LIKE :prefix AND <nameHashColumn> > :afterHash "
+              + "AND (json->>'deleted' IS NULL OR json->>'deleted' = 'false') "
+              + "ORDER BY <nameHashColumn> LIMIT :limit",
+      connectionType = POSTGRES)
+  @RegisterRowMapper(EntityIdFqnPairMapper.class)
+  List<EntityIdFqnPair> listIdFqnByPrefixHashAfter(
+      @Define("table") String table,
+      @Define("nameHashColumn") String nameHashColumn,
+      @Bind("prefix") String prefix,
+      @Bind("afterHash") String afterHash,
+      @Bind("limit") int limit);
 
   final class EntityIdFqnPair {
     public final UUID id;
@@ -675,6 +718,13 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @BindFQN("name") String name,
       @Define("cond") String cond);
 
+  @SqlQuery("SELECT json FROM <table> WHERE <nameColumnHash> = :name <cond> FOR UPDATE")
+  String findByNameForUpdate(
+      @Define("table") String table,
+      @Define("nameColumnHash") String nameColumn,
+      @BindFQN("name") String name,
+      @Define("cond") String cond);
+
   @SqlQuery("SELECT <nameColumnHash>, json FROM <table> WHERE <nameColumnHash> IN (<names>) <cond>")
   @RegisterRowMapper(EntityNameColumnHashJsonPairMapper.class)
   List<EntityNameColumnHashJsonPair> findByNames(
@@ -974,6 +1024,32 @@ public interface EntityDAO<T extends EntityInterface<?>> {
 
   record CursorRow(String name, String id) {}
 
+  record PermissionKey(String name, String id, boolean inPageRange) {}
+
+  record PermissionScan(String pivotName, String pivotId, boolean backwards, int batchSize) {}
+
+  class PermissionKeyMapper implements RowMapper<PermissionKey> {
+    @Override
+    public PermissionKey map(ResultSet rs, StatementContext ctx) throws SQLException {
+      return new PermissionKey(
+          rs.getString("name"), rs.getString("id"), rs.getBoolean("inPageRange"));
+    }
+  }
+
+  /** The database compares the original page cursor using the same collation as the keyset scan. */
+  @SqlQuery(
+      "SELECT name, id, CASE WHEN :scan.backwards THEN (name, id) < (:scan.pivotName, :scan.pivotId) "
+          + "ELSE (name, id) > (:scan.pivotName, :scan.pivotId) END AS inPageRange "
+          + "FROM <table> <cond> AND (name > :last.name OR (name = :last.name AND id > :last.id)) "
+          + "ORDER BY name, id LIMIT :scan.batchSize")
+  @RegisterRowMapper(PermissionKeyMapper.class)
+  List<PermissionKey> listPermissionKeys(
+      @Define("table") String table,
+      @Define("cond") String condition,
+      @BindMap Map<String, ?> params,
+      @BindMethods("scan") PermissionScan scan,
+      @BindMethods("last") PermissionKey last);
+
   class CursorRowMapper implements RowMapper<CursorRow> {
     @Override
     public CursorRow map(ResultSet rs, StatementContext ctx) throws SQLException {
@@ -1000,6 +1076,34 @@ public interface EntityDAO<T extends EntityInterface<?>> {
       @Define("table") String table,
       @BindMap Map<String, ?> params,
       @Define("cond") String cond,
+      @Bind("offset") int offset);
+
+  /**
+   * The key {@code offset} rows past the {@code (afterName, afterId)} key, in {@code listAfter}
+   * order: the keyset form of {@link #getCursorAtOffset}, so a caller can step from one known key
+   * to the next without re-scanning from the first row. Reads only the key columns for the same
+   * index-only reason. Empty-string keys start from the first row. A DAO that overrides {@code
+   * getCursorAtOffset} to change the order or the rows has to override this the same way.
+   */
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT name, id FROM <table> <cond> AND "
+              + "(<table>.name > :afterName OR (<table>.name = :afterName AND <table>.id > :afterId)) "
+              + "ORDER BY name, id LIMIT 1 OFFSET :offset",
+      connectionType = MYSQL)
+  @ConnectionAwareSqlQuery(
+      value =
+          "SELECT name, id FROM <table> <cond> AND "
+              + "(<table>.name, <table>.id) > (:afterName, :afterId) "
+              + "ORDER BY name, id LIMIT 1 OFFSET :offset",
+      connectionType = POSTGRES)
+  @RegisterRowMapper(CursorRowMapper.class)
+  CursorRow getCursorAfter(
+      @Define("table") String table,
+      @BindMap Map<String, ?> params,
+      @Define("cond") String cond,
+      @Bind("afterName") String afterName,
+      @Bind("afterId") String afterId,
       @Bind("offset") int offset);
 
   /**
@@ -1373,6 +1477,17 @@ public interface EntityDAO<T extends EntityInterface<?>> {
         getTableName(),
         filter.getQueryParams(),
         filter.getConditionForEntity(getTableName()),
+        offset);
+  }
+
+  default CursorRow getCursorAfter(
+      ListFilter filter, String afterName, String afterId, int offset) {
+    return getCursorAfter(
+        getTableName(),
+        filter.getQueryParams(),
+        filter.getConditionForEntity(getTableName()),
+        afterName,
+        afterId,
         offset);
   }
 

@@ -158,6 +158,19 @@ const addThenRemoveUser = async (
   await userEvent.click(
     page.getByTestId('owner-option').filter({ hasText: USERS[0].displayName })
   );
+
+  if (trigger !== 'add-owner') {
+    // The reviewer picker previews picks as tags named by the user's name.
+    await expect
+      .element(
+        page.getByRole('row', {
+          name: USERS[0].displayName,
+          exact: true,
+        })
+      )
+      .toBeVisible();
+  }
+
   await userEvent.click(usersPanel().getByTestId('selectable-list-update-btn'));
 
   await expect.element(shown()).toBeVisible();

@@ -11,15 +11,12 @@
  *  limitations under the License.
  */
 import { fireEvent, render, screen } from '@testing-library/react';
-import { KEY_HINT } from './GlobalSearch.constants';
 import GlobalSearchFooter, {
   GlobalSearchFooterProps,
 } from './GlobalSearchFooter';
 
 const renderFooter = (props: Partial<GlobalSearchFooterProps> = {}) =>
-  render(
-    <GlobalSearchFooter showActionHint={false} showTabHint={false} {...props} />
-  );
+  render(<GlobalSearchFooter showActionHint={false} {...props} />);
 
 describe('GlobalSearchFooter', () => {
   it('runs the footer action', () => {
@@ -38,23 +35,23 @@ describe('GlobalSearchFooter', () => {
       screen.queryByTestId('global-search-footer-action')
     ).not.toBeInTheDocument();
     expect(screen.getByText('label.close')).toBeInTheDocument();
-    expect(screen.queryByText('label.filter-plural')).not.toBeInTheDocument();
-    expect(screen.queryByText('↵')).not.toBeInTheDocument();
+    expect(screen.queryByText('label.navigate')).not.toBeInTheDocument();
+    expect(screen.getAllByTestId('global-search-key-hint')).toHaveLength(1);
   });
 
-  it('shows the enter, action and tab hints when asked', () => {
+  it('shows the navigate, enter and action hints when asked', () => {
     renderFooter({
       actionHint: 'Ask AI',
       enterLabel: 'label.open',
       showActionHint: true,
-      showTabHint: true,
     });
 
     expect(screen.getByText('label.open')).toBeInTheDocument();
     expect(screen.getByText('Ask AI')).toBeInTheDocument();
-    expect(screen.getByText(KEY_HINT.mod)).toBeInTheDocument();
-    expect(screen.getAllByText('↵')).toHaveLength(2);
-    expect(screen.getByText('label.filter-plural')).toBeInTheDocument();
+    expect(screen.getByText('label.navigate')).toBeInTheDocument();
+    // Navigate, Enter, the query action and Esc; Tab lives in the tab bar now.
+    expect(screen.getAllByTestId('global-search-key-hint')).toHaveLength(4);
+    expect(screen.queryByText('label.switch')).not.toBeInTheDocument();
     // Esc always closes search, with or without a query.
     expect(screen.getByText('label.close')).toBeInTheDocument();
     expect(screen.queryByText('label.clear')).not.toBeInTheDocument();

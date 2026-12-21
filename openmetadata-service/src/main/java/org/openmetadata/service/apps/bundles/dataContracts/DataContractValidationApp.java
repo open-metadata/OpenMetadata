@@ -26,9 +26,11 @@ import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.apps.AbstractNativeApplication;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.DataContractInheritedResultsCleanup;
 import org.openmetadata.service.jdbi3.DataContractRepository;
 import org.openmetadata.service.jdbi3.DataProductRepository;
 import org.openmetadata.service.jdbi3.ListFilter;
+import org.openmetadata.service.jdbi3.TableRepository;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.util.EntityUtil;
 import org.openmetadata.service.util.RestUtil;
@@ -42,6 +44,9 @@ public class DataContractValidationApp extends AbstractNativeApplication {
   private JobExecutionContext jobExecutionContext;
   private final IndexingError failureDetails =
       new IndexingError().withFailedEntities(new ArrayList<>());
+  // Collected while the first phase lists every contract, so the schema phase needs no extra scan.
+  private final List<DataContract> approvedSchemaContracts = new ArrayList<>();
+  private ResultsContractFreshness freshness = new ResultsContractFreshness();
 
   public DataContractValidationApp(CollectionDAO collectionDAO, SearchRepository searchRepository) {
     super(collectionDAO, searchRepository);
@@ -50,6 +55,8 @@ public class DataContractValidationApp extends AbstractNativeApplication {
   @Override
   public void startApp(JobExecutionContext jobExecutionContext) {
     this.jobExecutionContext = jobExecutionContext;
+    approvedSchemaContracts.clear();
+    freshness = new ResultsContractFreshness();
     try {
       LOG.info("Starting DataContractValidationApp to validate existing data contracts");
       setStats(0, 0, 0);
@@ -74,6 +81,11 @@ public class DataContractValidationApp extends AbstractNativeApplication {
       totalProcessed += phase2Results[0];
       totalErrors += phase2Results[1];
 
+      LOG.info("Phase 3: Validating tables that inherit an approved schema contract");
+      int[] phase3Results = processSchemaContracts(repository, totalProcessed, totalErrors);
+      totalProcessed += phase3Results[0];
+      totalErrors += phase3Results[1];
+
       LOG.info(
           "DataContractValidationApp completed. Processed: {}, Errors: {}",
           totalProcessed,
@@ -96,11 +108,20 @@ public class DataContractValidationApp extends AbstractNativeApplication {
     String after = null;
     int totalProcessed = 0;
     int totalErrors = 0;
+    int unchangedResults = 0;
     boolean hasMore = true;
+    // Counted once: one contract per asset makes a count on every page grow with the square of the
+    // catalog, so the pages below are read by keyset without one.
+    int total =
+        repository
+            .listAfter(null, EntityUtil.Fields.EMPTY_FIELDS, filter, 0, null)
+            .getPaging()
+            .getTotal();
 
     while (hasMore) {
       ResultList<DataContract> dataContracts =
-          repository.listAfter(null, EntityUtil.Fields.EMPTY_FIELDS, filter, limit, after);
+          repository.listAfterKeyset(
+              filter, limit, after, total, false, EntityUtil.Fields.EMPTY_FIELDS);
 
       List<DataContract> contractBatch = dataContracts.getData();
       LOG.info("Processing batch of {} data contracts", contractBatch.size());
@@ -111,15 +132,12 @@ public class DataContractValidationApp extends AbstractNativeApplication {
       }
 
       for (DataContract dataContract : contractBatch) {
+        collectIfApprovedSchemaContract(dataContract);
         try {
-          LOG.debug("Validating data contract: {}", dataContract.getFullyQualifiedName());
-          DataContractResult validationResult = validateWithInheritance(repository, dataContract);
-
-          LOG.debug(
-              "Validation completed for {}: Status = {}",
-              dataContract.getFullyQualifiedName(),
-              validationResult.getContractExecutionStatus());
+          Check check = checkContract(repository, dataContract);
+          LOG.debug("Data contract {}: {}", dataContract.getFullyQualifiedName(), check);
           totalProcessed++;
+          unchangedResults += check == Check.UNCHANGED ? 1 : 0;
         } catch (Exception e) {
           String msg =
               String.format(
@@ -140,7 +158,43 @@ public class DataContractValidationApp extends AbstractNativeApplication {
       updateStatsRecord(AppRunRecord.Status.RUNNING);
     }
 
+    LOG.info(
+        "Checked {} data contracts; {} holding an asset's results were unchanged and not re-run",
+        totalProcessed,
+        unchangedResults);
     return new int[] {totalProcessed, totalErrors};
+  }
+
+  /** What the first phase did with one stored contract. */
+  private enum Check {
+    VALIDATED,
+    UNCHANGED,
+    REMOVED
+  }
+
+  // A contract that only holds an asset's results is re-run only when something it depends on
+  // changed, and deleted once its asset no longer inherits a contract; any other is always re-run.
+  private Check checkContract(DataContractRepository repository, DataContract dataContract) {
+    Check check = Check.VALIDATED;
+    if (DataContractRepository.holdsOnlyResults(dataContract)) {
+      EntityReference ref = dataContract.getEntity();
+      EntityInterface<?> asset =
+          Entity.getEntity(ref.getType(), ref.getId(), "dataProducts", Include.NON_DELETED);
+      Optional<DataContract> parent = repository.findInheritableContract(asset);
+      if (parent.isEmpty()) {
+        check =
+            DataContractInheritedResultsCleanup.removeIfOrphaned(dataContract, asset)
+                ? Check.REMOVED
+                : Check.VALIDATED;
+      } else if (!freshness.needsValidation(
+          dataContract, asset, parent.get(), System.currentTimeMillis())) {
+        check = Check.UNCHANGED;
+      }
+    }
+    if (check == Check.VALIDATED) {
+      validateWithInheritance(repository, dataContract);
+    }
+    return check;
   }
 
   private int[] processDataProductContracts(
@@ -253,6 +307,53 @@ public class DataContractValidationApp extends AbstractNativeApplication {
     }
 
     return new int[] {totalProcessed, totalErrors};
+  }
+
+  private void collectIfApprovedSchemaContract(DataContract dataContract) {
+    if (SchemaContractTableValidator.isApprovedSchemaContract(dataContract)) {
+      approvedSchemaContracts.add(dataContract);
+    }
+  }
+
+  // The validation app has already validated every stored contract in the first phase, so only
+  // the tables with no contract of their own are left; progress is recorded after every page.
+  private int[] processSchemaContracts(
+      DataContractRepository contractRepository, int baseProcessed, int baseErrors) {
+    SchemaContractTableValidator validator =
+        new SchemaContractTableValidator(
+            contractRepository,
+            (TableRepository) Entity.getEntityRepository(Entity.TABLE),
+            collectionDAO.relationshipDAO());
+    int[] tally = {0, 0};
+    for (DataContract schemaContract : approvedSchemaContracts) {
+      try {
+        validator.validateTablesOf(
+            schemaContract,
+            SchemaContractTableValidator.Scope.TABLES_WITHOUT_CONTRACT,
+            SYSTEM_USER,
+            page -> recordPage(page, tally, baseProcessed, baseErrors));
+      } catch (RuntimeException e) {
+        String msg =
+            "Failed to process the tables of schema contract %s: %s"
+                .formatted(schemaContract.getFullyQualifiedName(), e.getMessage());
+        LOG.error(msg, e);
+        recordEntityFailure(schemaContract.getFullyQualifiedName(), msg);
+        tally[1]++;
+      }
+    }
+    return tally;
+  }
+
+  private void recordPage(
+      SchemaContractTableValidator.Outcome page, int[] tally, int baseProcessed, int baseErrors) {
+    tally[0] += page.processed();
+    tally[1] += page.failures().size();
+    failureDetails.getFailedEntities().addAll(page.failures());
+    setStats(
+        baseProcessed + baseErrors + tally[0] + tally[1],
+        baseProcessed + tally[0],
+        baseErrors + tally[1]);
+    updateStatsRecord(AppRunRecord.Status.RUNNING);
   }
 
   /**

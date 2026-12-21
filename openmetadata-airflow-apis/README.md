@@ -225,6 +225,31 @@ curl -X GET http://localhost:8080/rest_api/api?api=delete_dag&dag_id=dag_test
 }
 ```
 
+## Locked OSS runtime
+
+`make install_apis PYTHON=python3.12` builds the SDK and managed API wheels and
+installs them together with the SDK's `all` extra. It uses
+`OM_PYTHON_ENVIRONMENT`, the active virtual environment, or the checkout's
+`env/` directory, in that order. The target preserves other installed
+distributions for callers that share the environment. The OSS dependency scan
+uses the `all` selection when it captures `pip freeze`.
+
+The full SDK lock owns shared versions and hashes. The Airflow-only pins live in
+`runtime-constraints.txt`. Run `make refresh_apis_pins PYTHON=python3.12` to
+refresh those pins explicitly, then review the diff. To write a review candidate
+to another path, pass `ARGS="--output /path/to/candidate.txt"`. Both commands
+use the checkout's pinned uv. See
+`ADR:2026-12-18-airflow-runtime-pins-follow-the-sdk-lock`.
+
+Release validation can pass the actual built wheels to
+`make validate_apis SDK_WHEEL=/path/to/sdk.whl APIS_WHEEL=/path/to/apis.whl PYTHON=python3.12`.
+This installs both artifacts in a temporary environment and checks dependency
+compatibility, SDK CLI startup, a generated model import, and Airflow plugin
+discovery. Run with `ARGS=--matrix` to resolve the supported Python versions
+across macOS ARM64, Linux AMD64, and Linux ARM64. The release packaging work
+in [#40978](https://github.com/open-metadata/OpenMetadata/pull/40978) can call
+this target with its staged wheels after this change lands.
+
 ## Local tests
 
 Start the OpenMetadata backend without an ingestion container:

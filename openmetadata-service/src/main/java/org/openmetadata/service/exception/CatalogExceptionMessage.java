@@ -116,6 +116,14 @@ public final class CatalogExceptionMessage {
     return entityNotFound(entityType, id.toString());
   }
 
+  public static String columnInTableEntityLink(String entityLink, String tableFqn, String column) {
+    return """
+        Invalid entityLink %s: a table FQN has four parts (service.database.schema.table), \
+        so '%s.%s' is not a table. To reference column '%s' of table '%s', use \
+        <#E::table::%s::columns::%s>"""
+        .formatted(entityLink, tableFqn, column, column, tableFqn, tableFqn, column);
+  }
+
   public static String entityNameAlreadyExists(String entityType, String name) {
     return String.format("%s with name '%s' already exists.", entityType, name);
   }

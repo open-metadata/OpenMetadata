@@ -11,7 +11,8 @@
  *  limitations under the License.
  */
 
-import { isEmpty, isUndefined, startCase, uniq } from 'lodash';
+import type { Operation } from 'fast-json-patch';
+import { isEmpty, isNil, isUndefined, pick, startCase, uniq } from 'lodash';
 import type { ServicesUpdateRequest } from 'Models';
 import { DATA_INSIGHTS_APP_NAME } from '../constants/Applications.constant';
 import { SEARCH_INDEXING_APPLICATION } from '../constants/explore.constants';
@@ -279,6 +280,88 @@ export const getDefaultFilterPropertyValues = ({
       return acc;
     }, {} as Record<string, unknown>);
   }
+};
+
+// The entity's PipelineType and the create request's are separate generated
+// enums with the same values.
+const getPipelineFilterFields = (
+  pipeline: IngestionPipeline,
+  serviceCategory: ServiceCategory
+) =>
+  getDefaultFilterPropertyFieldsFromSchema(
+    pipeline.pipelineType as string as PipelineType,
+    serviceCategory
+  );
+
+/**
+ * The filter fields a pipeline can take from its connection: those both the
+ * pipeline's schema and the connection form carry.
+ */
+export const getSyncedFilterFields = (
+  pipeline: IngestionPipeline,
+  serviceCategory: ServiceCategory,
+  connectionFilterFields: string[]
+) =>
+  getPipelineFilterFields(pipeline, serviceCategory).filter((field) =>
+    connectionFilterFields.includes(field)
+  );
+
+// The filters form holds every field, so an empty pattern is not a filter the
+// user set and must not overwrite one tuned on a pipeline.
+const isFilterPatternSet = (value: unknown) => {
+  const pattern = value as
+    | { includes?: string[]; excludes?: string[] }
+    | undefined;
+
+  return !isEmpty(pattern?.includes) || !isEmpty(pattern?.excludes);
+};
+
+/**
+ * The JSON patch that copies a service connection's filter patterns onto a
+ * pipeline. Each synced field with at least one include or exclude on the
+ * connection is written whole with an `add`, which replaces the pipeline's
+ * value or creates it; it is sent even when the page's copy of the pipeline
+ * already matches, since that copy may be stale. An empty or missing
+ * connection filter, and a pipeline field the connection form never offers,
+ * leave the pipeline's value alone.
+ */
+export const getPipelineFilterPatternPatch = ({
+  pipeline,
+  connectionConfig,
+  connectionFilterFields,
+  serviceCategory,
+}: {
+  pipeline: IngestionPipeline;
+  connectionConfig: Record<string, unknown>;
+  connectionFilterFields: string[];
+  serviceCategory: ServiceCategory;
+}): Operation[] => {
+  const fields = getSyncedFilterFields(
+    pipeline,
+    serviceCategory,
+    connectionFilterFields
+  ).filter((field) => isFilterPatternSet(connectionConfig[field]));
+
+  if (isEmpty(fields)) {
+    return [];
+  }
+
+  // `add` needs the parent to exist; a pipeline without a config gets one.
+  if (isNil(pipeline.sourceConfig?.config)) {
+    return [
+      {
+        op: 'add',
+        path: '/sourceConfig/config',
+        value: pick(connectionConfig, fields),
+      },
+    ];
+  }
+
+  return fields.map((field) => ({
+    op: 'add',
+    path: `/sourceConfig/config/${field}`,
+    value: connectionConfig[field],
+  }));
 };
 
 export const getTypeAndStatusMenuItems = () => {

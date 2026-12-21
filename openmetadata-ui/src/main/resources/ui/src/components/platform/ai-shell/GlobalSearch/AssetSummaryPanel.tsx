@@ -25,7 +25,7 @@ import {
 import {
   ArrowRight,
   Clock,
-  Database01,
+  Database,
   ShieldTick,
   Tag01,
   XClose,
@@ -204,7 +204,7 @@ const AssetSummaryPanel = ({
               {row.title}
             </Typography>
             <Box align="center" className="tw:min-w-0" gap={1}>
-              <Database01 size={12} />
+              <Database size={12} />
               <Typography color="quaternary" ellipsis={ELLIPSIS} size="text-xs">
                 {row.path}
               </Typography>
@@ -228,7 +228,7 @@ const AssetSummaryPanel = ({
           <Box gap={1} wrap="wrap">
             <BadgeWithIcon
               color="gray"
-              iconLeading={Database01}
+              iconLeading={Database}
               size="sm"
               type="modern">
               {entityTypeLabel}

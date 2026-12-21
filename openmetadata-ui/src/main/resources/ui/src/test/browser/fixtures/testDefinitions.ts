@@ -74,6 +74,8 @@ const listed = (definitions: TestDefinition[], url: URL) => {
   const q = url.searchParams.get('q')?.toLowerCase();
   const entityType = url.searchParams.get('entityType')?.toUpperCase();
   const testPlatform = url.searchParams.get('testPlatform');
+  const dataType = url.searchParams.get('supportedDataType');
+  const service = url.searchParams.get('supportedService');
   const sortKey = SORT_KEYS[url.searchParams.get('sortField') ?? 'displayName'];
   const direction = url.searchParams.get('sortOrder') === 'desc' ? -1 : 1;
 
@@ -83,12 +85,29 @@ const listed = (definitions: TestDefinition[], url: URL) => {
     (definition) =>
       !testPlatform ||
       definition.testPlatforms.some((platform) => platform === testPlatform),
+    // TestDefinitionDAO keeps a definition with no data types or services listed.
+    (definition) =>
+      !dataType ||
+      !definition.supportedDataTypes?.length ||
+      definition.supportedDataTypes.some((type) => type === dataType),
+    (definition) =>
+      !service ||
+      !definition.supportedServices?.length ||
+      definition.supportedServices.includes(service),
   ];
 
   return definitions
     .filter((definition) => keep.every((test) => test(definition)))
     .sort((a, b) => direction * sortKey(a).localeCompare(sortKey(b)));
 };
+
+/** The definitions the server seeds (`json/data/tests`), each given an id. */
+export const SEEDED_TEST_DEFINITIONS: TestDefinition[] = Object.values(
+  import.meta.glob<TestDefinition>(
+    '../../../../../../../../../openmetadata-service/src/main/resources/json/data/tests/*.json',
+    { eager: true, import: 'default' }
+  )
+).map((definition, i) => ({ ...definition, id: uid('5eed0000', i + 1) }));
 
 /** A dimension the edit form offers, as Settings > Data Quality lists it. */
 export const ACCURACY_DIMENSION = {
@@ -100,8 +119,8 @@ export const ACCURACY_DIMENSION = {
 
 /**
  * The Test Library endpoints: the cursor-paged list (filters `q`,
- * `entityType`, `testPlatform`, ordered by `sortField`/`sortOrder` as the
- * server does), POST, PATCH by id and DELETE by name, which change what later
+ * `entityType`, `testPlatform`, `supportedDataType`, `supportedService`, ordered by `sortField`/`sortOrder` as the
+ * server does), GET, POST and PATCH by id and DELETE by name, which change what later
  * list requests return. Records each list request, created body, patch and
  * deleted FQN.
  */
@@ -119,6 +138,13 @@ export const serveTestDefinitions = (definitions: TestDefinition[]) => {
       server.calls.push(url);
 
       return HttpResponse.json(cursorPage(listed(stored, url), url));
+    }),
+    http.get(`${TEST_DEFINITIONS_PATH}/:id`, ({ params }) => {
+      const definition = stored.find(({ id }) => id === params.id);
+
+      return definition
+        ? HttpResponse.json(definition)
+        : HttpResponse.json({ code: 404 }, { status: 404 });
     }),
     http.post(TEST_DEFINITIONS_PATH, async ({ request }) => {
       const body = (await request.json()) as CreateTestDefinition;

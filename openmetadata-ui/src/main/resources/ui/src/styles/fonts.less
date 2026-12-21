@@ -19,9 +19,6 @@ pre {
 }
 
 //font weight
-.font-thin {
-  font-weight: var(--om-font-weight-light);
-}
 .font-normal {
   font-weight: var(--om-font-weight-regular);
 }
@@ -70,17 +67,11 @@ pre {
 .text-inherit {
   font-size: inherit;
 }
-.text-color-inherit {
-  color: inherit;
-}
 .error-text {
   color: @error-color;
 }
 .text-white {
   color: var(--tw-color-text-white);
-}
-.text-blue {
-  color: @primary-heading-color;
 }
 .text-black {
   color: @black;
@@ -103,9 +94,6 @@ pre {
 .text-gray-400 {
   color: @grey-7;
 }
-.text-grey-600 {
-  color: @grey-600;
-}
 .text-red-3 {
   color: @red-3;
 }
@@ -114,11 +102,6 @@ pre {
 }
 .text-body {
   color: @text-color;
-}
-.text-hover-body {
-  &:hover {
-    color: @text-color;
-  }
 }
 
 .generate-text-grey-colors(@n, @i: 100) when (@i =< @n) {

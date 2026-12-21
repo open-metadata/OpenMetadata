@@ -46,11 +46,21 @@ const mockEntityPermissions = {
   EditCustomFields: true,
 };
 
-const mockUseActivityFeedProviderValue = {
-  postFeed: jest.fn(),
-  testCaseResolutionStatus: MOCK_TEST_CASE_RESOLUTION_STATUS,
-  updateTestCaseIncidentStatus: jest.fn(),
+const mockFeedActions = {
+  fetchUpdatedTask: jest.fn(),
 };
+const mockAddStatuses = jest.fn();
+
+import { useIncidentHistory } from '../../../../hooks/useIncidentHistory';
+
+jest.mock('../../../../hooks/useIncidentHistory', () => ({
+  getIncidentStateId: jest.requireActual('../../../../hooks/useIncidentHistory')
+    .getIncidentStateId,
+  useIncidentHistory: jest.fn().mockImplementation(() => ({
+    statuses: MOCK_TEST_CASE_RESOLUTION_STATUS,
+    addStatuses: mockAddStatuses,
+  })),
+}));
 
 const mockFetchTaskCount = jest.fn();
 
@@ -90,16 +100,9 @@ jest.mock('../../../../rest/testAPI', () => ({
     ),
 }));
 
-jest.mock(
-  '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider',
-  () => ({
-    useActivityFeedProvider: jest
-      .fn()
-      .mockImplementation(() => mockUseActivityFeedProviderValue),
-    __esModule: true,
-    default: 'ActivityFeedProvider',
-  })
-);
+jest.mock('../../../ActivityFeed/ActivityFeedProvider/useFeedActions', () => ({
+  useFeedActions: jest.fn().mockImplementation(() => mockFeedActions),
+}));
 
 let mockParams: Record<string, string | undefined> = { fqn: 'fqn' };
 
@@ -303,6 +306,28 @@ describe('useTestCaseIncidentHeader', () => {
     });
   });
 
+  it("shares the task view's history entry when the task carries its own stateId", async () => {
+    const task = {
+      ...MOCK_TASK_DATA[1],
+      payload: { testCaseResolutionStatusId: 'resolution-state-id' },
+    };
+    (getIncidentTaskByStateId as jest.Mock).mockResolvedValueOnce(task);
+    const { result } = renderIncidentHeaderHook();
+
+    await waitFor(() => expect(result.current.incidentTask).toEqual(task));
+
+    expect(useIncidentHistory).toHaveBeenLastCalledWith(
+      'resolution-state-id',
+      false
+    );
+
+    await act(async () => {
+      await result.current.handleSeverityUpdate(Severities.Severity1);
+    });
+
+    expect(mockFeedActions.fetchUpdatedTask).toHaveBeenCalledWith(task.id);
+  });
+
   it('handleSeverityUpdate should patch the incident and update the provider', async () => {
     const { result } = renderIncidentHeaderHook();
 
@@ -316,9 +341,7 @@ describe('useTestCaseIncidentHeader', () => {
       MOCK_TEST_CASE_INCIDENT.data[0].id,
       expect.arrayContaining([expect.objectContaining({ path: '/severity' })])
     );
-    expect(
-      mockUseActivityFeedProviderValue.updateTestCaseIncidentStatus
-    ).toHaveBeenCalled();
+    expect(mockAddStatuses).toHaveBeenCalled();
     expect(result.current.testCaseStatusData?.severity).toBe(
       Severities.Severity1
     );
@@ -339,9 +362,7 @@ describe('useTestCaseIncidentHeader', () => {
       MOCK_TEST_CASE_INCIDENT.data[0].stateId,
       expect.objectContaining({ transitionId: 'assign' })
     );
-    expect(
-      mockUseActivityFeedProviderValue.updateTestCaseIncidentStatus
-    ).toHaveBeenCalled();
+    expect(mockAddStatuses).toHaveBeenCalled();
   });
 
   it('handleAcknowledgeIncident should ack the incident and publish the new status', async () => {
@@ -360,9 +381,7 @@ describe('useTestCaseIncidentHeader', () => {
     expect(result.current.testCaseStatusData).toEqual(
       MOCK_TEST_CASE_INCIDENT.data[0]
     );
-    expect(
-      mockUseActivityFeedProviderValue.updateTestCaseIncidentStatus
-    ).toHaveBeenCalled();
+    expect(mockAddStatuses).toHaveBeenCalled();
   });
 
   // The server has applied the transition by the time the read-back runs, so a

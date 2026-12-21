@@ -585,14 +585,8 @@ const getTableHeaderInfo: HeaderInfoBuilder = (dataAsset) => {
         t('label.type'),
         tableDetails.tableType
       ),
-      readOnlyProperty(
-        HeaderPropertyId.Usage,
-        t('label.usage'),
-        tableDetails.usageSummary &&
-          getUsageValue(
-            tableDetails.usageSummary.weeklyStats?.percentileRank || 0
-          )
-      ),
+      // A table's usage is drawn by TableUsageStrip below the properties
+      // (ADR:2026-12-16-table-usage-is-a-header-strip-not-a-header-property).
       readOnlyProperty(
         HeaderPropertyId.Columns,
         t('label.column-plural'),

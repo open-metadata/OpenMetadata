@@ -10,8 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Box } from '@openmetadata/ui-core-components';
 import { useTranslation } from 'react-i18next';
 import { getAppConfiguration } from '../../../../../../rest/settingConfigAPI';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import SettingsSection, { ReadOnlyRow } from '../../components/SettingsSection';
 import type { PlatformSettingsPageProps } from './PlatformSettings.types';
 import { SettingsSkeleton } from './SettingsFormLayout';
@@ -23,8 +25,27 @@ import { useSettingsFetch } from './useSettingsFetch';
 
 const TableSchemaSettings = (props: PlatformSettingsPageProps) => {
   const { t } = useTranslation();
-  const { data: config, isLoading } = useSettingsFetch(getAppConfiguration);
-  useEditHeaderAction('table-schema', isLoading, props);
+  const {
+    data: config,
+    isLoading,
+    isFetchFailed,
+    reload,
+  } = useSettingsFetch(getAppConfiguration);
+  useEditHeaderAction(
+    'table-schema',
+    isLoading,
+    props,
+    undefined,
+    !isFetchFailed
+  );
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return <SettingsSkeleton rows={1} />;

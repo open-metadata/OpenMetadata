@@ -11,16 +11,16 @@
  *  limitations under the License.
  */
 import type { Meta, StoryObj } from '@storybook/react-vite';
-import { Database01, User01 } from '../icons';
+import { Database, User01 } from '../icons';
 import { useState } from 'react';
 import { FilterSelect } from '../components/application/filter-select/filter-select';
 import type { FilterSelectProps } from '../components/application/filter-select/filter-select.types';
 
 const SERVICE_OPTIONS = [
-  { value: 'snowflake', label: 'Snowflake', count: 1204, icon: Database01 },
-  { value: 'bigquery', label: 'BigQuery', count: 867, icon: Database01 },
-  { value: 'redshift', label: 'Redshift', count: 312, icon: Database01 },
-  { value: 'mssql', label: 'MSSQL', count: 97, icon: Database01 },
+  { value: 'snowflake', label: 'Snowflake', count: 1204, icon: Database },
+  { value: 'bigquery', label: 'BigQuery', count: 867, icon: Database },
+  { value: 'redshift', label: 'Redshift', count: 312, icon: Database },
+  { value: 'mssql', label: 'MSSQL', count: 97, icon: Database },
 ];
 
 const CERTIFICATION_OPTIONS = [

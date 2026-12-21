@@ -12,7 +12,7 @@
  */
 
 import { Tooltip, Typography } from '@openmetadata/ui-core-components';
-import { Database01 } from '@openmetadata/ui-core-components/icons';
+import { Database } from '@openmetadata/ui-core-components/icons';
 import { ReactElement } from 'react';
 import { useTranslation } from 'react-i18next';
 import { DATA_INSIGHT_DOCS } from '../../constants/docs.constants';
@@ -54,7 +54,7 @@ export const EmptyGraphPlaceholder = ({ icon }: { icon?: ReactElement }) => {
             </Tooltip>
           </Typography>
         }
-        icon={icon ?? <Database01 />}
+        icon={icon ?? <Database />}
       />
     </div>
   );
