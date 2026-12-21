@@ -13,8 +13,9 @@
 /**
  * The Test Library's create/edit drawer: required fields, cancel, create and
  * edit bodies, delete, and which fields stay read-only on system and external
- * definitions.
+ * definitions; in AI mode, the drawer opens from the AI Test Library page.
  */
+import { http, HttpResponse } from 'msw';
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
 import {
@@ -30,7 +31,9 @@ import {
   serveTestDefinitions,
   TEST_DEFINITION_EDITOR,
 } from '../../fixtures/testDefinitions';
+import { EMPTY_LIST, worker } from '../../msw';
 import { networkIdle } from '../../network';
+import { renderAiApp } from '../../renderWithApp';
 import { closeToastsAfterEach, renderWithToasts } from '../../session';
 import { scaled, suiteTimeout } from '../../timeouts';
 
@@ -408,5 +411,48 @@ describe('Test Library form', suiteTimeout(120_000), () => {
         value: ACCURACY_DIMENSION.name,
       },
     ]);
+  });
+});
+
+describe('AI-mode Test Library form', suiteTimeout(120_000), () => {
+  test('opens the drawer with the Form Hint already on the name and cancels without sending anything', async () => {
+    servePersona(ADMIN);
+    const server = serveTestDefinitions([USER_DEFINITION]);
+    worker.use(
+      http.get('/api/v1/tasks/visible', () => HttpResponse.json(EMPTY_LIST))
+    );
+    await renderAiApp('/observability/test-library', ADMIN.user);
+
+    await expect
+      .element(page.getByTestId(USER_DEFINITION.name), {
+        timeout: scaled(60_000),
+      })
+      .toBeVisible();
+
+    await openCreate();
+
+    await expect
+      .element(page.getByTestId('save-test-definition'))
+      .toBeVisible();
+    await expect.element(page.getByTestId('cancel-btn')).toBeVisible();
+    await expect
+      .element(page.getByTestId('show-hint-toggle').getByRole('switch'))
+      .toBeChecked();
+    await expect.element(field('test-definition-name')).toBeVisible();
+    await expect.element(field('entity-type')).toBeVisible();
+    // The hint opens on the first field by itself, before anything is focused.
+    await expect
+      .element(
+        page
+          .getByRole('note')
+          .getByRole('heading', { name: 'Name', exact: true })
+      )
+      .toBeVisible();
+
+    await userEvent.click(page.getByTestId('cancel-btn'));
+
+    await expect.element(formBody()).not.toBeInTheDocument();
+    expect(server.created).toEqual([]);
+    expect(location.pathname).toBe('/observability/test-library');
   });
 });
