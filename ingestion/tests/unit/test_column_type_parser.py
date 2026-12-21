@@ -436,3 +436,42 @@ def test_nested_display_keeps_written_primitive_forms():
     assert parsed["dataTypeDisplay"] == (
         "struct<a:struct<b:varchar(255)>,c:array<struct<d:varchar(32)>>,e:struct<>,f:array(int),g:map(varchar,int)>"
     )
+
+
+def test_array_of_record_and_row_keep_written_keyword():
+    # record<>/row<> elements map to STRUCT, but their display keeps the
+    # written keyword instead of being rewritten to struct<>.
+    record = ColumnTypeParser._parse_datatype_string("array<record<a:int>>")
+    assert record["arrayDataType"] == "STRUCT"
+    assert record["dataTypeDisplay"] == "array<record<a:int>>"
+    assert [(c["name"], c["dataType"]) for c in record["children"]] == [("a", "INT")]
+
+    # Only the type and display are pinned for row<>: its children slicing
+    # predates this change and is unchanged here.
+    row = ColumnTypeParser._parse_datatype_string("array<row<abc:int,d:int>>")
+    assert row["arrayDataType"] == "STRUCT"
+    assert row["dataTypeDisplay"] == "array<row<abc:int,d:int>>"
+
+    assert ColumnTypeParser._parse_datatype_string("array<struct<>>")["dataTypeDisplay"] == "array<struct<>>"
+
+    nested = ColumnTypeParser._parse_datatype_string("struct<a:array<record<b:int>>>")
+    assert nested["dataTypeDisplay"] == "struct<a:array<record<b:int>>>"
+
+
+def test_space_before_angle_bracket_still_resolves_element_type():
+    # A space before < used to be deleted up front; the element type must
+    # still resolve instead of coming out UNKNOWN with no children.
+    record = ColumnTypeParser._parse_datatype_string("array<record <a:int>>")
+    assert record["arrayDataType"] == "STRUCT"
+    assert record["dataTypeDisplay"] == "array<record<a:int>>"
+    assert [(c["name"], c["dataType"]) for c in record["children"]] == [("a", "INT")]
+
+    row = ColumnTypeParser._parse_datatype_string("array<row <abc:int,d:int>>")
+    assert row["arrayDataType"] == "STRUCT"
+    assert row["dataTypeDisplay"] == "array<row<abc:int,d:int>>"
+
+    low_cardinality = ColumnTypeParser._parse_datatype_string("array<lowcardinality <string>>")
+    assert low_cardinality["arrayDataType"] == "LOWCARDINALITY"
+    assert low_cardinality["dataTypeDisplay"] == "array<lowcardinality<string>>"
+
+    assert ColumnTypeParser._parse_datatype_string("lowcardinality <string>")["dataType"] == "LOWCARDINALITY"

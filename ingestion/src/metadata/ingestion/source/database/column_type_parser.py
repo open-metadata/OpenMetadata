@@ -327,6 +327,8 @@ class ColumnTypeParser:
 
     _COMPLEX_KEYWORD = re.compile(r"^(array|map|uniontype|union|struct)\s+<")
 
+    _ELEMENT_KEYWORD = re.compile(r"^([a-z_][a-z0-9_]*)\s+<")
+
     _FIXED_DECIMAL = re.compile(r"(decimal|numeric)(\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?")
 
     @staticmethod
@@ -373,12 +375,22 @@ class ColumnTypeParser:
         if data_type.startswith("array<"):
             if data_type[-1] != ">":
                 raise ValueError(f"expected '>' found: {data_type}")
-            element_type = ColumnTypeParser._COMPLEX_KEYWORD.sub(r"\1<", data_type[6:-1].strip())
+            # Drop whitespace between the element keyword and '<' for any
+            # keyword (record <...>, row <...>, lowcardinality <...>), as the
+            # old parser did by deleting spaces up front; only the leading
+            # keyword is touched, never a quoted field name inside.
+            element_type = ColumnTypeParser._ELEMENT_KEYWORD.sub(r"\1<", data_type[6:-1].strip())
             arr_data_type = ColumnTypeParser._parse_primitive_datatype_string(element_type)["dataType"]
             children = None
             if arr_data_type == DataType.STRUCT.value:
                 struct_parsed = ColumnTypeParser._parse_struct_fields_string(element_type[7:-1])
-                element_display = ColumnTypeParser._display_from_parse(struct_parsed, element_type)
+                # record<>/row<> also map to STRUCT, but the parsed display
+                # rewrites the keyword to struct<>; reuse it only for a
+                # written struct<> with children, else keep the written form.
+                if element_type.startswith("struct<") and struct_parsed["children"]:
+                    element_display = ColumnTypeParser._display_from_parse(struct_parsed, element_type)
+                else:
+                    element_display = ColumnTypeParser._type_display(element_type)
                 children = struct_parsed["children"]
             else:
                 element_display = ColumnTypeParser._type_display(element_type)
@@ -530,8 +542,8 @@ class ColumnTypeParser:
         # here: runs collapse to one space (double<TAB>precision -> double
         # precision) and spaces around punctuation are dropped.
         dtype = re.sub(r"\s+", " ", dtype.lower().strip())
-        dtype = re.sub(r"\s+([,()\[\]{}])", r"\1", dtype)
-        dtype = re.sub(r"([,(\[{])\s+", r"\1", dtype)
+        dtype = re.sub(r"\s+([,()\[\]{}<>])", r"\1", dtype)
+        dtype = re.sub(r"([,(\[{<])\s+", r"\1", dtype)
         if dtype.upper() in ColumnTypeParser._SOURCE_TYPE_TO_OM_TYPE:
             return {
                 "dataType": ColumnTypeParser._SOURCE_TYPE_TO_OM_TYPE[dtype.upper()],
