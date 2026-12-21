@@ -63,6 +63,10 @@ import org.openmetadata.service.security.policyevaluator.SubjectContext;
 @ExtendWith(MockitoExtension.class)
 class SearchMetadataToolTest {
 
+  private static final String RELATIONSHIP_INDEX = "relationship_type_search_index";
+  private static final String CUSTOMER_OF = "customerOf";
+  private static final String NEW_CUSTOMER_OF = "newCustomerOf";
+
   private SearchMetadataTool searchMetadataTool;
   private Authorizer authorizer;
   private CatalogSecurityContext securityContext;
@@ -250,80 +254,88 @@ class SearchMetadataToolTest {
 
   @Test
   void relationshipCatalogSearchPreservesConstraintsAndContinuesTheCallersPage() throws Exception {
-    final Map<String, Object> constraints =
-        Map.of(
-            "rdfPredicate", "https://example.org/customerOf",
-            "inverse",
-                Map.of("type", Entity.RELATIONSHIP_TYPE, "fullyQualifiedName", "hasCustomer"),
-            "domain", List.of(Map.of("iri", "https://example.org/Customer")),
-            "range", List.of(Map.of("iri", "https://example.org/Company")),
-            "cardinality", Map.of("sourceMax", 1),
-            "entityStatus", "Approved",
-            "crossGlossaryAllowed", false,
-            "replacedBy",
-                Map.of("type", Entity.RELATIONSHIP_TYPE, "fullyQualifiedName", "newCustomerOf"));
+    final Map<String, Object> constraints = relationshipConstraints();
+    stubCatalogSearch(constraints);
+    try (final MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
+      subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
+      final Map<String, Object> params = new HashMap<>();
+      params.put("entityType", Entity.RELATIONSHIP_TYPE);
+      params.put("query", "*");
+      params.put("size", 1);
+      params.put("fields", String.join(",", constraints.keySet()));
+      final JsonNode first =
+          JsonUtils.valueToTree(searchMetadataTool.execute(authorizer, securityContext, params));
+      assertFirstCatalogPage(first, constraints);
+      assertCatalogContinuation(params, first.path("nextCursor").asText());
+    }
+  }
+
+  private static Map<String, Object> relationshipConstraints() {
+    return Map.of(
+        "rdfPredicate", "https://example.org/customerOf",
+        "inverse", Map.of("type", Entity.RELATIONSHIP_TYPE, "fullyQualifiedName", "hasCustomer"),
+        "domain", List.of(Map.of("iri", "https://example.org/Customer")),
+        "range", List.of(Map.of("iri", "https://example.org/Company")),
+        "cardinality", Map.of("sourceMax", 1),
+        "entityStatus", "Approved",
+        "crossGlossaryAllowed", false,
+        "replacedBy",
+            Map.of("type", Entity.RELATIONSHIP_TYPE, "fullyQualifiedName", NEW_CUSTOMER_OF));
+  }
+
+  private void stubCatalogSearch(final Map<String, Object> constraints) throws Exception {
     when(searchRepository.getIndexMapping(Entity.RELATIONSHIP_TYPE))
         .thenReturn(mock(IndexMapping.class));
     when(searchRepository.getIndexOrAliasName(Entity.RELATIONSHIP_TYPE))
-        .thenReturn("relationship_type_search_index");
+        .thenReturn(RELATIONSHIP_INDEX);
     when(searchRepository.search(any(), any(SubjectContext.class), any()))
         .thenAnswer(
             invocation -> {
               final SearchRequest request = invocation.getArgument(0);
-              final SubjectContext subject = invocation.getArgument(1);
-              assertEquals("relationship_type_search_index", request.getIndex());
-              assertEquals("*", request.getQuery());
-              assertEquals(1, request.getSize());
-              assertFalse(request.getDeleted());
-              assertEquals(mockUser.getId(), subject.user().getId());
-              assertFalse(subject.isAdmin());
-              final Map<String, Object> definition = new HashMap<>(constraints);
-              definition.put(
-                  "fullyQualifiedName", request.getFrom() == 0 ? "customerOf" : "newCustomerOf");
-              definition.put("entityType", Entity.RELATIONSHIP_TYPE);
-              return Response.ok(
-                      JsonUtils.pojoToJson(
-                          Map.of(
-                              "hits",
-                              Map.of(
-                                  "total",
-                                  Map.of("value", 2),
-                                  "hits",
-                                  List.of(Map.of("_source", definition))))))
-                  .build();
+              assertCatalogRequest(request, invocation.getArgument(1));
+              return catalogPage(request.getFrom(), constraints);
             });
-    try (MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
-      subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
-      final Map<String, Object> params =
-          new HashMap<>(
-              Map.of(
-                  "entityType",
-                  Entity.RELATIONSHIP_TYPE,
-                  "query",
-                  "*",
-                  "size",
-                  1,
-                  "fields",
-                  String.join(",", constraints.keySet())));
-      final JsonNode first =
-          JsonUtils.valueToTree(searchMetadataTool.execute(authorizer, securityContext, params));
-      assertEquals(2, first.path("totalFound").asInt());
-      assertEquals("customerOf", first.at("/results/0/fullyQualifiedName").asText());
-      constraints.forEach(
-          (field, value) ->
-              assertEquals(JsonUtils.valueToTree(value), first.at("/results/0").path(field)));
-      assertTrue(first.path("hasMore").asBoolean());
-      assertEquals(1, PageCursor.decode(first.path("nextCursor").asText()).orElseThrow().offset());
+  }
 
-      params.put("cursor", first.path("nextCursor").asText());
-      params.put("from", "4294967296"); // The cursor supersedes the explicit offset.
-      params.put("size", "1");
-      final JsonNode second =
-          JsonUtils.valueToTree(searchMetadataTool.execute(authorizer, securityContext, params));
-      assertEquals("newCustomerOf", second.at("/results/0/fullyQualifiedName").asText());
-      assertFalse(second.path("hasMore").asBoolean());
-      assertFalse(second.has("nextCursor"));
-    }
+  private void assertCatalogRequest(final SearchRequest request, final SubjectContext subject) {
+    assertEquals(RELATIONSHIP_INDEX, request.getIndex());
+    assertEquals("*", request.getQuery());
+    assertEquals(1, request.getSize());
+    assertFalse(request.getDeleted());
+    assertEquals(mockUser.getId(), subject.user().getId());
+    assertFalse(subject.isAdmin());
+  }
+
+  private static Response catalogPage(final int from, final Map<String, Object> constraints) {
+    final Map<String, Object> definition = new HashMap<>(constraints);
+    definition.put("fullyQualifiedName", from == 0 ? CUSTOMER_OF : NEW_CUSTOMER_OF);
+    definition.put("entityType", Entity.RELATIONSHIP_TYPE);
+    final Map<String, Object> hits =
+        Map.of("total", Map.of("value", 2), "hits", List.of(Map.of("_source", definition)));
+    return Response.ok(JsonUtils.pojoToJson(Map.of("hits", hits))).build();
+  }
+
+  private static void assertFirstCatalogPage(
+      final JsonNode first, final Map<String, Object> constraints) {
+    assertEquals(2, first.path("totalFound").asInt());
+    assertEquals(CUSTOMER_OF, first.at("/results/0/fullyQualifiedName").asText());
+    constraints.forEach(
+        (field, value) ->
+            assertEquals(JsonUtils.valueToTree(value), first.at("/results/0").path(field)));
+    assertTrue(first.path("hasMore").asBoolean());
+    assertEquals(1, PageCursor.decode(first.path("nextCursor").asText()).orElseThrow().offset());
+  }
+
+  private void assertCatalogContinuation(final Map<String, Object> params, final String cursor)
+      throws Exception {
+    params.put("cursor", cursor);
+    params.put("from", "4294967296"); // The cursor supersedes the explicit offset.
+    params.put("size", "1");
+    final JsonNode second =
+        JsonUtils.valueToTree(searchMetadataTool.execute(authorizer, securityContext, params));
+    assertEquals(NEW_CUSTOMER_OF, second.at("/results/0/fullyQualifiedName").asText());
+    assertFalse(second.path("hasMore").asBoolean());
+    assertFalse(second.has("nextCursor"));
   }
 
   @Test
@@ -956,7 +968,7 @@ class SearchMetadataToolTest {
 
   @Test
   void aZeroSizeRequestStillCountsMatches() throws Exception {
-    try (MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
+    try (final MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
       subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
       when(searchRepository.getIndexOrAliasName(DATA_ASSET_SEARCH_ALIAS))
           .thenReturn(DATA_ASSET_SEARCH_ALIAS);
@@ -978,20 +990,11 @@ class SearchMetadataToolTest {
   @ParameterizedTest
   @CsvSource({"not-a-number,not-a-number,10,0", "٢,٣,2,3"})
   void pagingStringsKeepIntegerParsingAndDefaults(
-      String size, String from, int expectedSize, int expectedFrom) throws Exception {
-    try (MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
+      final String size, final String from, final int expectedSize, final int expectedFrom)
+      throws Exception {
+    try (final MockedStatic<SubjectCache> subjects = mockStatic(SubjectCache.class)) {
       subjects.when(() -> SubjectCache.getUserContext("test-user")).thenReturn(mockUser);
-      when(searchRepository.getIndexOrAliasName(DATA_ASSET_SEARCH_ALIAS))
-          .thenReturn(DATA_ASSET_SEARCH_ALIAS);
-      when(searchRepository.search(any(), any(SubjectContext.class), any()))
-          .thenAnswer(
-              invocation -> {
-                final SearchRequest request = invocation.getArgument(0);
-                assertEquals(expectedSize, request.getSize());
-                assertEquals(expectedFrom, request.getFrom());
-                return Response.ok("{\"hits\":{\"hits\":[],\"total\":{\"value\":0}}}").build();
-              });
-
+      stubPagingRequest(expectedSize, expectedFrom);
       final Map<String, Object> result =
           searchMetadataTool.execute(
               authorizer, securityContext, Map.of("size", size, "from", from));
@@ -999,6 +1002,19 @@ class SearchMetadataToolTest {
       assertEquals(0, result.get("totalFound"));
       assertEquals(0, result.get("returnedCount"));
     }
+  }
+
+  private void stubPagingRequest(final int expectedSize, final int expectedFrom) throws Exception {
+    when(searchRepository.getIndexOrAliasName(DATA_ASSET_SEARCH_ALIAS))
+        .thenReturn(DATA_ASSET_SEARCH_ALIAS);
+    when(searchRepository.search(any(), any(SubjectContext.class), any()))
+        .thenAnswer(
+            invocation -> {
+              final SearchRequest request = invocation.getArgument(0);
+              assertEquals(expectedSize, request.getSize());
+              assertEquals(expectedFrom, request.getFrom());
+              return Response.ok("{\"hits\":{\"hits\":[],\"total\":{\"value\":0}}}").build();
+            });
   }
 
   /** A size-0 count returns no hits, only the total, and must not report 0 matches. */

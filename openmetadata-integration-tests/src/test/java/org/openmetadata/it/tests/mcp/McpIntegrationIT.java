@@ -69,6 +69,7 @@ import org.openmetadata.service.secrets.masker.PasswordEntityMasker;
 
 public class McpIntegrationIT extends McpTestBase {
 
+  private static final String SEARCH_METADATA = "search_metadata";
   private static Table testTable;
 
   @BeforeAll
@@ -143,30 +144,34 @@ public class McpIntegrationIT extends McpTestBase {
 
   @Test
   void discoverRelationshipTypeAndReadItsDefinition() throws Exception {
-    String name = "mcpRelation" + UUID.randomUUID().toString().replace("-", "");
-    RelationshipType type = RelationshipTypeTestSupport.createType(name, null);
+    final String name = "mcpRelation" + UUID.randomUUID().toString().replace("-", "");
+    final RelationshipType type = RelationshipTypeTestSupport.createType(name, null);
     try {
-      Map<String, Object> search =
-          McpTestUtils.createToolCallRequest(
-              "search_metadata",
-              Map.of(
-                  "entityType", Entity.RELATIONSHIP_TYPE, "query", name, "fields", "rdfPredicate"));
-      JsonNode hit =
-          Awaitility.await("relationship type indexed")
-              .atMost(30, TimeUnit.SECONDS)
-              .until(
-                  () -> executeMcpRequest(search).at("/result/structuredContent/results/0"),
-                  node -> name.equals(node.path("fullyQualifiedName").asText()));
-      assertThat(hit.path("rdfPredicate").asText()).isEqualTo(type.getRdfPredicate().toString());
-      JsonNode details =
+      final JsonNode hit = awaitRelationshipType(name);
+      final String predicate = type.getRdfPredicate().toString();
+      assertThat(hit.path("rdfPredicate").asText()).isEqualTo(predicate);
+      final JsonNode details =
           executeMcpRequest(
               McpTestUtils.createGetEntityToolCall(
                   hit.path("entityType").asText(), hit.path("fullyQualifiedName").asText()));
       assertThat(details.at("/result/structuredContent/rdfPredicate").asText())
-          .isEqualTo(type.getRdfPredicate().toString());
+          .isEqualTo(predicate);
     } finally {
       delete("relationshipTypes/" + type.getId());
     }
+  }
+
+  private JsonNode awaitRelationshipType(final String name) {
+    final Map<String, Object> search =
+        McpTestUtils.createToolCallRequest(
+            SEARCH_METADATA,
+            Map.of(
+                "entityType", Entity.RELATIONSHIP_TYPE, "query", name, "fields", "rdfPredicate"));
+    return Awaitility.await("relationship type indexed")
+        .atMost(30, TimeUnit.SECONDS)
+        .until(
+            () -> executeMcpRequest(search).at("/result/structuredContent/results/0"),
+            node -> name.equals(node.path("fullyQualifiedName").asText()));
   }
 
   @Test

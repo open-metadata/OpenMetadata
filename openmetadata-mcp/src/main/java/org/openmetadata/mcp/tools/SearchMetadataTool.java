@@ -198,7 +198,7 @@ public class SearchMetadataTool implements McpTool {
     String index = resolveIndex(entityType);
 
     int size = pageArgument(params, "size", 10);
-    int from =
+    final int from =
         PageCursor.decodeExact(stringParam(params, "cursor", null))
             .filter(PageCursor.Cursor::isOffset)
             .map(PageCursor.Cursor::offset)
@@ -519,8 +519,9 @@ public class SearchMetadataTool implements McpTool {
     return value instanceof Number number ? number.intValue() : 0;
   }
 
-  private static int pageArgument(Map<String, Object> params, String key, int fallback) {
-    Object value = params.get(key);
+  private static int pageArgument(
+      final Map<String, Object> params, final String key, final int fallback) {
+    final Object value = params.get(key);
     int result = fallback;
     try {
       if (value instanceof Number number) {

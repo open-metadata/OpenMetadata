@@ -67,11 +67,11 @@ public final class PageCursor {
   }
 
   /** Like decode, but reject an offset that would be rounded or wrap to a different page. */
-  public static Optional<Cursor> decodeExact(String token) {
+  public static Optional<Cursor> decodeExact(final String token) {
     Map<String, Object> map = null;
     if (token != null && !token.isBlank()) {
       try {
-        byte[] raw = Base64.getUrlDecoder().decode(token);
+        final byte[] raw = Base64.getUrlDecoder().decode(token);
         map = JsonUtils.readValue(new String(raw, StandardCharsets.UTF_8), Map.class);
       } catch (Exception ex) {
         LOG.debug("Ignoring malformed page cursor: {}", ex.getMessage());
