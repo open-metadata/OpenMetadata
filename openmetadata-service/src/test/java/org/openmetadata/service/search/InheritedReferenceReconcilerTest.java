@@ -28,11 +28,13 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.InheritedReferenceReconciler.Parent;
 import org.openmetadata.service.search.InheritedReferenceReconciler.Reconcile;
 
+@Slf4j
 class InheritedReferenceReconcilerTest extends InheritedReferenceReconcilerTestFixture {
   @Test
   void theCallerReturnsBeforeTheReconcileRunsAndTheReconcileCompletes() throws Exception {
@@ -126,6 +128,7 @@ class InheritedReferenceReconcilerTest extends InheritedReferenceReconcilerTestF
                 task.run();
               } catch (StackOverflowError expected) {
                 // The executor's thread would end here; the change must already be requeued.
+                LOG.debug("The executor thread would end here", expected);
               }
             },
             Duration.ZERO);

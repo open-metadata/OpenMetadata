@@ -26,11 +26,13 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import lombok.extern.slf4j.Slf4j;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.search.InheritedReferenceReconciler.Parent;
 import org.openmetadata.service.search.InheritedReferenceReconciler.Reconcile;
 
+@Slf4j
 class InheritedReferenceReconcilerShutdownAndReplayTest
     extends InheritedReferenceReconcilerTestFixture {
   private static final long STOP_WAIT_MILLIS = 100;
@@ -204,6 +206,9 @@ class InheritedReferenceReconcilerShutdownAndReplayTest
         released = latch.await(10, TimeUnit.SECONDS);
       } catch (InterruptedException ignoredByAPageInFlight) {
         // A page blocked in a search request does not see the stop's interrupt.
+        LOG.debug(
+            "Ignoring the interrupt: a page in flight does not see the stop",
+            ignoredByAPageInFlight);
       }
     }
   }
