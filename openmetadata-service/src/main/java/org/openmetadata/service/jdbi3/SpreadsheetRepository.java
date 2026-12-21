@@ -223,7 +223,7 @@ public class SpreadsheetRepository extends EntityRepository<Spreadsheet> {
 
   private void fetchAndSetDirectory(List<Spreadsheet> spreadsheets) {
     Map<UUID, EntityReference> directoryMap =
-        batchFetchContainers(spreadsheets, DIRECTORY, Include.NON_DELETED);
+        batchFetchContainers(spreadsheets, DIRECTORY, Include.ALL);
     spreadsheets.forEach(
         spreadsheet -> spreadsheet.withDirectory(directoryMap.get(spreadsheet.getId())));
   }
