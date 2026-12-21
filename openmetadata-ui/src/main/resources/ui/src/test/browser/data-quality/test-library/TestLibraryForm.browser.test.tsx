@@ -415,7 +415,7 @@ describe('Test Library form', suiteTimeout(120_000), () => {
 });
 
 describe('AI-mode Test Library form', suiteTimeout(120_000), () => {
-  test('opens the drawer with the Form Hint on the name and cancels without sending anything', async () => {
+  test('opens the drawer with the Form Hint already on the name and cancels without sending anything', async () => {
     servePersona(ADMIN);
     const server = serveTestDefinitions([USER_DEFINITION]);
     worker.use(
@@ -438,10 +438,9 @@ describe('AI-mode Test Library form', suiteTimeout(120_000), () => {
     await expect
       .element(page.getByTestId('show-hint-toggle').getByRole('switch'))
       .toBeChecked();
+    await expect.element(field('test-definition-name')).toBeVisible();
     await expect.element(field('entity-type')).toBeVisible();
-
-    await userEvent.click(field('test-definition-name').getByRole('textbox'));
-
+    // The hint opens on the first field by itself, before anything is focused.
     await expect
       .element(
         page
