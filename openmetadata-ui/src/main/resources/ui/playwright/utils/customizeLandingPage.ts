@@ -435,7 +435,7 @@ export const addAndVerifyWidget = async (
     const saveLayout = page.waitForResponse(
       (response) =>
         response.url().includes('/api/v1/docStore') &&
-        ['PUT', 'POST'].includes(response.request().method())
+        ['POST', 'PATCH'].includes(response.request().method())
     );
     await saveButton.click();
     await saveLayout;

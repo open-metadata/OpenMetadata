@@ -126,7 +126,6 @@ test.describe('Data Product Rename', () => {
       waitUntil: 'domcontentloaded',
     });
 
-    // Verify the data product header shows the new name (use first() as there may be multiple elements)
     await expect(page.getByTestId('entity-header-name')).toContainText(newName);
 
     // Update the data product response data for cleanup
