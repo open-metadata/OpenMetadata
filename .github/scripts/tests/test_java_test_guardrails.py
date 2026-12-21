@@ -355,6 +355,69 @@ def test_it_scan_sees_a_nested_generic_bound_and_an_inherited_shared_entities_ac
     assert new_service in findings["no_shared_entities"]
 
 
+def test_it_serial_lane_counts_tagged_classes_and_the_classes_that_inherit_the_tag(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/BaseSerialIT.java",
+        """
+        package org.openmetadata.it.tests;
+        @Tag(TestLane.SERIAL)
+        public abstract class BaseSerialIT {}
+        """,
+    )
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/ChildIT.java",
+        "package org.openmetadata.it.tests;\nclass ChildIT extends BaseSerialIT {}\n",
+    )
+    # A tag on a nested class does not move the top-level class to the serial lane.
+    _write(
+        tmp_path,
+        "org/openmetadata/it/tests/ConcurrentIT.java",
+        """
+        package org.openmetadata.it.tests;
+        class ConcurrentIT {
+          @Tag(TestLane.SERIAL)
+          @Nested
+          class Inner {}
+        }
+        """,
+    )
+    findings, paths = guardrails.scan_it_tests(tmp_path, excluded=set())
+    assert findings["serial_lane"] == {
+        "org.openmetadata.it.tests.BaseSerialIT",
+        "org.openmetadata.it.tests.ChildIT",
+    }
+
+    errors = guardrails.compare_against_baseline(
+        findings,
+        {"serial_lane": {"org.openmetadata.it.tests.BaseSerialIT"}},
+        paths,
+        "openmetadata-integration-tests",
+        repo_root=tmp_path,
+    )
+    assert len(errors) == 1 and "ChildIT" in errors[0], errors
+
+
+def test_a_baseline_entry_without_a_current_finding_fails(tmp_path: Path) -> None:
+    errors = guardrails.compare_against_baseline(
+        {"no_thread_sleep": {"org.openmetadata.it.tests.StillSleepsIT"}},
+        {
+            "no_thread_sleep": {
+                "org.openmetadata.it.tests.StillSleepsIT",
+                "org.openmetadata.it.tests.FixedIT",
+            }
+        },
+        {},
+        "openmetadata-integration-tests",
+        repo_root=tmp_path,
+    )
+    assert len(errors) == 1, errors
+    assert "FixedIT" in errors[0] and "no longer violates" in errors[0]
+
+
 def test_mutable_static_field_matcher_is_linear_on_adversarial_input() -> None:
     adversarial = "public" + "\t\tpublic" * 500 + "\n"
     start = time.monotonic()

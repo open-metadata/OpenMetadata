@@ -89,6 +89,11 @@ REMEDIATIONS = {
         "data with TestNamespace instead; if a resource truly cannot be scoped, add its name "
         "to the baseline, which code owners review."
     ),
+    "serial_lane": (
+        "A SERIAL class runs alone and holds its shard while it does. Isolate its data with "
+        "TestNamespace so it runs concurrently; if it truly changes server-wide state, name "
+        "that state in its Javadoc and add it to the baseline, which code owners review."
+    ),
     "rdf_agent_sparql_requires_isolation": (
         "ITs querying /v1/rdf/sparql/agent read global RdfProjectionStateResolver "
         "readiness, so they run alone: tag the top-level class @Tag(TestLane.RDF) and "
@@ -355,31 +360,55 @@ def uses_shared_entities(stripped: str, accessors: frozenset[str]) -> bool:
     )
 
 
-def collect_base_entity_subclasses(it_root: Path) -> set[str]:
-    """Resolve direct and transitive subclasses of BaseEntityIT across IT sources."""
+def _class_hierarchy(it_root: Path) -> tuple[dict[str, str], dict[str, set[str]], set[str]]:
+    """Each top-level class's superclass, its FQCNs, and the classes tagged TestLane.SERIAL."""
     parent_by_simple: dict[str, str] = {}
     fqcn_by_simple: dict[str, set[str]] = {}
+    serial: set[str] = set()
     for java_file in it_root.rglob("*.java"):
         stripped = strip_comments_and_strings(java_file.read_text(encoding="utf-8"))
-        fqcn = fqcn_from_path(it_root, java_file)
         simple = java_file.stem
-        fqcn_by_simple.setdefault(simple, set()).add(fqcn)
+        fqcn_by_simple.setdefault(simple, set()).add(fqcn_from_path(it_root, java_file))
         for cls_name, super_name in declared_parents(stripped):
             if cls_name == simple:
                 parent_by_simple[simple] = super_name
-    result: set[str] = set()
-    for simple, fqcns in fqcn_by_simple.items():
-        if not is_it_test_name(simple) or simple == "BaseEntityIT":
-            continue
-        seen: set[str] = set()
-        curr = parent_by_simple.get(simple)
-        while curr and curr not in seen:
-            if curr == "BaseEntityIT":
-                result.update(fqcns)
-                break
-            seen.add(curr)
-            curr = parent_by_simple.get(curr)
-    return result
+        if has_top_level_lane_tags(stripped, simple, frozenset({"SERIAL"})):
+            serial.add(simple)
+    return parent_by_simple, fqcn_by_simple, serial
+
+
+def _ancestors(simple: str, parent_by_simple: dict[str, str]) -> list[str]:
+    chain: list[str] = []
+    curr = parent_by_simple.get(simple)
+    while curr and curr not in chain:
+        chain.append(curr)
+        curr = parent_by_simple.get(curr)
+    return chain
+
+
+def collect_base_entity_subclasses(it_root: Path) -> set[str]:
+    """Resolve direct and transitive subclasses of BaseEntityIT across IT sources."""
+    parent_by_simple, fqcn_by_simple, _ = _class_hierarchy(it_root)
+    return {
+        fqcn
+        for simple, fqcns in fqcn_by_simple.items()
+        if is_it_test_name(simple)
+        and simple != "BaseEntityIT"
+        and "BaseEntityIT" in _ancestors(simple, parent_by_simple)
+        for fqcn in fqcns
+    }
+
+
+def collect_serial_lane_classes(it_root: Path) -> set[str]:
+    """IT classes tagged TestLane.SERIAL, or extending one that is (JUnit's @Tag is inherited)."""
+    parent_by_simple, fqcn_by_simple, serial = _class_hierarchy(it_root)
+    return {
+        fqcn
+        for simple, fqcns in fqcn_by_simple.items()
+        if is_it_test_name(simple)
+        and (simple in serial or serial.intersection(_ancestors(simple, parent_by_simple)))
+        for fqcn in fqcns
+    }
 
 
 def scan_service_tests(
@@ -432,6 +461,7 @@ def scan_it_tests(
         "no_mutable_static_fields": set(),
         "no_shared_entities": set(),
         "no_new_base_entity_it": collect_base_entity_subclasses(it_root) - skip,
+        "serial_lane": collect_serial_lane_classes(it_root) - skip,
         "no_it_in_service_package": set(),
         "rdf_agent_sparql_requires_isolation": set(),
     }
@@ -495,8 +525,12 @@ def compare_against_baseline(
             else baseline.get(rule, set())
         )
         added = sorted(actual - allowed)
-        if not added:
-            continue
+        # A fixed class left in the baseline would let the violation come back unnoticed.
+        errors.extend(
+            f"[{module_label}] Rule '{rule}' baseline lists {entry}, which no longer violates "
+            "it. Remove it from the baseline."
+            for entry in sorted(allowed - actual)
+        )
         remediation = REMEDIATIONS.get(rule, "")
         for fqcn in added:
             rel_path = (
@@ -542,7 +576,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if errors:
         print(
-            f"Java test guardrails failed with {len(errors)} new violation(s):",
+            f"Java test guardrails failed with {len(errors)} new violation(s) or stale entries:",
             file=sys.stderr,
         )
         for err in errors:
@@ -552,7 +586,7 @@ def main(argv: list[str] | None = None) -> int:
             lines = [
                 "### Java Test Guardrails Failed",
                 "",
-                f"Found **{len(errors)}** new test guardrail violation(s):",
+                f"Found **{len(errors)}** new test guardrail violation(s) or stale baseline entries:",
                 "",
                 *[f"- {err}" for err in errors],
                 "",
@@ -561,7 +595,7 @@ def main(argv: list[str] | None = None) -> int:
                 handle.write("\n".join(lines))
         return 1
 
-    print("Java test guardrails clean (0 new violations).")
+    print("Java test guardrails clean (0 new violations, 0 stale entries).")
     return 0
 
 

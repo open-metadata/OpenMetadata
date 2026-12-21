@@ -25,6 +25,7 @@ import java.nio.file.Paths;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -55,6 +56,7 @@ class IntegrationTestArchitectureTest {
   private static final Set<String> RUNS_ALONE_WITH_RDF = Set.of(TestLane.RDF, TestLane.SERIAL);
   private static final String JAVA_EXTENSION = ".java";
   private static final String SHARED_RESOURCE_LOCKS_RULE = "shared_resource_locks";
+  private static final String SERIAL_LANE_RULE = "serial_lane";
   private static final Set<String> EXCLUDED =
       Set.of(IntegrationTestArchitectureTest.class.getName());
   private static final JavaClasses CLASSES =
@@ -100,6 +102,26 @@ class IntegrationTestArchitectureTest {
     current.put(
         "no_it_in_service_package",
         TestGuardrailSupport.classesInPackage(CLASSES, IT_NAMES, EXCLUDED, SERVICE_PACKAGE));
+    current.put(SERIAL_LANE_RULE, serialLaneClasses());
+  }
+
+  // A class fixed but left in the baseline would let its violation come back unnoticed.
+  @Test
+  void baselineListsOnlyCurrentViolations() {
+    final Map<String, SortedSet<String>> current = collectCurrentRules();
+    final SortedSet<String> stale = new TreeSet<>();
+    BASELINE.forEach(
+        (rule, entries) ->
+            entries.stream()
+                .filter(entry -> !current.getOrDefault(rule, new TreeSet<>()).contains(entry))
+                .forEach(entry -> stale.add(rule + ": " + entry)));
+    if (!stale.isEmpty()) {
+      throw new AssertionError(
+          "Baseline entries that no longer violate their rule; remove them from "
+              + BASELINE_RESOURCE
+              + ":\n  - "
+              + String.join("\n  - ", stale));
+    }
   }
 
   @Test
@@ -202,6 +224,33 @@ class IntegrationTestArchitectureTest {
         TestGuardrailSupport.classesInPackage(CLASSES, IT_NAMES, EXCLUDED, SERVICE_PACKAGE),
         BASELINE,
         "Place new integration tests under org.openmetadata.it.., not org.openmetadata.service.., and test through the public API.");
+  }
+
+  @Test
+  void integrationTestsDoNotAddSerialLaneClasses() {
+    TestGuardrailSupport.assertNoNewViolations(
+        SERIAL_LANE_RULE,
+        serialLaneClasses(),
+        BASELINE,
+        "A SERIAL class runs alone and holds its shard while it does. Isolate its data with TestNamespace so it runs concurrently; if it truly changes server-wide state, name that state in its Javadoc and add it to the baseline, which code owners review.");
+  }
+
+  // JUnit's @Tag is inherited, so a class extending a SERIAL class runs in the serial lane too.
+  private static SortedSet<String> serialLaneClasses() {
+    return TestGuardrailSupport.collectMatching(
+        CLASSES,
+        IT_NAMES,
+        EXCLUDED,
+        javaClass -> javaClass.getEnclosingClass().isEmpty() && inheritsSerialTag(javaClass));
+  }
+
+  private static boolean inheritsSerialTag(final JavaClass javaClass) {
+    return Stream.iterate(
+            Optional.of(javaClass),
+            Optional::isPresent,
+            current -> current.get().getRawSuperclass())
+        .map(Optional::get)
+        .anyMatch(current -> laneTags(current).contains(TestLane.SERIAL));
   }
 
   @Test
