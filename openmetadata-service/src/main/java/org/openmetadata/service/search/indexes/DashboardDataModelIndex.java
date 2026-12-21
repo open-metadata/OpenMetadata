@@ -26,6 +26,16 @@ public record DashboardDataModelIndex(DashboardDataModel dashboardDataModel)
     return Entity.DASHBOARD_DATA_MODEL;
   }
 
+  /**
+   * Refresh schedules stay out of the document until a search feature maps them; the mapping does
+   * not declare them, so dynamic mapping would type them first.
+   * ADR:2026-12-21-data-models-carry-source-refresh-schedules
+   */
+  @Override
+  public Set<String> getExcludedFields() {
+    return Set.of("refreshSchedules");
+  }
+
   @Override
   public Set<String> getRequiredReindexFields() {
     Set<String> fields = new HashSet<>(DataAssetIndex.super.getRequiredReindexFields());

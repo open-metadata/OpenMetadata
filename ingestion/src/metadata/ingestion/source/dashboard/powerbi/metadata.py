@@ -62,6 +62,7 @@ from metadata.generated.schema.type.entityReference import EntityReference
 from metadata.generated.schema.type.entityReferenceList import EntityReferenceList
 from metadata.generated.schema.type.filterPattern import FilterPattern
 from metadata.generated.schema.type.lifeCycle import AccessDetails, LifeCycle
+from metadata.generated.schema.type.refreshSchedule import RefreshSchedule
 from metadata.ingestion.api.delete import SourceListing
 from metadata.ingestion.api.models import Either
 from metadata.ingestion.api.steps import InvalidSourceException
@@ -74,7 +75,7 @@ from metadata.ingestion.ometa.ometa_api import OpenMetadata
 from metadata.ingestion.ometa.utils import model_str
 from metadata.ingestion.progress.modes import ProgressMode
 from metadata.ingestion.source.dashboard.dashboard_service import DashboardServiceSource
-from metadata.ingestion.source.dashboard.powerbi.client import RefreshHistoryIssue
+from metadata.ingestion.source.dashboard.powerbi.client import RefreshReadIssue
 from metadata.ingestion.source.dashboard.powerbi.constants import (
     BIGQUERY_QUERY_EXPRESSION_KW,
     DATABRICKS_QUERY_EXPRESSION_KW,
@@ -113,6 +114,10 @@ from metadata.ingestion.source.dashboard.powerbi.models import (
     PowerBiTable,
     ReportPage,
 )
+from metadata.ingestion.source.dashboard.powerbi.refresh_schedules import (
+    scanned_refresh_schedules,
+    to_refresh_schedule,
+)
 from metadata.ingestion.source.dashboard.powerbi.workspace_state import WorkspaceState
 from metadata.ingestion.source.database.column_helpers import truncate_column_name
 from metadata.ingestion.source.database.column_type_parser import ColumnTypeParser
@@ -130,7 +135,23 @@ logger = ingestion_logger()
 
 ListedItemT = TypeVar("ListedItemT")
 
-REFRESH_HISTORY_ACCESS_GAPS = frozenset({RefreshHistoryIssue.NO_PERMISSION, RefreshHistoryIssue.WORKSPACE_UNREACHABLE})
+REFRESH_READ_ACCESS_GAPS = frozenset({RefreshReadIssue.NO_PERMISSION, RefreshReadIssue.WORKSPACE_UNREACHABLE})
+
+
+def log_refresh_read_issue(issue: RefreshReadIssue | None, detail: str) -> None:
+    """Log a failed refresh history or schedule read at the level its cause deserves.
+
+    A read Power BI does not serve for the model's kind is expected, not a failure. A missing grant
+    repeats on every run while the rest of the metadata ingests, and every warning logged during a run
+    counts in its summary, so access gaps stay at info level
+    (ADR:2026-12-15-powerbi-lifecycle-uses-completed-refresh-history).
+    """
+    if issue is RefreshReadIssue.UNSUPPORTED:
+        logger.debug("%s", detail)
+    elif issue in REFRESH_READ_ACCESS_GAPS:
+        logger.info("%s", detail)
+    elif issue is not None:
+        logger.warning("%s", detail)
 
 
 @dataclass(frozen=True)
@@ -989,19 +1010,19 @@ class PowerbiSource(DashboardServiceSource):
         if not dataset.keeps_refresh_history:
             return None
         read = self.client.api_client.fetch_dataset_last_successful_refresh(workspace_id, dataset.id)
-        if read.issue is RefreshHistoryIssue.UNSUPPORTED:
-            # A DirectQuery model the listing did not flag answers 415; that is expected, not a failure.
-            logger.debug("%s", read.detail)
-        elif read.issue in REFRESH_HISTORY_ACCESS_GAPS:
-            # A missing grant repeats on every run while the rest of the metadata ingests, and every warning
-            # logged during a run counts in its summary, so it stays at info level
-            # (ADR:2026-12-15-powerbi-lifecycle-uses-completed-refresh-history).
-            logger.info("%s", read.detail)
-        elif read.issue is not None:
-            logger.warning("%s", read.detail)
+        log_refresh_read_issue(read.issue, read.detail)
         if read.completed_at is None:
             return None
         return LifeCycle(updated=AccessDetails(timestamp=Timestamp(read.completed_at)))
+
+    def _source_refresh_schedules(self, workspace_id: str, dataset: Dataset) -> list[RefreshSchedule] | None:
+        """The model's refresh schedules as Power BI reports them; None leaves the stored ones in place."""
+        if self.service_connection.useAdminApis:
+            return scanned_refresh_schedules(dataset)
+        read = self.client.api_client.fetch_dataset_refresh_schedule(workspace_id, dataset)
+        log_refresh_read_issue(read.issue, read.detail)
+        schedule = to_refresh_schedule(read.schedule, dataset.id) if read.schedule is not None else None
+        return [schedule] if schedule is not None else None
 
     def yield_datamodel(self, dashboard_details: Group) -> Iterable[Either[CreateDashboardDataModelRequest]]:
         """
@@ -1024,11 +1045,13 @@ class PowerbiSource(DashboardServiceSource):
         for dataset in datasets:
             try:
                 life_cycle = None
+                refresh_schedules = None
                 if isinstance(dataset, Dataset):
                     data_model_type = DataModelType.PowerBIDataModel.value
                     datamodel_columns = self._get_column_info(dataset)
                     source_url = self._get_dataset_url(workspace_id=dashboard_details.id, dataset_id=dataset.id)
                     life_cycle = self._source_update_lifecycle(dashboard_details.id, dataset)
+                    refresh_schedules = self._source_refresh_schedules(dashboard_details.id, dataset)
                 elif isinstance(dataset, Dataflow):
                     data_model_type = DataModelType.PowerBIDataFlow.value
                     datamodel_columns = []
@@ -1069,6 +1092,7 @@ class PowerbiSource(DashboardServiceSource):
                     owners=self.get_owner_ref(dashboard_details=dataset),
                     sourceUrl=SourceUrl(source_url),
                     lifeCycle=life_cycle,
+                    refreshSchedules=refresh_schedules,
                 )
                 yield Either(right=data_model_request)  # pyright: ignore[reportCallIssue]
                 self.register_record_datamodel(datamodel_request=data_model_request)

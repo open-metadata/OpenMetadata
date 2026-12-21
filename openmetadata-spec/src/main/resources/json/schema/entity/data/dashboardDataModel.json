@@ -242,6 +242,14 @@
       "description": "Life Cycle properties of the entity",
       "$ref": "../../type/lifeCycle.json"
     },
+    "refreshSchedules": {
+      "description": "Refresh schedules configured at the source, such as a Power BI semantic model's scheduled refresh. Absent until a connector reports them.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/refreshSchedule.json"
+      },
+      "default": null
+    },
     "certification": {
       "$ref": "../../type/assetCertification.json"
     },

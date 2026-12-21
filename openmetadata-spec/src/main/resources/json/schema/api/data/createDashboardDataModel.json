@@ -82,6 +82,14 @@
       "description": "Life Cycle of the entity",
       "$ref": "../../type/lifeCycle.json"
     },
+    "refreshSchedules": {
+      "description": "Refresh schedules configured at the source. A request that omits them keeps the stored ones; a list that is sent replaces them.",
+      "type": "array",
+      "items": {
+        "$ref": "../../type/refreshSchedule.json"
+      },
+      "default": null
+    },
     "sourceHash": {
       "description": "Source hash of the entity",
       "type": "string",

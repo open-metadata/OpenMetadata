@@ -49,6 +49,8 @@ from metadata.ingestion.source.dashboard.powerbi.models import (
     Group,
     GroupsResponse,
     PowerBIDashboard,
+    PowerBIDirectQueryRefreshSchedule,
+    PowerBIRefreshSchedule,
     PowerBIReport,
     PowerBiTable,
     PowerBiToken,
@@ -126,8 +128,8 @@ def _completed_refresh_timestamp(entry: object, group_id: str, dataset_id: str) 
     return completed_at
 
 
-class RefreshHistoryIssue(Enum):
-    """Why a refresh history read produced no completion time."""
+class RefreshReadIssue(Enum):
+    """Why a refresh history or refresh schedule read produced nothing."""
 
     THROTTLED = "throttled"
     NO_PERMISSION = "no_permission"
@@ -141,7 +143,16 @@ class RefreshHistoryRead:
     """The newest successful completion in a model's refresh history, or why there is none."""
 
     completed_at: int | None = None
-    issue: RefreshHistoryIssue | None = None
+    issue: RefreshReadIssue | None = None
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class RefreshScheduleRead:
+    """The schedule Power BI keeps for a model, or why there is none."""
+
+    schedule: PowerBIRefreshSchedule | PowerBIDirectQueryRefreshSchedule | None = None
+    issue: RefreshReadIssue | None = None
     detail: str = ""
 
 
@@ -167,6 +178,7 @@ class PowerBiApiClient:
         self.config = config
         self._refresh_history_rate_limited = False
         self._refresh_history_reachable: LRUCache[str, bool] = LRUCache(maxsize=REFRESH_HISTORY_WORKSPACES_TRACKED)
+        self._refresh_schedule_rate_limited = False
         self.pagination_entity_per_page = min(
             MAX_PAGINATION_ENTITY_PER_PAGE,
             self.config.pagination_entity_per_page or DEFAULT_PAGINATION_ENTITY_PER_PAGE,
@@ -403,7 +415,7 @@ class PowerBiApiClient:
             return self._unread_refresh_history(group_id, dataset_id, exc.status_code)
         except Exception as exc:  # pylint: disable=broad-except
             return RefreshHistoryRead(
-                issue=RefreshHistoryIssue.UNAVAILABLE,
+                issue=RefreshReadIssue.UNAVAILABLE,
                 detail=(
                     f"Could not read refresh history for Power BI dataset {dataset_id} in workspace {group_id} "
                     f"({type(exc).__name__}). Check Power BI API availability and try again."
@@ -414,7 +426,7 @@ class PowerBiApiClient:
         refreshes = response.get("value") if isinstance(response, dict) else None
         if not isinstance(refreshes, list):
             return RefreshHistoryRead(
-                issue=RefreshHistoryIssue.UNAVAILABLE,
+                issue=RefreshReadIssue.UNAVAILABLE,
                 detail=(
                     f"Power BI returned unexpected refresh history for dataset {dataset_id} in workspace {group_id}."
                 ),
@@ -432,14 +444,14 @@ class PowerBiApiClient:
 
     def _unread_refresh_history(self, group_id: str, dataset_id: str, status_code: int) -> RefreshHistoryRead:
         """Classify a refused history read and record what it means for the rest of the run."""
-        issue = RefreshHistoryIssue.UNAVAILABLE
+        issue = RefreshReadIssue.UNAVAILABLE
         advice = "Check Power BI API availability and try again."
         if status_code == HTTPStatus.TOO_MANY_REQUESTS:
             self._refresh_history_rate_limited = True
-            issue = RefreshHistoryIssue.THROTTLED
+            issue = RefreshReadIssue.THROTTLED
             advice = "Power BI throttled the request. Skipping remaining refresh history reads for this run."
         elif status_code in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
-            issue = RefreshHistoryIssue.NO_PERMISSION
+            issue = RefreshReadIssue.NO_PERMISSION
             advice = "Verify Power BI authentication and dataset Write permission for the ingestion identity."
         elif (
             status_code == HTTPStatus.NOT_FOUND
@@ -449,14 +461,14 @@ class PowerBiApiClient:
             # Admin APIs also list workspaces the identity is not a member of, and there the
             # history endpoint answers 404 for every model.
             self._refresh_history_reachable[group_id] = False
-            issue = RefreshHistoryIssue.WORKSPACE_UNREACHABLE
+            issue = RefreshReadIssue.WORKSPACE_UNREACHABLE
             advice = (
                 "Make the ingestion identity a member of the workspace with Write permission on its semantic "
                 "models: admin APIs list the workspace but do not grant access to its refresh history. "
                 "Skipping refresh history for the remaining models in this workspace."
             )
         elif status_code == HTTPStatus.UNSUPPORTED_MEDIA_TYPE:
-            issue = RefreshHistoryIssue.UNSUPPORTED
+            issue = RefreshReadIssue.UNSUPPORTED
             advice = "Power BI keeps no refresh history for a model that queries its source directly."
         elif status_code in (HTTPStatus.BAD_REQUEST, HTTPStatus.NOT_FOUND):
             advice = "Verify the model supports refresh history and is accessible in this workspace."
@@ -464,6 +476,54 @@ class PowerBiApiClient:
             issue=issue,
             detail=(
                 f"Could not read refresh history for Power BI dataset {dataset_id} in workspace {group_id} "
+                f"(HTTP {status_code}). {advice}"
+            ),
+        )
+
+    def fetch_dataset_refresh_schedule(self, group_id: str, dataset: Dataset) -> RefreshScheduleRead:
+        """Read the scheduled refresh of a model that imports its data, or the query cache refresh of one
+        that queries its source directly. Each kind has its own endpoint, and the workspace listing's
+        isRefreshable tells the kinds apart; without it no read is made.
+
+        A failed read is returned as an issue for the caller to report, not logged here.
+        """
+        if self._refresh_schedule_rate_limited or dataset.isRefreshable is None:
+            return RefreshScheduleRead()
+        endpoint = "refreshSchedule" if dataset.isRefreshable else "directQueryRefreshSchedule"
+        schedule_type = PowerBIRefreshSchedule if dataset.isRefreshable else PowerBIDirectQueryRefreshSchedule
+        try:
+            response = self._bounded_get(f"/myorg/groups/{group_id}/datasets/{dataset.id}/{endpoint}", retries=0)
+        except PowerBiApiError as exc:
+            return self._unread_refresh_schedule(group_id, dataset.id, exc.status_code)
+        except Exception as exc:  # pylint: disable=broad-except
+            return RefreshScheduleRead(
+                issue=RefreshReadIssue.UNAVAILABLE,
+                detail=(
+                    f"Could not read the refresh schedule of Power BI dataset {dataset.id} in workspace {group_id} "
+                    f"({type(exc).__name__}). Check Power BI API availability and try again."
+                ),
+            )
+        return RefreshScheduleRead(schedule=schedule_type.model_validate(response))
+
+    def _unread_refresh_schedule(self, group_id: str, dataset_id: str, status_code: int) -> RefreshScheduleRead:
+        """Classify a refused schedule read and record what it means for the rest of the run."""
+        issue = RefreshReadIssue.UNAVAILABLE
+        advice = "Check Power BI API availability and try again."
+        if status_code == HTTPStatus.TOO_MANY_REQUESTS:
+            self._refresh_schedule_rate_limited = True
+            issue = RefreshReadIssue.THROTTLED
+            advice = "Power BI throttled the request. Skipping remaining refresh schedule reads for this run."
+        elif status_code in (HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN):
+            issue = RefreshReadIssue.NO_PERMISSION
+            advice = "Verify Power BI authentication and the ingestion identity's access to the semantic model."
+        elif status_code in (HTTPStatus.BAD_REQUEST, HTTPStatus.NOT_FOUND, HTTPStatus.UNSUPPORTED_MEDIA_TYPE):
+            # Power BI answers these for a model without a schedule of the kind asked for, such as a Fabric item.
+            issue = RefreshReadIssue.UNSUPPORTED
+            advice = "Power BI keeps no refresh schedule of this kind for the model."
+        return RefreshScheduleRead(
+            issue=issue,
+            detail=(
+                f"Could not read the refresh schedule of Power BI dataset {dataset_id} in workspace {group_id} "
                 f"(HTTP {status_code}). {advice}"
             ),
         )

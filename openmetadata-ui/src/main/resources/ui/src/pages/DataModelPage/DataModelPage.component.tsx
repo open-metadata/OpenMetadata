@@ -402,8 +402,11 @@ const DataModelsPage = () => {
   }
 
   return (
+    // A model served from the query cache skips the skeleton, so without the key it would inherit
+    // the previous model's widget state, such as the widgets that model hid.
     <DataModelDetails
       dataModelData={dataModelData}
+      key={dataModelData.id}
       dataModelPermissions={dataModelPermissions}
       fetchDataModel={refetchDataModelDetails}
       handleFollowDataModel={handleFollowDataModel}

@@ -25,6 +25,7 @@ import TabsLabel from '../components/common/TabsLabel/TabsLabel.component';
 import { TabProps } from '../components/common/TabsLabel/TabsLabel.interface';
 import { GenericTab } from '../components/Customization/GenericTab/GenericTab';
 import { CommonWidgets } from '../components/DataAssets/CommonWidgets/CommonWidgets';
+import { RefreshScheduleCard } from '../components/discovery/dashboard/RefreshScheduleCard/RefreshScheduleCard';
 import { SourceType } from '../components/SearchedData/SearchedData.interface';
 import { CSMode } from '../enums/codemirror.enum';
 import { DetailPageWidgetKeys } from '../enums/CustomizeDetailPage.enum';
@@ -235,6 +236,9 @@ export const getDashboardDataModelWidgetsFromKey = (
 ) => {
   if (widgetConfig.i.startsWith(DetailPageWidgetKeys.DATA_MODEL)) {
     return <ModelTab />;
+  }
+  if (widgetConfig.i.startsWith(DetailPageWidgetKeys.REFRESH_SCHEDULE)) {
+    return <RefreshScheduleCard />;
   }
 
   return (

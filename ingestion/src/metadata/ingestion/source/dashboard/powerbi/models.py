@@ -15,7 +15,16 @@ PowerBI Models
 from datetime import datetime
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ModelWrapValidatorHandler,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
+from typing_extensions import Self
 
 
 class Tile(BaseModel):
@@ -251,6 +260,45 @@ class UpstreamDatamart(BaseModel):
     targetDatamartId: str | None = None  # noqa: N815
 
 
+class PowerBISchedule(BaseModel):
+    """Days, times and zone shared by both Power BI schedule kinds.
+
+    A payload this model cannot read becomes an instance flagged ``unreadable``: dropping it would cost the
+    admin scan its whole workspace, and reading it as absent would claim the model has no schedule.
+    """
+
+    days: list[str] | None = None
+    times: list[str] | None = None
+    localTimeZoneId: str | None = None  # noqa: N815
+    unreadable: bool = False
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _flag_unreadable(cls, data: object, handler: ModelWrapValidatorHandler[Self]) -> Self:
+        try:
+            return handler(data)
+        except ValidationError:
+            return cls.model_construct(unreadable=True)
+
+
+class PowerBIRefreshSchedule(PowerBISchedule):
+    """
+    Scheduled refresh of a model that imports its data
+    Definition: https://learn.microsoft.com/en-us/rest/api/power-bi/datasets/get-refresh-schedule-in-group#refreshschedule
+    """
+
+    enabled: bool | None = None
+
+
+class PowerBIDirectQueryRefreshSchedule(PowerBISchedule):
+    """
+    Query cache refresh of a model that queries its source directly
+    Definition: https://learn.microsoft.com/en-us/rest/api/power-bi/datasets/get-direct-query-refresh-schedule-in-group#directqueryrefreshschedule
+    """
+
+    frequency: int | None = None
+
+
 class Dataset(BaseModel):
     """
     PowerBI Dataset Model
@@ -269,6 +317,9 @@ class Dataset(BaseModel):
     relations: list[ArtifactRelation] | None = []
     isRefreshable: bool | None = None  # noqa: N815
     contentProviderType: str | None = None  # noqa: N815
+    # Only the admin scan carries these; the workspace listing has a separate endpoint per kind.
+    refreshSchedule: PowerBIRefreshSchedule | None = None  # noqa: N815
+    directQueryRefreshSchedule: PowerBIDirectQueryRefreshSchedule | None = None  # noqa: N815
 
     @property
     def keeps_refresh_history(self) -> bool:
