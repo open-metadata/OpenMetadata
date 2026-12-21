@@ -10,19 +10,10 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import {
-  AppModeAi,
-  AppModeClassic,
-  AppModeOmd,
-} from '@openmetadata/ui-core-components/icons';
-import brandClassBase from '../../utils/BrandData/BrandClassBase';
+import { AppModeOmd } from '@openmetadata/ui-core-components/icons';
 import { getAppModeIcons } from './AppModeSwitcher.utils';
 
 describe('getAppModeIcons', () => {
-  afterEach(() => {
-    jest.restoreAllMocks();
-  });
-
   it('returns the OpenMetadata mark for both modes from the brand class', () => {
     expect(getAppModeIcons()).toEqual({
       classic: AppModeOmd,
@@ -30,18 +21,22 @@ describe('getAppModeIcons', () => {
     });
   });
 
-  it('falls back to the Collate marks when a swapped-in brand class has no app-mode icons', () => {
-    jest
-      .spyOn(brandClassBase, 'getAppModeIcons')
-      .mockReturnValue(
-        undefined as unknown as ReturnType<
-          typeof brandClassBase.getAppModeIcons
-        >
-      );
+  it('falls back to the Collate marks when the swapped-in brand class has no getAppModeIcons', () => {
+    jest.isolateModules(() => {
+      jest.doMock('../../utils/BrandData/BrandClassBase', () => ({
+        __esModule: true,
+        default: {},
+      }));
+      const isolated: typeof import('./AppModeSwitcher.utils') =
+        jest.requireActual('./AppModeSwitcher.utils');
 
-    expect(getAppModeIcons()).toEqual({
-      classic: AppModeClassic,
-      ai: AppModeAi,
+      const icons: typeof import('@openmetadata/ui-core-components/icons') =
+        jest.requireActual('@openmetadata/ui-core-components/icons');
+
+      expect(isolated.getAppModeIcons()).toEqual({
+        classic: icons.AppModeClassic,
+        ai: icons.AppModeAi,
+      });
     });
   });
 });

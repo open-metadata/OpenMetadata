@@ -18,6 +18,7 @@ import brandClassBase from '../../utils/BrandData/BrandClassBase';
 
 // Collate swaps the whole BrandClassBase module for its own class, so the method
 // is absent there until it defines it; its own mark is the right fallback.
+// ADR:2026-12-21-app-mode-switcher-icons-are-a-brand-class-hook
 export const getAppModeIcons = () =>
   brandClassBase.getAppModeIcons?.() ?? {
     classic: AppModeClassic,

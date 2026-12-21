@@ -174,6 +174,16 @@ describe('AppModeSwitcher', () => {
     expect(screen.getByTestId('app-mode-option-ai')).toBeInTheDocument();
   });
 
+  it('shows the OpenMetadata mark on the classic-mode trigger', () => {
+    render(<AppModeSwitcher />);
+
+    expect(
+      screen
+        .getByTestId('app-mode-trigger-icon-classic')
+        .querySelector('[id^="app-mode-omd"]')
+    ).toBeInTheDocument();
+  });
+
   it('shows the OpenMetadata mark, not the Collate one, on the trigger and both options', () => {
     currentMode = 'ai';
     render(<AppModeSwitcher />);
