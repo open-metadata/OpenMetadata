@@ -202,11 +202,6 @@
       "count": 1
     }
   },
-  "playwright/e2e/Pages/Domains.spec.ts": {
-    "om-playwright/justified-rule-disable": {
-      "count": 1
-    }
-  },
   "playwright/e2e/Pages/Entity.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 2
