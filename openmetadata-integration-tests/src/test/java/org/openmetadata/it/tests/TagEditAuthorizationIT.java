@@ -426,6 +426,18 @@ public class TagEditAuthorizationIT {
         List.of(guard.confidential().getFullyQualifiedName()), columnTagsByName(table).get("a"));
   }
 
+  /** A re-typed column sent without tags keeps the ones it had, so changing its type is allowed. */
+  @Test
+  void test_putRetypingAGuardedColumnWithoutItsTagsKeepsThem(TestNamespace ns) {
+    Guard guard = guard(ns);
+    Table table = twoColumnTable(ns, guard, "putRetypeKeep");
+
+    putColumns(guard, table, column("a", ColumnDataType.BIGINT), column("b", ColumnDataType.INT));
+
+    assertEquals(
+        List.of(guard.confidential().getFullyQualifiedName()), columnTagsByName(table).get("a"));
+  }
+
   @Test
   void test_dataModelCannotAddAGuardedTag(TestNamespace ns) {
     Guard guard = guard(ns);
@@ -459,9 +471,13 @@ public class TagEditAuthorizationIT {
     CsvImportResult result =
         importRecursive(guard, table, Map.of("description", "after"), Map.of("tags", ""), false);
 
-    assertTrue(result.getStatus() != ApiStatus.SUCCESS, result.getImportResultsCsv());
+    // The schema holds only this table: its row and both column rows, written with it, all fail.
+    assertEquals(ApiStatus.FAILURE, result.getStatus(), result.getImportResultsCsv());
+    assertEquals(3, result.getNumberOfRowsFailed(), result.getImportResultsCsv());
     assertEquals(
         List.of(guard.confidential().getFullyQualifiedName()), columnTagsByName(table).get("a"));
+    assertEquals(
+        "before", SdkClients.adminClient().tables().get(table.getId().toString()).getDescription());
   }
 
   /** A dry run of a column row reports the refusal the import would make. */
@@ -472,7 +488,9 @@ public class TagEditAuthorizationIT {
 
     CsvImportResult result = importRecursive(guard, table, Map.of(), Map.of("tags", ""), true);
 
-    assertTrue(result.getStatus() != ApiStatus.SUCCESS, result.getImportResultsCsv());
+    assertEquals(ApiStatus.PARTIAL_SUCCESS, result.getStatus(), result.getImportResultsCsv());
+    // A table's column rows are one patch, so both fail with it.
+    assertEquals(2, result.getNumberOfRowsFailed(), result.getImportResultsCsv());
   }
 
   // ---------------------------------------------------------------------------------------------

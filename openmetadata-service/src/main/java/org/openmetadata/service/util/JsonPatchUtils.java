@@ -36,6 +36,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.function.Predicate;
 import java.util.stream.Stream;
 import lombok.extern.slf4j.Slf4j;
 import org.openmetadata.schema.EntityInterface;
@@ -75,6 +76,10 @@ public class JsonPatchUtils {
   private static final String NAME_KEY = "@";
   private static final String DATA_TYPE_FIELD = "dataType";
   private static final String ARRAY_DATA_TYPE_FIELD = "arrayDataType";
+  // Updaters that give a re-added object its old labels when the write sends it none: columns
+  // (EntityRepository.updateColumns) and search index fields.
+  private static final String COLUMNS_SEGMENT = "/columns/";
+  private static final String SEARCH_INDEX_FIELDS = "/fields/";
   private static final String EXTENSION_POINTER = ROOT_POINTER + Entity.FIELD_EXTENSION;
   private static final Set<String> CHANGE_DESCRIPTIONS =
       Set.of("changeDescription", "incrementalChangeDescription");
@@ -438,8 +443,9 @@ public class JsonPatchUtils {
   /**
    * The labels a write adds to {@code original} or removes from it, matched by tag and source at
    * the object that carries them, as the updater matches them: a nested object such as a column by
-   * its name, and one whose type changes as dropped and re-added. DERIVED labels are never stored,
-   * so neither side counts them. See
+   * its name, and one whose type changes as dropped and re-added (a column or search index field
+   * sent without labels keeps its old ones). DERIVED labels are never stored, so neither side counts
+   * them. See
    * ADR:2026-12-21-tag-conditions-on-a-write-see-the-labels-it-changes.
    */
   public static List<TagLabel> changedLabels(
@@ -448,6 +454,9 @@ public class JsonPatchUtils {
     LabelWalk after = walk(JsonUtils.pojoToJsonNode(updated));
     Map<StoredLabel, JsonNode> beforeLabels = storedLabels(before);
     Map<StoredLabel, JsonNode> afterLabels = storedLabels(after);
+    Set<String> labelled = new HashSet<>();
+    after.tags().forEach(located -> labelled.add(located.owner()));
+    Predicate<String> replacedCarrier = owner -> isReplacedCarrier(owner, before, after, labelled);
     Stream<JsonNode> added =
         afterLabels.entrySet().stream()
             .filter(entry -> !beforeLabels.containsKey(entry.getKey()))
@@ -457,7 +466,7 @@ public class JsonPatchUtils {
             .filter(
                 entry ->
                     !afterLabels.containsKey(entry.getKey())
-                        && isRemoved(entry.getKey(), before, after, afterLabels.keySet(), stored))
+                        && isRemoved(entry.getKey(), replacedCarrier, afterLabels.keySet(), stored))
             .map(Map.Entry::getValue);
     return Stream.concat(added, removed)
         .map(JsonPatchUtils::tagLabel)
@@ -480,17 +489,13 @@ public class JsonPatchUtils {
     return labels;
   }
 
-  // The updater drops an object the write leaves out or re-types, and its labels with it.
   private static boolean isRemoved(
       StoredLabel storedLabel,
-      LabelWalk before,
-      LabelWalk after,
+      Predicate<String> replacedCarrier,
       Set<StoredLabel> sent,
       StoredLabels stored) {
     String owner = storedLabel.owner();
-    boolean replacedCarrier =
-        !Objects.equals(before.carriers().get(owner), after.carriers().get(owner));
-    return replacedCarrier
+    return replacedCarrier.test(owner)
         || switch (stored) {
           case REPLACED -> true;
           case MERGED -> false;
@@ -501,6 +506,20 @@ public class JsonPatchUtils {
                       label.owner().equals(owner)
                           && Objects.equals(rootOf(label.tagFqn()), rootOf(storedLabel.tagFqn())));
         };
+  }
+
+  // The updater drops an object the write leaves out, and re-adds one it re-types: with the labels
+  // the write sends it, or its old ones where its updater carries them forward.
+  private static boolean isReplacedCarrier(
+      String owner, LabelWalk before, LabelWalk after, Set<String> labelled) {
+    String afterType = after.carriers().get(owner);
+    boolean retyped = afterType != null && !afterType.equals(before.carriers().get(owner));
+    boolean keptForward = retyped && carriesLabelsForward(owner) && !labelled.contains(owner);
+    return afterType == null || (retyped && !keptForward);
+  }
+
+  private static boolean carriesLabelsForward(String owner) {
+    return owner.contains(COLUMNS_SEGMENT) || owner.startsWith(SEARCH_INDEX_FIELDS);
   }
 
   private static String rootOf(String tagFqn) {

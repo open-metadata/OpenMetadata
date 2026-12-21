@@ -11530,7 +11530,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
               List.of(storedEntity(stored, originals.get(row).getId())),
               List.of(updates.get(row)),
               actor);
-        } catch (AuthorizationException e) {
+        } catch (AuthorizationException | EntityNotFoundException e) {
           refused.put(row, e.getMessage());
         }
       }

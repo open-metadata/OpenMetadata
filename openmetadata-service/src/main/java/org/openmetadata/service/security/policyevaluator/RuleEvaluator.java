@@ -556,7 +556,8 @@ public class RuleEvaluator {
       description =
           "Returns true if the write being authorized adds or removes a tag of any of the given "
               + "classifications, including tags created in them later. Tags that a parent or a "
-              + "glossary term implies are not counted. False for reads and for writes that "
+              + "glossary term implies are not counted, nor is certification, which is stored "
+              + "apart from tags (guard it with EditCertification). False for reads and for writes that "
               + "change no tags. The changed tags are known only once the write is built, so use "
               + "it in a Deny rule on the operation that edits those tags (EditTags; EditTier "
               + "for Tier): an Allow rule with it grants nothing.",

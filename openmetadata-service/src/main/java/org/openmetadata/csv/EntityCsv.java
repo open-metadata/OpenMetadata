@@ -210,6 +210,8 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     CSVRecord csvRecord;
     String entityType;
     boolean isCreate;
+    // Column rows written with this table row; they are counted as passed when queued.
+    final List<CSVRecord> columnRecords = new ArrayList<>();
 
     PendingEntityOperation(
         EntityInterface<?> entity,
@@ -2011,7 +2013,8 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       // A row entity carries a fresh id until the write aligns it; compare it as the same asset.
       entity.setId(original.getId());
       staged = repository.admit(hydrated, entity, actor, Edit.importRow());
-    } else if (original != null && Boolean.TRUE.equals(importResult.getDryRun())) {
+    }
+    if (staged.isEmpty() && original != null && Boolean.TRUE.equals(importResult.getDryRun())) {
       // A dry run stores nothing, so the checks the batched write makes run here.
       repository.authorizeImportedRow(original, entity, actor);
     }
@@ -2131,7 +2134,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         }
       }
 
-      failRefusedUpdates(repository, originals, toUpdate, updateOps);
+      failRefusedUpdates(repository, ops, originals, toUpdate, updateOps);
       try {
         // Batch create
         if (!toCreate.isEmpty()) {
@@ -2694,6 +2697,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         if (processRecord) {
           pendingCsvResults.put(csvRecord, ENTITY_UPDATED);
           importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() + 1);
+          queuedOperation(tableFQN).ifPresent(op -> op.columnRecords.add(csvRecord));
         }
         return;
       }
@@ -2867,8 +2871,10 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
    * as PUTs, which keep tags the import removes.
    */
   @SuppressWarnings({"unchecked", "rawtypes"})
+  // A refused row leaves the batch and its fallback, and fails with the column rows queued with it.
   private void failRefusedUpdates(
       EntityRepository repository,
+      List<PendingEntityOperation> ops,
       List<EntityInterface<?>> originals,
       List<EntityInterface<?>> toUpdate,
       List<PendingEntityOperation> updateOps) {
@@ -2880,12 +2886,30 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     if (refused != null && !refused.isEmpty()) {
       for (int row = toUpdate.size() - 1; row >= 0; row--) {
         if (refused.containsKey(row)) {
-          pendingCsvResults.put(updateOps.get(row).csvRecord, refused.get(row));
+          final PendingEntityOperation op = updateOps.get(row);
+          pendingCsvResults.put(op.csvRecord, refused.get(row));
           importResult.withNumberOfRowsFailed(importResult.getNumberOfRowsFailed() + 1);
+          failPassedRows(op.columnRecords, refused.get(row));
+          ops.remove(op);
           originals.remove(row);
           toUpdate.remove(row);
         }
       }
+    }
+  }
+
+  private Optional<PendingEntityOperation> queuedOperation(String fullyQualifiedName) {
+    return pendingEntityOperations.stream()
+        .filter(op -> fullyQualifiedName.equals(op.entity.getFullyQualifiedName()))
+        .findFirst();
+  }
+
+  // Rows already counted as passed, failed after all.
+  private void failPassedRows(List<CSVRecord> records, String message) {
+    for (CSVRecord record : records) {
+      pendingCsvResults.put(record, message);
+      importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() - 1);
+      importResult.withNumberOfRowsFailed(importResult.getNumberOfRowsFailed() + 1);
     }
   }
 
@@ -2898,11 +2922,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
 
   // The column rows of one table were counted as passed when queued; a failed patch fails them all
   private void failTableRows(TableUpdateContext context, String message) {
-    for (CSVRecord record : context.csvRecords) {
-      pendingCsvResults.put(record, message);
-      importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() - 1);
-      importResult.withNumberOfRowsFailed(importResult.getNumberOfRowsFailed() + 1);
-    }
+    failPassedRows(context.csvRecords, message);
     importResult.setStatus(ApiStatus.PARTIAL_SUCCESS);
   }
 

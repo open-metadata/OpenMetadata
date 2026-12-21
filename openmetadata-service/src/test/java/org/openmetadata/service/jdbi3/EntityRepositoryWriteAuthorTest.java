@@ -13,12 +13,22 @@
 
 package org.openmetadata.service.jdbi3;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.doReturn;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.service.Entity;
@@ -44,6 +54,26 @@ class EntityRepositoryWriteAuthorTest {
     assertTrue(adminAnswersWhenStoredAs(new User().withName(ADMIN)));
     assertFalse(adminAnswersWhenStoredAs(new User().withName(ADMIN).withIsAdmin(true)));
     assertFalse(adminAnswersWhenStoredAs(null));
+  }
+
+  /** A row whose entity was deleted while the import ran is refused alone, not the whole batch. */
+  @Test
+  void anImportedRowWhoseEntityIsGoneIsRefusedAlone() throws ReflectiveOperationException {
+    final TableRepository repository = mock(TableRepository.class, CALLS_REAL_METHODS);
+    final var supportsTags = EntityRepository.class.getDeclaredField("supportsTags");
+    supportsTags.setAccessible(true);
+    supportsTags.set(repository, true);
+    doReturn(List.of()).when(repository).get(any(), anyList(), any(), any());
+    final Table original = new Table().withId(UUID.randomUUID()).withName("gone");
+
+    assertEquals(
+        Set.of(0),
+        repository
+            .refusedImportedTagRows(
+                List.of(original),
+                List.of(new Table().withName("gone")),
+                ChangeActor.recorded("alice", null))
+            .keySet());
   }
 
   private static boolean adminAnswersWhenStoredAs(final User account) {

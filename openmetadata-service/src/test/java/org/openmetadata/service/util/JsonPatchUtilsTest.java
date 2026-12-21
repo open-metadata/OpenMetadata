@@ -30,6 +30,7 @@ import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.entity.data.GlossaryTerm;
+import org.openmetadata.schema.entity.data.SearchIndex;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.data.Topic;
 import org.openmetadata.schema.entity.events.EventSubscription;
@@ -38,10 +39,15 @@ import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.ColumnDataType;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.Field;
 import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.schema.type.FieldDataType;
 import org.openmetadata.schema.type.GlossaryTermProperty;
 import org.openmetadata.schema.type.GlossaryTermPropertyDatatype;
+import org.openmetadata.schema.type.MessageSchema;
 import org.openmetadata.schema.type.MetadataOperation;
+import org.openmetadata.schema.type.SearchIndexDataType;
+import org.openmetadata.schema.type.SearchIndexField;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
@@ -193,6 +199,58 @@ class JsonPatchUtilsTest {
     updated.setColumns(listOf(new Column().withName("column2")));
 
     assertEquals(Set.of("PII.Sensitive"), changedFqns(updated, JsonPatchUtils.StoredLabels.MERGED));
+  }
+
+  /** The updater carries a re-added column's labels forward when the write sends it none. */
+  @Test
+  void changedLabelsOfAPutKeepTheLabelsOfARetypedColumnSentWithout() {
+    originalTable.getColumns().getFirst().setTags(listOf(classificationLabel("PII.Sensitive")));
+    Table updated = JsonUtils.deepCopy(originalTable, Table.class);
+    updated.getColumns().getFirst().withDataType(ColumnDataType.BIGINT).setTags(null);
+
+    assertEquals(Set.of(), changedFqns(updated, JsonPatchUtils.StoredLabels.MERGED));
+  }
+
+  @Test
+  void changedLabelsOfAPutKeepTheLabelsOfARetypedSearchIndexFieldSentWithout() {
+    SearchIndex original =
+        new SearchIndex()
+            .withFields(
+                listOf(
+                    new SearchIndexField()
+                        .withName("f")
+                        .withDataType(SearchIndexDataType.TEXT)
+                        .withTags(listOf(classificationLabel("PII.Sensitive")))));
+    SearchIndex updated = JsonUtils.deepCopy(original, SearchIndex.class);
+    updated.getFields().getFirst().withDataType(SearchIndexDataType.NUMBER).setTags(null);
+
+    assertEquals(
+        List.of(),
+        JsonPatchUtils.changedLabels(original, updated, JsonPatchUtils.StoredLabels.MERGED));
+  }
+
+  /** A topic's re-added schema field does not carry its labels forward, so they are removed. */
+  @Test
+  void changedLabelsOfAPutReportTheLabelsOfARetypedTopicFieldSentWithout() {
+    Topic original =
+        new Topic()
+            .withMessageSchema(
+                new MessageSchema()
+                    .withSchemaFields(
+                        listOf(
+                            new Field()
+                                .withName("f")
+                                .withDataType(FieldDataType.INT)
+                                .withTags(listOf(classificationLabel("PII.Sensitive"))))));
+    Topic updated = JsonUtils.deepCopy(original, Topic.class);
+    updated.getMessageSchema().getSchemaFields().getFirst().withDataType(FieldDataType.LONG);
+    updated.getMessageSchema().getSchemaFields().getFirst().setTags(null);
+
+    assertEquals(
+        Set.of("PII.Sensitive"),
+        JsonPatchUtils.changedLabels(original, updated, JsonPatchUtils.StoredLabels.MERGED).stream()
+            .map(TagLabel::getTagFQN)
+            .collect(Collectors.toSet()));
   }
 
   /** A CSV import replaces the entity's own labels and keeps those of its columns. */
