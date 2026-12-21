@@ -19,11 +19,9 @@ import {
   Typography,
 } from '@openmetadata/ui-core-components';
 import {
-  AlertCircle,
   Calendar,
   Clock,
   Columns03,
-  InfoCircle,
   Key01,
   Stars01,
   Tag01,
@@ -43,12 +41,12 @@ import { getFrontEndFormat } from '../../../../../utils/FeedUtilsPure';
 import { ActivityChange, formatInboxDate } from '../inbox.utils';
 import {
   TaskDetailCallout,
-  TaskDetailCalloutTone,
   TaskDetailRow,
   TaskDetailRowIcon,
   TaskDetailRowValue,
 } from '../taskDetail.types';
 import ActivityChangePanel from './ActivityChangePanel';
+import { CALLOUT_TONE_ICON } from './TaskDetailSummary.constants';
 import TaskDetailListValue from './TaskDetailListValue';
 
 export interface TaskDetailSummaryProps {
@@ -68,14 +66,6 @@ const ROW_ICON: Record<TaskDetailRowIcon, typeof User01> = {
   tag: Tag01,
   type: Type01,
   user: User01,
-};
-
-const CALLOUT_TONE_ICON: Record<
-  TaskDetailCalloutTone,
-  { Icon: typeof User01; className: string }
-> = {
-  neutral: { Icon: InfoCircle, className: 'tw:text-fg-quaternary' },
-  error: { Icon: AlertCircle, className: 'tw:text-fg-error-secondary' },
 };
 
 // Past this many, a row's people collapse into "+N".

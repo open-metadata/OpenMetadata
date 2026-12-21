@@ -153,8 +153,8 @@ describe('TaskDetailSummary', () => {
   });
 
   it.each([
-    [undefined, 'tw:text-fg-quaternary', 'tw:text-fg-error-secondary'],
-    ['error', 'tw:text-fg-error-secondary', 'tw:text-fg-quaternary'],
+    [undefined, 'tw:text-fg-tertiary', 'tw:text-fg-error-secondary'],
+    ['error', 'tw:text-fg-error-secondary', 'tw:text-fg-tertiary'],
   ] as const)(
     'heads a %s-toned callout with an icon coloured %s and its label',
     (tone, colour, otherColour) => {
