@@ -152,6 +152,19 @@ def lineage_source():
         yield source
 
 
+class FakeResult:
+    """A query result: iterable, or read in one call with `fetchall` as the native lineage read is"""
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __iter__(self):
+        return iter(self._rows)
+
+    def fetchall(self):
+        return list(self._rows)
+
+
 def rows_of_read(sql, rows):
     """The rows a native lineage read returns, narrowed to the catalog or paths it scopes"""
     catalog = re.search(r"target_table_catalog = '([^']*)'", sql)
@@ -183,12 +196,12 @@ def stub_rows(lineage_source, rows=(), external_rows=(), probe_error=None):
         if "WHERE 1=0" in sql:
             if probe_error:
                 raise probe_error
-            return []
+            return FakeResult([])
         if "information_schema.tables" in sql:
-            return external_rows
+            return FakeResult(external_rows)
         if "system.access.table_lineage" in sql:
-            return rows_of_read(sql, rows)
-        return []
+            return FakeResult(rows_of_read(sql, rows))
+        return FakeResult([])
 
     mock_conn = MagicMock()
     mock_conn.execute.side_effect = execute
@@ -1284,7 +1297,7 @@ def drop_read_of(lineage_source, catalog, after_rows, error):
 
     def execute(statement, *args, **kwargs):
         rows = answer(statement, *args, **kwargs)
-        return dropped(list(rows)) if native_lineage_target_in_catalog(catalog) in str(statement) else rows
+        return FakeResult(dropped(list(rows))) if native_lineage_target_in_catalog(catalog) in str(statement) else rows
 
     conn.execute.side_effect = execute
 
@@ -1303,7 +1316,7 @@ def expire_read_when_left_unread(lineage_source):
 
     def execute(statement, *args, **kwargs):
         rows = answer(statement, *args, **kwargs)
-        return expiring(list(rows), lookups.call_count) if native_reads([str(statement)]) else rows
+        return FakeResult(expiring(list(rows), lookups.call_count)) if native_reads([str(statement)]) else rows
 
     conn.execute.side_effect = execute
 

@@ -48,8 +48,11 @@ no lineage, night after night.
 **v2 2026-12-16 — each catalog's read is fetched in full before any lookup (#39975).** Reading per
 catalog was not enough: a catalog with thousands of targets still streamed its read while every
 target was looked up and sent, and Databricks dropped it, so every target after the drop lost its
-lineage on every run. The connector now reads a catalog's rows in full, releases the connection,
-then looks up and emits. The consequence above that a single catalog can still be dropped no longer
+lineage on every run. The connector now reads a catalog's rows in full with `fetchall`, releases
+the connection, then looks up and emits. Measured on a test workspace, an unread result survived
+15 minutes idle and was dropped at 30. Iterating the result is not a full read: SQLAlchemy then
+fetches one row per call, which read 50k rows in 11s against `fetchall`'s 2s, and a 500k-row read
+spent over 30 minutes converting rows on the client until the result was dropped mid-read. The consequence above that a single catalog can still be dropped no longer
 holds; a read now fails only if the query itself does, and then the catalog emits nothing rather
 than the targets before the drop.
 

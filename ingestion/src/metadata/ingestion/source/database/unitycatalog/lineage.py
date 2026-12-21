@@ -315,8 +315,10 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
 
         The read is fetched in full before any edge is emitted: emitting looks every
         target up and sends its edges to OpenMetadata, which takes hours for a catalog
-        with thousands of targets, and Databricks drops a result left unread that long
-        (`RESOURCE_DOES_NOT_EXIST: Command ... does not exist`).
+        with thousands of targets, and Databricks drops a result left unread for about
+        half an hour (`RESOURCE_DOES_NOT_EXIST: Command ... does not exist`). It is
+        fetched with `fetchall`, not by iterating: iterating fetches one row per call,
+        which on a large read is itself slow enough for the result to be dropped.
         ADR:2026-12-02-unity-catalog-lineage-is-a-lineage-source-read-per-catalog
 
         The rows are ordered by target, so a target's edges are complete as soon as the
@@ -336,7 +338,7 @@ class UnitycatalogLineageSource(DatabaseLineageSource):
 
         try:
             with self.engine.connect() as conn:
-                rows = list(conn.execute(text(query)))
+                rows = conn.execute(text(query)).fetchall()
 
             for row in rows:
                 row_target = (row.target_table_full_name, row.target_path)
