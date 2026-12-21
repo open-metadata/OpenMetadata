@@ -107,6 +107,7 @@ import org.openmetadata.service.util.EntityFieldPath;
 import org.openmetadata.service.util.EntityFieldUtils;
 import org.openmetadata.service.util.FieldPathUtils;
 import org.openmetadata.service.util.FieldProperty;
+import org.openmetadata.service.util.PostCommitActionQueue;
 import org.openmetadata.service.util.RestUtil.PatchResponse;
 
 /**
@@ -279,9 +280,9 @@ public class TaskWorkflowHandler {
     if (OntologyApprovalWorkflow.isReview(task)) {
       resolved =
           serializeOntologyReview(
-              task.getId(), () -> resolveTaskInScope(refreshOntologyReviewTask(task), request));
+              task.getId(), () -> resolveTaskInUnit(refreshOntologyReviewTask(task), request));
     } else {
-      resolved = resolveTaskInScope(task, request);
+      resolved = resolveTaskInUnit(task, request);
     }
     return resolved;
   }
@@ -389,25 +390,22 @@ public class TaskWorkflowHandler {
     return current == null ? task : current;
   }
 
-  private Task resolveTaskInScope(final Task task, final ResolutionRequest request) {
-    // Taken before the row locks, as its other holders do, until they move to WorkflowUnit too.
-    try (TaskResolutionScope ignored = TaskResolutionScope.open(task.getId())) {
-      return WorkflowUnit.forTask(task)
-          .requireUndecided(
-              locked ->
-                  resolveInScope(
-                      locked,
-                      request.transitionId(),
-                      request.requestedResolutionType(),
-                      request.newValue(),
-                      request.resolvedPayload(),
-                      request.comment(),
-                      request.user(),
-                      request.review()));
-    }
+  private Task resolveTaskInUnit(final Task task, final ResolutionRequest request) {
+    return WorkflowUnit.forTask(task)
+        .requireUndecided(
+            locked ->
+                resolveLocked(
+                    locked,
+                    request.transitionId(),
+                    request.requestedResolutionType(),
+                    request.newValue(),
+                    request.resolvedPayload(),
+                    request.comment(),
+                    request.user(),
+                    request.review()));
   }
 
-  private Task resolveInScope(
+  private Task resolveLocked(
       Task task,
       String transitionId,
       TaskResolutionType requestedResolutionType,
@@ -803,33 +801,18 @@ public class TaskWorkflowHandler {
 
   private Task persistWorkflowAssignees(
       TaskRepository taskRepository, Task task, List<EntityReference> assignees, String user) {
-    try {
-      Task currentTask = taskRepository.get(null, task.getId(), taskRepository.getFields("*"));
-      Task updatedTask = JsonUtils.deepCopy(currentTask, Task.class);
-      updatedTask.setAssignees(assignees);
-      updatedTask.setUpdatedBy(user);
-      updatedTask.setUpdatedAt(System.currentTimeMillis());
-
-      return taskRepository.update(null, currentTask, updatedTask, user).getEntity();
-    } catch (Exception e) {
-      LOG.warn(
-          "[TaskWorkflowHandler] Failed to persist assignees for workflow task '{}': {}",
-          task.getId(),
-          e.getMessage());
-      return task;
-    }
+    Task currentTask = taskRepository.get(null, task.getId(), taskRepository.getFields("*"));
+    Task updatedTask = JsonUtils.deepCopy(currentTask, Task.class);
+    updatedTask.setAssignees(assignees);
+    updatedTask.setUpdatedBy(user);
+    updatedTask.setUpdatedAt(System.currentTimeMillis());
+    return taskRepository.update(null, currentTask, updatedTask, user).getEntity();
   }
 
   private void captureApprover(TaskRepository taskRepository, UUID taskId, String user) {
-    try {
-      EntityReference approver =
-          Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED);
-      taskRepository.persistApprover(taskId, approver, user);
-    } catch (Exception e) {
-      // Pass the exception so SLF4J appends the full stack trace — losing it makes
-      // production approver-capture failures effectively undiagnosable.
-      LOG.warn("[TaskWorkflowHandler] Failed to capture approver for task '{}'", taskId, e);
-    }
+    EntityReference approver =
+        Entity.getEntityReferenceByName(Entity.USER, user, Include.NON_DELETED);
+    taskRepository.persistApprover(taskId, approver, user);
   }
 
   /**
@@ -950,18 +933,11 @@ public class TaskWorkflowHandler {
       return;
     }
 
-    try {
-      TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
-      task.setPayload(mergeResolutionPayload(task, resolvedPayload, newValue));
-      task.setUpdatedBy(user);
-      task.setUpdatedAt(System.currentTimeMillis());
-      taskRepository.createOrUpdate(null, task, user);
-    } catch (Exception e) {
-      LOG.warn(
-          "[TaskWorkflowHandler] Failed to persist edited payload for workflow task '{}': {}",
-          task.getId(),
-          e.getMessage());
-    }
+    TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    task.setPayload(mergeResolutionPayload(task, resolvedPayload, newValue));
+    task.setUpdatedBy(user);
+    task.setUpdatedAt(System.currentTimeMillis());
+    taskRepository.createOrUpdate(null, task, user);
   }
 
   private Optional<String> resolutionCommentOrEmpty(
@@ -980,11 +956,17 @@ public class TaskWorkflowHandler {
   /**
    * Add the resolution's comment to the task as the resolver. The comment holds the text decided
    * before the change: the constraint a table constraint approval adds, or that the table already
-   * has, or the value an approval of another type carries. It is posted after the change returns
-   * and before the task is resolved, so a change that throws leaves no comment. A comment that
-   * cannot be written never fails a resolution that was applied.
+   * has, or the value an approval of another type carries. It is posted once the resolution
+   * commits, so a resolution that fails leaves no comment, and a comment that cannot be written
+   * never fails a resolution that was applied.
    */
   private void postResolutionComment(
+      Task task, TaskRepository taskRepository, Optional<String> commentMessage, String user) {
+    PostCommitActionQueue.runOrDefer(
+        () -> addResolutionComment(task, taskRepository, commentMessage, user));
+  }
+
+  private void addResolutionComment(
       Task task, TaskRepository taskRepository, Optional<String> commentMessage, String user) {
     try {
       if (commentMessage.isPresent()) {
@@ -1093,44 +1075,33 @@ public class TaskWorkflowHandler {
       return;
     }
 
-    try {
-      EntityInterface<?> entity = Entity.getEntity(aboutRef, "*", Include.ALL);
-      EntityRepository<?> repository = Entity.getEntityRepository(aboutRef.getType());
+    EntityInterface<?> entity = Entity.getEntity(aboutRef, "*", Include.ALL);
+    EntityRepository<?> repository = Entity.getEntityRepository(aboutRef.getType());
 
-      // No task form changes what approving a table constraint does: it adds the constraint and
-      // nothing else, and rejecting it writes nothing, whatever handler and actions the form names.
-      if (TableConstraintSuggestion.isKeyRestricted(task)) {
-        if (approved) {
-          applySuggestion(task, effectivePayload, entity, repository, user);
-        }
-        return;
+    // No task form changes what approving a table constraint does: it adds the constraint and
+    // nothing else, and rejecting it writes nothing, whatever handler and actions the form names.
+    if (TableConstraintSuggestion.isKeyRestricted(task)) {
+      if (approved) {
+        applySuggestion(task, effectivePayload, entity, repository, user);
+      }
+      return;
+    }
+
+    List<TaskExecutionAction> actions =
+        approved ? executionPlan.approveActions() : executionPlan.rejectActions();
+    if (actions == null || actions.isEmpty()) {
+      if (approved && binding.handlerType() == TaskFormExecutionResolver.HandlerType.SUGGESTION) {
+        applySuggestion(task, effectivePayload, entity, repository, user);
+      } else {
+        LOG.debug("No entity changes configured for task type: {}", taskType);
       }
 
-      List<TaskExecutionAction> actions =
-          approved ? executionPlan.approveActions() : executionPlan.rejectActions();
-      if (actions == null || actions.isEmpty()) {
-        if (approved && binding.handlerType() == TaskFormExecutionResolver.HandlerType.SUGGESTION) {
-          applySuggestion(task, effectivePayload, entity, repository, user);
-        } else {
-          LOG.debug("No entity changes configured for task type: {}", taskType);
-        }
+      return;
+    }
 
-        return;
-      }
-
-      executeConfiguredActions(actions, task, entity, repository, user, effectivePayload, newValue);
-      if (approved && taskType == TaskEntityType.StatusUpdate) {
-        LifecycleRestart.afterApprovedRequest(
-            aboutRef, StatusUpdateTasks.requestedStage(task), user);
-      }
-    } catch (Exception e) {
-      LOG.error(
-          "[TaskWorkflowHandler] Failed to apply entity changes for task '{}'", task.getId(), e);
-      if (TableConstraintSuggestion.isKeyRestricted(task)
-          || StatusUpdateTasks.isMoveStillPending(task)) {
-        // The task stays open: approving it must not report a change that was not applied.
-        throw e;
-      }
+    executeConfiguredActions(actions, task, entity, repository, user, effectivePayload, newValue);
+    if (approved && taskType == TaskEntityType.StatusUpdate) {
+      LifecycleRestart.afterApprovedRequest(aboutRef, StatusUpdateTasks.requestedStage(task), user);
     }
   }
 
@@ -1586,11 +1557,6 @@ public class TaskWorkflowHandler {
           task.getId(),
           e.getMessage(),
           e);
-      if (StatusUpdateTasks.isMoveStillPending(task)) {
-        // The stage move is the entire resolution: approving it must not report a move that
-        // was not applied.
-        throw e;
-      }
     }
   }
 

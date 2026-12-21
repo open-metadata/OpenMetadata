@@ -36,6 +36,7 @@ final class RecordingRows implements WorkflowRows {
   final List<String> statements = new ArrayList<>();
   final Map<UUID, Task> tasks = new HashMap<>();
   final Map<UUID, EntityReference> subjects = new HashMap<>();
+  final Set<String> existingSubjects = new HashSet<>();
   RuntimeException refusal;
 
   /** A unit whose held rows behave as the real one's, without a database. */
@@ -52,6 +53,12 @@ final class RecordingRows implements WorkflowRows {
   @Override
   public void lockSubjects(String type, List<String> ids) {
     statements.add("lock " + type + " " + ids);
+  }
+
+  @Override
+  public List<String> lockExistingSubjects(List<String> ids) {
+    statements.add("lock existing " + ids);
+    return ids.stream().filter(existingSubjects::contains).toList();
   }
 
   @Override

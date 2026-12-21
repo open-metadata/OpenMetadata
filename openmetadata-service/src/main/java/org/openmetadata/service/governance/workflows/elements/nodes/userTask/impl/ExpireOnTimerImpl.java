@@ -2,7 +2,10 @@ package org.openmetadata.service.governance.workflows.elements.nodes.userTask.im
 
 import static org.openmetadata.service.governance.workflows.Workflow.RESULT_VARIABLE;
 
+import java.util.Optional;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.Supplier;
 import lombok.extern.slf4j.Slf4j;
 import org.flowable.common.engine.api.delegate.Expression;
 import org.flowable.engine.delegate.DelegateExecution;
@@ -31,7 +34,9 @@ import org.openmetadata.service.jdbi3.TaskRepository;
  * job, and (b) the rare race where a user resolves the task via the API in the same window the
  * timer-job acquisition loop picks up the boundary timer — without the guard the delegate would
  * overwrite a Completed/Approved/Revoked task with Expired and fire {@code postUpdate} hooks a
- * second time. Both are handled by early returns that log + continue the BPMN flow.
+ * second time. The first logs and continues the BPMN flow. For the second the task is locked after
+ * its subject and read again, and a task decided meanwhile keeps its decision. Any other failure of
+ * the close fails the timer job, so the engine retries it.
  */
 @Slf4j
 public class ExpireOnTimerImpl implements JavaDelegate {
@@ -39,6 +44,18 @@ public class ExpireOnTimerImpl implements JavaDelegate {
   private Expression transitionIdExpr;
   // Optional — null when the workflow leaves closeAsResolution unset.
   private Expression resolutionTypeExpr;
+  private final Function<UUID, WorkflowUnit.TaskUnit> taskUnits;
+  private final Supplier<TaskRepository> taskRepository;
+
+  public ExpireOnTimerImpl() {
+    this(WorkflowUnit::forTask, () -> (TaskRepository) Entity.getEntityRepository(Entity.TASK));
+  }
+
+  ExpireOnTimerImpl(
+      Function<UUID, WorkflowUnit.TaskUnit> taskUnits, Supplier<TaskRepository> taskRepository) {
+    this.taskUnits = taskUnits;
+    this.taskRepository = taskRepository;
+  }
 
   @Override
   public void execute(DelegateExecution execution) {
@@ -59,7 +76,6 @@ public class ExpireOnTimerImpl implements JavaDelegate {
         resolutionTypeValue);
   }
 
-  @SuppressWarnings("IllegalCatch")
   private void closeTaskWithResolution(DelegateExecution execution, String resolutionTypeValue) {
     Object taskEntityId = execution.getVariable("taskEntityId");
     if (!(taskEntityId instanceof String taskIdStr) || taskIdStr.isBlank()) {
@@ -69,37 +85,38 @@ public class ExpireOnTimerImpl implements JavaDelegate {
       return;
     }
     String actingUser = resolveActingUser(execution);
+    parseTaskId(taskIdStr)
+        .ifPresent(taskId -> resolveTaskExpired(taskId, actingUser, resolutionTypeValue));
+  }
+
+  private static Optional<UUID> parseTaskId(String taskIdStr) {
+    Optional<UUID> taskId = Optional.empty();
     try {
-      UUID taskId = UUID.fromString(taskIdStr);
-      resolveTaskExpired(taskId, actingUser, resolutionTypeValue);
+      taskId = Optional.of(UUID.fromString(taskIdStr));
     } catch (IllegalArgumentException badUuid) {
       LOG.error(
           "[ExpireOnTimer] taskEntityId '{}' is not a valid UUID; cannot close task on expiry",
           taskIdStr,
           badUuid);
-    } catch (Exception e) {
-      LOG.error(
-          "[ExpireOnTimer] Expiry timer fired but closing task '{}' with resolutionType={} failed; workflow continues but task remains open",
-          taskIdStr,
-          resolutionTypeValue,
-          e);
     }
+    return taskId;
   }
 
   // Subject, then task: a reviewer resolving it now finishes first, and its decision is kept.
   private void resolveTaskExpired(UUID taskId, String actingUser, String resolutionTypeValue) {
-    WorkflowUnit.forTask(taskId)
+    taskUnits
+        .apply(taskId)
         .locked(ignored -> resolveLockedTaskExpired(taskId, actingUser, resolutionTypeValue));
   }
 
   private void resolveLockedTaskExpired(
       UUID taskId, String actingUser, String resolutionTypeValue) {
-    TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    TaskRepository tasks = taskRepository.get();
     // getFields("*") not the narrow set: TaskRepository.clearFields nulls comments when the field
     // is not requested, and resolveTask -> storeEntity serializes the task back via pojoToJson —
     // a narrow fetch silently erases all task comments on auto-close. Every other resolveTask
     // call site already loads the full field set for this reason.
-    Task task = taskRepository.get(null, taskId, taskRepository.getFields("*"));
+    Task task = tasks.get(null, taskId, tasks.getFields("*"));
     if (!TaskRepository.NON_TERMINAL_STATUSES.contains(task.getStatus())) {
       LOG.info(
           "[ExpireOnTimer] Task '{}' already terminal (status={}); skipping expiry close to avoid double-resolve",
@@ -114,7 +131,7 @@ public class ExpireOnTimerImpl implements JavaDelegate {
             .withType(TaskResolutionType.fromValue(resolutionTypeValue))
             .withResolvedBy(resolvedBy)
             .withResolvedAt(System.currentTimeMillis());
-    taskRepository.resolveTask(task, resolution, actingUser);
+    tasks.resolveTask(task, resolution, actingUser);
     LOG.info(
         "[ExpireOnTimer] Task '{}' closed with resolutionType={} (acting user: {})",
         taskId,

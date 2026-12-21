@@ -88,6 +88,9 @@ public interface CoreRelationshipDAOs {
   @CreateSqlObject
   DomainLineageRebuildStateDAO domainLineageRebuildStateDAO();
 
+  @CreateSqlObject
+  WorkflowSubjectGuardDAO workflowSubjectGuardDAO();
+
   interface EntityExtensionDAO extends SqlObject {
     @ConnectionAwareSqlUpdate(
         value =
@@ -2646,6 +2649,34 @@ public interface CoreRelationshipDAOs {
 
     @SqlQuery("SELECT id FROM domain_lineage_guard WHERE id = :id FOR SHARE")
     String lockShared(@Bind("id") String id);
+  }
+
+  /**
+   * The guard rows workflow steps lock first, one per entity, each locked until its transaction
+   * ends. ADR:2026-12-21-workflow-steps-lock-a-guard-row-per-entity-first
+   */
+  interface WorkflowSubjectGuardDAO {
+    /**
+     * Adds the entity's row unless it exists. MySQL locks the row exclusively either way; locking
+     * it shared first, as {@code INSERT IGNORE} does, deadlocks two steps upgrading at once.
+     */
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO workflow_subject_guard (entityId) VALUES (:entityId) "
+                + "ON DUPLICATE KEY UPDATE entityId = entityId",
+        connectionType = MYSQL)
+    @ConnectionAwareSqlUpdate(
+        value =
+            "INSERT INTO workflow_subject_guard (entityId) VALUES (:entityId) "
+                + "ON CONFLICT (entityId) DO NOTHING",
+        connectionType = POSTGRES)
+    void insertIfAbsent(@Bind("entityId") String entityId);
+
+    /** Locks the rows that exist, in id order, and returns their ids. */
+    @SqlQuery(
+        "SELECT entityId FROM workflow_subject_guard WHERE entityId IN (<entityIds>) "
+            + "ORDER BY entityId FOR UPDATE")
+    List<String> lockExisting(@BindList("entityIds") List<String> entityIds);
   }
 
   /** The single row recording which domain lineage repairs are due. */

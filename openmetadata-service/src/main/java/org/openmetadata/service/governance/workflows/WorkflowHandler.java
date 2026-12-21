@@ -92,6 +92,7 @@ import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.OpenMetadataApplicationConfig;
 import org.openmetadata.service.clients.pipeline.PipelineServiceClientFactory;
+import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.exception.UnhandledServerException;
 import org.openmetadata.service.governance.workflows.elements.nodes.automatedTask.impl.BatchParallelism;
 import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicBatchEntityTrigger;
@@ -378,6 +379,11 @@ public class WorkflowHandler {
       // The migration CLI runs no workflow and opens no OpenMetadata unit to join.
       OmTransactionBridge.install(processEngineConfiguration);
       FollowUps.install(processEngineConfiguration);
+      processEngineConfiguration.setJobProcessors(List.of(new JobsLockTheirSubjectFirst()));
+      if (ProcessEngineConfiguration.DATABASE_TYPE_MYSQL.equals(
+          processEngineConfiguration.getDatabaseType())) {
+        RunDeletesUseTheirIndex.install(processEngineConfiguration);
+      }
     }
 
     boolean engineBuilt = false;
@@ -1619,75 +1625,67 @@ public class WorkflowHandler {
    */
   private void removeTaskFromVoterFeedForTaskEntity(
       Task flowableTask, UUID customTaskId, Map<String, Object> variables) {
-    try {
-      String currentUser = extractCurrentUser(variables);
-      if (currentUser == null) {
-        LOG.warn("[WorkflowTask] Could not determine current user to remove from task feed");
-        return;
-      }
-
-      LOG.info(
-          "[WorkflowTask] Removing Task entity '{}' from feed for user '{}'",
-          customTaskId,
-          currentUser);
-
-      TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
-      org.openmetadata.schema.entity.tasks.Task taskEntity =
-          taskRepository.get(
-              null,
-              customTaskId,
-              taskRepository.getFields(
-                  "assignees,reviewers,watchers,about,domains,comments,createdBy,payload,resolution"));
-
-      if (taskEntity != null && taskEntity.getAssignees() != null) {
-        List<EntityReference> currentAssignees = new ArrayList<>(taskEntity.getAssignees());
-
-        boolean removed =
-            currentAssignees.removeIf(
-                assignee -> {
-                  if (assignee.getName() != null && assignee.getName().equals(currentUser)) {
-                    return true;
-                  }
-                  if (Entity.USER.equals(assignee.getType())) {
-                    try {
-                      User user =
-                          Entity.getEntity(Entity.USER, assignee.getId(), "", Include.NON_DELETED);
-                      return user.getName().equals(currentUser);
-                    } catch (Exception ex) {
-                      LOG.debug("Could not fetch user entity for assignee: {}", ex.getMessage());
-                    }
-                  }
-                  return false;
-                });
-
-        if (removed) {
-          taskEntity.setAssignees(currentAssignees);
-          taskEntity.setUpdatedBy(currentUser);
-          taskEntity.setUpdatedAt(System.currentTimeMillis());
-
-          taskRepository.createOrUpdate(null, taskEntity, currentUser);
-
-          LOG.info(
-              "[WorkflowTask] Successfully removed user '{}' from Task '{}' assignees. "
-                  + "Remaining assignees: {}",
-              currentUser,
-              taskEntity.getId(),
-              currentAssignees.size());
-        } else {
-          LOG.debug(
-              "[WorkflowTask] User '{}' was not in the assignees list for Task '{}'",
-              currentUser,
-              taskEntity.getId());
-        }
-      }
-      updateFlowableVoteTracking(flowableTask, currentUser);
-    } catch (Exception e) {
-      LOG.error(
-          "[WorkflowTask] Failed to update task voter information for Task entity '{}': {}",
-          customTaskId,
-          e.getMessage(),
-          e);
+    String currentUser = extractCurrentUser(variables);
+    if (currentUser == null) {
+      LOG.warn("[WorkflowTask] Could not determine current user to remove from task feed");
+      return;
     }
+
+    LOG.info(
+        "[WorkflowTask] Removing Task entity '{}' from feed for user '{}'",
+        customTaskId,
+        currentUser);
+
+    TaskRepository taskRepository = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
+    org.openmetadata.schema.entity.tasks.Task taskEntity =
+        taskRepository.get(
+            null,
+            customTaskId,
+            taskRepository.getFields(
+                "assignees,reviewers,watchers,about,domains,comments,createdBy,payload,resolution"));
+
+    if (taskEntity != null && taskEntity.getAssignees() != null) {
+      List<EntityReference> currentAssignees = new ArrayList<>(taskEntity.getAssignees());
+
+      boolean removed =
+          currentAssignees.removeIf(
+              assignee -> {
+                if (assignee.getName() != null && assignee.getName().equals(currentUser)) {
+                  return true;
+                }
+                if (Entity.USER.equals(assignee.getType())) {
+                  try {
+                    User user =
+                        Entity.getEntity(Entity.USER, assignee.getId(), "", Include.NON_DELETED);
+                    return user.getName().equals(currentUser);
+                  } catch (EntityNotFoundException ex) {
+                    LOG.debug("Could not fetch user entity for assignee: {}", ex.getMessage());
+                  }
+                }
+                return false;
+              });
+
+      if (removed) {
+        taskEntity.setAssignees(currentAssignees);
+        taskEntity.setUpdatedBy(currentUser);
+        taskEntity.setUpdatedAt(System.currentTimeMillis());
+
+        taskRepository.createOrUpdate(null, taskEntity, currentUser);
+
+        LOG.info(
+            "[WorkflowTask] Successfully removed user '{}' from Task '{}' assignees. "
+                + "Remaining assignees: {}",
+            currentUser,
+            taskEntity.getId(),
+            currentAssignees.size());
+      } else {
+        LOG.debug(
+            "[WorkflowTask] User '{}' was not in the assignees list for Task '{}'",
+            currentUser,
+            taskEntity.getId());
+      }
+    }
+    updateFlowableVoteTracking(flowableTask, currentUser);
   }
 
   private void updateFlowableVoteTracking(Task flowableTask, String currentUser) {
@@ -2121,34 +2119,30 @@ public class WorkflowHandler {
   }
 
   private void terminateTask(RuntimeService runtimeService, Task task, UUID customTaskId) {
-    try {
-      String taskDefinitionKey = task.getTaskDefinitionKey();
-      int lastDot = taskDefinitionKey.lastIndexOf('.');
-      if (lastDot < 0) {
-        LOG.warn(
-            "Task definition key '{}' has no '.' separator; cannot derive termination message",
-            taskDefinitionKey);
-        return;
-      }
-      String messageName = taskDefinitionKey.substring(0, lastDot) + ".terminateProcess";
-      Execution execution =
-          runtimeService
-              .createExecutionQuery()
-              .processInstanceId(task.getProcessInstanceId())
-              .messageEventSubscriptionName(messageName)
-              .singleResult();
-      if (execution != null) {
-        runtimeService.messageEventReceived(messageName, execution.getId());
-        LOG.debug("Terminated task {} using message '{}'", customTaskId, messageName);
-      } else {
-        LOG.warn(
-            "No termination message subscription '{}' found for task {} (definition key '{}')",
-            messageName,
-            task.getId(),
-            taskDefinitionKey);
-      }
-    } catch (Exception e) {
-      LOG.error("Error terminating task {}", task.getId(), e);
+    String taskDefinitionKey = task.getTaskDefinitionKey();
+    int lastDot = taskDefinitionKey.lastIndexOf('.');
+    if (lastDot < 0) {
+      LOG.warn(
+          "Task definition key '{}' has no '.' separator; cannot derive termination message",
+          taskDefinitionKey);
+      return;
+    }
+    String messageName = taskDefinitionKey.substring(0, lastDot) + ".terminateProcess";
+    Execution execution =
+        runtimeService
+            .createExecutionQuery()
+            .processInstanceId(task.getProcessInstanceId())
+            .messageEventSubscriptionName(messageName)
+            .singleResult();
+    if (execution != null) {
+      runtimeService.messageEventReceived(messageName, execution.getId());
+      LOG.debug("Terminated task {} using message '{}'", customTaskId, messageName);
+    } else {
+      LOG.warn(
+          "No termination message subscription '{}' found for task {} (definition key '{}')",
+          messageName,
+          task.getId(),
+          taskDefinitionKey);
     }
   }
 

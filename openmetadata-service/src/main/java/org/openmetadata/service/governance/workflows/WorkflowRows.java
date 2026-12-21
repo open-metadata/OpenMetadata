@@ -20,6 +20,7 @@ import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.WorkflowSubjectGuardDAO;
 import org.openmetadata.service.jdbi3.EntityDAO;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
@@ -28,8 +29,15 @@ import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
 interface WorkflowRows {
   WorkflowRows OM = new OpenMetadataRows();
 
-  /** Locks the rows of the entities of one type, in id order. */
+  /**
+   * Locks the workflow guard rows of the entities of one type, in id order, adding the ones that do
+   * not exist yet. The entities' own rows stay unlocked, so a plain edit never waits on a workflow
+   * step (ADR:2026-12-21-workflow-steps-lock-a-guard-row-per-entity-first).
+   */
   void lockSubjects(String type, List<String> ids);
+
+  /** Locks the guard rows that exist of these entities, in id order, and returns their ids. */
+  List<String> lockExistingSubjects(List<String> ids);
 
   /** Locks the task rows in id order and returns the tasks that exist, as committed now. */
   List<Task> lockTasks(List<String> ids);
@@ -46,8 +54,19 @@ interface WorkflowRows {
 
     @Override
     public void lockSubjects(String type, List<String> ids) {
-      EntityDAO<?> dao = Entity.getEntityRepository(type).getDao();
-      dao.lockIdsForUpdate(dao.getTableName(), ids);
+      WorkflowSubjectGuardDAO guard = guard();
+      ids.forEach(guard::insertIfAbsent);
+      // MySQL's insert has locked each row already; Postgres's leaves an existing row unlocked.
+      guard.lockExisting(ids);
+    }
+
+    @Override
+    public List<String> lockExistingSubjects(List<String> ids) {
+      return guard().lockExisting(ids);
+    }
+
+    private static WorkflowSubjectGuardDAO guard() {
+      return Entity.getCollectionDAO().workflowSubjectGuardDAO();
     }
 
     @Override

@@ -63,6 +63,11 @@ public final class FakeWorkflowUnit {
     public void lockSubjects(String type, List<String> ids) {}
 
     @Override
+    public List<String> lockExistingSubjects(List<String> ids) {
+      return List.of();
+    }
+
+    @Override
     public List<Task> lockTasks(List<String> ids) {
       return ids.stream().map(UUID::fromString).map(readTask).filter(Objects::nonNull).toList();
     }

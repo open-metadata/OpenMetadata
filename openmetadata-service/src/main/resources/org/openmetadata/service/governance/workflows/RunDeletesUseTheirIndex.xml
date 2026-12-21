@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!-- MySQL copies of the Flowable deletes that end a run, each held to its index.
+     RunDeletesUseTheirIndex says why; RunDeletesUseTheirIndexTest keeps them equal to Flowable's. -->
+<mapper namespace="org.openmetadata.service.governance.workflows.RunDeletesUseTheirIndex">
+
+  <delete id="deleteActivityInstancesByProcessInstanceIdUsingItsIndex">
+    delete /*+ INDEX(r) */ from ${prefix}ACT_RU_ACTINST r where r.PROC_INST_ID_ = #{processInstanceId, jdbcType=NVARCHAR}
+  </delete>
+
+  <delete id="deleteTasksByExecutionIdUsingItsIndex" parameterType="string">
+    delete /*+ INDEX(r) */ from ${prefix}ACT_RU_TASK r where r.EXECUTION_ID_ = #{id, jdbcType=NVARCHAR}
+  </delete>
+
+  <delete id="deleteVariableInstancesByExecutionIdUsingItsIndex" parameterType="string">
+    delete /*+ INDEX(r) */ from ${prefix}ACT_RU_VARIABLE r where r.EXECUTION_ID_ = #{id, jdbcType=NVARCHAR}
+  </delete>
+
+  <delete id="deleteVariableInstancesByTaskIdUsingItsIndex" parameterType="string">
+    delete /*+ INDEX(r) */ from ${prefix}ACT_RU_VARIABLE r where r.TASK_ID_ = #{id, jdbcType=NVARCHAR}
+  </delete>
+
+  <delete id="deleteIdentityLinksByTaskIdUsingItsIndex" parameterType="string">
+    delete /*+ INDEX(r) */ from ${prefix}ACT_RU_IDENTITYLINK r where r.TASK_ID_ = #{taskId, jdbcType=NVARCHAR}
+  </delete>
+
+  <delete id="deleteIdentityLinksByProcessInstanceIdUsingItsIndex" parameterType="string">
+    delete /*+ INDEX(r) */ from ${prefix}ACT_RU_IDENTITYLINK r where r.PROC_INST_ID_ = #{processInstanceId, jdbcType=NVARCHAR}
+  </delete>
+
+  <delete id="deleteEventSubscriptionsByExecutionIdUsingItsIndex" parameterType="string">
+    delete /*+ INDEX(r) */ from ${prefix}ACT_RU_EVENT_SUBSCR r where r.EXECUTION_ID_ = #{executionId, jdbcType=NVARCHAR}
+  </delete>
+
+</mapper>

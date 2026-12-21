@@ -143,3 +143,11 @@ CREATE SEQUENCE IF NOT EXISTS task_number_seq;
 SELECT setval('task_number_seq', id)
   FROM new_task_sequence
   WHERE id >= (SELECT last_value FROM task_number_seq);
+
+-- One row per entity a workflow has acted on. Every workflow step locks its entity's row first,
+-- so steps on one entity run one at a time and plain edits of the entity never wait for them
+-- (ADR:2026-12-21-workflow-steps-lock-a-guard-row-per-entity-first).
+CREATE TABLE IF NOT EXISTS workflow_subject_guard (
+  entityId VARCHAR(36) NOT NULL,
+  PRIMARY KEY (entityId)
+);

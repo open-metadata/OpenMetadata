@@ -45,6 +45,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.cache.EntityCacheBypass;
 import org.openmetadata.service.exception.EntityNotFoundException;
 import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.jdbi3.EntityRepository;
 import org.openmetadata.service.util.FreshReadScope;
 
@@ -157,13 +158,11 @@ public final class ChangeApplyService {
   private static Approval approve(UUID id, int revisionNumber) {
     ChangeRequest snapshot = ChangeRequestService.get(id);
     EntityRepository<?> repository = Entity.getEntityRepository(snapshot.getEntityType());
-    return repository.executeInTransaction(
-        () -> approveLocked(repository, snapshot, revisionNumber));
+    return repository.executeInTransaction(() -> approveLocked(snapshot, revisionNumber));
   }
 
-  private static Approval approveLocked(
-      EntityRepository<?> repository, ChangeRequest snapshot, int revisionNumber) {
-    repository.getDao().findJsonByIdForUpdate(snapshot.getEntityId(), Include.ALL);
+  private static Approval approveLocked(ChangeRequest snapshot, int revisionNumber) {
+    WorkflowUnit.lockSubject(ChangeRequestService.subjectOf(snapshot));
     ChangeRequest request =
         ChangeRequestService.dao().changeRequestDAO().findByIdForUpdate(snapshot.getId());
     boolean current =
@@ -315,7 +314,7 @@ public final class ChangeApplyService {
   }
 
   private static ChangeRequest applyLocked(EntityRepository<?> repository, ChangeRequest snapshot) {
-    repository.getDao().findJsonByIdForUpdate(snapshot.getEntityId(), Include.NON_DELETED);
+    WorkflowUnit.lockSubject(ChangeRequestService.subjectOf(snapshot));
     ChangeRequest request =
         ChangeRequestService.dao().changeRequestDAO().findByIdForUpdate(snapshot.getId());
     boolean applicable =
@@ -367,13 +366,12 @@ public final class ChangeApplyService {
   public static ChangeRequest discard(UUID changeRequestId, int revisionNumber, String reason) {
     ChangeRequest snapshot = ChangeRequestService.get(changeRequestId);
     EntityRepository<?> repository = Entity.getEntityRepository(snapshot.getEntityType());
-    return repository.executeInTransaction(
-        () -> discardLocked(repository, snapshot, revisionNumber, reason));
+    return repository.executeInTransaction(() -> discardLocked(snapshot, revisionNumber, reason));
   }
 
   private static ChangeRequest discardLocked(
-      EntityRepository<?> repository, ChangeRequest snapshot, int revisionNumber, String reason) {
-    repository.getDao().findJsonByIdForUpdate(snapshot.getEntityId(), Include.ALL);
+      ChangeRequest snapshot, int revisionNumber, String reason) {
+    WorkflowUnit.lockSubject(ChangeRequestService.subjectOf(snapshot));
     ChangeRequest request =
         ChangeRequestService.dao().changeRequestDAO().findByIdForUpdate(snapshot.getId());
     ChangeRequest result = request;

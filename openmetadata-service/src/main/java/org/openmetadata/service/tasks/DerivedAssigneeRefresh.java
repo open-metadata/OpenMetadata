@@ -41,6 +41,7 @@ import org.openmetadata.service.governance.workflows.WorkflowRerun;
 import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.governance.workflows.inheritance.ParentChange;
 import org.openmetadata.service.jdbi3.TaskRepository;
+import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.resources.feeds.MessageParser;
 import org.openmetadata.service.util.FreshReadScope;
 
@@ -237,46 +238,31 @@ public final class DerivedAssigneeRefresh {
         && sameAssignees(current.getAssignees(), read.getAssignees());
   }
 
+  // One unit: a resolution that fails rolls back the approval recorded for it and the engine
+  // state readied for it, so nothing is left to undo.
   private static void resolveAutomatically(final Task task, final ApprovalStep step) {
-    // A change request is decided by its recorded decisions, not by the task: record the automatic
-    // approval as the step does when it opens with nobody to ask, so the commit publishes it.
-    if (step.reviewsChangeRequest()) {
-      ApprovalDecisionService.recordAutomaticApproval(
-          step.changeRequest().changeRequestId(), step.changeRequest().revisionNumber());
-    }
-    ApprovalStepRuntime.prepareAutomaticApproval(step);
-    try {
-      TaskWorkflowHandler.getInstance()
-          .resolveTaskWithWorkflow(
-              task,
-              TaskWorkflowLifecycleResolver.defaultTransitionId(task, TaskResolutionType.Approved),
-              TaskResolutionType.AutoApproved,
-              null,
-              null,
-              "Approved automatically: nobody is left to ask after the owners or reviewers changed",
-              WorkflowEventConsumer.GOVERNANCE_BOT);
-    } catch (RuntimeException e) {
-      undoAutomaticApproval(step, e);
-      throw e;
-    }
-  }
-
-  /**
-   * Undoes an automatic approval whose resolution failed: the engine first, and only a step still
-   * open has its change request's approval withdrawn, since a step the resolution completed had
-   * its commit decided by it. The resolution's failure stays the one reported; anything the undo
-   * fails on is attached to it.
-   */
-  static void undoAutomaticApproval(final ApprovalStep step, final RuntimeException failure) {
-    try {
-      ApprovalStepRuntime.cancelAutomaticApproval(step);
-      if (step.reviewsChangeRequest()) {
-        ApprovalDecisionService.withdrawAutomaticApproval(
-            step.changeRequest().changeRequestId(), step.changeRequest().revisionNumber());
-      }
-    } catch (RuntimeException undoFailed) {
-      failure.addSuppressed(undoFailed);
-    }
+    UnitOfWork.run(
+        () -> {
+          // A change request is decided by its recorded decisions, not by the task: record the
+          // automatic approval as the step does when it opens with nobody to ask, so the commit
+          // publishes it.
+          if (step.reviewsChangeRequest()) {
+            ApprovalDecisionService.recordAutomaticApproval(
+                step.changeRequest().changeRequestId(), step.changeRequest().revisionNumber());
+          }
+          ApprovalStepRuntime.prepareAutomaticApproval(step);
+          TaskWorkflowHandler.getInstance()
+              .resolveTaskWithWorkflow(
+                  task,
+                  TaskWorkflowLifecycleResolver.defaultTransitionId(
+                      task, TaskResolutionType.Approved),
+                  TaskResolutionType.AutoApproved,
+                  null,
+                  null,
+                  "Approved automatically: nobody is left to ask after the owners or reviewers"
+                      + " changed",
+                  WorkflowEventConsumer.GOVERNANCE_BOT);
+        });
   }
 
   /** Writes the assignees unless the task already has them; true when they were written. */

@@ -14,6 +14,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.stream.StreamSupport;
 import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Test;
@@ -69,7 +71,7 @@ import org.openmetadata.service.events.ChangeEvents;
 import org.openmetadata.service.governance.workflows.WorkflowEventConsumer;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.resources.feeds.MessageParser;
-import org.openmetadata.service.tasks.TaskResolutionScope;
+import org.openmetadata.service.tasks.TaskWorkflowHandler;
 
 @ExtendWith(TestNamespaceExtension.class)
 @Execution(ExecutionMode.CONCURRENT)
@@ -365,8 +367,8 @@ class AIRegistryApprovalIT {
 
   @ParameterizedTest
   @ValueSource(booleans = {false, true})
-  void laterAutomaticEventSupersedesOnlyItsEarlierReview(
-      boolean reviewerDecides, TestNamespace ns) {
+  void laterAutomaticEventSupersedesOnlyItsEarlierReview(boolean reviewerDecides, TestNamespace ns)
+      throws Exception {
     final String name = ns.shortPrefix("supersede");
     final Task prompt = submitForReview(Entity.PROMPT_TEMPLATE, "promptTemplates", name, ns);
     final var request = AIRegistryAssetTestFactory.createRequest(Entity.AI_SKILL, name, ns);
@@ -400,51 +402,61 @@ class AIRegistryApprovalIT {
     patchDescription(path, "Review this catalog edit.");
     final Task prior = assignedTask(id, null);
     assertEquals(workflow.getId(), prior.getWorkflowDefinitionId());
-    try (TaskResolutionScope ignored = TaskResolutionScope.open(prior.getId())) {
-      JsonNode edit =
-          http(
-              HttpMethod.PATCH,
-              path,
-              JsonUtils.valueToTree(
-                  List.of(
-                      Map.of(
-                          "op",
-                          "replace",
-                          "path",
-                          "/description",
-                          "value",
-                          "The next edit has no reviewers."),
-                      Map.of("op", "remove", "path", "/reviewers"))));
-      String runs =
-          "/v1/governance/workflowInstances?workflowDefinitionName=%s&startTs=0&endTs=%d"
-              .formatted(workflow.getName(), Long.MAX_VALUE);
-      Awaitility.await("the newer automatic run finished")
-          .atMost(Duration.ofMinutes(2))
+    JsonNode edit;
+    // The review is in progress, decided as it ends or not, when the next edit starts a newer run.
+    // The edit itself never waits for it; the newer run's supersede does.
+    try (ResolutionInProgress ignored =
+        reviewerDecides
+            ? ResolutionInProgress.finishingWith(prior, () -> approveAsUser3(prior))
+            : ResolutionInProgress.holding(prior)) {
+      edit =
+          CompletableFuture.supplyAsync(
+                  () ->
+                      http(
+                          HttpMethod.PATCH,
+                          path,
+                          JsonUtils.valueToTree(
+                              List.of(
+                                  Map.of(
+                                      "op",
+                                      "replace",
+                                      "path",
+                                      "/description",
+                                      "value",
+                                      "The next edit has no reviewers."),
+                                  Map.of("op", "remove", "path", "/reviewers")))))
+              .get(30, TimeUnit.SECONDS);
+      Awaitility.await("the newer run waits for the review in progress")
+          .during(Duration.ofSeconds(3))
+          .atMost(Duration.ofSeconds(10))
+          .pollInterval(Duration.ofMillis(500))
           .until(
               () ->
-                  StreamSupport.stream(
-                          http(HttpMethod.GET, runs, null).path("data").spliterator(), false)
-                      .anyMatch(
-                          run ->
-                              !prior
-                                      .getWorkflowInstanceId()
-                                      .toString()
-                                      .equals(run.path("id").asText())
-                                  && WorkflowInstance.WorkflowStatus.FINISHED
-                                      .value()
-                                      .equals(run.path("status").asText())
-                                  && id.toString()
-                                      .equals(run.at("/variables/global_relatedEntityId").asText())
-                                  && edit.path("version").asDouble()
-                                      == run.at("/variables/global_triggeringVersion").asDouble()));
-      assertEquals(
-          TaskEntityStatus.Open,
-          SdkClients.adminClient().tasks().get(prior.getId().toString()).getStatus());
-      if (reviewerDecides) {
-        ChangeRequestITSupport.resolveAs(
-            SdkClients.user3Client(), prior, "approve", TaskResolutionType.Approved, null);
-      }
+                  SdkClients.adminClient().tasks().get(prior.getId().toString()).getStatus()
+                      == TaskEntityStatus.Open);
     }
+    String runs =
+        "/v1/governance/workflowInstances?workflowDefinitionName=%s&startTs=0&endTs=%d"
+            .formatted(workflow.getName(), Long.MAX_VALUE);
+    Awaitility.await("the newer automatic run finished")
+        .atMost(Duration.ofMinutes(2))
+        .until(
+            () ->
+                StreamSupport.stream(
+                        http(HttpMethod.GET, runs, null).path("data").spliterator(), false)
+                    .anyMatch(
+                        run ->
+                            !prior
+                                    .getWorkflowInstanceId()
+                                    .toString()
+                                    .equals(run.path("id").asText())
+                                && WorkflowInstance.WorkflowStatus.FINISHED
+                                    .value()
+                                    .equals(run.path("status").asText())
+                                && id.toString()
+                                    .equals(run.at("/variables/global_relatedEntityId").asText())
+                                && edit.path("version").asDouble()
+                                    == run.at("/variables/global_triggeringVersion").asDouble()));
     assertEquals(
         reviewerDecides ? TaskEntityStatus.Approved : TaskEntityStatus.Cancelled,
         SdkClients.adminClient().tasks().get(prior.getId().toString()).getStatus());
@@ -890,5 +902,17 @@ class AIRegistryApprovalIT {
 
   private JsonNode http(HttpMethod method, String path, Object body) {
     return SdkClients.adminClient().getHttpClient().execute(method, path, body, JsonNode.class);
+  }
+
+  private static void approveAsUser3(Task task) {
+    TaskWorkflowHandler.getInstance()
+        .resolveTask(
+            task,
+            "approve",
+            TaskResolutionType.Approved,
+            null,
+            null,
+            null,
+            SharedEntities.get().USER3.getName());
   }
 }

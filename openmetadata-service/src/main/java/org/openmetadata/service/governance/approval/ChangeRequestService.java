@@ -55,11 +55,13 @@ import org.openmetadata.schema.governance.changeRequest.MutationOp;
 import org.openmetadata.schema.governance.changeRequest.ReviewPolicy;
 import org.openmetadata.schema.governance.workflows.WorkflowInstance;
 import org.openmetadata.schema.type.ChangeDescription;
+import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TaskEntityStatus;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.RegistryReviewNotes;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.governance.workflows.elements.nodes.userTask.impl.ApprovalOutcomeRecorder;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
@@ -289,7 +291,7 @@ public final class ChangeRequestService {
       reviewable =
           repository.executeInTransaction(
               () -> {
-                ChangeRequest locked = lockForUpdate(repository, snapshot);
+                ChangeRequest locked = lockForUpdate(snapshot);
                 boolean current = reviewsActiveRevision(locked, revisionNumber);
                 if (current) {
                   dao()
@@ -320,7 +322,7 @@ public final class ChangeRequestService {
       EntityRepository<?> repository = Entity.getEntityRepository(snapshot.getEntityType());
       repository.executeInTransaction(
           () -> {
-            ChangeRequest locked = lockForUpdate(repository, snapshot);
+            ChangeRequest locked = lockForUpdate(snapshot);
             if (reviewsActiveRevision(locked, revisionNumber)
                 && taskId.equals(locked.getTaskId())
                 && locked.getReviewPolicy() != null) {
@@ -450,7 +452,7 @@ public final class ChangeRequestService {
     ChangeRequest request = get(id);
     EntityRepository<?> repository = Entity.getEntityRepository(request.getEntityType());
     return repository.executeInTransaction(
-        () -> finishLocked(repository, request, expectedRevision, status, reason, actor));
+        () -> finishLocked(request, expectedRevision, status, reason, actor));
   }
 
   /**
@@ -466,9 +468,7 @@ public final class ChangeRequestService {
     EntityRepository<?> repository = Entity.getEntityRepository(request.getEntityType());
     ChangeRevision revision;
     try {
-      revision =
-          repository.executeInTransaction(
-              () -> recordOverride(repository, request, override, admin));
+      revision = repository.executeInTransaction(() -> recordOverride(request, override, admin));
     } catch (UnableToExecuteStatementException e) {
       throw uniqueViolation(e) ? notOverridden(request) : e;
     }
@@ -498,11 +498,8 @@ public final class ChangeRequestService {
   // The open and revision checks run under the request lock, so a concurrent revision or ending
   // cannot slip between the check and the recorded override.
   private static ChangeRevision recordOverride(
-      EntityRepository<?> repository,
-      ChangeRequest request,
-      OverrideChangeRequest override,
-      String admin) {
-    repository.getDao().findJsonByIdForUpdate(request.getEntityId(), Include.ALL);
+      ChangeRequest request, OverrideChangeRequest override, String admin) {
+    WorkflowUnit.lockSubject(subjectOf(request));
     ChangeRequest locked = dao().changeRequestDAO().findByIdForUpdate(request.getId());
     if (!isOpen(locked)
         || !override.getExpectedRevision().equals(locked.getActiveRevisionNumber())) {
@@ -546,7 +543,7 @@ public final class ChangeRequestService {
     EntityRepository<?> repository = Entity.getEntityRepository(request.getEntityType());
     return repository.executeInTransaction(
         () -> {
-          ChangeRequest locked = lockForUpdate(repository, request);
+          ChangeRequest locked = lockForUpdate(request);
           return isOpen(locked) ? flagConflictsLocked(locked, applicability) : locked;
         });
   }
@@ -644,7 +641,7 @@ public final class ChangeRequestService {
     EntityRepository<?> repository = Entity.getEntityRepository(request.getEntityType());
     return repository.executeInTransaction(
         () -> {
-          ChangeRequest locked = lockForUpdate(repository, request);
+          ChangeRequest locked = lockForUpdate(request);
           ChangeRequest result = locked;
           ChangeApplyService.Moved moved =
               isOpen(locked)
@@ -722,7 +719,7 @@ public final class ChangeRequestService {
     UUID taskId = request.getTaskId();
     PostCommitActionQueue.runOrDefer(() -> ChangeRequestTasks.comment(taskId, reason));
     ChangeRequest ended =
-        finishLocked(repository, request, request.getActiveRevisionNumber(), ending, reason, null);
+        finishLocked(request, request.getActiveRevisionNumber(), ending, reason, null);
     if (ending == ChangeRequestStatus.APPLIED) {
       PostCommitActionQueue.runOrDefer(
           () ->
@@ -738,7 +735,7 @@ public final class ChangeRequestService {
     EntityRepository<?> repository = Entity.getEntityRepository(request.getEntityType());
     repository.executeInTransaction(
         () -> {
-          ChangeRequest locked = lockForUpdate(repository, request);
+          ChangeRequest locked = lockForUpdate(request);
           if (locked.getStatus() == ChangeRequestStatus.PENDING
               && locked.getStatusReason() != null) {
             dao().changeRequestDAO().update(locked.withConflicts(List.of()).withStatusReason(null));
@@ -752,9 +749,13 @@ public final class ChangeRequestService {
         });
   }
 
-  private static ChangeRequest lockForUpdate(
-      EntityRepository<?> repository, ChangeRequest request) {
-    repository.getDao().findJsonByIdForUpdate(request.getEntityId(), Include.ALL);
+  /** The entity a change request changes, which its workflow locks first. */
+  static EntityReference subjectOf(ChangeRequest request) {
+    return new EntityReference().withType(request.getEntityType()).withId(request.getEntityId());
+  }
+
+  private static ChangeRequest lockForUpdate(ChangeRequest request) {
+    WorkflowUnit.lockSubject(subjectOf(request));
     return dao().changeRequestDAO().findByIdForUpdate(request.getId());
   }
 
@@ -810,13 +811,12 @@ public final class ChangeRequestService {
   }
 
   private static ChangeRequest finishLocked(
-      EntityRepository<?> repository,
       ChangeRequest request,
       Integer expectedRevision,
       ChangeRequestStatus status,
       String reason,
       String actor) {
-    repository.getDao().findJsonByIdForUpdate(request.getEntityId(), Include.ALL);
+    WorkflowUnit.lockSubject(subjectOf(request));
     ChangeRequest locked = dao().changeRequestDAO().findByIdForUpdate(request.getId());
     boolean revisionMatches =
         expectedRevision == null || expectedRevision.equals(locked.getActiveRevisionNumber());

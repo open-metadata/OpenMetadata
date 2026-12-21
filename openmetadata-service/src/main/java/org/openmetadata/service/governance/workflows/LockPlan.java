@@ -30,10 +30,12 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.UnitOfWork;
 
 /**
- * The rows one workflow write locks, in the order every unit takes them: the subjects grouped by
- * entity type, types and ids sorted, then the tasks by id. Two units that lock the same rows
- * therefore never wait on each other in a cycle. Each row is locked once per unit: a row the unit
- * already holds is skipped. Every lock is held until the unit ends.
+ * The rows one workflow write locks, in the order every unit takes them: the subjects' guard rows
+ * grouped by entity type, types and ids sorted, then the tasks by id. Two units that lock the same
+ * rows therefore never wait on each other in a cycle. Each row is locked once per unit: a row the
+ * unit already holds is skipped. Every lock is held until the unit ends. A subject is locked by its
+ * guard row, never by its own row, so a plain edit of it does not wait for the unit
+ * (ADR:2026-12-21-workflow-steps-lock-a-guard-row-per-entity-first).
  */
 record LockPlan(List<EntityReference> subjects, List<UUID> tasks) {
   private static final String TASK_ROW = Entity.TASK + ":";
@@ -53,6 +55,26 @@ record LockPlan(List<EntityReference> subjects, List<UUID> tasks) {
     }
     newSubjects.forEach((type, ids) -> lockSubjects(unit, rows, type, ids));
     return lockTasks(unit, rows);
+  }
+
+  /**
+   * Locks the guard rows that exist of entities about to be deleted, before the delete locks their
+   * rows: an entity no workflow acted on has none and nothing to wait for. Unlike {@link #take} it
+   * never refuses: a delete a workflow step runs after locking its task still deletes, and its
+   * cascade reaches entities no step locks first.
+   */
+  static void takeExisting(UnitOfWork unit, WorkflowRows rows, String type, List<UUID> ids) {
+    List<String> unheld =
+        ids.stream()
+            .map(UUID::toString)
+            .filter(id -> !unit.holds(row(type, id)))
+            .distinct()
+            .sorted()
+            .toList();
+    if (!unheld.isEmpty()) {
+      failsTheUnitIfRefused(unit, () -> rows.lockExistingSubjects(unheld))
+          .forEach(id -> unit.hold(row(type, id)));
+    }
   }
 
   private Map<String, List<String>> newSubjectsByType(UnitOfWork unit) {

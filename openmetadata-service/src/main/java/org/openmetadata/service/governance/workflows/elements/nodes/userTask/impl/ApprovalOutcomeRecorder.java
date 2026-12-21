@@ -21,6 +21,7 @@ import org.openmetadata.service.governance.approval.ChangeRequestRun;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
+import org.openmetadata.service.util.PostCommitActionQueue;
 
 /**
  * Records on the workflow run how one of its approval steps was decided
@@ -48,6 +49,11 @@ public final class ApprovalOutcomeRecorder {
 
   /** A change request an administrator published without review, ending the run reviewing it. */
   public static void recordOverride(UUID taskId, String admin) {
+    PostCommitActionQueue.runOrDefer(() -> recordCommittedOverride(taskId, admin));
+  }
+
+  // Runs once the override committed, outside its unit, so a failure here leaves it as published.
+  private static void recordCommittedOverride(UUID taskId, String admin) {
     try {
       String node = WorkflowHandler.getInstance().getTaskNode(taskId);
       Task task =
@@ -131,7 +137,7 @@ public final class ApprovalOutcomeRecorder {
         transactionContext.addTransactionListener(
             TransactionState.COMMITTED, commandContext -> write.run());
       } else {
-        write.run();
+        PostCommitActionQueue.runOrDefer(write);
       }
     }
   }

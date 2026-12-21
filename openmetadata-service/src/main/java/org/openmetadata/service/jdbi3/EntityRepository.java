@@ -275,6 +275,7 @@ import org.openmetadata.service.governance.workflows.EntityStatusWorkflows;
 import org.openmetadata.service.governance.workflows.LifecycleTransitionRuns;
 import org.openmetadata.service.governance.workflows.StageOwnership;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
+import org.openmetadata.service.governance.workflows.WorkflowUnit;
 import org.openmetadata.service.jdbi3.ApprovedGlossaryTermGuard.HeldTerm;
 import org.openmetadata.service.jdbi3.ApprovedGlossaryTermGuard.TaggedEntity;
 import org.openmetadata.service.jdbi3.CoreRelationshipDAOs.EntityRelationshipRecord;
@@ -6753,8 +6754,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
    */
   protected final void cleanup(String deletedBy, T entityInterface) {
     AtomicReference<Set<UUID>> holders = new AtomicReference<>(Set.of());
-    // The entity's workflows end in the delete's transaction, after its rows are locked: a
-    // rolled-back delete keeps both the entity and its workflow.
+    // The entity's workflows end in the delete's transaction, after its workflow guard and its rows
+    // are locked: a rolled-back delete keeps both the entity and its workflow.
     flushInOneTransaction(
         List.of(entityInterface),
         () -> {
@@ -6774,6 +6775,8 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
 
   /** Returns the holders whose custom-property values referenced the deleted entity. */
   private Set<UUID> cleanupFlushBody(String deletedBy, T entityInterface) {
+    // Before the delete's own row locks: it ends the entity's workflows after them.
+    WorkflowUnit.lockDeletedSubjects(entityType, List.of(entityInterface.getId()));
     lockRowsForDelete(List.of(entityInterface));
 
     // Perform Entity Specific Cleanup
@@ -9464,6 +9467,7 @@ public abstract class EntityRepository<T extends EntityInterface<?>> {
     AtomicReference<Set<UUID>> holders = new AtomicReference<>(Set.of());
     flushInOneTransaction(
         () -> {
+          WorkflowUnit.lockDeletedSubjects(entityType, ids);
           lockRowsForDelete(entities);
           bulkCleanupReferences(entities);
           bulkDeleteEntityRows(entities);

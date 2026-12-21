@@ -188,19 +188,6 @@ public final class ApprovalStepRuntime {
         AutomaticApprovalReason.NO_ASSIGNEES.value());
   }
 
-  /** Undoes {@link #prepareAutomaticApproval} when the approval it readied did not happen. */
-  public static void cancelAutomaticApproval(final ApprovalStep step) {
-    WorkflowHandler.getInstance()
-        .getManagementService()
-        .executeCommand(
-            commandContext -> {
-              final TaskService taskService = WorkflowHandler.getInstance().getTaskService();
-              taskService.removeVariableLocal(step.runtimeTaskId(), AUTOMATIC_REASON_VARIABLE);
-              setThresholds(taskService, step.runtimeTaskId(), step.votes());
-              return null;
-            });
-  }
-
   private static void setThresholds(
       final TaskService taskService, final String runtimeTaskId, final Votes thresholds) {
     if (thresholds.approvalThreshold() != null) {

@@ -52,24 +52,18 @@ public class AutoApproveServiceTaskImpl implements JavaDelegate {
     }
 
     if (inputNamespaceMapExpr != null && changeRequest.isEmpty()) {
-      try {
-        InputNamespaces inputNamespaces = InputNamespaces.from(inputNamespaceMapExpr, execution);
-        String entityInfo =
-            (String)
-                varHandler.getNamespacedVariable(
-                    inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE), RELATED_ENTITY_VARIABLE);
-
-        if (entityInfo != null) {
-          final var link = MessageParser.EntityLink.parse(entityInfo);
-          CreateTask.supersedePriorEventApprovals(
-              execution,
-              varHandler.getRelatedEntity(link, "", Include.NON_DELETED).getEntityReference());
-        }
-
-        LOG.info("Auto-approved entity: {}", entityInfo);
-      } catch (Exception e) {
-        LOG.debug("Could not process entity for auto-approval: {}", e.getMessage());
+      InputNamespaces inputNamespaces = InputNamespaces.from(inputNamespaceMapExpr, execution);
+      String entityInfo =
+          (String)
+              varHandler.getNamespacedVariable(
+                  inputNamespaces.namespaceFor(RELATED_ENTITY_VARIABLE), RELATED_ENTITY_VARIABLE);
+      if (entityInfo != null) {
+        final MessageParser.EntityLink link = MessageParser.EntityLink.parse(entityInfo);
+        CreateTask.supersedePriorEventApprovals(
+            execution,
+            varHandler.getRelatedEntity(link, "", Include.NON_DELETED).getEntityReference());
       }
+      LOG.info("Auto-approved entity: {}", entityInfo);
     }
 
     if (varHandler.getNodeVariable(AIAssetApprovalWorkflow.REVIEWED_SKILL) != null) {

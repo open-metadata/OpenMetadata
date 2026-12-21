@@ -51,9 +51,17 @@ import org.apache.commons.lang3.exception.ExceptionUtils;
  */
 @Slf4j
 public final class DeadlockRetry {
+  /** How long a statement on an API request thread waits for a row lock. */
+  public static final int REQUEST_LOCK_WAIT_SECONDS = 5;
+
   /** API request threads: answer 503 rather than hold a request while the pool drains. */
   public static final Budget REQUEST =
-      new Budget("request", Duration.ofSeconds(5), 3, Duration.ofSeconds(15), true);
+      new Budget(
+          "request",
+          Duration.ofSeconds(REQUEST_LOCK_WAIT_SECONDS),
+          3,
+          Duration.ofSeconds(15),
+          true);
 
   /**
    * Engine job, timer and batch helper threads: a failure that outlasts the budget goes back to

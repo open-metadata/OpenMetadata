@@ -244,9 +244,7 @@ import org.openmetadata.service.socket.SocketAddressFilter;
 import org.openmetadata.service.socket.WebSocketManager;
 import org.openmetadata.service.swagger.SwaggerBundle;
 import org.openmetadata.service.swagger.SwaggerBundleConfiguration;
-import org.openmetadata.service.tasks.DatabaseTaskLocks;
 import org.openmetadata.service.tasks.DerivedAssigneeRefreshJob;
-import org.openmetadata.service.tasks.TaskResolutionScope;
 import org.openmetadata.service.util.AsyncService;
 import org.openmetadata.service.util.CustomParameterNameProvider;
 import org.openmetadata.service.util.PerRequestContextCleanupFilter;
@@ -374,8 +372,6 @@ public class OpenMetadataApplication extends Application<OpenMetadataApplication
                 .configure(catalogConfig.getStartupConfiguration(), Entity.getSystemRepository()));
     Entity.setJobDAO(jdbi.onDemand(JobDAO.class));
     Entity.setJdbi(jdbi);
-    TaskResolutionScope.useTaskLocks(
-        new DatabaseTaskLocks(jdbi, Boolean.TRUE.equals(DatasourceConfig.getInstance().isMySQL())));
     CsvAsyncJobManager.initialize(jdbi.onDemand(JobDAO.class));
     CsvAsyncJobManager.configureLimits(catalogConfig.getBackgroundJobLimitsConfiguration());
 

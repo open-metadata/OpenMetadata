@@ -53,6 +53,7 @@ class EntityLinkGrammarTest {
           "ORGANIZATION_NAME",
           "ORGANIZATION_POLICY_NAME",
           "INGESTION_BOT_NAME",
+          "GOVERNANCE_BOT_NAME",
           "ALL_RESOURCES");
 
   /**

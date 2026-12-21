@@ -766,7 +766,12 @@ class ChangeRequestServiceTest {
             List.of(request.getEntityId().toString()), List.of("Pending", "Approved"));
     assertEquals(ChangeRequestStatus.CANCELLED, request.getStatus());
     assertEquals("g was deleted", request.getStatusReason());
-    verify(repository.getDao()).findJsonByIdForUpdate(request.getEntityId(), Include.ALL);
+    units.verify(
+        () ->
+            WorkflowUnit.lockSubject(
+                new EntityReference()
+                    .withType(request.getEntityType())
+                    .withId(request.getEntityId())));
   }
 
   @Test

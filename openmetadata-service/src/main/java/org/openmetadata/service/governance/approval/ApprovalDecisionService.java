@@ -39,7 +39,6 @@ import org.openmetadata.schema.governance.changeRequest.ChangeRequestStatus;
 import org.openmetadata.schema.governance.changeRequest.ChangeRevision;
 import org.openmetadata.schema.governance.changeRequest.DecisionType;
 import org.openmetadata.schema.governance.changeRequest.MutationOp;
-import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TaskResolutionType;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowUnit;
@@ -355,7 +354,7 @@ public final class ApprovalDecisionService {
             .formatted(request.getEntityFullyQualifiedName());
     repository.executeInTransaction(
         () -> {
-          WorkflowUnit.lockSubject(subjectOf(request));
+          WorkflowUnit.lockSubject(ChangeRequestService.subjectOf(request));
           ChangeRequest locked =
               ChangeRequestService.dao().changeRequestDAO().findByIdForUpdate(request.getId());
           if (locked.getStatus() == ChangeRequestStatus.PENDING
@@ -379,35 +378,6 @@ public final class ApprovalDecisionService {
         });
   }
 
-  /**
-   * Withdraws the automatic approval recorded for a review step whose resolution then failed, while
-   * the request still waits on that revision: the step stays open, so nobody approved it.
-   */
-  public static void withdrawAutomaticApproval(UUID changeRequestId, int revisionNumber) {
-    ChangeRequest request = ChangeRequestService.get(changeRequestId);
-    EntityRepository<?> repository = Entity.getEntityRepository(request.getEntityType());
-    repository.executeInTransaction(
-        () -> {
-          WorkflowUnit.lockSubject(subjectOf(request));
-          ChangeRequest locked =
-              ChangeRequestService.dao().changeRequestDAO().findByIdForUpdate(request.getId());
-          ApprovalDecision automatic =
-              locked.getStatus() == ChangeRequestStatus.PENDING
-                      && Objects.equals(locked.getActiveRevisionNumber(), revisionNumber)
-                  ? existingWholeDecision(
-                      ChangeRequestService.activeRevision(locked).getId(), GOVERNANCE_BOT)
-                  : null;
-          if (automatic != null) {
-            ChangeRequestService.dao().approvalDecisionDAO().delete(automatic.getId());
-          }
-          return locked;
-        });
-  }
-
-  private static EntityReference subjectOf(ChangeRequest request) {
-    return new EntityReference().withType(request.getEntityType()).withId(request.getEntityId());
-  }
-
   public static List<ApprovalDecision> decisions(UUID revisionId) {
     return ChangeRequestService.dao().approvalDecisionDAO().listByRevision(revisionId);
   }
@@ -428,7 +398,7 @@ public final class ApprovalDecisionService {
   // The outcome is read under the same locks as the decision, so two reviewers deciding at once
   // each see the other's vote in the order the database records them.
   private static ReviewOutcome recordLocked(ChangeRequest snapshot, Proposed submitted) {
-    WorkflowUnit.lockSubject(subjectOf(snapshot));
+    WorkflowUnit.lockSubject(ChangeRequestService.subjectOf(snapshot));
     ChangeRequest request =
         ChangeRequestService.dao().changeRequestDAO().findByIdForUpdate(snapshot.getId());
     requireDecidable(request, submitted);

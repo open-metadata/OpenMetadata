@@ -14,6 +14,7 @@
 package org.openmetadata.service.governance.workflows;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -98,6 +99,30 @@ class LockPlanTest {
 
     assertThrows(IllegalStateException.class, () -> outOfOrder.take(unit, rows));
     assertEquals(List.of("lock task [%s]".formatted(FIRST)), rows.statements);
+  }
+
+  @Test
+  void aDeleteLocksTheGuardRowsThatExistOnceInIdOrderAndHoldsOnlyThose() {
+    rows.existingSubjects.add(TERM.toString());
+
+    LockPlan.takeExisting(unit, rows, Entity.GLOSSARY_TERM, List.of(TERM, OTHER_TERM, TERM));
+    LockPlan.takeExisting(unit, rows, Entity.GLOSSARY_TERM, List.of(TERM));
+
+    assertEquals(List.of("lock existing [%s, %s]".formatted(OTHER_TERM, TERM)), rows.statements);
+    assertTrue(unit.holds("glossaryTerm:" + TERM));
+    assertFalse(unit.holds("glossaryTerm:" + OTHER_TERM));
+  }
+
+  @Test
+  void aDeleteAfterATaskRowStillLocksItsGuardRows() {
+    rows.existingSubjects.add(TERM.toString());
+    new LockPlan(List.of(), List.of(FIRST)).take(unit, rows);
+
+    LockPlan.takeExisting(unit, rows, Entity.GLOSSARY_TERM, List.of(TERM));
+
+    assertEquals(
+        List.of("lock task [%s]".formatted(FIRST), "lock existing [%s]".formatted(TERM)),
+        rows.statements);
   }
 
   private static EntityReference reference(String type, UUID id) {

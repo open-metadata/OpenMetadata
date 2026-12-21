@@ -178,7 +178,6 @@ import org.openmetadata.service.governance.workflows.elements.triggers.PeriodicB
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository.StopRequest;
-import org.openmetadata.service.tasks.TaskResolutionScope;
 
 // import org.openmetadata.schema.utils.MessageParser; // Use manual construction
 
@@ -3458,7 +3457,18 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
     if (statusChangeDuringReview) {
       TaskRepository tasks = (TaskRepository) Entity.getEntityRepository(Entity.TASK);
       CompletableFuture<Void> statusChange;
-      try (TaskResolutionScope ignored = TaskResolutionScope.open(sibling.getId())) {
+      // The reviewer has completed the engine step and still has to record the decision.
+      try (ResolutionInProgress ignored =
+          ResolutionInProgress.finishingWith(
+              sibling,
+              () ->
+                  tasks.resolveTask(
+                      sibling,
+                      new TaskResolution()
+                          .withType(TaskResolutionType.Rejected)
+                          .withResolvedBy(user1().ref())
+                          .withResolvedAt(System.currentTimeMillis()),
+                      user1().name()))) {
         statusChange =
             CompletableFuture.runAsync(
                 () ->
@@ -3468,25 +3478,17 @@ public class WorkflowDefinitionResourceIT extends BaseWorkflowDefinitionIT {
                               closing.getAbout(), "admin", "Tag left review");
                           return null;
                         }));
-        await("the status change committed its cancellation")
-            .atMost(Duration.ofSeconds(30))
-            .until(
-                () ->
-                    client.tasks().get(closing.getId().toString()).getStatus()
-                        == TaskEntityStatus.Cancelled);
+        await("the status change waits for the review in progress")
+            .during(Duration.ofSeconds(3))
+            .atMost(Duration.ofSeconds(10))
+            .until(() -> !statusChange.isDone());
         assertEquals(
-            TaskEntityStatus.Open, client.tasks().get(sibling.getId().toString()).getStatus());
+            TaskEntityStatus.Open, client.tasks().get(closing.getId().toString()).getStatus());
         assertFalse(processInstanceIdsForBusinessKey(workflowInstanceId).isEmpty());
-        // The reviewer has completed the engine step and still has to record the decision.
-        tasks.resolveTask(
-            sibling,
-            new TaskResolution()
-                .withType(TaskResolutionType.Rejected)
-                .withResolvedBy(user1().ref())
-                .withResolvedAt(System.currentTimeMillis()),
-            user1().name());
       }
       statusChange.get(1, TimeUnit.MINUTES);
+      assertEquals(
+          TaskEntityStatus.Cancelled, client.tasks().get(closing.getId().toString()).getStatus());
     } else {
       closeThroughApi(client, closing);
     }

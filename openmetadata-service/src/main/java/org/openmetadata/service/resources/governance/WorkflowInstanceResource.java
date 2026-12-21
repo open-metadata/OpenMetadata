@@ -32,6 +32,7 @@ import org.openmetadata.service.Entity;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TerminationOutcome;
 import org.openmetadata.service.governance.workflows.WorkflowInstanceTerminator.TerminationRequest;
+import org.openmetadata.service.jdbi3.DeadlockRetry;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.resources.Collection;
@@ -154,7 +155,7 @@ public class WorkflowInstanceResource
       updates, after this call has answered 200.
 
       Each database row-lock wait during the delete is limited to\s"""
-          + WorkflowInstanceTerminator.DELETE_LOCK_WAIT_SECONDS
+          + DeadlockRetry.REQUEST_LOCK_WAIT_SECONDS
           + """
       \sseconds. When a wait runs out, the process \
       is left running and the call answers as for a job executing on this server: 202 with a stop \

@@ -26,6 +26,7 @@ import java.util.function.Supplier;
 import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.TaskEntityStatus;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.TaskStateConflictException;
 import org.openmetadata.service.jdbi3.UnitOfWork;
 import org.openmetadata.service.resources.feeds.MessageParser.EntityLink;
@@ -68,16 +69,27 @@ public final class WorkflowUnit {
   }
 
   /**
-   * Locks the entity a workflow is about and reads it. Only inside a unit of work, which holds the
-   * lock until it commits: a lock taken outside one would end with its own statement.
+   * Takes the workflow lock of the entity a workflow is about, then reads it. Only inside a unit of
+   * work, which holds the lock until it commits: a lock taken outside one would end with its own
+   * statement. The lock is the entity's guard row, so a plain edit of the entity does not wait.
    */
   public static <T> T lockedSubject(EntityLink subject, String fields) {
     return OM.subject(subject, fields);
   }
 
-  /** Locks the entity a workflow is about without reading it; only inside a unit of work. */
+  /** Takes the workflow lock of the entity a workflow is about; only inside a unit of work. */
   public static void lockSubject(EntityReference subject) {
     OM.lockSubjects(List.of(subject));
+  }
+
+  /**
+   * Takes the workflow locks of entities about to be deleted, as the delete's first locks: the
+   * delete ends their workflows after locking their rows, so it waits for a step on them before it
+   * holds anything that step needs. Tasks are never a workflow's subject. Outside a unit of work
+   * there is no transaction to hold the locks, so it takes none.
+   */
+  public static void lockDeletedSubjects(String entityType, List<UUID> ids) {
+    OM.lockExistingSubjects(entityType, ids);
   }
 
   /**
@@ -127,6 +139,12 @@ public final class WorkflowUnit {
           return null;
         };
     units.current().ifPresentOrElse(unit -> unit.savepoint(step), () -> units.run(step));
+  }
+
+  void lockExistingSubjects(String type, List<UUID> ids) {
+    if (!Entity.TASK.equals(type) && !ids.isEmpty()) {
+      units.current().ifPresent(unit -> LockPlan.takeExisting(unit, rows, type, ids));
+    }
   }
 
   void lockSubjects(List<EntityReference> subjects) {

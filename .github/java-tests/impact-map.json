@@ -905,6 +905,7 @@
       "itPackage": "governance",
       "sources": [
         "openmetadata-service/src/main/java/org/openmetadata/service/governance/**",
+        "openmetadata-service/src/main/resources/org/openmetadata/service/governance/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/resources/governance/**",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Workflow*",
         "openmetadata-service/src/main/java/org/openmetadata/service/jdbi3/Governance*",
