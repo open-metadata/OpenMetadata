@@ -43,6 +43,7 @@ import {
   DbtConfigType,
   PipelineType,
 } from '../../../../../generated/api/services/ingestionPipelines/createIngestionPipeline';
+import { DatabaseServiceType } from '../../../../../generated/entity/services/databaseService';
 import {
   IngestionWorkflowData,
   IngestionWorkflowFormHandle,
@@ -203,8 +204,6 @@ const IngestionWorkflowForm = forwardRef<
   ref
 ) {
   const formRef = useRef<Form<IngestionWorkflowData>>(null);
-  const [internalData, setInternalData] =
-    useState<IngestionWorkflowData>(workflowData);
   const [failedSubmit, setFailedSubmit] = useState<{
     count: number;
     firstError?: RJSFValidationError;
@@ -215,10 +214,8 @@ const IngestionWorkflowForm = forwardRef<
     () => getHiddenSystemMetricsFields(pipeLineType, serviceData?.serviceType),
     [pipeLineType, serviceData?.serviceType]
   );
-  const visibleData = useMemo(
-    () =>
-      hiddenFields.length ? omit(internalData, hiddenFields) : internalData,
-    [internalData, hiddenFields]
+  const [internalData, setInternalData] = useState<IngestionWorkflowData>(() =>
+    omit(workflowData, hiddenFields)
   );
 
   const schema = useMemo(() => {
@@ -229,7 +226,7 @@ const IngestionWorkflowForm = forwardRef<
     );
 
     const excluded =
-      serviceData?.serviceType === 'BigQuery'
+      serviceData?.serviceType === DatabaseServiceType.BigQuery
         ? hiddenFields
         : [...hiddenFields, 'shardedTables'];
 
@@ -503,7 +500,7 @@ const IngestionWorkflowForm = forwardRef<
           failedSubmitCount: failedSubmit.count,
           handleFocus: handleFieldFocus,
         }}
-        formData={visibleData}
+        formData={internalData}
         idSeparator="/"
         ref={formRef}
         schema={schema}

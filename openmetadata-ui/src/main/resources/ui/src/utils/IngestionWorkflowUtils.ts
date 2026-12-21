@@ -24,6 +24,7 @@ import {
   Pipeline,
   PipelineType as WorkflowType,
 } from '../generated/api/services/ingestionPipelines/createIngestionPipeline';
+import { DatabaseServiceType } from '../generated/entity/services/databaseService';
 import apiServiceMetadataPipeline from '../jsons/ingestionSchemas/apiServiceMetadataPipeline.json';
 import dashboardMetadataPipeline from '../jsons/ingestionSchemas/dashboardServiceMetadataPipeline.json';
 import databaseAutoClassificationPipeline from '../jsons/ingestionSchemas/databaseServiceAutoClassificationPipeline.json';
@@ -46,15 +47,6 @@ import testSuitePipeline from '../jsons/ingestionSchemas/testSuitePipeline.json'
 import ProfilerConfigurationClassBase from '../pages/ProfilerConfigurationPage/ProfilerConfigurationClassBase';
 import { t } from './i18next/LocalUtil';
 
-const SYSTEM_METRICS_SERVICES = new Set([
-  'BigQuery',
-  'Databricks',
-  'Exasol',
-  'Redshift',
-  'Snowflake',
-  'UnityCatalog',
-]);
-
 export const getHiddenSystemMetricsFields = (
   pipeline: WorkflowType,
   service: string | undefined
@@ -62,11 +54,16 @@ export const getHiddenSystemMetricsFields = (
   if (pipeline !== WorkflowType.Profiler) {
     return [];
   }
-  if (!service || !SYSTEM_METRICS_SERVICES.has(service)) {
+  if (
+    !service ||
+    !ProfilerConfigurationClassBase.getSystemMetricsServices().has(service)
+  ) {
     return ['systemMetricsJobProjectIds', 'systemMetricsLookbackDays'];
   }
 
-  return service === 'BigQuery' ? [] : ['systemMetricsJobProjectIds'];
+  return service === DatabaseServiceType.BigQuery
+    ? []
+    : ['systemMetricsJobProjectIds'];
 };
 
 // Keyed lookup instead of a switch — each entry mirrors one former case label,

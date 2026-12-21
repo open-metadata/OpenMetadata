@@ -109,7 +109,7 @@ describe('IngestionWorkflowForm processing-engine extension', () => {
         name: 'history',
         type: 'Profiler',
         metrics: ['rowCount'],
-        ...(isBigQuery && { systemMetricsJobProjectIds: ['project-b'] }),
+        systemMetricsJobProjectIds: ['project-b'],
       } as IngestionWorkflowData,
       onSubmit
     );
@@ -148,9 +148,16 @@ describe('IngestionWorkflowForm processing-engine extension', () => {
 
     expect(onSubmit.mock.lastCall[0].metrics).toEqual(['rowCount']);
     expect(onSubmit.mock.lastCall[0].systemMetricsLookbackDays).toBe(14);
-    expect(onSubmit.mock.lastCall[0].systemMetricsJobProjectIds).toEqual(
-      isBigQuery ? ['project-b'] : undefined
-    );
+
+    if (isBigQuery) {
+      expect(onSubmit.mock.lastCall[0].systemMetricsJobProjectIds).toEqual([
+        'project-b',
+      ]);
+    } else {
+      expect(onSubmit.mock.lastCall[0]).not.toHaveProperty(
+        'systemMetricsJobProjectIds'
+      );
+    }
   });
 
   it('omits history settings on unsupported databases', async () => {
@@ -208,8 +215,15 @@ describe('IngestionWorkflowForm processing-engine extension', () => {
 
     expect(await screen.findByText('project-b')).toBeInTheDocument();
 
-    const buttons = within(metrics).getAllByRole('button', { name: /remove/i });
-    fireEvent.click(buttons[1]);
+    const systemChip = within(metrics)
+      .getByText('system')
+      .closest<HTMLElement>('[data-testid="autocomplete-selected-item"]');
+
+    expect(systemChip).toBeInTheDocument();
+
+    fireEvent.click(
+      within(systemChip as HTMLElement).getByRole('button', { name: /remove/i })
+    );
     await waitFor(() =>
       expect(within(metrics).queryByText('system')).toBeNull()
     );

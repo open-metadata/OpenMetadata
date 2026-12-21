@@ -31,6 +31,7 @@ import { MlModelServiceType } from '../generated/entity/data/mlmodel';
 import { PipelineServiceType } from '../generated/entity/data/pipeline';
 import { SearchServiceType } from '../generated/entity/data/searchIndex';
 import { MessagingServiceType } from '../generated/entity/data/topic';
+import { ConfigType } from '../generated/entity/services/databaseService';
 import { DriveServiceType } from '../generated/entity/services/driveService';
 import { MetadataServiceType } from '../generated/entity/services/metadataService';
 import { Type as SecurityServiceType } from '../generated/entity/services/securityService';
@@ -85,8 +86,15 @@ export const buildValidConfig = (data?: ServicesType): ConfigData => {
     ? ({} as ConfigData)
     : (data.connection?.config as ConfigData);
   const validConfig = cloneDeep(config || {});
+  // Legacy BigQuery connections contain profiler settings rejected by the current schema.
+  const isBigQuery =
+    'type' in validConfig && validConfig.type === ConfigType.BigQuery;
   for (const [key, value] of Object.entries(validConfig)) {
-    if (isNil(value)) {
+    const isLegacyProfilerField =
+      isBigQuery &&
+      (key === 'systemMetricsLookbackDays' ||
+        key === 'systemMetricsJobProjectIds');
+    if (isNil(value) || isLegacyProfilerField) {
       delete validConfig[key as keyof ConfigData];
     }
   }
