@@ -48,41 +48,53 @@ class DatabricksUsageSource(DatabricksQueryParserSource, UsageSource):
     """
 
     def _iter(self, *_, **__) -> Iterable[Either]:
-        query = DATABRICKS_TABLE_USAGE.format(start_date=self.start.date(), end_date=self.end.date())
         try:
-            for engine in self.get_engine():
-                with engine.connect() as connection:  # pyright: ignore[reportOptionalMemberAccess]
-                    rows = connection.execute(text(query))
-                    for table_full_name, table_rows in groupby(rows, key=lambda row: row.table_full_name):
-                        yield from self._publish_table_usage(table_full_name, list(table_rows))
+            rows = self._read_table_usage()
         except Exception as exc:
             logger.debug(traceback.format_exc())
-            yield Either(  # pyright: ignore[reportCallIssue]
-                left=StackTraceError(
-                    name="Table usage",
-                    error=f"Failed to read table usage from system.access.table_lineage: {exc}",
-                    stackTrace=traceback.format_exc(),
-                )
-            )
+            yield self._failure("Table usage", f"Failed to read table usage from system.access.table_lineage: {exc}")
+            return
+        for table_full_name, table_rows in groupby(rows, key=lambda row: row.table_full_name):
+            yield from self._publish_table_usage(table_full_name, list(table_rows))
+
+    def _read_table_usage(self) -> list:
+        """
+        Read every count before publishing any. Databricks drops a result held open for
+        hours, and holding it while each table is looked up and published could take that
+        long on a large metastore. The rows are already one per table and day.
+        """
+        query = DATABRICKS_TABLE_USAGE.format(start_date=self.start.date(), end_date=self.end.date())
+        rows = []
+        for engine in self.get_engine():
+            with engine.connect() as connection:  # pyright: ignore[reportOptionalMemberAccess]
+                rows.extend(connection.execute(text(query)).fetchall())
+        return rows
 
     def _publish_table_usage(self, table_full_name: str, table_rows: list) -> Iterable[Either]:
         try:
             table = self._get_table(table_full_name)
-            if table is None:
-                logger.debug("Skipping usage of %s: not ingested in this service", table_full_name)
-                return
-            for row in table_rows:
-                self.metadata.publish_table_usage(table, UsageRequest(date=str(row.usage_date), count=row.usage_count))
-            self.status.scanned(f"Table: {model_str(table.fullyQualifiedName)}")
         except Exception as exc:
             logger.debug(traceback.format_exc())
-            yield Either(  # pyright: ignore[reportCallIssue]
-                left=StackTraceError(
-                    name=table_full_name,
-                    error=f"Failed to publish usage of {table_full_name}: {exc}",
-                    stackTrace=traceback.format_exc(),
+            yield self._failure(table_full_name, f"Failed to look up {table_full_name}: {exc}")
+            return
+        if table is None:
+            logger.debug("Skipping usage of %s: not ingested in this service", table_full_name)
+            return
+        for row in table_rows:
+            try:
+                self.metadata.publish_table_usage(table, UsageRequest(date=str(row.usage_date), count=row.usage_count))
+            except Exception as exc:
+                logger.debug(traceback.format_exc())
+                yield self._failure(
+                    table_full_name, f"Failed to publish usage of {table_full_name} for {row.usage_date}: {exc}"
                 )
-            )
+        self.status.scanned(f"Table: {model_str(table.fullyQualifiedName)}")
+
+    @staticmethod
+    def _failure(name: str, error: str) -> Either:
+        return Either(  # pyright: ignore[reportCallIssue]
+            left=StackTraceError(name=name, error=error, stackTrace=traceback.format_exc())
+        )
 
     def _get_table(self, table_full_name: str) -> Table | None:
         parts = table_full_name.split(".")
