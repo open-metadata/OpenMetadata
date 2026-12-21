@@ -960,6 +960,32 @@ public class UserRepository extends EntityRepository<User> {
         .toList();
   }
 
+  /**
+   * Drops the persona as the own default of the users it was just taken off from the persona's
+   * side, unless a team still gives it to them.
+   * ADR:2026-12-21-unassigning-a-persona-drops-it-as-the-users-default
+   */
+  public void dropUnassignedDefaultPersona(
+      final UUID personaId, final List<EntityReference> unassignedUsers) {
+    for (final EntityReference user : unassignedUsers) {
+      if (holdsOwnDefault(user.getId(), personaId) && !teamGivesPersona(user.getId(), personaId)) {
+        deleteRelationship(personaId, Entity.PERSONA, user.getId(), USER, Relationship.DEFAULTS_TO);
+        invalidateCacheForEntity(USER, user.getId(), user.getFullyQualifiedName());
+      }
+    }
+  }
+
+  private boolean holdsOwnDefault(final UUID userId, final UUID personaId) {
+    final EntityReference ownDefault =
+        getFromEntityRef(userId, USER, Relationship.DEFAULTS_TO, Entity.PERSONA, false);
+    return ownDefault != null && ownDefault.getId().equals(personaId);
+  }
+
+  private boolean teamGivesPersona(final UUID userId, final UUID personaId) {
+    return getInheritedPersonas(new User().withId(userId)).stream()
+        .anyMatch(persona -> persona.getId().equals(personaId));
+  }
+
   private void assignRoles(User user, List<EntityReference> roles) {
     roles = listOrEmpty(roles);
     for (EntityReference role : roles) {

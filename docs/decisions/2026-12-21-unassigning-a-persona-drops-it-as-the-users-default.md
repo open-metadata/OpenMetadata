@@ -5,6 +5,8 @@
 - **Deciders:** Chirag Madlani
 - **Guard:** `TeamDefaultPersonaIT` (`test_unassigningTheOwnDefaultPersonaFallsBackToTheTeam`,
   `test_putWithoutTheOwnDefaultPersonaFallsBackToTheTeam`,
+  `test_removingTheUserFromThePersonaFallsBackToTheTeam`,
+  `test_removingTheUserFromAPersonaTheTeamStillGivesKeepsTheDefault`,
   `test_unassigningTheOwnDefaultPersonaStaysDroppedAcrossSessionEdits`,
   `test_unassigningAPersonaTheTeamStillGivesKeepsTheDefault`,
   `test_unassigningAnotherPersonaKeepsTheOwnDefault`,
@@ -28,6 +30,9 @@ so the stale default became visible and applied.
   default, and none of their teams gives it, the stored default is removed in the same update and
   recorded as a `defaultPersona` change. The user then resolves to the team persona, else the
   organization default, else none (ADR:2026-12-17-a-users-default-persona-falls-back-to-their-team-persona).
+- The same holds when the user is removed from the persona's `users` (the persona's Users tab):
+  the persona update removes that user's stored default unless a team gives it. That change is on
+  the persona, so the user gets no change record of their own, as with the assignment itself.
 - A request that names a different `defaultPersona` alongside the removal keeps that choice.
 - Removing any other persona leaves the default alone. A default an admin set without assigning
   the persona is not affected, because nothing was unassigned.
