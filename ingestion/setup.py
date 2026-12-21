@@ -266,6 +266,7 @@ plugins: dict[str, set[str]] = {
         "Werkzeug>=3.0.6",  # CVE-2024-34069 debugger RCE
         "starlette>=0.49.1",  # CVE-2025-62727 O(n^2) DoS; Airflow 3.2.1 lifts the fastapi<0.118 cap
         "python-multipart>=0.0.31",  # CVE-2026-53537/53538/53539 param smuggling + querystring DoS + CVE-2026-53540 negative Content-Length OOM
+        'python-multipart>=0.0.36; python_version >= "3.11"',  # CVE-2026-149228/154999/154331 boundary-padding DoS, Windows UPLOAD_DIR traversal, quoted-pair smuggling
     },  # Same as ingestion container. For development.
     "amundsen": {VERSIONS["neo4j"]},
     "athena": {VERSIONS["pyathena"]},
