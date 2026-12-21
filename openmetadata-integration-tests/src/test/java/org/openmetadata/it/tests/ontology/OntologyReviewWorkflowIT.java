@@ -83,6 +83,15 @@ class OntologyReviewWorkflowIT {
   }
 
   @Test
+  void closingTheScratchReviewRestoresTheTaskRepository() {
+    final Object serverTasks = Entity.getEntityRepository(Entity.TASK);
+    withScratchReview(
+        ScratchDatabase.dialect(),
+        fixture -> assertSame(fixture.tasks(), Entity.getEntityRepository(Entity.TASK)));
+    assertSame(serverTasks, Entity.getEntityRepository(Entity.TASK));
+  }
+
+  @Test
   void cancellationRollsBackWithItsTaskAndRejectsStaleTaskWrites() {
     ConnectionType dialect = ScratchDatabase.dialect();
     withScratchReview(
