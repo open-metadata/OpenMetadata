@@ -152,6 +152,26 @@ describe('TaskDetailSummary', () => {
     );
   });
 
+  it.each([
+    [undefined, 'neutral'],
+    ['error', 'error'],
+  ] as const)(
+    'heads a %s-toned callout with the %s icon and its label',
+    (tone, expected) => {
+      render(
+        <TaskDetailSummary
+          callout={{ label: 'Failure Comment', text: 'Nulls found.', tone }}
+          rows={[]}
+        />
+      );
+
+      expect(
+        screen.getByTestId(`task-detail-callout-icon-${expected}`)
+      ).toBeInTheDocument();
+      expect(screen.getByText('Failure Comment')).toBeInTheDocument();
+    }
+  );
+
   it('renders the resolution note of a closed task through the rich text viewer', () => {
     const comment =
       '<p>Resolved with <#E::user::dana|[@dana](http://localhost:8585/users/dana)></p>';

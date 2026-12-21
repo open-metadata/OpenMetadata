@@ -226,6 +226,22 @@ describe('getTaskDetailDescriptor', () => {
     );
   });
 
+  it('marks a test failure comment as an error callout', () => {
+    const descriptor = getTaskDetailDescriptor(
+      buildTask({
+        type: TaskType.TestCaseResolution,
+        payload: { failureReason: 'Nulls in order_id.' },
+      } as unknown as Partial<Task>),
+      t
+    );
+
+    expect(descriptor.callout).toEqual({
+      label: 'label.failure-comment',
+      text: 'Nulls in order_id.',
+      tone: 'error',
+    });
+  });
+
   it('says "No owner" when nobody holds the asset', () => {
     const descriptor = getTaskDetailDescriptor(
       buildTask({
