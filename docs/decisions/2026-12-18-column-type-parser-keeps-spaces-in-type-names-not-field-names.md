@@ -22,10 +22,11 @@ as UNKNOWN, including nested struct and array children. The same deletion
 rewrote spaced struct field names in the parser output, so `zip code` ingested
 as the child name `zipcode`.
 
-Fixing both at once would rename nested children and their FQNs on re-ingest
-(`zipcode` to `zip code`), and the old stored name has already lost the space,
-so no clean migration can be defined from stored metadata alone. The type fix
-needs no rename: the column keeps its name and FQN and only gets its real type.
+Rejected alternative: fixing both at once would rename nested children and
+their FQNs on re-ingest (`zipcode` to `zip code`), and the old stored name has
+already lost the space, so no clean migration can be defined from stored
+metadata alone. This change does not do that. The type fix needs no rename:
+the column keeps its name and FQN and only gets its real type.
 
 ## Decision
 
