@@ -237,6 +237,11 @@
       "count": 3
     }
   },
+  "playwright/e2e/Pages/Policies.spec.ts": {
+    "om-playwright/no-positional-locator": {
+      "count": 8
+    }
+  },
   "playwright/e2e/Pages/Tags.spec.ts": {
     "om-playwright/no-positional-locator": {
       "count": 1

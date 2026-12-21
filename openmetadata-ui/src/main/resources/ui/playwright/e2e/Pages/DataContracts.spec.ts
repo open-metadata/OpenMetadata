@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { Page } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../../constant/common';
 import { PLAYWRIGHT_INGESTION_TAG_OBJ } from '../../constant/config';
 import {
@@ -25,6 +26,7 @@ import {
   ODCS_WITH_SLA_YAML,
   VALID_OM_SIMPLE_YAML,
 } from '../../constant/dataContracts';
+import { GlobalSettingOptions } from '../../constant/settings';
 import { ApiCollectionClass } from '../../support/entity/ApiCollectionClass';
 import { ApiEndpointClass } from '../../support/entity/ApiEndpointClass';
 import { ChartClass } from '../../support/entity/ChartClass';
@@ -44,9 +46,10 @@ import { StoredProcedureClass } from '../../support/entity/StoredProcedureClass'
 import { TableClass } from '../../support/entity/TableClass';
 import { TopicClass } from '../../support/entity/TopicClass';
 import { WorksheetClass } from '../../support/entity/WorksheetClass';
-import { expect } from '../../support/fixtures/base';
+import { expect, test as base } from '../../support/fixtures/base';
 import { Glossary } from '../../support/glossary/Glossary';
 import { GlossaryTerm } from '../../support/glossary/GlossaryTerm';
+import { PersonaClass } from '../../support/persona/PersonaClass';
 import { ClassificationClass } from '../../support/tag/ClassificationClass';
 import { TagClass } from '../../support/tag/TagClass';
 import { UserClass } from '../../support/user/UserClass';
@@ -92,7 +95,9 @@ import {
   glossaryFieldTrigger,
   pickGlossaryTermInField,
 } from '../../utils/glossaryPicker';
+import { navigateToPersonaWithPagination } from '../../utils/persona';
 import { selectOnDemandSchedule } from '../../utils/scheduleInterval';
+import { settingClick } from '../../utils/sidebar';
 import { submitTestCaseForm } from '../../utils/testCases';
 import { clickAndWaitFor } from '../../utils/waitHelpers';
 import { test } from '../fixtures/pages';
@@ -1982,4 +1987,233 @@ description:
       });
     }
   });
+});
+
+// The persona flow is the same for every contract entity type: only the
+// Customize UI page it hides the tab on changes. Table represents them all.
+const personaAdminUser = new UserClass();
+const personaTable = new TableClass();
+const personaEntityType = personaTable.getType();
+
+const testPersona = base.extend<{ page: Page }>({
+  page: async ({ browser }, use) => {
+    const adminPage = await browser.newPage();
+    await personaAdminUser.signIn(adminPage);
+    await use(adminPage);
+    await adminPage.close();
+  },
+});
+
+testPersona.describe(`Data Contracts With Persona ${personaEntityType}`, () => {
+  test.beforeAll('Setup pre-requests', async ({ browser }) => {
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+    await personaAdminUser.create(apiContext);
+    await personaAdminUser.setAdminRole(apiContext);
+    await afterAction();
+  });
+
+  test.afterAll('Cleanup persona admin user', async ({ browser }) => {
+    const { apiContext, afterAction } = await performAdminLogin(browser);
+    await personaAdminUser.delete(apiContext);
+    await afterAction();
+  });
+
+  testPersona(
+    'Contract Status badge should be visible on condition if Contract Tab is present/hidden by Persona',
+    async ({ page }) => {
+      testPersona.slow(true);
+      const { apiContext } = await getApiContext(page);
+      const persona = new PersonaClass();
+      try {
+        await personaTable.create(apiContext);
+        await persona.create(apiContext);
+        await personaAdminUser.patch({
+          apiContext,
+          patchData: [
+            {
+              op: 'add',
+              path: '/personas/0',
+              value: {
+                id: persona.responseData.id,
+                name: persona.responseData.name,
+                displayName: persona.responseData.displayName,
+                fullyQualifiedName: persona.responseData.fullyQualifiedName,
+                type: 'persona',
+              },
+            },
+            {
+              op: 'add',
+              path: '/defaultPersona',
+              value: {
+                id: persona.responseData.id,
+                name: persona.responseData.name,
+                displayName: persona.responseData.displayName,
+                fullyQualifiedName: persona.responseData.fullyQualifiedName,
+                type: 'persona',
+              },
+            },
+          ],
+        });
+
+        await testPersona.step(
+          'Create Data Contract in Table and validate it fails',
+          async () => {
+            await personaTable.visitEntityPage(page);
+            await waitForAllLoadersToDisappear(page);
+
+            await navigateToContractTab(page);
+
+            await expect(page.getByTestId('no-data-placeholder')).toBeVisible();
+            await expect(page.getByTestId('add-contract-button')).toBeVisible();
+
+            await page.getByTestId('add-contract-button').click();
+
+            await expect(page.getByTestId('add-contract-menu')).toBeVisible();
+            await page.getByTestId('create-contract-button').click();
+
+            await expect(page.getByTestId('add-contract-card')).toBeVisible();
+
+            await fillContractName(page, DATA_CONTRACT_DETAILS.name);
+            await page.fill(
+              '.om-block-editor[contenteditable="true"]',
+              DATA_CONTRACT_DETAILS.description
+            );
+
+            await selectContractOwners(page, ['admin']);
+
+            await page.getByRole('tab', { name: 'Semantics' }).click();
+
+            await expect(
+              page.getByTestId('add-semantic-button')
+            ).toBeDisabled();
+
+            await page.fill('#semantics_0_name', DATA_CONTRACT_SEMANTICS1.name);
+            await page.fill(
+              '#semantics_0_description',
+              DATA_CONTRACT_SEMANTICS1.description
+            );
+
+            const ruleLocator = page.getByTestId('query-builder-rule-0');
+            await selectOption(
+              page,
+              ruleLocator.getByTestId('advanced-search-field-select'),
+              DATA_CONTRACT_SEMANTICS1.rules[0].field,
+              true
+            );
+            await selectOption(
+              page,
+              ruleLocator.getByTestId('advanced-search-operator-select'),
+              DATA_CONTRACT_SEMANTICS1.rules[0].operator
+            );
+            await selectOption(
+              page,
+              ruleLocator.getByTestId('advanced-search-value'),
+              'admin',
+              true
+            );
+            await page.getByTestId('save-semantic-button').click();
+
+            await expect(
+              page
+                .getByTestId('contract-semantics-card-0')
+                .locator('.semantic-form-item-title')
+            ).toContainText(DATA_CONTRACT_SEMANTICS1.name);
+
+            // Save contract and validate for semantics - should fail initially
+            await saveAndTriggerDataContractValidation(page, true);
+
+            await expect(
+              page.getByTestId('contract-status-card-item-semantics-status')
+            ).toContainText('Failed');
+            await expect(
+              page.getByTestId('data-contract-latest-result-btn')
+            ).toContainText('Contract Failed');
+          }
+        );
+
+        await testPersona.step(
+          'Verify Contract tab and status badge are visible if persona is set',
+          async () => {
+            await redirectToHomePage(page);
+            await personaTable.visitEntityPage(page);
+            await waitForAllLoadersToDisappear(page);
+
+            await expect(
+              page.getByRole('tab').getByTestId('contract')
+            ).toBeVisible();
+
+            await expect(
+              page.getByTestId('data-contract-latest-result-btn')
+            ).toBeVisible();
+
+            await expect(page.getByTestId('activity_feed')).toBeVisible();
+            await expect(page.getByTestId('custom_properties')).toBeVisible();
+          }
+        );
+
+        await testPersona.step(
+          `Customize ${personaEntityType} page to hide Contract tab`,
+          async () => {
+            await settingClick(page, GlobalSettingOptions.PERSONA);
+
+            await waitForAllLoadersToDisappear(page);
+
+            await navigateToPersonaWithPagination(
+              page,
+              persona.data.name,
+              true
+            );
+            await page.getByRole('tab', { name: 'Customize UI' }).click();
+
+            await page
+              .getByTestId('data-assets')
+              .getByText('Data Assets')
+              .click();
+            await page
+              .getByTestId('customize-ui-options')
+              .getByText(personaEntityType, { exact: true })
+              .click();
+
+            await waitForAllLoadersToDisappear(page);
+
+            await page.getByTestId('tab-contract').click();
+            await page.getByText('Hide', { exact: true }).click();
+
+            await page.getByTestId('save-button').click();
+            await toastNotification(
+              page,
+              /^Page layout (created|updated) successfully\.$/
+            );
+          }
+        );
+
+        await testPersona.step(
+          'Verify Contract tab and status badge are hidden after persona customization',
+          async () => {
+            await redirectToHomePage(page);
+            await personaTable.visitEntityPage(page);
+            await waitForAllLoadersToDisappear(page);
+
+            await expect(
+              page.getByRole('tab').getByTestId('contract')
+            ).not.toBeVisible();
+
+            await expect(
+              page.getByTestId('data-contract-latest-result-btn')
+            ).not.toBeVisible();
+
+            await expect(page.getByTestId('activity_feed')).toBeVisible();
+            await expect(page.getByTestId('custom_properties')).toBeVisible();
+          }
+        );
+      } finally {
+        if (persona.responseData?.id) {
+          await persona.delete(apiContext);
+        }
+        if (personaTable.entityResponseData?.id) {
+          await personaTable.delete(apiContext);
+        }
+      }
+    }
+  );
 });

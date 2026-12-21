@@ -91,7 +91,8 @@ test('the suppressions baseline matches its recorded state exactly', () => {
     // Deleting the Task, Activity Feed and Announcement tests migrated to browser tests and Java ITs (Wave 2d) removes 24 more.
     // Deleting the Tag, Classification, Data Contract, Policy and Custom Property tests migrated to browser tests and Java ITs (Wave 2c) removes 11 more.
     // Deleting the Platform UI activity, lineage and settings tests migrated to browser tests and Java ITs removes 25 more.
-    'om-playwright/no-positional-locator': 300,
+    // Bringing back the Policies write tests (ADR:2026-12-16-ui-write-flows-and-shipped-role-checks-stay-in-playwright) restores its 8.
+    'om-playwright/no-positional-locator': 308,
     'om-playwright/require-assertion-per-test': 1,
     'playwright/no-skipped-test': 1,
     'playwright/no-wait-for-selector': 9,
