@@ -1041,6 +1041,19 @@ export const addRelatedTermsByRelationType = async (
   await saveRes;
 };
 
+// Compare decoded params: qs 6.17.2 stopped percent-encoding the comma it joins
+// arrays with, so a raw-URL glob on `index=user%2Cteam` never matches.
+const waitForAssigneeSearch = (page: Page, assignee: string) =>
+  page.waitForResponse((response) => {
+    const url = new URL(response.url());
+
+    return (
+      url.pathname.endsWith('/api/v1/search/query') &&
+      url.searchParams.get('index') === 'user,team' &&
+      (url.searchParams.get('q') ?? '').includes(assignee)
+    );
+  });
+
 export const createDescriptionTaskForGlossary = async (
   page: Page,
   value: TaskDetails,
@@ -1071,9 +1084,7 @@ export const createDescriptionTaskForGlossary = async (
       .getByRole('combobox');
     await assigneeField.click();
 
-    const userSearchResponse = page.waitForResponse(
-      `/api/v1/search/query?q=*${value.assignee}**&index=user%2Cteam*`
-    );
+    const userSearchResponse = waitForAssigneeSearch(page, value.assignee);
     await assigneeField.fill(value.assignee);
     await userSearchResponse;
 
@@ -1123,9 +1134,7 @@ export const createTagTaskForGlossary = async (
       .getByTestId('select-assignee')
       .getByRole('combobox');
     await assigneeField.click();
-    const userSearchResponse = page.waitForResponse(
-      `/api/v1/search/query?q=*${value.assignee}**&index=user%2Cteam*`
-    );
+    const userSearchResponse = waitForAssigneeSearch(page, value.assignee);
     await assigneeField.fill(value.assignee);
     await userSearchResponse;
 
@@ -1197,6 +1206,18 @@ export const approveTagsTask = async (
   await expect(tagVisibility).toBeVisible();
 };
 
+export async function openColumnDropdown(page: Page): Promise<void> {
+  const dropdownButton = page.getByTestId('column-dropdown');
+
+  await expect(dropdownButton).toBeVisible();
+
+  await dropdownButton.click();
+
+  await page.getByTestId('column-dropdown-title').waitFor({
+    state: 'visible',
+  });
+}
+
 export async function closeColumnDropdown(page: Page): Promise<void> {
   const dropdownTitle = page.getByTestId('column-dropdown-title');
 
@@ -1211,6 +1232,16 @@ export async function closeColumnDropdown(page: Page): Promise<void> {
       await page.getByTestId('column-dropdown').click();
       await dropdownTitle.waitFor({ state: 'hidden' });
     });
+}
+
+export async function selectColumns(
+  page: Page,
+  columnKeys: string[]
+): Promise<void> {
+  for (const key of columnKeys) {
+    await page.getByTestId(`column-menu-item-${key}`).click();
+  }
+  await closeColumnDropdown(page);
 }
 
 export const addMultiOwnerInDialog = async (data: {

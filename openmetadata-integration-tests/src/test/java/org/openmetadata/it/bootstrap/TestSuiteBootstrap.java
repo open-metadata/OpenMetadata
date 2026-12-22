@@ -74,6 +74,7 @@ import org.openmetadata.service.events.AuditExcludeFilterFactory;
 import org.openmetadata.service.events.AuditOnlyFilterFactory;
 import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.jdbi3.CollectionDAO;
+import org.openmetadata.service.jdbi3.EntityRelationshipRepository;
 import org.openmetadata.service.jdbi3.HikariCPDataSourceFactory;
 import org.openmetadata.service.jdbi3.locator.ConnectionAwareAnnotationSqlLocator;
 import org.openmetadata.service.jdbi3.locator.ConnectionType;
@@ -192,6 +193,9 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
   public void launcherSessionOpened(LauncherSession session) {
     // Check Awaitility conditions immediately rather than sleeping one full pollInterval first.
     Awaitility.setDefaultPollDelay(Duration.ZERO);
+    // The server shares this JVM: by default an await fails on an uncaught exception from any
+    // thread, so a background job of one test would fail whichever test is awaiting at the time.
+    Awaitility.doNotCatchUncaughtExceptionsByDefault();
     if (isEmbeddedBootstrapDisabled()) {
       LOG.info(
           "TestSuiteBootstrap: skipping embedded boot (JPW_MODE={} or skip.embedded.bootstrap=true)",
@@ -842,7 +846,10 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
             forceMigrations);
     SearchRepository searchRepository = new SearchRepository(getSearchConfig(), 50);
     Entity.setSearchRepository(searchRepository);
-    Entity.setCollectionDAO(jdbi.onDemand(CollectionDAO.class));
+    CollectionDAO collectionDAO = jdbi.onDemand(CollectionDAO.class);
+    Entity.setCollectionDAO(collectionDAO);
+    // The migrate command sets it too: seeding the default task workflows reads their owners.
+    Entity.setEntityRelationshipRepository(new EntityRelationshipRepository(collectionDAO));
     Entity.setJobDAO(jdbi.onDemand(JobDAO.class));
     Entity.setJdbi(jdbi);
     Entity.initializeRepositories(config, jdbi);
@@ -1562,14 +1569,9 @@ public class TestSuiteBootstrap implements LauncherSessionListener {
   // Parallel IT classes share one server and mostly one admin user, so the per-user tool-call
   // limit would refuse their calls (ADR:2026-12-15-mcp-limits-tool-calls-per-user). Unit tests
   // cover the limit itself.
-  // The OIDC sign-in client also takes its HTTP timeouts from this block
-  // (AuthenticationCodeFlowHandler). Before the block existed it ran on pac4j's defaults, 500 ms to
-  // connect and 5 s to read; the schema defaults of 30 s would let a stalled provider outlast the
-  // SSO tests' 30 s request timeout, so keep pac4j's values.
   private static void configureMcp(OpenMetadataApplicationConfig config) {
     if (config.getMcpConfiguration() == null) {
-      config.setMcpConfiguration(
-          new MCPConfiguration().withConnectTimeout(500).withReadTimeout(5000));
+      config.setMcpConfiguration(new MCPConfiguration());
     }
     config.getMcpConfiguration().setToolCallsPerMinute(0);
   }

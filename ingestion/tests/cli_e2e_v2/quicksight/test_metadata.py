@@ -63,12 +63,9 @@ def test_data_model_columns_and_types(cli, quicksight):
         expect.poll(_columns_query(quicksight, dataset)).satisfies(_columns_are(datamodel_columns(dataset)))
 
 
-def _ids(snapshot) -> dict[str, object]:
-    return {model_str(item.fullyQualifiedName): item.id for item in (*snapshot.dashboards, *snapshot.charts)}
-
-
 @pytest.mark.e2e_contract("ingest.repeat")
 def test_repeat_ingest_keeps_ids_and_adds_a_new_dashboard(cli, quicksight):
+    """The new dashboard is added; every entity already ingested keeps its id and version."""
     cli.run(quicksight.invocation(_NO_MODELS))
     first = quicksight_expected(quicksight.service_name, quicksight.source)
     before = expect.poll(quicksight.catalog_query()).satisfies(dashboard_catalog_matches(first))
@@ -80,9 +77,9 @@ def test_repeat_ingest_keeps_ids_and_adds_a_new_dashboard(cli, quicksight):
 
     def check(snapshot):
         dashboard_catalog_matches(expected)(snapshot)
-        after = _ids(snapshot)
-        kept = {fqn: after.get(fqn) for fqn in _ids(before)}
-        assert kept == _ids(before), "repeat ingestion replaced entities instead of updating them"
+        after = snapshot.identities()
+        kept = {fqn: after.get(fqn) for fqn in before.identities()}
+        assert kept == before.identities(), "repeat ingestion recreated or re-versioned unchanged entities"
 
     expect.poll(quicksight.catalog_query()).satisfies(check)
 
