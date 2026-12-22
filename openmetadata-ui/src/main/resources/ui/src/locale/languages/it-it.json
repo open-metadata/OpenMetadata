@@ -1761,6 +1761,7 @@
     "grid": "Griglia",
     "group": "Gruppo",
     "group-by": "Raggruppa per",
+    "group-by-layer": "Raggruppa per livello",
     "group-count_few": "<0>{{count}}</0> gruppi",
     "group-count_many": "<0>{{count}}</0> gruppi",
     "group-count_one": "<0>{{count}}</0> gruppo",

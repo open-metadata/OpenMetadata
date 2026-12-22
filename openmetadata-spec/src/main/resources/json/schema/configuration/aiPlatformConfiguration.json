@@ -68,6 +68,19 @@
         }
       },
       "additionalProperties": false
+    },
+    "pipelineTriageConfiguration": {
+      "description": "Triage of failed ingestion pipeline runs inside this deployment.",
+      "javaType": "org.openmetadata.schema.configuration.PipelineTriageConfiguration",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "description": "Triage failed pipeline runs with the AI Platform soon after they fail.",
+          "type": "boolean",
+          "default": false
+        }
+      },
+      "additionalProperties": false
     }
   },
   "properties": {
@@ -107,6 +120,10 @@
     "knowledgeBase": {
       "description": "Product support knowledge-base availability.",
       "$ref": "#/definitions/knowledgeBaseConfiguration"
+    },
+    "pipelineTriage": {
+      "description": "Triage of failed ingestion pipeline runs.",
+      "$ref": "#/definitions/pipelineTriageConfiguration"
     }
   },
   "required": ["host", "port", "grpc"],

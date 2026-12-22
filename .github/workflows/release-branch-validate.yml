@@ -156,21 +156,22 @@ jobs:
             echo "Changed Python files: ${CHANGED}"
           fi
 
-      - name: Set up Python 3.10
+      - name: Read Python versions
+        id: versions
         if: steps.files.outputs.any == 'true'
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.10'
+        run: python3 scripts/python_ci.py versions --output "$GITHUB_OUTPUT"
 
-      - name: Install uv
+      - name: Set up Python
         if: steps.files.outputs.any == 'true'
-        uses: astral-sh/setup-uv@v7
+        uses: ./.github/actions/setup-python
+        with:
+          python-version: ${{ steps.versions.outputs.lowest }}
 
       - name: Install Ruff
         if: steps.files.outputs.any == 'true'
-        run: |
-          uv venv env --python 3.10
-          uv pip install --python env/bin/python "ruff~=0.15.12"
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ github.workspace }}/env
+        run: '"$OM_UV_EXECUTABLE" sync --locked --project ingestion --only-group style --python "$(command -v python)"'
 
       - name: Ruff check + format on changed files
         if: steps.files.outputs.any == 'true'
