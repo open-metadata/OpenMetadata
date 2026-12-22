@@ -13,7 +13,7 @@ The four things a review must answer (the standing bar):
 
 1. **Does it make sense?** Real problem, correctly diagnosed, root-cause fix not a band-aid, in scope, not a duplicate.
 2. **Is the code good?** Correct, follows the repo's patterns and the rules in `.claude/rules/`, no scope creep or accidental damage.
-3. **Does it have a test — integration if possible?** New API endpoint → integration test; connector → real/testcontainer test; bug fix → a regression test that fails without the fix.
+3. **Does each changed behaviour have one test at the lowest kind?** (E2, E11) New API endpoint → integration test; connector → real/testcontainer test; bug fix → a regression test that fails without the fix.
 4. **Is the test meaningful?** See [The meaningful-test rubric](#the-meaningful-test-rubric) — this is where most contributor PRs fail and where a rubber-stamp review is worst.
 
 ## When to use
@@ -170,9 +170,9 @@ The high-signal checks, distilled — use these to decide *which* rule to open, 
 - **Contradiction.** A change that undoes an Accepted record — read the records the touched code cites as `ADR:<date>-<slug>` — is NEEDS_WORK unless the PR adds the record that supersedes it.
 - **Omission.** A PR that makes a durable decision and records none goes in BLOCKERS: a contract another component or repo must agree with (schema field, REST path, payload or derived format), a new default or limit whose value was a judgment call, an ordering that must hold and is visible from no single file, or a rule its description states that exists nowhere in the tree — the squash-merge drops the description. Name the sentence the record would state; "needs an ADR" is not actionable. Not a trigger: a self-evident bug fix, a behavior-neutral refactor, a dependency bump, a test-only change, or compliance with an existing record.
 
-### Step 4 — Assess the test (integration if possible, and meaningful)
+### Step 4: Assess the test (lowest kind that can see it, and meaningful)
 
-This is the step most reviews skip. Do it explicitly for every PR. See the rubric below. A PR with no test, or a test that only proves the mocks are wired, does **not** clear the bar — say so plainly. For a full coverage analysis on a large PR, the `test-enforcement` skill has the 90%-changed-class procedure.
+This is the step most reviews skip. Do it explicitly for every PR. See the rubric below. A PR with no test, or a test that only proves the mocks are wired, does **not** clear the bar; say so plainly. For a full coverage analysis on a large PR, the `test-enforcement` skill lists the changed lines no test runs (E9).
 
 **On a multi-file PR, map source file → test file before judging quality.** "Has tests" is not a property of a PR, it's a property of each file. List every new/changed source file with its line count, then list which test file exercises it; the ones with nothing pointed at them are the finding. Grep the test files for the source module's symbols rather than trusting the directory layout — a `test_<connector>.py` next to a four-module connector routinely covers two of them. In one connector review this turned "68 tests, all passing" into "the 240-line status module has zero tests and the 656-line lineage module has two constructor tests" — and both untested modules were where the runtime bugs were.
 
@@ -194,8 +194,8 @@ A test is meaningful only if a wrong implementation would make it fail. Apply th
 
 1. **Would it fail without the fix?** For a bug fix, the test must reproduce the bug — assert the *broken* output is now correct. If the test passes against unpatched `main`, it proves nothing. When in doubt, mentally (or actually) revert the fix and check the test would go red.
 2. **Does it assert an observable outcome?** API response body, DB/search state, emitted lineage edges, computed stats, resolved ORM types, the actual parsed value. NOT `verify(mock).methodWasCalled()` and NOT asserting the return of a method whose collaborators are all mocked.
-3. **Mock only at boundaries.** Mocking an external HTTP client or third-party driver is fine. Mocking 3+ of the project's *own* classes to test internal plumbing means the test is testing wiring, not behavior — flag it. `thenCallRealMethod()` on the one method under test with everything else mocked is the classic tell.
-4. **Prefer integration.** OpenMetadata has real infra — `OpenMetadataApplicationTest`, Docker/testcontainers, real OpenSearch. For endpoints and connectors, an integration test that exercises the real path beats any amount of mocked unit tests. Note when a PR *could* have used it and didn't. Real-DB integration tests in this repo routinely catch bugs (missing enum cases, NOT-NULL violations on create) that mocked unit tests structurally cannot.
+3. **Fake first, mock last.** Prefer the real class or a fake of a narrow interface we own; a third-party type is wrapped behind such an interface and faked there, and a mock is the last resort, asserting results (U1 in `.claude/rules/java-tests.md`). Mocking 3+ of the project's *own* classes to test internal plumbing means the test is testing wiring, not behavior: flag it. `thenCallRealMethod()` on the one method under test with everything else mocked is the classic tell.
+4. **Lowest kind that can see it (E2, R1).** A behaviour that needs the database, search or HTTP gets an IT; anything else gets a unit test on real classes or fakes. Note when a PR used heavy mocks where only an IT could see the behaviour, or an IT where a unit test would do. Real-DB ITs in this repo routinely catch bugs (missing enum cases, NOT-NULL violations on create) that mocked unit tests structurally cannot.
 5. **Ask the killer question:** "If this test passes but the code is wrong, does anything break?" If the answer is "no, everything real is mocked out," the test is decoration.
 
 You don't need to check out the branch — reason about whether each assertion would still hold against the *unpatched* code. For a high-stakes or destructive PR where that reasoning is uncertain, it's worth fetching the branch and running just that one test (with and without the fix).
@@ -206,6 +206,8 @@ You don't need to check out the branch — reason about whether each assertion w
 - UI → a Jest test that mocks the component's whole data layer proves rendering, not behavior. A page or feature with its real children wants a Vitest browser test (`*.browser.test.tsx`) — even RAQB (fully mocked in Jest) renders there; journeys across features against a real server want a Playwright spec under `openmetadata-ui/src/main/resources/ui/playwright/` — see `.claude/rules/frontend-browser-tests.md` for the split.
 
 **Impacted Playwright specs:** the merge queue runs only the planned specs, so compare the `playwright-plan` check's job summary with the local results block in the PR body (`make playwright_affected_run ARGS="--update-pr"`). Report a missing block, a planned spec with no result (on a `full` plan the command runs only the targeted specs plus canaries, so do not ask for the rest of the suite), or a changed flow whose spec is not in the plan (a gap in `.github/playwright/impact-map.json`).
+
+A new exclusive IT class (`@Isolated`, `@Tag(TestLane.SERIAL)`, a GLOBAL `@ResourceLock`) needs a server-wide subject (`.claude/rules/java-it.md`, I5), named with its reason in the class Javadoc and the PR body. Without one it is a 🔴 finding (`REVIEW.md`, Flaky by construction). A class or method that no longer needs isolation but keeps it is a 🟡 finding. A lane or kind tag on a method, or an IT moved out of the merge queue because it is slow, is a 🔴 finding (I10).
 
 Common failing patterns seen in the wild: `unittest.TestCase` + `MagicMock` source object with the real method rebound onto it; a `test_x` that builds hand-crafted mock rows and asserts the parser's own branching rather than feeding real SQL through `LineageParser`; a connector test asserting the connector's own (wrong) return types so it stays green while the real topology path is broken; `assertEqual(null, ...)` instead of `assertNull`.
 

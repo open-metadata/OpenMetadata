@@ -21,6 +21,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,6 +54,7 @@ class ChildChunkAccessRefreshTest {
 
   private final VectorIndexService vectorService = recordingVectorService();
   private final AtomicInteger requeued = new AtomicInteger();
+  private final AtomicInteger completed = new AtomicInteger();
   private final SimpleMeterRegistry meters = new SimpleMeterRegistry();
 
   @BeforeEach
@@ -79,6 +81,211 @@ class ChildChunkAccessRefreshTest {
     assertFalse(ChildChunkAccessRefresh.changesChunkAccess(updated(field)));
     assertFalse(ChildChunkAccessRefresh.changesChunkAccess(null));
     assertFalse(ChildChunkAccessRefresh.changesChunkAccess(new ChangeDescription()));
+  }
+
+  @ParameterizedTest(name = "a table change of {0} reaches the chunks of the column's test cases")
+  @ValueSource(strings = {"columns.id.tags", "columns.\"order.id\".tags", "columns.a.b.tags"})
+  void aColumnTagChangeIsAChangeOfTheColumnsTestCases(String field) {
+    assertTrue(ChildChunkAccessRefresh.changesColumnTags(added(field)));
+    assertTrue(ChildChunkAccessRefresh.changesColumnTags(updated(field)));
+    assertTrue(ChildChunkAccessRefresh.changesColumnTags(deleted(field)));
+    assertFalse(ChildChunkAccessRefresh.changesChunkAccess(updated(field)));
+  }
+
+  @ParameterizedTest(name = "a table change of {0} leaves the test cases' chunks")
+  @ValueSource(strings = {"columns.id.description", Entity.FIELD_TAGS, "tags.columns"})
+  void otherTableChangesAreNotColumnTagChanges(String field) {
+    assertFalse(ChildChunkAccessRefresh.changesColumnTags(updated(field)));
+    assertFalse(ChildChunkAccessRefresh.changesColumnTags(null));
+  }
+
+  /**
+   * A column whose type changes is recorded as deleted and added again under {@code columns}, or
+   * under {@code columns.<parent>} when it is nested, and a dropped column as deleted; neither has a
+   * {@code .tags} entry, yet the tags its test cases inherit change.
+   */
+  @ParameterizedTest(name = "an added or deleted {0} is a change of the columns' tags")
+  @ValueSource(strings = {"columns", "columns.address", "columns.\"order.id\""})
+  void aReplacedOrDroppedColumnIsAChangeOfTheColumnsTags(String field) {
+    assertTrue(ChildChunkAccessRefresh.changesColumnTags(added(field)));
+    assertTrue(ChildChunkAccessRefresh.changesColumnTags(deleted(field)));
+    assertFalse(ChildChunkAccessRefresh.changesColumnTags(updated(field)));
+  }
+
+  @Test
+  void aReviewerChangeIsTheOnlyChangeOfASuitesReviewers() {
+    assertTrue(ChildChunkAccessRefresh.changesReviewers(added(Entity.FIELD_REVIEWERS)));
+    assertTrue(ChildChunkAccessRefresh.changesReviewers(deleted(Entity.FIELD_REVIEWERS)));
+    assertFalse(ChildChunkAccessRefresh.changesReviewers(updated(Entity.FIELD_OWNERS)));
+    assertFalse(ChildChunkAccessRefresh.changesReviewers(null));
+  }
+
+  /**
+   * A domain's sub-domains at every level are listed a page at a time, and the children of each
+   * listed sub-domain right after its page: nothing but the current page is held.
+   */
+  @Test
+  void aListingRefreshesEachPageAndThenTheChildrenBelowEachOfItsEntities() {
+    Table sub = table();
+    Table subSub = table();
+    Table product = table();
+    Map<UUID, EntityInterface<?>> database = byId(sub, subSub, product);
+    List<String> listed = new ArrayList<>();
+    ChildChunkAccessRefresh children =
+        refresh(
+            (parent, size, page) -> {
+              listed.add(parent.parentId());
+              page.accept(
+                  parent.parentId().equals(sub.getId().toString()) ? refs(product) : List.of());
+            },
+            (type, ids) -> ids.stream().map(database::get).toList(),
+            INLINE);
+    ChildChunkAccessRefresh.Listing subDomains =
+        new ChildChunkAccessRefresh.Listing(
+            "the sub-domains of top",
+            (size, page) -> {
+              page.accept(refs(sub));
+              page.accept(refs(subSub));
+            },
+            entity -> List.of(childrenNamed(entity.getId())));
+
+    children.schedule(Refresh.ofListed(List.of(), List.of(subDomains), requeued::incrementAndGet));
+
+    assertEquals(List.of(sub.getId().toString(), subSub.getId().toString()), listed);
+    assertEquals(
+        List.of(
+            List.of(sub.getId().toString()),
+            List.of(product.getId().toString()),
+            List.of(subSub.getId().toString())),
+        refreshed);
+    assertEquals(0, requeued.get());
+  }
+
+  /** Ids are read a page after the last id of the page before, until a short or empty page. */
+  @Test
+  void aListingOfIdsReadsEachPageAfterTheLastIdOfThePageBefore() {
+    List<String> ids =
+        List.of(
+            "00000000-0000-0000-0000-000000000001",
+            "00000000-0000-0000-0000-000000000002",
+            "00000000-0000-0000-0000-000000000003");
+    List<String> askedAfter = new ArrayList<>();
+    ChildChunkAccessRefresh.Listing listing =
+        ChildChunkAccessRefresh.Listing.ofIds(
+            "the test cases of a suite",
+            Entity.TEST_CASE,
+            (afterId, limit) -> {
+              askedAfter.add(afterId);
+              return ids.stream().filter(id -> id.compareTo(afterId) > 0).limit(limit).toList();
+            },
+            entity -> List.of());
+    List<List<String>> pages = new ArrayList<>();
+
+    listing
+        .pages()
+        .forEachPage(
+            2,
+            page -> {
+              assertTrue(page.stream().allMatch(ref -> Entity.TEST_CASE.equals(ref.getType())));
+              pages.add(page.stream().map(ref -> ref.getId().toString()).toList());
+            });
+
+    assertEquals(List.of(ids.subList(0, 2), ids.subList(2, 3)), pages);
+    assertEquals(List.of("", ids.get(1)), askedAfter, "a short page is the last one");
+  }
+
+  @Test
+  void aListingThatFailsBelowAnEntityGoesToTheRetryQueue() {
+    Table sub = table();
+    ChildChunkAccessRefresh children =
+        refresh(
+            (parent, size, page) -> {
+              throw new IllegalStateException("the engine is unavailable");
+            },
+            (type, ids) -> List.of(),
+            INLINE);
+
+    children.schedule(
+        Refresh.ofListed(
+            List.of(),
+            List.of(
+                new ChildChunkAccessRefresh.Listing(
+                    "the sub-domains of top",
+                    (size, page) -> page.accept(refs(sub)),
+                    entity -> List.of(childrenNamed(entity.getId())))),
+            requeued::incrementAndGet));
+
+    assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
+    assertEquals(1, missed("listing_failed"));
+  }
+
+  /**
+   * After a rename only the chunks still hold the old name: the entities they belong to are listed
+   * from the chunk index and refreshed from the database, which holds the new name.
+   */
+  @Test
+  void theEntitiesWhoseChunksHoldARenamedNameAreRefreshed() {
+    Table tagged = table();
+    Map<UUID, EntityInterface<?>> database = byId(tagged);
+    List<ChildChunkAccessRefresh.HeldName> asked = new ArrayList<>();
+    ChildChunkAccessRefresh children =
+        refresh(
+            new ChildChunkAccessRefresh.ChildPages() {
+              @Override
+              public void forEachPage(
+                  Children parent, int size, Consumer<List<EntityReference>> page) {
+                throw new AssertionError("a rename lists no children");
+              }
+
+              @Override
+              public void forEachHolderPage(
+                  ChildChunkAccessRefresh.HeldName heldName,
+                  int size,
+                  Consumer<List<EntityReference>> page) {
+                asked.add(heldName);
+                page.accept(refs(tagged));
+              }
+            },
+            (type, ids) -> ids.stream().map(database::get).toList(),
+            INLINE);
+    ChildChunkAccessRefresh.HeldName renamed =
+        new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN", "policyTags"), "Cls.old");
+
+    children.schedule(Refresh.ofHeldNames(List.of(renamed), requeued::incrementAndGet));
+
+    assertEquals(List.of(renamed), asked);
+    assertEquals(List.of(List.of(tagged.getId().toString())), refreshed);
+    assertEquals(0, requeued.get());
+  }
+
+  @Test
+  void aRenameWhoseHoldersCannotBeListedGoesToTheRetryQueue() {
+    ChildChunkAccessRefresh children =
+        refresh(
+            (parent, size, page) -> {
+              throw new AssertionError("a rename lists no children");
+            },
+            (type, ids) -> List.of(),
+            INLINE);
+
+    children.schedule(
+        Refresh.ofHeldNames(
+            List.of(
+                new ChildChunkAccessRefresh.HeldName(
+                    List.of("domains.fullyQualifiedName"), "Sales")),
+            requeued::incrementAndGet));
+
+    assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
+    assertEquals(1, missed("listing_failed"));
+  }
+
+  private static Refresh childrenOnly(List<Children> children, Runnable requeue) {
+    return new Refresh(List.of(), children, requeue);
+  }
+
+  private static Children childrenNamed(UUID parentId) {
+    return new Children(
+        List.of("domain_search_index"), List.of(Entity.TABLE), "parent.id", parentId.toString());
   }
 
   @Test
@@ -164,8 +371,7 @@ class ChildChunkAccessRefreshTest {
             (type, ids) -> List.of(orders),
             INLINE);
 
-    children.schedule(
-        Refresh.ofChildren(List.of(SCHEMA_CHILDREN, other), requeued::incrementAndGet));
+    children.schedule(childrenOnly(List.of(SCHEMA_CHILDREN, other), requeued::incrementAndGet));
 
     assertEquals(List.of(List.of(orders.getId().toString())), refreshed);
     assertEquals(1, requeued.get(), "the change goes to the durable retry queue");
@@ -207,7 +413,7 @@ class ChildChunkAccessRefreshTest {
     try {
       assertThrows(
           ChildChunkAccessRefresh.RefreshInterrupted.class,
-          () -> children.refresh(Refresh.ofChildren(List.of(SCHEMA_CHILDREN, other), () -> {})));
+          () -> children.refresh(childrenOnly(List.of(SCHEMA_CHILDREN, other), () -> {})));
       assertTrue(Thread.currentThread().isInterrupted(), "the flag is kept");
     } finally {
       Thread.interrupted();
@@ -476,7 +682,7 @@ class ChildChunkAccessRefreshTest {
             (type, ids) -> List.of(),
             pool);
     children.schedule(
-        Refresh.ofChildren(
+        childrenOnly(
             List.of(SCHEMA_CHILDREN),
             () -> {
               awaitQuietly(neverReleased, Duration.ofMillis(300));
@@ -509,7 +715,7 @@ class ChildChunkAccessRefreshTest {
             ChildChunkAccessRefresh.PAGE_WAIT,
             Duration.ofMillis(50));
     children.schedule(
-        Refresh.ofChildren(
+        childrenOnly(
             List.of(SCHEMA_CHILDREN),
             () -> {
               awaitQuietly(release, Duration.ofSeconds(30));
@@ -557,8 +763,170 @@ class ChildChunkAccessRefreshTest {
     };
   }
 
+  /**
+   * A refresh a retry row is waiting on is completed once every child was listed, not when it is
+   * scheduled, and a failed or refused one is requeued instead, once and at once.
+   */
+  @Test
+  void aRefreshIsCompletedOnlyOnceEveryChildWasListed() {
+    final ChildChunkAccessRefresh.HeldName held =
+        new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN"), "Cls.old");
+    final List<Runnable> queued = new ArrayList<>();
+    final ChildChunkAccessRefresh children =
+        refresh(holders(refs(table())), (type, ids) -> List.of(), queued::add);
+
+    children.schedule(
+        Refresh.ofHeldNames(List.of(held), requeued::incrementAndGet, completed::incrementAndGet));
+
+    assertEquals(1, queued.size());
+    assertEquals(0, completed.get(), "scheduled, not yet carried");
+    queued.getFirst().run();
+    assertEquals(1, completed.get());
+    assertEquals(0, requeued.get());
+  }
+
+  @Test
+  void aRefreshWhoseListingFailsIsRequeuedAndNotCompleted() {
+    final ChildChunkAccessRefresh children =
+        refresh(
+            new ChildChunkAccessRefresh.ChildPages() {
+              @Override
+              public void forEachPage(
+                  Children parent, int size, Consumer<List<EntityReference>> page) {
+                throw new AssertionError("a rename lists no children");
+              }
+
+              @Override
+              public void forEachHolderPage(
+                  ChildChunkAccessRefresh.HeldName heldName,
+                  int size,
+                  Consumer<List<EntityReference>> page) {
+                throw new IllegalStateException("the engine is unavailable");
+              }
+            },
+            (type, ids) -> List.of(),
+            INLINE);
+
+    children.schedule(
+        Refresh.ofHeldNames(
+            List.of(new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN"), "Cls.old")),
+            requeued::incrementAndGet,
+            completed::incrementAndGet));
+
+    assertEquals(1, requeued.get());
+    assertEquals(0, completed.get());
+  }
+
+  @Test
+  void aRefreshTheQueueHasNoRoomForIsRequeuedOnceAtOnceAndNotCompleted() {
+    final ChildChunkAccessRefresh children =
+        refresh(
+            holders(refs(table())),
+            (type, ids) -> List.of(),
+            command -> {
+              throw new RejectedExecutionException("queue full");
+            });
+
+    children.schedule(
+        Refresh.ofHeldNames(
+            List.of(new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN"), "Cls.old")),
+            requeued::incrementAndGet,
+            completed::incrementAndGet));
+
+    assertEquals(1, requeued.get(), "the failed attempt is recorded by the caller, with backoff");
+    assertEquals(0, completed.get());
+  }
+
+  /** A change that never ran is handed back without a failure: only `released` runs. */
+  @Test
+  void aRefreshTheQueueHasNoRoomForIsReleasedAndNotCountedAsAFailure() {
+    final ChildChunkAccessRefresh children =
+        refresh(
+            holders(refs(table())),
+            (type, ids) -> List.of(),
+            command -> {
+              throw new RejectedExecutionException("queue full");
+            });
+    final AtomicInteger released = new AtomicInteger();
+
+    children.schedule(
+        Refresh.ofHeldNames(
+            List.of(new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN"), "Cls.old")),
+            requeued::incrementAndGet,
+            completed::incrementAndGet,
+            released::incrementAndGet));
+
+    assertEquals(1, released.get());
+    assertEquals(0, requeued.get());
+    assertEquals(0, completed.get());
+  }
+
+  @Test
+  void aStopReleasesTheQueuedChangesAndTheOneInProgressWithoutCountingAFailure() throws Exception {
+    ThreadPoolExecutor pool =
+        new ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, new ArrayBlockingQueue<>(10));
+    CountDownLatch waiting = new CountDownLatch(1);
+    ChildChunkAccessRefresh children =
+        new ChildChunkAccessRefresh(
+            () -> vectorService,
+            holders(refs(table())),
+            (entities, operation, work) -> {
+              waiting.countDown();
+              return new CompletableFuture<>();
+            },
+            (type, ids) -> List.of(),
+            pool);
+    final AtomicInteger released = new AtomicInteger();
+    final ChildChunkAccessRefresh.HeldName held =
+        new ChildChunkAccessRefresh.HeldName(List.of("tags.tagFQN"), "Cls.old");
+    for (int change = 0; change < 2; change++) {
+      children.schedule(
+          Refresh.ofHeldNames(
+              List.of(held),
+              requeued::incrementAndGet,
+              completed::incrementAndGet,
+              released::incrementAndGet));
+    }
+    assertTrue(waiting.await(10, TimeUnit.SECONDS), "the first change waits on its lanes");
+
+    children.close();
+
+    assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS), "the refresh thread ends");
+    assertEquals(2, released.get());
+    assertEquals(0, requeued.get());
+  }
+
+  @Test
+  void aRefreshWithNothingToCarryIsCompletedAtOnce() {
+    final ChildChunkAccessRefresh children = refresh(holders(), (type, ids) -> List.of(), INLINE);
+
+    children.schedule(
+        Refresh.ofHeldNames(List.of(), requeued::incrementAndGet, completed::incrementAndGet));
+
+    assertEquals(1, completed.get());
+    assertEquals(0, requeued.get());
+  }
+
+  @SafeVarargs
+  private static ChildChunkAccessRefresh.ChildPages holders(List<EntityReference>... pages) {
+    return new ChildChunkAccessRefresh.ChildPages() {
+      @Override
+      public void forEachPage(Children parent, int size, Consumer<List<EntityReference>> page) {
+        throw new AssertionError("a rename lists no children");
+      }
+
+      @Override
+      public void forEachHolderPage(
+          ChildChunkAccessRefresh.HeldName heldName,
+          int size,
+          Consumer<List<EntityReference>> page) {
+        List.of(pages).forEach(page);
+      }
+    };
+  }
+
   private Refresh ofSchemaChildren() {
-    return Refresh.ofChildren(List.of(SCHEMA_CHILDREN), requeued::incrementAndGet);
+    return childrenOnly(List.of(SCHEMA_CHILDREN), requeued::incrementAndGet);
   }
 
   private double missed(String reason) {
