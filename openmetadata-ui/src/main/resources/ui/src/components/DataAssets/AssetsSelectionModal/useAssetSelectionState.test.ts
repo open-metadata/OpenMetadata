@@ -198,6 +198,37 @@ describe('useAssetSelectionState', () => {
     expect(result.current.isLoading).toBe(false);
   });
 
+  it('ignores an earlier search that fails after a newer one resolved', async () => {
+    let rejectEarlier: (reason: Error) => void = jest.fn();
+    (searchQuery as jest.Mock).mockReturnValueOnce(
+      new Promise((_resolve, reject) => {
+        rejectEarlier = reject;
+      })
+    );
+    (searchQuery as jest.Mock).mockResolvedValueOnce(
+      buildSearchResponse([buildHit('newer')], 1)
+    );
+    const { result, rerender } = renderAssetSelectionState();
+
+    act(() => {
+      result.current.setSearch('newer');
+    });
+    rerender();
+
+    await waitFor(() => {
+      expect(result.current.items).toHaveLength(1);
+    });
+
+    await act(async () => {
+      rejectEarlier(new Error('Network Error'));
+    });
+
+    expect(showErrorToast).not.toHaveBeenCalled();
+    expect(result.current.items).toHaveLength(1);
+    expect(result.current.totalCount).toBe(1);
+    expect(result.current.isLoading).toBe(false);
+  });
+
   it('should not fetch entities when open is false', async () => {
     renderAssetSelectionState({ open: false });
 
