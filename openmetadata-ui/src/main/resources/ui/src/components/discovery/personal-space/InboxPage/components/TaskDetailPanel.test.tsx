@@ -15,13 +15,14 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { ComponentProps, ComponentType, ReactNode } from 'react';
 import { OperationPermission } from '../../../../../context/PermissionProvider/PermissionProvider.interface';
 import { Task } from '../../../../../generated/entity/tasks/task';
+import { queryClient } from '../../../../../queryClient';
 import APIClient from '../../../../../rest/axiosClient';
-import { getDerivedPermissionFlags } from '../../../../../utils/PermissionDerivation';
-import { DEFAULT_ENTITY_PERMISSION } from '../../../../../utils/PermissionsUtils';
 import {
   renderWithQueryClient,
   runQueryNotificationsSynchronously,
 } from '../../../../../test/unit/test-utils';
+import { getDerivedPermissionFlags } from '../../../../../utils/PermissionDerivation';
+import { DEFAULT_ENTITY_PERMISSION } from '../../../../../utils/PermissionsUtils';
 
 jest.mock('../../../../../rest/axiosClient', () => ({ get: jest.fn() }));
 runQueryNotificationsSynchronously();
@@ -1985,7 +1986,10 @@ describe('TaskDetailPanel', () => {
     });
 
     describe('incident task', () => {
-      const renderIncident = async (resolveTask: boolean) => {
+      const renderIncident = async (
+        resolveTask: boolean,
+        overrides: Record<string, unknown> = {}
+      ) => {
         mockAbout = {
           testCase: { fullyQualifiedName: 'svc.db.schema.orders.row_count' },
           testCaseTableFqn: 'svc.db.schema.orders',
@@ -1998,6 +2002,7 @@ describe('TaskDetailPanel', () => {
               { id: 'ack', label: 'Acknowledge' },
               { id: 'assign', label: 'Assign' },
             ],
+            ...overrides,
           },
         });
         mockGetEntityPermission.mockResolvedValue({ ResolveTask: resolveTask });
@@ -2023,6 +2028,57 @@ describe('TaskDetailPanel', () => {
         expect(
           screen.queryByTestId('task-resolve-denied-hint')
         ).not.toBeInTheDocument();
+      });
+
+      // checkPermissionsForResolveTask refuses the edit fallback to the filer.
+      it('shows no actions to the incident’s creator, whatever they may edit', async () => {
+        mockCurrentUser = { name: 'bob', id: 'u2' };
+        mockEntityPermissions = { testCase: { EditAll: true } };
+        await renderIncident(false, { createdBy: { id: 'u2', name: 'bob' } });
+
+        expect(screen.queryByTestId('task-transition-ack')).toBeNull();
+      });
+
+      it('shows the actions to the creator when the task policy lets them resolve it', async () => {
+        mockCurrentUser = { name: 'bob', id: 'u2' };
+        await renderIncident(true, { createdBy: { id: 'u2', name: 'bob' } });
+
+        expect(screen.getByTestId('task-transition-ack')).toBeInTheDocument();
+      });
+
+      it('drops the actions once the viewer reassigns the incident to someone else', async () => {
+        const reassign = {
+          id: 'reassign',
+          label: 'Reassign',
+          targetStageId: 'assigned',
+        };
+        const assigned = {
+          assignees: [{ id: 'u1', name: 'alice', type: 'user' }],
+          workflowStageId: 'assigned',
+          availableTransitions: [reassign, { id: 'ack', label: 'Acknowledge' }],
+        };
+        const removeQueries = jest.spyOn(queryClient, 'removeQueries');
+        await renderIncident(true, assigned);
+
+        expect(screen.getByTestId('task-transition-ack')).toBeInTheDocument();
+        expect(removeQueries).not.toHaveBeenCalled();
+
+        mockGetEntityPermission.mockResolvedValue({ ResolveTask: false });
+        mockResolveTask.mockResolvedValue({
+          ...TASK,
+          type: 'TestCaseResolution',
+          ...assigned,
+          assignees: [{ id: 'u2', name: 'bob', type: 'user' }],
+        });
+        await act(async () => {
+          fireEvent.click(screen.getByTestId('picker-save'));
+        });
+
+        expect(removeQueries).toHaveBeenCalledWith({
+          queryKey: ['permissions', 'entityById', 'task', 'task-1'],
+        });
+        expect(screen.queryByTestId('task-transition-ack')).toBeNull();
+        expect(screen.queryByTestId('task-transition-reassign')).toBeNull();
       });
 
       it('shows the actions to a viewer the task policy lets resolve it', async () => {

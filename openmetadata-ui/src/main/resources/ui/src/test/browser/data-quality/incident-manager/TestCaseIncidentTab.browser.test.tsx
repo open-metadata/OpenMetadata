@@ -18,7 +18,9 @@
 import { http, HttpResponse } from 'msw';
 import { describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';
+import { ResourceEntity } from '../../../../enums/permissions.enum';
 import { ResolveTask } from '../../../../generated/api/tasks/resolveTask';
+import { Operation } from '../../../../generated/entity/policies/policy';
 import {
   TaskAvailableTransition,
   TaskCategory,
@@ -31,7 +33,11 @@ import {
   TestCaseResolutionStatusTypes,
 } from '../../../../generated/tests/testCaseResolutionStatus';
 import { queryClient } from '../../../../queryClient';
-import '../../entity-matrix/entityMatrix';
+import {
+  openOwnerPicker,
+  servePickers,
+  USERS,
+} from '../../entity-matrix/entityMatrix';
 import {
   makeIncident,
   makeTestCase,
@@ -41,11 +47,16 @@ import {
   TEST_CASE_VIEWER,
 } from '../../fixtures/dataQuality';
 import { uid } from '../../fixtures/entities';
-import { Persona, servePersona } from '../../fixtures/personas';
+import { permissionsFor, Persona, servePersona } from '../../fixtures/personas';
 import { worker } from '../../msw';
 import { networkIdle } from '../../network';
 import { renderApp } from '../../renderWithApp';
-import { serveTasks, taskOf, TaskServer } from '../../tasks/taskServer';
+import {
+  serveTasks,
+  taskOf,
+  TaskServer,
+  userRef,
+} from '../../tasks/taskServer';
 import { scaled, suiteTimeout } from '../../timeouts';
 
 const TEST_CASE = makeTestCase(1, { status: TestCaseStatus.Failed });
@@ -100,10 +111,10 @@ const openIncidentTab = async (
     incident: { ...INCIDENT, stateId: incidentTask.id },
   });
   const tasks = serveTasks([incidentTask]);
-  serveMore?.(tasks);
   if (persona) {
     servePersona(persona);
   }
+  serveMore?.(tasks);
   await renderApp(
     `/test-case/${TEST_CASE.fullyQualifiedName}/issues`,
     persona?.user
@@ -558,6 +569,79 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
 
       await expect.element(transition('ack')).toBeVisible();
       await expect.element(transition('resolve')).toBeVisible();
+    });
+
+    test('an assignee who hands the incident to someone else loses them', async () => {
+      const viewer = TEST_CASE_VIEWER.user;
+      const reassign: TaskAvailableTransition = {
+        id: 'reassign',
+        label: 'Reassign',
+        targetStageId: 'assigned',
+        targetTaskStatus: TaskStatus.InProgress,
+      };
+      const assigned = {
+        ...INCIDENT_TASK,
+        assignees: [userRef(viewer)],
+        workflowStageId: 'assigned',
+        // The header shows two actions as buttons and folds the rest away.
+        availableTransitions: [reassign, TRANSITIONS[0]],
+      };
+      await openIncidentTab(
+        (tasks) =>
+          worker.use(
+            // TaskAuthorPolicy: ResolveTask for the task's current assignees.
+            http.get('/api/v1/permissions/task/:id', ({ params }) => {
+              const isAssignee = tasks
+                .current(String(params.id))
+                .assignees?.some(({ id }) => id === viewer.id);
+
+              return HttpResponse.json(
+                permissionsFor(
+                  {
+                    ...TEST_CASE_VIEWER,
+                    allowedOn: {
+                      [ResourceEntity.TASK]: isAssignee
+                        ? [Operation.ResolveTask]
+                        : [],
+                    },
+                  },
+                  ResourceEntity.TASK
+                )
+              );
+            }),
+            http.post(
+              '/api/v1/tasks/:id/resolve',
+              async ({ params, request }) => {
+                const { payload } = (await request.json()) as ResolveTask;
+                const current = tasks.current(String(params.id));
+                const task = {
+                  ...current,
+                  assignees: payload?.assignees,
+                  updatedAt: (current.updatedAt ?? 0) + 1,
+                };
+                tasks.add(task);
+
+                return HttpResponse.json(task);
+              }
+            )
+          ),
+        assigned,
+        TEST_CASE_VIEWER
+      );
+
+      await expect.element(transition('ack')).toBeVisible();
+
+      servePickers();
+      await openOwnerPicker('Users', 'task-transition-reassign');
+      await userEvent.click(
+        page
+          .getByTestId('owner-option')
+          .filter({ hasText: USERS[1].displayName })
+      );
+
+      await expect.element(transition('ack')).not.toBeInTheDocument();
+      await expect.element(transition('reassign')).not.toBeInTheDocument();
+      await expect.element(panel()).toBeVisible();
     });
   });
 });
