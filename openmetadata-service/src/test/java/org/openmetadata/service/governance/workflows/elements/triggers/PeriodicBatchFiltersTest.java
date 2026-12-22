@@ -20,6 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.NullSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.schema.utils.JsonUtils;
 
 class PeriodicBatchFiltersTest {
@@ -32,14 +35,12 @@ class PeriodicBatchFiltersTest {
     assertTrue(PeriodicBatchFilters.invalidFilters(QUERY).isEmpty());
   }
 
-  @Test
-  void blankAndEmptyObjectFiltersMeanNoFilter() {
-    for (Object blank : List.of("", "{}", "\"\"", "  ")) {
-      assertNull(PeriodicBatchFilters.filterFor(blank, "tag"));
-      assertTrue(PeriodicBatchFilters.invalidFilters(blank).isEmpty());
-    }
-    assertNull(PeriodicBatchFilters.filterFor(null, "tag"));
-    assertTrue(PeriodicBatchFilters.invalidFilters(null).isEmpty());
+  @ParameterizedTest(name = "[{0}] means no filter")
+  @NullSource
+  @ValueSource(strings = {"", "{}", "\"\"", "  "})
+  void blankAndEmptyObjectFiltersMeanNoFilter(String blank) {
+    assertNull(PeriodicBatchFilters.filterFor(blank, "tag"), "the filter sent to search");
+    assertEquals(List.of(), PeriodicBatchFilters.invalidFilters(blank), "the invalid filters");
   }
 
   @Test

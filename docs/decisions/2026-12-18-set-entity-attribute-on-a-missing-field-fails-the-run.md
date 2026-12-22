@@ -3,7 +3,7 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-18 (initial)
 - **Deciders:** Governance workflows team
-- **Guard:** `WorkflowDefinitionResourceIT.test_setEntityAttributeWithAnUnknownFieldFailsTheRun`, `EntityFieldUtilsTest.setEntityFieldRejectsAFieldTheEntityDoesNotHave`
+- **Guard:** `WorkflowApprovalRunIT.setEntityAttributeWithAnUnknownFieldFailsTheRun`, `EntityFieldUtilsTest.setEntityFieldRejectsAFieldTheEntityDoesNotHave`
 - **Related:** #40982, #40985
 
 ## Context
