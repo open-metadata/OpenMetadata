@@ -17,8 +17,11 @@ changed parent or name with the bulk write, which leaves descendants and tag usa
 - A row that moves or renames its term is written through the entity updater, as a PATCH: the
   updater renames descendants and tag usages, and a PUT would keep the stored value of an empty
   cell. The other rows of its batch follow with the bulk write.
-- A row may name a parent by the path it had before the file moved it or any level above it. Ids by
-  old path are read once, when the file first moves a term.
+- A row may name a term by the path it had before the file moved it or any level above it: as its
+  parent, a related term, or a reference in a property. Ids by old path are read once, when the file
+  first moves a term.
+- A row that would put its term below itself fails, also when only an earlier row of the file makes
+  it so. The preview reports it too.
 - When a file lists a term more than once, its last row wins.
 - A row whose resulting domains, own or inherited, do not cover the term's data products fails. The
   data products are not dropped.

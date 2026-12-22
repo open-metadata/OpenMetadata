@@ -28,7 +28,9 @@ import static org.openmetadata.it.util.SearchDocs.awaitDocAsserted;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import java.io.IOException;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -37,6 +39,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.openmetadata.it.util.CustomPropertyTestSupport;
 import org.openmetadata.it.util.SdkClients;
@@ -50,6 +53,9 @@ import org.openmetadata.service.exception.CatalogExceptionMessage;
 @ExtendWith(TestNamespaceExtension.class)
 class GlossaryCsvMoveIT {
   private static final int ROWS_IN_A_BATCH = 100;
+  private static final int ROWS_TO_COUNT = 20;
+  private static final String READ_OF_ONE_TERMS_RELATIONS =
+      "SELECT fromId, fromEntity, json FROM entity_relationship WHERE toId = :toId";
   private static final String HEADER =
       "parent,name*,displayName,description,synonyms,relatedTerms,references,tags,reviewers,owner,"
           + "glossaryStatus,color,iconURL,domains,extension\n";
@@ -87,7 +93,7 @@ class GlossaryCsvMoveIT {
     final String child = createTermUnder("oldParent.term", "child");
     final String table = id(createTable(suffix, label(fqn("oldParent.term"), "Glossary")));
 
-    importFile(row("newParent", "term") + batchOfNewTerms() + row("oldParent.term", "child"));
+    importFile(row("newParent", "term") + rowsThatEndTheBatch() + row("oldParent.term", "child"));
 
     assertEquals(fqn("newParent.term.child"), fqnOf(child));
     final JsonNode tagged = get("/v1/tables/" + table + "?fields=tags,columns");
@@ -111,7 +117,7 @@ class GlossaryCsvMoveIT {
     importFile(
         row("newParent", "oldParent")
             + row("", "term")
-            + batchOfNewTerms()
+            + rowsThatEndTheBatch()
             + row("oldParent.term", "child"));
 
     assertEquals(fqn("term.child"), fqnOf(child));
@@ -125,10 +131,10 @@ class GlossaryCsvMoveIT {
 
     importFile(
         row("newParent", "term")
-            + batchOfNewTerms()
+            + rowsThatEndTheBatch()
             + row("oldParent", "child")
             + row("", "term")
-            + batchOfNewTerms()
+            + rowsThatEndTheBatch()
             + row("oldParent.term.child", "leaf"));
 
     assertEquals(fqn("oldParent.child"), fqnOf(child));
@@ -136,18 +142,108 @@ class GlossaryCsvMoveIT {
   }
 
   @ParameterizedTest
+  @ValueSource(strings = {"term", "term.child"})
+  void relatedTermMayBeNamedByTheOldPath(final String target) throws IOException {
+    createTermUnder("oldParent", "term");
+    createTermUnder("oldParent.term", "child");
+    final String user = id(createTerm(glossary, "", "user"));
+
+    importFile(
+        row("newParent", "term")
+            + rowsThatEndTheBatch()
+            + ",user,,d,,"
+            + fqn("oldParent." + target)
+            + ",,,,,Approved,,,,\n");
+
+    final JsonNode related = get("/v1/glossaryTerms/" + user + "?fields=relatedTerms");
+    assertEquals(
+        fqn("newParent." + target),
+        related.at("/relatedTerms/0/term/fullyQualifiedName").asText(),
+        related.toString());
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"term", "term.child"})
+  void propertyMayNameATermByTheOldPath(final String target) throws IOException {
+    patch(
+        "/v1/glossaries/" + id(get(scope)),
+        "propertyDefinitions",
+        "[{'name':'uses','datatype':'entityReference','entityTypes':['glossaryTerm']}]");
+    createTermUnder("oldParent", "term");
+    createTermUnder("oldParent.term", "child");
+    final String used = id(get("/v1/glossaryTerms/name/" + fqn("oldParent." + target)));
+    final String user = id(createTerm(glossary, "", "user"));
+    final String rows =
+        withProperties(row("newParent", "term") + rowsThatEndTheBatch(), "")
+            + withProperties(row("", "user"), "uses:glossaryTerm:" + fqn("oldParent." + target));
+
+    final JsonNode result = importCsv(scope, withProperties(HEADER, "properties") + rows, false);
+
+    assertEquals("success", result.path("status").asText(), result.toString());
+    final JsonNode stored = get("/v1/glossaryTerms/" + user + "?fields=propertyValues");
+    assertEquals(used, stored.at("/propertyValues/uses/0").asText(), stored.toString());
+  }
+
+  @Test
+  void customPropertyMayNameATermByTheOldPath() throws IOException {
+    property = "movesRef" + suffix;
+    CustomPropertyTestSupport.registerProperty(
+        SdkClients.adminClient(),
+        "glossaryTerm",
+        property,
+        "entityReference",
+        List.of("glossaryTerm"));
+    final String used = createTermUnder("oldParent", "term");
+    final String user = id(createTerm(glossary, "", "user"));
+
+    importFile(
+        row("newParent", "term")
+            + rowsThatEndTheBatch()
+            + ",user,,d,,,,,,,Approved,,,,"
+            + property
+            + ":glossaryTerm:"
+            + fqn("oldParent.term")
+            + "\n");
+
+    final JsonNode stored = get("/v1/glossaryTerms/" + user + "?fields=extension");
+    assertEquals(used, stored.at("/extension/" + property + "/id").asText(), stored.toString());
+  }
+
+  @ParameterizedTest
   @ValueSource(
       strings = {
-        "SELECT fromId, fromEntity, json FROM entity_relationship WHERE toId = :toId",
+        READ_OF_ONE_TERMS_RELATIONS,
         "SELECT json FROM glossary_term_entity WHERE fqnHash LIKE :glossaryHash"
       })
   void rowsOfStoredTermsDoNotEachRunTheQuery(final String query) throws IOException {
-    final String rows = rowsUnder("newParent");
+    final String rows = rowsUnder("newParent", "term", ROWS_TO_COUNT);
     importFile(rows);
 
     try (SqlQueryCounter queries = SqlQueryCounter.forRequests(query)) {
       importCsv(scope, HEADER + rows, true);
-      assertTrue(queries.count() < ROWS_IN_A_BATCH, "queries: " + queries.count());
+      assertTrue(queries.count() < ROWS_TO_COUNT, "queries: " + queries.count());
+    }
+  }
+
+  @Test
+  void rowsNamingTheOldPathReadNoMoreThanRowsNamingTheNewOne() throws IOException {
+    final int byNewPath = relationReadsOfAMove("first", "newParent");
+    final int byOldPath = relationReadsOfAMove("second", "oldParent");
+
+    assertTrue(
+        byOldPath - byNewPath < ROWS_TO_COUNT / 2, "old: " + byOldPath + " new: " + byNewPath);
+  }
+
+  private int relationReadsOfAMove(final String term, final String parentInRowsOfChildren)
+      throws IOException {
+    createTermUnder("oldParent", term);
+    importFile(rowsUnder("oldParent." + term, term, ROWS_TO_COUNT));
+    try (SqlQueryCounter queries = SqlQueryCounter.forRequests(READ_OF_ONE_TERMS_RELATIONS)) {
+      importRows(
+          row("newParent", term)
+              + batchOfRefusedRows()
+              + rowsUnder(parentInRowsOfChildren + "." + term, term, ROWS_TO_COUNT));
+      return queries.count();
     }
   }
 
@@ -247,6 +343,69 @@ class GlossaryCsvMoveIT {
     assertTrue(get("/v1/glossaryTerms/" + stays).path("style").isMissingNode());
   }
 
+  @ParameterizedTest
+  @CsvSource({
+    "first under first, false",
+    "first under first.child, false",
+    "first under first.child.leaf, false",
+    "first under second; second under first, false",
+    "first under second; second under first, true",
+    "first under second.inner; second under first, false",
+    "first under second; second under third; third under first, false",
+    "first under second; second under third; third under first, true"
+  })
+  void rowThatWouldPutItsTermBelowItselfFails(final String moves, final boolean inOwnBatches)
+      throws IOException {
+    for (final String name : List.of("first", "second", "third")) {
+      createTerm(glossary, "", name);
+    }
+    createTermUnder("first", "child");
+    createTermUnder("first.child", "leaf");
+    createTermUnder("second", "inner");
+    final List<String[]> termAndParent =
+        Arrays.stream(moves.split("; ")).map(move -> move.split(" under ")).toList();
+    final String rows =
+        termAndParent.stream()
+            .map(move -> row(move[1], move[0]))
+            .collect(Collectors.joining(inOwnBatches ? rowsThatEndTheBatch() : ""));
+    final String refused = termAndParent.getLast()[0];
+    final String term = id(get("/v1/glossaryTerms/name/" + fqn(refused)));
+
+    for (final boolean isDryRun : List.of(true, false)) {
+      final JsonNode result = importCsv(scope, HEADER + rows, isDryRun);
+      final String details = result.path("importResultsCsv").asText();
+      assertEquals(1, result.path("numberOfRowsFailed").asInt(), details);
+      assertTrue(
+          details.contains("cannot be its own parent") || details.contains("to its child"),
+          details);
+    }
+
+    assertEquals(fqn(refused), fqnOf(term));
+  }
+
+  @ParameterizedTest
+  @ValueSource(strings = {"second", "second.inner"})
+  void termsCannotBePutUnderEachOther(final String newParentOfFirst) throws IOException {
+    final String first = id(createTerm(glossary, "", "first"));
+    final String second = id(createTerm(glossary, "", "second"));
+    createTermUnder("second", "inner");
+    final String below = createTermUnder("first", "below");
+    patch("/v1/glossaryTerms/" + below, "dataProducts", "[%s]", product("home"));
+    final String rows =
+        row(newParentOfFirst, "first") + row("first", "second") + row("first", "below");
+
+    for (final boolean isDryRun : List.of(true, false)) {
+      final JsonNode result = importCsv(scope, HEADER + rows, isDryRun);
+      assertEquals(1, result.path("numberOfRowsFailed").asInt(), result.toString());
+      assertEquals(2, result.path("numberOfRowsPassed").asInt(), result.toString());
+    }
+
+    assertEquals(fqn("second"), fqnOf(second));
+    assertEquals(fqn(newParentOfFirst + ".first"), fqnOf(first));
+    assertEquals(fqn(newParentOfFirst + ".first.below"), fqnOf(below));
+    assertInheritsDomainWithProduct(below, "home");
+  }
+
   @Test
   void rejectedMoveDoesNotRedirectTheRowsOfItsChildren() throws IOException {
     createTermUnder("oldParent", "term");
@@ -259,7 +418,7 @@ class GlossaryCsvMoveIT {
             HEADER
                 + rejected
                 + row("newParent", "oldParent")
-                + batchOfNewTerms()
+                + rowsThatEndTheBatch()
                 + row("oldParent.term", "child"),
             false);
 
@@ -292,6 +451,43 @@ class GlossaryCsvMoveIT {
     assertInheritsDomainWithProduct(term, "home");
   }
 
+  // Data products are read ahead for the paths a batch names, and one by one for the other terms.
+  @Test
+  void dataProductsAreKeptHoweverARowNamesItsTerm() throws IOException {
+    final String moved = createTermUnder("oldParent", "term");
+    final Map<String, String> termsByNewPath =
+        Map.of(
+            "newParent.term", moved,
+            "newParent.term.sameBatch", createTermUnder("oldParent.term", "sameBatch"),
+            "newParent.term.laterBatch", createTermUnder("oldParent.term", "laterBatch"),
+            "newParent.term.newPath", createTermUnder("oldParent.term", "newPath"),
+            "newParent.term.deleted", createTermUnder("oldParent.term", "deleted"),
+            "newParent.term.notInFile", createTermUnder("oldParent.term", "notInFile"),
+            "oldParent.stays", createTermUnder("oldParent", "stays"));
+    for (final String term : termsByNewPath.values()) {
+      patch("/v1/glossaryTerms/" + term, "dataProducts", "[%s]", product("home"));
+    }
+    send(
+        HttpMethod.DELETE,
+        "/v1/glossaryTerms/" + termsByNewPath.get("newParent.term.deleted"),
+        null);
+
+    importFile(
+        row("newParent", "term")
+            + row("oldParent.term", "sameBatch")
+            + row("oldParent", "stays")
+            + batchOfRefusedRows()
+            + row("oldParent.term", "laterBatch")
+            + row("oldParent.term", "deleted")
+            + row("newParent.term", "newPath"),
+        ROWS_IN_A_BATCH);
+
+    for (final Map.Entry<String, String> term : termsByNewPath.entrySet()) {
+      assertEquals(fqn(term.getKey()), fqnOf(term.getValue()));
+      assertInheritsDomainWithProduct(term.getValue(), "home");
+    }
+  }
+
   @ParameterizedTest
   @ValueSource(strings = {"term", "term.middle"})
   void childThatDropsItsDomainInheritsTheOneItsMovedAncestorGets(final String parent)
@@ -320,9 +516,17 @@ class GlossaryCsvMoveIT {
   }
 
   private void importFile(final String rows) throws IOException {
+    importFile(rows, 0);
+  }
+
+  private void importFile(final String rows, final int refused) throws IOException {
     for (final boolean isDryRun : List.of(true, false)) {
       final JsonNode result = importCsv(scope, HEADER + rows, isDryRun);
-      assertEquals("success", result.path("status").asText(), result.toString());
+      assertEquals(
+          refused == 0 ? "success" : "partialSuccess",
+          result.path("status").asText(),
+          result.toString());
+      assertEquals(refused, result.path("numberOfRowsFailed").asInt(), result.toString());
     }
   }
 
@@ -334,13 +538,24 @@ class GlossaryCsvMoveIT {
     return (parent.isEmpty() ? "" : fqn(parent)) + "," + name + ",,d,,,,,,,Approved,,,,\n";
   }
 
-  private String batchOfNewTerms() {
-    return rowsUnder("");
+  private static String withProperties(final String rows, final String cell) {
+    return rows.replace("\n", "," + cell + "\n");
   }
 
-  private String rowsUnder(final String parent) {
-    return IntStream.range(0, ROWS_IN_A_BATCH)
-        .mapToObj(i -> row(parent, "filler" + i))
+  // A repeated term writes the rows before it, as the end of a batch does, without a hundred new
+  // terms: each one is an event that holds up the approval tasks other tests wait for.
+  private String rowsThatEndTheBatch() {
+    return row("", "filler").repeat(2);
+  }
+
+  // Data products are read ahead for a fixed number of rows, whether or not they are stored.
+  private String batchOfRefusedRows() {
+    return rowsUnder("missing", "refused", ROWS_IN_A_BATCH);
+  }
+
+  private String rowsUnder(final String parent, final String name, final int count) {
+    return IntStream.range(0, count)
+        .mapToObj(i -> row(parent, name + i))
         .collect(Collectors.joining());
   }
 

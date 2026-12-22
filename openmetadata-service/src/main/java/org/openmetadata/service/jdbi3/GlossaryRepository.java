@@ -47,6 +47,8 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVPrinter;
@@ -519,6 +521,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       if (processRecord) {
         try {
           repository.validateForDryRun(glossaryTerm, storedFqn, dryRunCreatedEntities);
+          requireParentNotBelowTerm(parentFqn, storedFqn);
         } catch (Exception ex) {
           importFailure(printer, ex.getMessage(), csvRecord);
           processRecord = false;
@@ -567,7 +570,7 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       List<String> fqns =
           csvRecords.subList(recordIndex, rowsReadAhead).stream()
               .filter(row -> row.size() == HEADERS.size() && !nullOrEmpty(row.get(1)))
-              .map(row -> termFqn(row.get(0), row.get(1)))
+              .map(row -> termFqn(storedParentFqn(row.get(0)), row.get(1)))
               .toList();
       dataProducts = repository.getDataProductsByTerm(fqns);
     }
@@ -632,35 +635,73 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
           .toList();
     }
 
-    // A file that moves a term usually still names the old path in the rows of its children.
-    private GlossaryTerm findParentTerm(String parentFqn) {
-      GlossaryTerm parent;
-      try {
-        parent =
-            getEntityWithDependencyResolution(GLOSSARY_TERM, parentFqn, "", Include.NON_DELETED);
-      } catch (EntityNotFoundException ex) {
-        String currentFqn = currentFqn(parentFqn);
-        if (currentFqn.equals(parentFqn)) {
-          throw ex;
+    // Each of two rows can be possible alone and still put their terms under each other.
+    private void requireParentNotBelowTerm(String parentFqn, String storedFqn) {
+      if (!nullOrEmpty(parentFqn)) {
+        String plannedParentFqn = plannedFqn(parentFqn);
+        if (FullyQualifiedName.isParent(plannedParentFqn, plannedFqn(storedFqn))) {
+          throw new IllegalArgumentException(
+              CatalogExceptionMessage.invalidGlossaryTermMove(storedFqn, plannedParentFqn));
         }
-        parent =
-            getEntityWithDependencyResolution(GLOSSARY_TERM, currentFqn, "", Include.NON_DELETED);
       }
-      return parent;
     }
 
-    // Resolves the closest known term on the path, then the result again: the rest of the path
-    // may name another moved term.
-    private String currentFqn(String fqn) {
-      Set<String> resolved = new HashSet<>();
-      String current = fqn;
-      while (resolved.add(current)) {
-        String known = current;
-        while (known != null && !termIdsByOldFqn.containsKey(known)) {
-          known = FullyQualifiedName.getParentFQN(known);
+    private GlossaryTerm findParentTerm(String parentFqn) {
+      return findByAnyPath(
+          GLOSSARY_TERM,
+          parentFqn,
+          fqn -> getEntityWithDependencyResolution(GLOSSARY_TERM, fqn, "", Include.NON_DELETED));
+    }
+
+    @Override
+    protected EntityReference getEntityReferenceByName(String type, String fqn) {
+      return findByAnyPath(type, fqn, path -> super.getEntityReferenceByName(type, path));
+    }
+
+    // A file that moves a term usually still names the old path in its other rows.
+    private <R> R findByAnyPath(String type, String fqn, Function<String, R> find) {
+      R found;
+      try {
+        found = find.apply(fqn);
+      } catch (EntityNotFoundException ex) {
+        String currentFqn = GLOSSARY_TERM.equals(type) ? currentFqn(fqn) : fqn;
+        if (currentFqn.equals(fqn)) {
+          throw ex;
         }
-        if (known != null) {
-          current = storedFqn(termIdsByOldFqn.get(known)) + current.substring(known.length());
+        found = find.apply(currentFqn);
+      }
+      return found;
+    }
+
+    // A preview stores nothing, so every term is still at the path it had before the file.
+    private String storedParentFqn(String parentFqn) {
+      boolean isUnmoved = nullOrEmpty(parentFqn) || Boolean.TRUE.equals(importResult.getDryRun());
+      return isUnmoved ? parentFqn : currentFqn(parentFqn);
+    }
+
+    private String currentFqn(String fqn) {
+      return follow(
+          fqn, termIdsByOldFqn.keySet(), oldFqn -> storedFqn(termIdsByOldFqn.get(oldFqn)));
+    }
+
+    // The path a term has once the rows read so far are written.
+    private String plannedFqn(String fqn) {
+      return follow(
+          fqn, movedTerms.keySet(), oldFqn -> movedTerms.get(oldFqn).getFullyQualifiedName());
+    }
+
+    // Replaces the closest known term on the path, then does so with the result again: the rest of
+    // the path may name another moved term.
+    private static String follow(String fqn, Set<String> known, UnaryOperator<String> newFqnOf) {
+      Set<String> seen = new HashSet<>();
+      String current = fqn;
+      while (seen.add(current)) {
+        String closest = current;
+        while (closest != null && !known.contains(closest)) {
+          closest = FullyQualifiedName.getParentFQN(closest);
+        }
+        if (closest != null) {
+          current = newFqnOf.apply(closest) + current.substring(closest.length());
         }
       }
       return current;
@@ -688,7 +729,8 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       }
       return created != null
           ? created.getEntityReference()
-          : Entity.getEntityReferenceByName(type, fqn, Include.ALL);
+          : findByAnyPath(
+              type, fqn, path -> Entity.getEntityReferenceByName(type, path, Include.ALL));
     }
 
     // Found by id: a moved term is not stored under the path its row gives it yet, and the batch
@@ -808,7 +850,8 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
             getEntityReference(printer, csvRecord, fieldNumber, GLOSSARY_TERM, termFqn);
         if (termRef != null) {
           // By name, not id: an earlier row's term may not be in the DB yet (e.g. dry-run id)
-          GlossaryTerm resolvedTerm = (GlossaryTerm) getEntityByName(GLOSSARY_TERM, termFqn);
+          GlossaryTerm resolvedTerm =
+              (GlossaryTerm) getEntityByName(GLOSSARY_TERM, termRef.getFullyQualifiedName());
           if (resolvedTerm.getEntityStatus() != null
               && resolvedTerm.getEntityStatus() != EntityStatus.APPROVED) {
             importFailure(
