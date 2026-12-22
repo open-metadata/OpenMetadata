@@ -589,7 +589,7 @@ describe('SettingsRouter email routes', () => {
   it('re-checks the guard once the limits config loads', async () => {
     jest
       .spyOn(globalSettingsClassBase, 'isEmailSettingsHidden')
-      .mockImplementation(() => Boolean(useLimitStore.getState().config));
+      .mockImplementation((config) => Boolean(config));
 
     renderAt('/settings/preferences/email');
 

@@ -146,9 +146,8 @@ const PlatformSettingsPanel = ({
   const authProvider = useApplicationStore(
     (state) => state.authConfig?.provider
   );
-  // Read through the limits store: Collate decides from the limits config, which loads after mount.
-  const isEmailSettingsHidden = useLimitStore(() =>
-    globalSettingsClassBase.isEmailSettingsHidden()
+  const isEmailSettingsHidden = useLimitStore((state) =>
+    globalSettingsClassBase.isEmailSettingsHidden(state.config)
   );
   const { getContributions } = useApplicationsProvider();
   // Downstream builds (e.g. Collate) contribute extra pages; each gets a card

@@ -225,7 +225,7 @@ describe('PlatformSettingsPanel', () => {
   it('hides email, deep links included, once the limits config marks it centrally managed', () => {
     const spy = jest
       .spyOn(globalSettingsClassBase, 'isEmailSettingsHidden')
-      .mockImplementation(() => Boolean(useLimitStore.getState().config));
+      .mockImplementation((config) => Boolean(config));
     mockSubPath = 'email/edit';
     renderPanel();
 

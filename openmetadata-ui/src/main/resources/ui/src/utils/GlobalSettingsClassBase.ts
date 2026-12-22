@@ -59,6 +59,7 @@ import { EntityType } from '../enums/entity.enum';
 import { ResourceEntity } from '../enums/permissions.enum';
 import { Operation } from '../generated/entity/policies/accessControl/resourcePermission';
 import { AuthProvider } from '../generated/settings/settings';
+import type { LimitConfig } from '../interface/platform/limits.interface';
 import { checkPermission, userPermissions } from '../utils/PermissionsUtils';
 import { isLoginConfigurationApplicable } from './AuthProvider.util';
 import type { SettingMenuItem } from './GlobalSettingsUtils';
@@ -127,7 +128,7 @@ class GlobalSettingsClassBase {
   }
 
   /** Overridden where SMTP is managed centrally (Collate SaaS), so admins cannot reach the email pages. */
-  public isEmailSettingsHidden(): boolean {
+  public isEmailSettingsHidden(_limitConfig?: LimitConfig | null): boolean {
     return false;
   }
 

@@ -400,9 +400,8 @@ const SettingsRouter = () => {
   );
 
   const isLoginConfigEnabled = isLoginConfigurationApplicable(authProvider);
-  // Read through the limits store: Collate decides from the limits config, which loads after the first render.
-  const isEmailSettingsHidden = useLimitStore(() =>
-    globalSettingsClassBase.isEmailSettingsHidden()
+  const isEmailSettingsHidden = useLimitStore((state) =>
+    globalSettingsClassBase.isEmailSettingsHidden(state.config)
   );
 
   return (
