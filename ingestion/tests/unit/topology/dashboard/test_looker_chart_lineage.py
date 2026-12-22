@@ -38,6 +38,7 @@ from metadata.ingestion.source.dashboard.looker.metadata import (
     LookerSource,
     build_datamodel_name,
 )
+from metadata.utils import fqn
 
 MOCK_LOOKER_CONFIG = {
     "source": {
@@ -389,3 +390,103 @@ class TestYieldDashboardLineageDetails:
         to_types = {e.toEntity.type for e in edges}
         assert "dashboard" in to_types
         assert "chart" in to_types
+
+
+TILE_IDS = pytest.mark.parametrize(
+    "tile_id",
+    [
+        "4977",
+        "a1b2c3d4e5f60718293a4b5c6d7e8f90",
+        "thelook::orders_dash::tile_rev",
+        "tile>rev",
+        'tile"rev',
+        "tile\nrev",
+        "tile\trev",
+        "tile\rrev",
+        "tile.rev",
+        "thelook__reserved__colon__orders_dash__reserved__colon__tile_rev",
+    ],
+    ids=[
+        "numeric",
+        "md5",
+        "reserved_separator",
+        "reserved_arrow",
+        "reserved_quote",
+        "reserved_newline",
+        "reserved_tab",
+        "reserved_carriage_return",
+        "dot_quoted_in_fqn",
+        "already_encoded",
+    ],
+)
+
+
+class TestChartLineageUsesTheStoredChartName:
+    """A chart request encodes reserved separators in its name, so a tile whose id holds `::`
+    is stored under the encoded name. The explore -> chart lookup has to build the same name."""
+
+    @staticmethod
+    def _store_charts_and_run_lineage(source, tile_id):
+        dashboard = LookerDashboard(
+            id="1",
+            title="Dashboard 1",
+            dashboard_elements=[
+                DashboardElement(
+                    id=tile_id,
+                    title="Revenue",
+                    type="looker_column",
+                    query=Query(model="model", view="view", share_url="https://my-looker.com/x/1"),
+                )
+            ],
+        )
+        chart_requests = [result.right for result in source.yield_dashboard_chart(dashboard)]
+        assert len(chart_requests) == 1
+        stored_name = chart_requests[0].name.root
+        stored_chart = Chart(
+            id=uuid.uuid4(),
+            name=stored_name,
+            fullyQualifiedName=fqn.build(None, entity_type=Chart, service_name="test_looker", chart_name=stored_name),
+            service=MOCK_CHART_ENTITY.service,
+        )
+        entities_by_name = {
+            (Dashboard, "test_looker.1"): MOCK_DASHBOARD_ENTITY,
+            (DashboardDataModel, "test_looker.model.model_view"): MOCK_EXPLORE,
+            (Chart, stored_chart.fullyQualifiedName.root): stored_chart,
+        }
+
+        with patch.object(
+            OpenMetadata, "get_by_name", side_effect=lambda entity, fqn: entities_by_name.get((entity, fqn))
+        ) as get_by_name:
+            results = list(source.yield_dashboard_lineage_details(dashboard))
+
+        assert not [result.left for result in results if result.left]
+        edges = [
+            (
+                result.right.edge.fromEntity.type,
+                result.right.edge.fromEntity.id.root,
+                result.right.edge.toEntity.type,
+                result.right.edge.toEntity.id.root,
+            )
+            for result in results
+        ]
+        chart_lookups = [call.kwargs["fqn"] for call in get_by_name.call_args_list if call.kwargs["entity"] is Chart]
+        return stored_chart, edges, chart_lookups
+
+    @TILE_IDS
+    def test_explore_to_chart_edge_targets_the_stored_chart(self, looker_source, tile_id):
+        stored_chart, edges, chart_lookups = self._store_charts_and_run_lineage(looker_source, tile_id)
+
+        assert edges == [
+            ("dashboardDataModel", MOCK_EXPLORE_ID, "dashboard", MOCK_DASHBOARD_ID),
+            ("dashboardDataModel", MOCK_EXPLORE_ID, "chart", stored_chart.id.root),
+        ]
+        assert chart_lookups == [stored_chart.fullyQualifiedName.root]
+
+    @TILE_IDS
+    def test_disabled_direct_chart_lineage_looks_up_no_chart(self, create_looker_source, tile_id):
+        source = create_looker_source({"includeDirectChartLineage": False})
+
+        _, edges, chart_lookups = self._store_charts_and_run_lineage(source, tile_id)
+
+        assert edges == [("dashboardDataModel", MOCK_EXPLORE_ID, "dashboard", MOCK_DASHBOARD_ID)]
+        assert chart_lookups == []
