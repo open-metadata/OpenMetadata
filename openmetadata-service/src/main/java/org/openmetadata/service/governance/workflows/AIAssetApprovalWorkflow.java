@@ -143,8 +143,11 @@ public final class AIAssetApprovalWorkflow {
         && Entity.AI_SKILL.equals(task.getAbout().getType())
         && !ChangeRequestTasks.reviewsChangeRequest(task)
         && task.getWorkflowDefinitionId() != null) {
+      // A run that is already open keeps resolving its tasks after its workflow is soft-deleted
+      // (ADR:2026-12-03-a-suspended-workflow-finishes-the-runs-it-already-started), so the
+      // registry definition must be looked up with Include.ALL the way CreateTask does.
       final WorkflowDefinition registry =
-          Entity.findByNameOrNull(Entity.WORKFLOW_DEFINITION, NAME, Include.NON_DELETED);
+          Entity.findByNameOrNull(Entity.WORKFLOW_DEFINITION, NAME, Include.ALL);
       if (registry != null && registry.getId().equals(task.getWorkflowDefinitionId())) {
         final var subject = SubjectContext.getSubjectContext(user);
         if (subject.isBot() || !subject.isOwner(task.getAssignees())) {

@@ -6,9 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
 
 import java.io.IOException;
@@ -21,8 +24,11 @@ import java.util.Set;
 import java.util.UUID;
 import org.flowable.engine.delegate.DelegateExecution;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.ai.AIApplication;
 import org.openmetadata.schema.entity.ai.AISkill;
+import org.openmetadata.schema.entity.tasks.Task;
+import org.openmetadata.schema.entity.teams.User;
 import org.openmetadata.schema.governance.workflows.WorkflowDefinition;
 import org.openmetadata.schema.governance.workflows.elements.triggers.Config.ApprovalMode;
 import org.openmetadata.schema.governance.workflows.elements.triggers.Event;
@@ -30,10 +36,13 @@ import org.openmetadata.schema.governance.workflows.elements.triggers.EventBased
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.EntityStatus;
+import org.openmetadata.schema.type.Include;
+import org.openmetadata.schema.type.TaskEntityType;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.Entity;
 import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.security.AuthorizationException;
+import org.openmetadata.service.security.policyevaluator.SubjectContext;
 
 class AIAssetApprovalWorkflowTest {
   @Test
@@ -145,5 +154,117 @@ class AIAssetApprovalWorkflowTest {
         () ->
             AIAssetApprovalWorkflow.validateSubmission(
                 Entity.AI_SKILL, new AISkill(), mock(StageOwnership.class)));
+  }
+
+  @Test
+  void anAssignedHumanReviewerRecordsTheSkillDecisionForASoftDeletedRegistryWorkflow() {
+    // The registry definition is soft-deleted, so only an Include.ALL lookup returns it; an
+    // Include.NON_DELETED lookup returns null (the default for an unstubbed static call), mirroring
+    // a soft-deleted row. The fix must look the definition up with Include.ALL so the
+    // assigned-human
+    // gate runs and reviewedSkill is recorded.
+    final UUID definitionId = UUID.randomUUID();
+    final UUID skillId = UUID.randomUUID();
+    final EntityReference reviewer =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER).withName("reviewer");
+    final Task task = skillReviewTask(skillId, definitionId, List.of(reviewer));
+    final WorkflowDefinition registry =
+        new WorkflowDefinition().withId(definitionId).withName(AIAssetApprovalWorkflow.NAME);
+    final Map<String, Object> variables = new HashMap<>();
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class);
+        MockedStatic<SubjectContext> subjects = mockStatic(SubjectContext.class)) {
+      entities
+          .when(
+              () ->
+                  Entity.findByNameOrNull(
+                      eq(Entity.WORKFLOW_DEFINITION),
+                      eq(AIAssetApprovalWorkflow.NAME),
+                      eq(Include.ALL)))
+          .thenReturn(registry);
+      subjects
+          .when(() -> SubjectContext.getSubjectContext("reviewer"))
+          .thenReturn(new SubjectContext(new User().withName("reviewer"), null));
+      AIAssetApprovalWorkflow.recordSkillReview(task, "reviewer", variables);
+    }
+    assertEquals(skillId.toString(), variables.get(AIAssetApprovalWorkflow.REVIEWED_SKILL));
+  }
+
+  @Test
+  void anAssignedBotCannotDecideASkillReviewForASoftDeletedRegistryWorkflow() {
+    // After the registry workflow is soft-deleted the dedicated "only an assigned human may decide"
+    // gate must still fire for a bot that is among the assignees; the Include.ALL lookup keeps the
+    // gate active rather than silently no-oping.
+    final UUID definitionId = UUID.randomUUID();
+    final UUID skillId = UUID.randomUUID();
+    final EntityReference botAssignee =
+        new EntityReference()
+            .withId(UUID.randomUUID())
+            .withType(Entity.USER)
+            .withName("ingestion-bot");
+    final Task task = skillReviewTask(skillId, definitionId, List.of(botAssignee));
+    final WorkflowDefinition registry =
+        new WorkflowDefinition().withId(definitionId).withName(AIAssetApprovalWorkflow.NAME);
+    final Map<String, Object> variables = new HashMap<>();
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class);
+        MockedStatic<SubjectContext> subjects = mockStatic(SubjectContext.class)) {
+      entities
+          .when(
+              () ->
+                  Entity.findByNameOrNull(
+                      eq(Entity.WORKFLOW_DEFINITION),
+                      eq(AIAssetApprovalWorkflow.NAME),
+                      eq(Include.ALL)))
+          .thenReturn(registry);
+      subjects
+          .when(() -> SubjectContext.getSubjectContext("ingestion-bot"))
+          .thenReturn(
+              new SubjectContext(new User().withName("ingestion-bot").withIsBot(true), null));
+      final AuthorizationException error =
+          assertThrows(
+              AuthorizationException.class,
+              () -> AIAssetApprovalWorkflow.recordSkillReview(task, "ingestion-bot", variables));
+      assertTrue(error.getMessage().contains("assigned human reviewer"));
+    }
+    assertFalse(variables.containsKey(AIAssetApprovalWorkflow.REVIEWED_SKILL));
+  }
+
+  @Test
+  void aNonAssigneeHumanCannotDecideASkillReviewEvenForALiveRegistryWorkflow() {
+    final UUID definitionId = UUID.randomUUID();
+    final UUID skillId = UUID.randomUUID();
+    final EntityReference reviewer =
+        new EntityReference().withId(UUID.randomUUID()).withType(Entity.USER).withName("reviewer");
+    final Task task = skillReviewTask(skillId, definitionId, List.of(reviewer));
+    final WorkflowDefinition registry =
+        new WorkflowDefinition().withId(definitionId).withName(AIAssetApprovalWorkflow.NAME);
+    final Map<String, Object> variables = new HashMap<>();
+    try (MockedStatic<Entity> entities = mockStatic(Entity.class);
+        MockedStatic<SubjectContext> subjects = mockStatic(SubjectContext.class)) {
+      entities
+          .when(() -> Entity.findByNameOrNull(any(), anyString(), any(Include.class)))
+          .thenReturn(registry);
+      subjects
+          .when(() -> SubjectContext.getSubjectContext(anyString()))
+          .thenAnswer(
+              invocation ->
+                  new SubjectContext(new User().withName(invocation.getArgument(0)), null));
+      final AuthorizationException error =
+          assertThrows(
+              AuthorizationException.class,
+              () -> AIAssetApprovalWorkflow.recordSkillReview(task, "outsider", variables));
+      assertTrue(error.getMessage().contains("assigned human reviewer"));
+    }
+    assertFalse(variables.containsKey(AIAssetApprovalWorkflow.REVIEWED_SKILL));
+  }
+
+  private static Task skillReviewTask(
+      UUID skillId, UUID definitionId, List<EntityReference> assignees) {
+    return new Task()
+        .withId(UUID.randomUUID())
+        .withType(TaskEntityType.RequestApproval)
+        .withAssignees(assignees)
+        .withWorkflowDefinitionId(definitionId)
+        .withAbout(
+            new EntityReference().withId(skillId).withType(Entity.AI_SKILL).withName("skill"));
   }
 }
