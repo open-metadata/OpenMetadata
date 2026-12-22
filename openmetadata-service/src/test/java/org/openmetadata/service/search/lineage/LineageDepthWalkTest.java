@@ -195,14 +195,21 @@ class LineageDepthWalkTest {
   @Test
   void aWalkRunningWhenLineageChangesIsNotServedAfterTheChange() throws Exception {
     builder.edge(ROOT, "a").edge("a", "b");
-    builder.duringNextHop = () -> builder.invalidateLineageCacheForFqn(fqn("a"));
+    builder.afterNextHop =
+        () -> {
+          builder.edge(ROOT, "late");
+          builder.invalidateLineageCacheForFqn(fqn("late"));
+        };
 
-    builder.entityCountPage(emptyResult(), downstream(3, 0, 50, null));
-    int hopsOfTheInterruptedWalk = builder.hops;
-    builder.entityCountPage(emptyResult(), downstream(3, 0, 50, null));
+    Map<Integer, Integer> overtaken =
+        builder.entityCountPage(emptyResult(), downstream(3, 0, 50, null));
+    SearchLineageResult afterTheWrite = emptyResult();
+    Map<Integer, Integer> counts =
+        builder.entityCountPage(afterTheWrite, downstream(3, 0, 50, null));
 
-    assertTrue(
-        builder.hops > hopsOfTheInterruptedWalk, "a walk the write overtook must not be reused");
+    assertEquals(Map.of(1, 1, 2, 1), overtaken);
+    assertEquals(Map.of(1, 2, 2, 1), counts);
+    assertEquals(Map.of(fqn("a"), 1, fqn("late"), 1, fqn("b"), 2), depthsOnPage(afterTheWrite));
   }
 
   @Test
@@ -263,7 +270,7 @@ class LineageDepthWalkTest {
     private final Set<String> lookerFqns = new HashSet<>();
     private final Set<String> hydrated = new HashSet<>();
     private int hops;
-    private Runnable duringNextHop;
+    private Runnable afterNextHop;
 
     GraphBuilder() {
       super(LineageGraphConfiguration.getDefault(), inMemoryCache());
@@ -330,15 +337,17 @@ class LineageDepthWalkTest {
         boolean includeDeleted,
         List<String> fields) {
       hops++;
-      if (duringNextHop != null) {
-        Runnable action = duringNextHop;
-        duringNextHop = null;
+      List<Map<String, Object>> hits =
+          documents.values().stream()
+              .filter(document -> matchesAny(document, terms))
+              .map(document -> (Map<String, Object>) new HashMap<>(document))
+              .toList();
+      if (afterNextHop != null) {
+        Runnable action = afterNextHop;
+        afterNextHop = null;
         action.run();
       }
-      return documents.values().stream()
-          .filter(document -> matchesAny(document, terms))
-          .map(document -> (Map<String, Object>) new HashMap<>(document))
-          .toList();
+      return hits;
     }
 
     @SuppressWarnings("unchecked")
