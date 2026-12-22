@@ -135,6 +135,8 @@ class SearchMetadataAccessDecisionTest {
     when(repository.getIndexMapping(Entity.TABLE)).thenReturn(IndexMapping.builder().build());
     when(repository.getIndexOrAliasName(anyString())).thenAnswer(call -> call.getArgument(0));
     when(repository.getEntityTypesForIndex(Entity.TABLE)).thenReturn(List.of(Entity.TABLE));
+    // Search access control refuses reads of an index it does not know.
+    when(repository.getKnownIndexNames()).thenReturn(Set.of(Entity.TABLE));
     doCallRealMethod().when(repository).getSearchGateway();
     doCallRealMethod().when(repository).search(any(SearchRequest.class), any(SubjectContext.class));
     doCallRealMethod()

@@ -159,14 +159,14 @@ describe('Custom Properties persona widget', suiteTimeout(180_000), () => {
 
     await expect
       .element(dialog.getByTestId('add-widget-summary'))
-      .toHaveTextContent('2 properties · Full width');
+      .toHaveTextContent('2 properties · Full property');
 
     await userEvent.click(dialog.getByTestId('add-widget-button'));
 
     await expect.element(dialog).not.toBeInTheDocument();
     await expect
       .element(page.getByTestId('custom-properties-widget-style'))
-      .toHaveTextContent('Full width');
+      .toHaveTextContent('Full property');
 
     await userEvent.click(sizeTab(FIRST.name, 'Small'));
 

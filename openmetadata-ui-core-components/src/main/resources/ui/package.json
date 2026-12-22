@@ -191,13 +191,15 @@
     "typescript": "5.9.3",
     "typescript-eslint": "^8.73.0",
     "typescript-native": "npm:typescript@7.0.2",
-    "vite": "^7.3.7",
+    "vite": "^7.3.8",
     "vite-plugin-dts": "^4.5.4",
     "vitest": "^4.1.12"
   },
   "resolutions": {
     "@microsoft/api-extractor/minimatch": "11.0.10",
     "@vue/language-core/minimatch": "11.0.10",
+    "css-select/css-what": "8.1.0",
+    "svgo/css-what": "8.1.0",
     "@joshwooding/vite-plugin-react-docgen-typescript/glob": "14.0.6",
     "i18next-json-sync/glob": "14.0.6",
     "postcss-selector-parser": "7.1.7",
@@ -209,7 +211,7 @@
     "registry": "https://registry.npmjs.org/"
   },
   "engines": {
-    "node": ">=26.15.0",
+    "node": ">=26.15.1",
     "yarn": "^4.18.1"
   }
 }

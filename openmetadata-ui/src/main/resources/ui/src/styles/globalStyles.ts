@@ -27,7 +27,6 @@ import './app.less';
 import './components/add-edit-form-steps.less';
 import './components/code-mirror.less';
 import './components/drawer.less';
-import './components/entity-version-time-line.less';
 import './components/form-hint-doc.less';
 import './components/glossary.less';
 import './components/pagination.less';

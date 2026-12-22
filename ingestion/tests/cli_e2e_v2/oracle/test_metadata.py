@@ -32,6 +32,7 @@ from ..features.database.pipelines import (
     MetadataPipeline,
 )
 from ..runtime import expect
+from .baseline import STAR_VIEW, STAR_VIEW_BASE, SUMMARY_VIEW
 from .checks import procedures_have_bodies
 from .expected import oracle_expected
 from .source import fresh_oracle_source
@@ -42,6 +43,10 @@ def test_catalog(cli, oracle):
     cli.run(oracle.invocation(MetadataPipeline(includeDDL=True, includeStoredProcedures=True)))
     expected = oracle_expected(oracle.service_name, schema=oracle.source.schema)
     expect.poll(oracle.catalog_query()).satisfies(catalog_matches(expected))
+    # includeDDL covers tables too, not only views: the edge-case columns in ALL_TYPES
+    # must not stop the schema's DDL from being read.
+    for name in ("CUSTOMERS", "ALL_TYPES"):
+        expect.poll(oracle.table_query(name)).satisfies(table_has_schema_definition("CREATE TABLE"))
 
 
 @pytest.mark.e2e_contract("procedure.code")
@@ -108,10 +113,13 @@ def test_lineage_view_references_tables(cli, oracle):
     cli.run(oracle.invocation(MetadataPipeline(includeDDL=True, includeStoredProcedures=False)))
     for name in ("CUSTOMERS", "TRANSACTIONS"):
         expect.poll(oracle.table_query(name)).satisfies(entity_exists)
-    view = oracle.table_fqn("customer_txn_summary")
+    view = oracle.table_fqn(SUMMARY_VIEW)
+    star_view = oracle.table_fqn(STAR_VIEW)
     # Prove the DDL landed before asserting on edges parsed from it, so a missing-DDL
     # regression is distinguishable from a parser regression.
-    expect.poll(oracle.table_query("customer_txn_summary")).satisfies(table_has_schema_definition("LEFT JOIN"))
+    expect.poll(oracle.table_query(SUMMARY_VIEW)).satisfies(table_has_schema_definition("LEFT JOIN"))
+    # Oracle expands SELECT * into the column list when it stores a view, so the definition names them.
+    expect.poll(oracle.table_query(STAR_VIEW)).satisfies(table_has_schema_definition('select "id","customer_id"'))
 
     # processQueryLineage=False: the ingestion account has no query-history access, and
     # this asserts view lineage specifically.
@@ -120,15 +128,35 @@ def test_lineage_view_references_tables(cli, oracle):
     def check(graph):
         lineage_has_edge(oracle.table_fqn("CUSTOMERS"), view)(graph)
         lineage_has_edge(oracle.table_fqn("TRANSACTIONS"), view)(graph)
+        # Every projected column, each from the base column it reads.
+        edges = (
+            ("CUSTOMERS", "id", "customer_id"),
+            ("CUSTOMERS", "full_name", "full_name"),
+            ("CUSTOMERS", "status", "customer_status"),
+            ("TRANSACTIONS", "id", "txn_count"),
+            ("TRANSACTIONS", "amount", "total_amount"),
+        )
         lineage_has_columns(
-            (oracle.column_fqn("CUSTOMERS", "id"), oracle.column_fqn("TRANSACTIONS", "amount")),
-            (
-                oracle.column_fqn("customer_txn_summary", "customer_id"),
-                oracle.column_fqn("customer_txn_summary", "total_amount"),
-            ),
+            tuple(oracle.column_fqn(table, column) for table, column, _ in edges),
+            tuple(oracle.column_fqn(SUMMARY_VIEW, target) for _, _, target in edges),
         )(graph)
 
     expect.poll(lineage_query(oracle.om, view)).satisfies(check)
+
+    # v1 proved a view created with `SELECT *` carries column lineage too: one edge per base column.
+    base = oracle.table_fqn(STAR_VIEW_BASE.upper())
+    columns = [
+        column.name for column in oracle.source.baseline.metadata.tables[f"{oracle.source.schema}.{STAR_VIEW_BASE}"].c
+    ]
+
+    def check_star(graph):
+        lineage_has_edge(base, star_view)(graph)
+        lineage_has_columns(
+            tuple(oracle.column_fqn(STAR_VIEW_BASE.upper(), name) for name in columns),
+            tuple(oracle.column_fqn(STAR_VIEW, name) for name in columns),
+        )(graph)
+
+    expect.poll(lineage_query(oracle.om, star_view)).satisfies(check_star)
 
 
 @pytest.mark.e2e_contract("classification.tags")
@@ -164,7 +192,7 @@ def test_auto_classification_tags_pii_columns(cli, oracle):
         ),
         pytest.param(
             {"tableFilterPattern": {"excludes": ["transactions"]}},
-            {"CUSTOMERS", "ALL_TYPES", "customer_txn_summary"},
+            {"CUSTOMERS", "ALL_TYPES", SUMMARY_VIEW, STAR_VIEW},
             id="exclude-one",
             marks=pytest.mark.e2e_contract("filter.table.exclude-one"),
         ),
@@ -184,7 +212,7 @@ def test_auto_classification_tags_pii_columns(cli, oracle):
             {
                 "tableFilterPattern": {
                     "includes": [".*"],
-                    "excludes": ["transactions", "all_types", "customer_txn_summary"],
+                    "excludes": ["transactions", "all_types", SUMMARY_VIEW, STAR_VIEW],
                 }
             },
             {"CUSTOMERS"},

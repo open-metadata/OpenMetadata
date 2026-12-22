@@ -31,6 +31,7 @@ import {
   showErrorToast,
   showSuccessToast,
 } from '../../../../../../utils/ToastUtils';
+import SomethingWentWrongPlaceholder from '../../../../../common/EmptyPlaceholder/SomethingWentWrongPlaceholder';
 import { TIME_FORMAT_OPTIONS } from './PlatformSettings.constants';
 import type { PlatformSettingsFormProps } from './PlatformSettings.types';
 import SettingsFormLayout, {
@@ -50,7 +51,12 @@ const TimeFormatSettingsForm = ({
   const { t } = useTranslation();
   const pageTitle = t('label.default-time-format');
   const setTimeFormat = useApplicationStore((state) => state.setTimeFormat);
-  const { data: config, isLoading } = useSettingsFetch(getAppConfiguration);
+  const {
+    data: config,
+    isLoading,
+    isFetchFailed,
+    reload,
+  } = useSettingsFetch(getAppConfiguration);
   const [isSaving, setIsSaving] = useState(false);
   const form = useForm<TimeFormatFormValues>({
     defaultValues: { defaultTimeFormat: DefaultTimeFormat.The12H },
@@ -80,6 +86,14 @@ const TimeFormatSettingsForm = ({
       setIsSaving(false);
     }
   };
+
+  if (isFetchFailed) {
+    return (
+      <Box className="tw:relative tw:min-h-80">
+        <SomethingWentWrongPlaceholder onReload={reload} />
+      </Box>
+    );
+  }
 
   if (isLoading) {
     return (

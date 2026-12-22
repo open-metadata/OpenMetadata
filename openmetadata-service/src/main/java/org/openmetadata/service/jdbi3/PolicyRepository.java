@@ -180,7 +180,7 @@ public class PolicyRepository extends EntityRepository<Policy> {
   }
 
   @Override
-  protected void preDelete(Policy entity, String updateBy) {
+  protected void preDelete(Policy entity, String updateBy, boolean hardDelete) {
     if (FALSE.equals(entity.getAllowDelete())) {
       throw new IllegalArgumentException(
           CatalogExceptionMessage.systemEntityDeleteNotAllowed(entity.getName(), Entity.POLICY));

@@ -1,7 +1,7 @@
 # Ontology writes require edit rights; reviewers vote on assigned reviews
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-11-02 (initial); v2 2026-11-02 (change-set create and submit, AI draft); v3 2026-11-03 (impact reassignment requires EditAll on each moved child); v4 2026-11-03 (DataSteward carries OntologyAuthorPolicy and edits ontology content)
+- **Revisions:** v1 2026-11-02 (initial); v2 2026-11-02 (change-set create and submit, AI draft); v3 2026-11-03 (impact reassignment requires EditAll on each moved child); v4 2026-11-03 (DataSteward carries OntologyAuthorPolicy and edits ontology content); v5 2026-12-21 (the deciding reviewer publishes the release they approved)
 - **Deciders:** Ontology Studio program
 - **Guard:** `DefaultAuthorizerTest` (ontology reviewer case, glossary term reviewer case), `IndependentOntologyAuthorizationIT`, `OntologyAiResourceTest` `OntologyImpactIT.movingChildrenRequiresEditAllOnEachMovedChild`, and `OntologyRolesIT.builtInRolesAndTheirPoliciesAreSeeded`
 - **Related:** ADR:2026-11-02-ontology-roles-are-seeded, `DefaultAuthorizer.isReviewer`, `OntologyResourceAccess.requireEditForContentPatch`, `OntologyImpactService.authorizeAffectedTerms`
@@ -62,9 +62,19 @@ an administrator, that can create an ontology in Studio. The content-PATCH rule 
 every role with per-field rights only. `DataConsumerPolicy` grants `EditDescription` and
 `EditTags` on every resource, and `IndependentOntologyAuthorizationIT.dataConsumerCannotEditOntologyContent`
 checks that a DataConsumer gets 403 when it patches the description or tags of a
-concept, or the description of an ontology. `listedReviewerVotesButCannotCaptureOrActivate` and
+concept, or the description of an ontology. `listedReviewerVotesCannotCaptureAndPublishesOnlyWhatTheyApproved` and
 `listedReviewerCannotChangeReviewSettings` now run their listed reviewer as `OntologyReviewer` in
 place of `DataSteward`, because a DataSteward holds `EditAll` and would pass.
 
 To make description edits by Stewards opt-in again, remove the two policies from DataSteward as the
 roles record describes, and assign `OntologyAuthor` per person.
+
+## Amendment: the deciding reviewer publishes (v5, 2026-12-21)
+
+Since #41147, the reviewer whose vote completed the approval rule may activate that approved,
+never-activated release without `EditAll`. Any other first publication of a reviewed release is
+limited to its requester, the user who created the review task, and still needs `EditAll`.
+Capturing a release and rolling back to an earlier one keep needing `EditAll`.
+`IndependentOntologyAuthorizationIT.listedReviewerVotesCannotCaptureAndPublishesOnlyWhatTheyApproved`
+checks that an approving voter may activate and a rejecting one may not.
+`IndependentOntologyReviewRuleIT` covers the rest of #41147.

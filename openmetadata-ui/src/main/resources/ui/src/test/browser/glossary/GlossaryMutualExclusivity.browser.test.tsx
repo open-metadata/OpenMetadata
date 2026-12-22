@@ -331,7 +331,7 @@ describe(
       );
 
       // The server keeps the flag a term was created with; that half is
-      // GlossaryTermResourceIT#patch_mutuallyExclusive_afterCreation_isIgnored.
+      // GlossaryTermBulkAssetTaggingIT#patch_mutuallyExclusive_afterCreation_isIgnored.
     });
   }
 );

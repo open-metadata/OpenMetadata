@@ -11,7 +11,14 @@
  *  limitations under the License.
  */
 
-import { act, render, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { useEffect } from 'react';
 import { DataProduct } from '../../../generated/entity/domains/dataProduct';
 import { EntityReference } from '../../../generated/entity/type';
 import { DataProductDomainWidget } from './DataProductDomainWidget';
@@ -23,6 +30,10 @@ let capturedOnUpdate:
   | ((d: EntityReference | EntityReference[]) => Promise<void> | void)
   | undefined;
 let capturedDomainLabelProps: Record<string, unknown> | undefined;
+let domainLabelMounts = 0;
+const mockSearchQuery = jest
+  .fn()
+  .mockResolvedValue({ hits: { total: { value: 0 } } });
 
 const mockDataProduct: DataProduct = {
   id: 'dp-1',
@@ -48,7 +59,7 @@ jest.mock('../../../rest/dataProductAPI', () => ({
 }));
 
 jest.mock('../../../rest/searchAPI', () => ({
-  searchQuery: jest.fn().mockResolvedValue({ hits: { total: { value: 0 } } }),
+  searchQuery: (...args: unknown[]) => mockSearchQuery(...args),
 }));
 
 jest.mock('../../Customization/GenericProvider/GenericContext', () => ({
@@ -64,6 +75,10 @@ jest.mock('../../common/DomainLabel/DomainLabel.component', () => ({
     capturedOnUpdate = props.onUpdate;
     capturedDomainLabelProps = props;
 
+    useEffect(() => {
+      domainLabelMounts++;
+    }, []);
+
     return <div data-testid="mock-domain-label" />;
   }),
 }));
@@ -74,6 +89,7 @@ describe('DataProductDomainWidget', () => {
     mockPatchDataProduct.mockClear();
     capturedOnUpdate = undefined;
     capturedDomainLabelProps = undefined;
+    domainLabelMounts = 0;
   });
 
   it('renders DomainLabel in single-domain mode so the heading reads "Domain"', async () => {
@@ -159,5 +175,55 @@ describe('DataProductDomainWidget', () => {
         await capturedOnUpdate?.(newDomain);
       })
     ).rejects.toThrow('PATCH failed');
+  });
+
+  const openMigrationConfirm = async () => {
+    mockSearchQuery.mockResolvedValueOnce({ hits: { total: { value: 3 } } });
+
+    render(<DataProductDomainWidget />);
+
+    await waitFor(() => expect(mockSearchQuery).toHaveBeenCalled());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(domainLabelMounts).toBe(1);
+
+    await act(async () => {
+      await capturedOnUpdate?.({
+        id: 'dom-target',
+        type: 'domain',
+        name: 'target',
+        fullyQualifiedName: 'target',
+      });
+    });
+
+    expect(
+      await screen.findByTestId('domain-change-confirmation-modal')
+    ).toBeInTheDocument();
+  };
+
+  it('discards the picked domain on cancel when assets would migrate', async () => {
+    await openMigrationConfirm();
+
+    fireEvent.click(screen.getByRole('button', { name: 'label.cancel' }));
+
+    await waitFor(() => expect(domainLabelMounts).toBe(2));
+
+    expect(mockOnUpdate).not.toHaveBeenCalled();
+  });
+
+  it('discards the picked domain when the confirmed update fails', async () => {
+    mockOnUpdate.mockRejectedValueOnce(new Error('PATCH failed'));
+    await openMigrationConfirm();
+
+    fireEvent.click(screen.getByRole('button', { name: 'label.confirm' }));
+
+    await waitFor(() => expect(domainLabelMounts).toBe(2));
+
+    expect(mockOnUpdate).toHaveBeenCalledTimes(1);
+    expect(
+      screen.queryByTestId('domain-change-confirmation-modal')
+    ).not.toBeInTheDocument();
   });
 });

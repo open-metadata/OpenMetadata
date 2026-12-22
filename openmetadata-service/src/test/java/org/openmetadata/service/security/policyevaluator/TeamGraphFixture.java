@@ -67,6 +67,21 @@ public final class TeamGraphFixture {
   }
 
   /**
+   * Tears down the in-memory relationship DAO, cached entities, and global entity registrations so
+   * later test classes on the same Surefire JVM fork do not inherit unstubbed repository mocks.
+   */
+  public static void uninstall() {
+    ROWS.clear();
+    REFS.clear();
+    QUERIES.set(0);
+    TeamHierarchyResolver.invalidateAll();
+    EntityRepository.CACHE_WITH_ID.invalidateAll();
+    EntityRepository.CACHE_WITH_NAME.invalidateAll();
+    SubjectCache.invalidateAll();
+    Entity.cleanup();
+  }
+
+  /**
    * Registers a policy repository that lists no policies. List access reads the policies attached
    * to teams through it; a test that leaves an unstubbed policy repository registered would
    * otherwise make every later test in the same JVM fail on a null page.

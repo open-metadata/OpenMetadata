@@ -14,11 +14,13 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import lombok.extern.slf4j.Slf4j;
+import org.openmetadata.mcp.util.HiddenCharacters;
 import org.openmetadata.mcp.util.McpResponseTrim;
 import org.openmetadata.schema.entity.app.mcp.McpToolCallUsage;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.sdk.exception.WebServiceException;
 import org.openmetadata.service.limits.Limits;
+import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
@@ -31,6 +33,8 @@ public class DefaultToolContext {
   private static final int STATUS_TOO_MANY_REQUESTS = 429;
   private static final int STATUS_INTERNAL_ERROR = 500;
   private static final int STATUS_GATEWAY_TIMEOUT = 504;
+  private static final String RDF_POLICY_FILTER_UNAVAILABLE =
+      RdfPolicyFilterUnavailableException.class.getSimpleName();
   private static final String OVERSIZED_ADVICE =
       "Response exceeded the size limit and was withheld. Narrow your request — use a more specific "
           + "query, request fewer results, or fetch a single entity by its fullyQualifiedName.";
@@ -203,7 +207,7 @@ public class DefaultToolContext {
    */
   static McpSchema.CallToolResult buildSuccessResult(Object result, String toolName) {
     boolean isError = logicalError(result);
-    BudgetedResult budgeted = applyBudget(result, toolName);
+    BudgetedResult budgeted = withoutHiddenCharacters(applyBudget(result, toolName));
     return McpSchema.CallToolResult.builder()
         .content(List.of(McpSchema.TextContent.builder(budgeted.json()).build()))
         .structuredContent(budgeted.payload())
@@ -217,6 +221,14 @@ public class DefaultToolContext {
         errorResult(errorPayload(message, STATUS_FORBIDDEN)),
         0L,
         McpToolCallUsage.ErrorCategory.AUTH);
+  }
+
+  /** A call over the caller's tool-call limit, answered as a tool error the model can act on. */
+  public static CallToolOutcome rateLimited(String message) {
+    return new CallToolOutcome(
+        errorResult(errorPayload(message, STATUS_TOO_MANY_REQUESTS)),
+        0L,
+        McpToolCallUsage.ErrorCategory.RATE_LIMIT);
   }
 
   private static McpSchema.CallToolResult errorResult(Map<String, Object> error) {
@@ -395,7 +407,8 @@ public class DefaultToolContext {
           new CategoryMatcher(
               meta ->
                   meta.name().contains("RdfNotEnabled")
-                      || meta.name().contains("RdfProjectionDegraded"),
+                      || meta.name().contains("RdfProjectionDegraded")
+                      || meta.name().contains(RDF_POLICY_FILTER_UNAVAILABLE),
               McpToolCallUsage.ErrorCategory.VALIDATION,
               STATUS_BAD_REQUEST),
           // Validation by class name runs before the NotFound message heuristic below, so a
@@ -461,7 +474,20 @@ public class DefaultToolContext {
    * result for Collate-only tools, applies the same floor instead of re-implementing it.
    */
   public static String serializeWithinBudget(Object result, String toolName) {
-    return applyBudget(result, toolName).json();
+    return withoutHiddenCharacters(applyBudget(result, toolName)).json();
+  }
+
+  /**
+   * Tool results carry text people wrote, so characters a reader cannot see are removed before a
+   * model reads them. Our JSON writer leaves non-ASCII unescaped, so stripping the serialized text
+   * strips every string in it; the payload is re-read only when something was removed, so the text
+   * and {@code structuredContent} stay the same. ADR:2026-12-15-mcp-tool-results-drop-hidden-characters
+   */
+  static BudgetedResult withoutHiddenCharacters(BudgetedResult budgeted) {
+    String visible = HiddenCharacters.strip(budgeted.json());
+    return visible.equals(budgeted.json())
+        ? budgeted
+        : new BudgetedResult(JsonUtils.readValue(visible, Object.class), visible);
   }
 
   /**

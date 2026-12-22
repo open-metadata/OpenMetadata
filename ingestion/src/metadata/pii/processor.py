@@ -25,7 +25,10 @@ from collections.abc import Sequence
 from typing import Any
 
 from metadata.pii.algorithms.presidio_patches import ResultCapturingPatcher
-from metadata.pii.algorithms.presidio_utils import explain_recognition_results
+from metadata.pii.algorithms.presidio_utils import (
+    explain_recognition_results,
+    normalize_spacy_model_name,
+)
 
 warnings.warn(
     "PIIProcessor is deprecated and will be removed in a future version. "
@@ -73,6 +76,14 @@ class PIIProcessor(AutoClassificationProcessor):
         tolerance: float = 0.01,
     ):
         super().__init__(config, metadata)
+
+        raw_spacy_model = getattr(self.source_config, "spacyModel", None)
+        if isinstance(raw_spacy_model, str) and normalize_spacy_model_name(raw_spacy_model) is not None:
+            raise ValueError(
+                "The deprecated 'pii-processor' does not support 'spacyModel'. "
+                "Switch processor.type to 'tag-pii-processor' (or omit processor to use the default) "
+                "to use per-workflow spaCy model overrides."
+            )
 
         self.confidence_threshold = self.source_config.confidence / 100
         self._tolerance = tolerance

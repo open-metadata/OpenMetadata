@@ -42,7 +42,13 @@ export interface LineageDoc {
   fullyQualifiedName: string;
   serviceType?: string;
   service?: { name: string; displayName?: string; type: string };
-  domains?: Array<{ name: string; displayName: string; type: string }>;
+  domains?: Array<{
+    id: string;
+    name: string;
+    fullyQualifiedName: string;
+    displayName: string;
+    type: string;
+  }>;
   ownerDisplayName?: string[];
   tags?: Array<{ tagFQN: string }>;
   tier?: { tagFQN: string };
@@ -485,7 +491,15 @@ export const serveLineage = ({
         : HttpResponse.json({ code: 404 }, { status: 404 });
     }),
     // The CSV export starts a job; its result arrives over the websocket.
-    http.get('/api/v1/lineage/exportAsync', ({ request }) => {
+    http.get('/api/v1/lineage/:exportEndpoint', ({ request, params }) => {
+      if (
+        params.exportEndpoint !== 'exportAsync' &&
+        params.exportEndpoint !== 'exportColumnImpactAsync' &&
+        params.exportEndpoint !== 'exportByEntityCountAsync'
+      ) {
+        return undefined;
+      }
+
       calls.exports.push(new URL(request.url));
 
       return HttpResponse.json({

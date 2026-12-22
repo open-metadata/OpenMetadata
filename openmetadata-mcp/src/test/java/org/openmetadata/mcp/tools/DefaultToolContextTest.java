@@ -365,6 +365,25 @@ class DefaultToolContextTest {
   }
 
   @Test
+  void buildSuccessResultDropsHiddenCharactersFromTextAndStructuredContentAlike() {
+    // A right-to-left override and the Unicode tag characters spelling "Hi" hide text from a person
+    // reading the description but not from a model. The zero-width non-joiner in the Persian word
+    // and the joiner inside the emoji are ordinary text and stay.
+    String persian = "\u0645\u06CC\u200C\u062E\u0648\u0627\u0647\u0645";
+    String emoji = "\uD83D\uDC69\u200D\uD83D\uDCBB";
+    String written = "Orders table\u202E\uDB40\uDC48\uDB40\uDC69 " + persian + " " + emoji;
+    Map<String, Object> result = Map.of("description", written, "status", "success");
+
+    McpSchema.CallToolResult built =
+        DefaultToolContext.buildSuccessResult(result, "get_entity_details");
+
+    String visible = "Orders table " + persian + " " + emoji;
+    assertThat(asMap(built.structuredContent())).containsEntry("description", visible);
+    assertThat(textOf(built)).contains(visible).doesNotContain("\u202E", "\uDB40");
+    assertThat(DefaultToolContext.serializeWithinBudget(result, "nlq_search")).contains(visible);
+  }
+
+  @Test
   void buildSuccessResultOversizedStaysUnflaggedAndStructuredContentIsEnvelope() {
     Map<String, Object> result =
         Map.of("blob", "z".repeat(McpResponseTrim.MAX_RESPONSE_CHARS + 1), "tool", "ignored");
