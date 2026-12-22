@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from contextlib import closing
-from datetime import datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING
 
 from metadata.generated.schema.entity.data.table import DmlOperationType, SystemProfile
@@ -14,6 +13,7 @@ from metadata.ingestion.source.database.bigquery.queries import (
 )
 from metadata.profiler.metrics.system.system import (
     SystemMetricsComputer,
+    SystemMetricsWindow,
     register_system_metrics,
 )
 from metadata.profiler.orm.registry import PythonDialects
@@ -40,19 +40,16 @@ class BigQuerySystemMetricsComputer(SystemMetricsComputer):
         session: Session,
         destination: TableReference,
         connection: BigQueryConnection,
-        run_started_at: datetime,
+        window: SystemMetricsWindow,
+        job_project_ids: list[str] | None,
     ):
         self.session = session
         self.destination = destination
         self.location = connection.usageLocation or "us"
         self.job_projects = tuple(
-            dict.fromkeys(
-                (connection.billingProjectId or destination.project, *(connection.systemMetricsJobProjectIds or ()))
-            )
+            dict.fromkeys((connection.billingProjectId or destination.project, *(job_project_ids or ())))
         )
-        utc_date = run_started_at.astimezone(timezone.utc).date()
-        self.window_end = datetime.combine(utc_date + timedelta(days=1), time.min, tzinfo=timezone.utc)
-        self.window_start = self.window_end - timedelta(days=connection.systemMetricsLookbackDays or 2)
+        self.window = window
 
     def get_system_metrics(self) -> list[SystemProfile]:
         """Publish bins only after the complete, bounded jobs scan succeeds."""
@@ -74,7 +71,7 @@ class BigQuerySystemMetricsComputer(SystemMetricsComputer):
         bins: dict[tuple[int, str], int] = {}
         with closing(
             BigQueryQueryResult.get_for_table(
-                self.session, self.destination, self.job_projects, self.location, self.window_start, self.window_end
+                self.session, self.destination, self.job_projects, self.location, self.window.start, self.window.end
             )
         ) as rows:
             for row_number, job in enumerate(rows, 1):

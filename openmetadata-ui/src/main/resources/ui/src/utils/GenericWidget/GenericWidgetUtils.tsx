@@ -31,7 +31,6 @@ import {
   GlossaryTermDetailPageWidgetKeys,
 } from '../../enums/CustomizeDetailPage.enum';
 import { EntityType } from '../../enums/entity.enum';
-import type { EntityReference } from '../../generated/tests/testCase';
 import { TagSource } from '../../generated/tests/testCase';
 import { TableShardingWidget } from '../../pages/TableDetailsPageV1/Sharding/TableSharding';
 import domainClassBase from '../Domain/DomainClassBase';
@@ -247,7 +246,12 @@ export const WIDGET_COMPONENTS = {
   [DetailPageWidgetKeys.DOMAIN]: () => (
     <DomainLabel
       domains={[
-        { type: EntityType.DOMAIN, name: 'Engineering' } as EntityReference,
+        {
+          id: 'dummy-domain-engineering',
+          type: EntityType.DOMAIN,
+          name: 'Engineering',
+          fullyQualifiedName: 'Engineering',
+        },
       ]}
       entityFqn="Engineering"
       entityId="123"

@@ -14,6 +14,7 @@
 import axios from 'axios';
 import Qs from 'qs';
 import { getApiBaseUrl } from './apiBaseUrl';
+import { attachBootstrapCacheInvalidation } from './bootstrapCacheInterceptor';
 import {
   attachEtagInterceptor,
   DISABLE_ETAG_CONDITIONAL_READS_KEY,
@@ -39,5 +40,7 @@ if (
 
 // Edits held for approval return 200 with the unchanged entity plus a pending-change header.
 attachPendingChangeInterceptor(axiosClient);
+
+attachBootstrapCacheInvalidation(axiosClient);
 
 export default axiosClient;

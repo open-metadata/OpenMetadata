@@ -39,4 +39,16 @@ public final class InlineChildChunkAccessRefresh {
         loader::apply,
         Runnable::run);
   }
+
+  /** A refresh whose queue has no room: every scheduled change is rejected, so none ever runs. */
+  public static ChildChunkAccessRefresh withFullQueue() {
+    return new ChildChunkAccessRefresh(
+        () -> Mockito.mock(VectorIndexService.class),
+        (children, size, page) -> {},
+        (entities, operation, work) -> CompletableFuture.completedFuture(null),
+        (type, ids) -> List.of(),
+        work -> {
+          throw new java.util.concurrent.RejectedExecutionException("queue full");
+        });
+  }
 }
