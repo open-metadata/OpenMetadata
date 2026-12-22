@@ -175,7 +175,7 @@ describe('app, work and content hover-card configs', () => {
           {
             id: 'schedule',
             label: 'label.schedule',
-            value: 'cron:0 3 * * * (UTC+00:00)',
+            value: 'cron:0 3 * * * (UTC)',
           },
         ],
       });

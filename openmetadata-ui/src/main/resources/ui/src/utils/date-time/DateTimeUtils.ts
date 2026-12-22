@@ -204,12 +204,22 @@ export const getUtcOffsetLabel = (timezone?: string): string => {
 };
 
 /**
- * A schedule's text followed by the offset of the zone it runs in, e.g.
- * `At 06:00 AM (UTC+05:30)`, the way run times are written. Text without a
- * zone is returned as is.
+ * The zone a schedule runs in, for display: `UTC` when its offset today is
+ * zero, otherwise the offset, e.g. `UTC+05:30`. A zone Luxon cannot read is
+ * shown as written.
+ */
+export const getScheduleZoneLabel = (timezone: string): string => {
+  const now = DateTime.now().setZone(timezone);
+
+  return now.isValid && now.offset === 0 ? 'UTC' : getUtcOffsetLabel(timezone);
+};
+
+/**
+ * A schedule's text followed by the zone it runs in, e.g. `At 06:00 AM (UTC)`
+ * or `At 06:00 AM (UTC+05:30)`. Text without a zone is returned as is.
  */
 export const withScheduleTimezone = (text: string, timezone?: string) =>
-  text && timezone ? `${text} (${getUtcOffsetLabel(timezone)})` : text;
+  text && timezone ? `${text} (${getScheduleZoneLabel(timezone)})` : text;
 
 /**
  * @param timeStamp EPOCH millis

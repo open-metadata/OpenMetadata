@@ -34,6 +34,7 @@ import {
   getMappedTimeFormat,
   getRelativeCalendar,
   getScheduleDescriptionTexts,
+  getScheduleZoneLabel,
   getUtcOffsetLabel,
   isValidDateFormat,
   withScheduleTimezone,
@@ -737,10 +738,28 @@ describe('getUtcOffsetLabel', () => {
   });
 });
 
+describe('getScheduleZoneLabel', () => {
+  it('writes a zone at offset zero as plain UTC', () => {
+    expect(getScheduleZoneLabel('UTC')).toBe('UTC');
+    expect(getScheduleZoneLabel('Etc/GMT')).toBe('UTC');
+  });
+
+  it('writes any other zone as its offset, and one it does not know as written', () => {
+    expect(getScheduleZoneLabel('Asia/Kolkata')).toBe('UTC+05:30');
+    expect(getScheduleZoneLabel('Not/AZone')).toBe('Not/AZone');
+  });
+});
+
 describe('withScheduleTimezone', () => {
   it("appends the zone's offset to the schedule", () => {
     expect(withScheduleTimezone('At 09:00 AM', 'Asia/Kolkata')).toBe(
       'At 09:00 AM (UTC+05:30)'
+    );
+  });
+
+  it('appends plain UTC for a zone at offset zero', () => {
+    expect(withScheduleTimezone('At 09:00 AM', 'UTC')).toBe(
+      'At 09:00 AM (UTC)'
     );
   });
 
@@ -756,7 +775,7 @@ describe('getScheduleDescriptionTexts', () => {
 
     expect(
       getScheduleDescriptionTexts('0 0 * * 0', 'UTC').descriptionFirstPart
-    ).toBe('At 12:00 AM (UTC+00:00)');
+    ).toBe('At 12:00 AM (UTC)');
   });
 
   it('should leave the schedule time unchanged without a timezone', async () => {

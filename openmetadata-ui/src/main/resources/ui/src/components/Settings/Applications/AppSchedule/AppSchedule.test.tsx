@@ -312,7 +312,7 @@ describe('AppSchedule component', () => {
     render(<AppSchedule {...mockProps1} />);
 
     expect(await screen.findByTestId('cron-string')).toHaveTextContent(
-      /\(UTC\+00:00\)$/
+      /\(UTC\)$/
     );
   });
 });

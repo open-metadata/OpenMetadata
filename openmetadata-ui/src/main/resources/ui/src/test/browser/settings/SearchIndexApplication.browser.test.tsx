@@ -207,7 +207,7 @@ describe(
 
       await expect
         .element(scheduleModal().getByTestId('schedule-description'))
-        .toHaveTextContent(/\(UTC\+00:00\)$/);
+        .toHaveTextContent(/\(UTC\)$/);
       expect(page.getByTestId('timezone-select').elements()).toHaveLength(0);
 
       await saveSchedule();
@@ -223,7 +223,7 @@ describe(
       // An app with no stored zone runs in the server's, UTC.
       await expect
         .element(page.getByTestId('cron-string'))
-        .toHaveTextContent(/\(UTC\+00:00\)$/);
+        .toHaveTextContent(/\(UTC\)$/);
 
       await userEvent.click(page.getByTestId('edit-button'));
       await userEvent.click(page.getByTestId('schedular-on-demand'));

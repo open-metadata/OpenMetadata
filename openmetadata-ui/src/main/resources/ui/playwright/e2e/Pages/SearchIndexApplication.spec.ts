@@ -299,7 +299,7 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
           page
             .getByTestId('update-schedule-modal')
             .getByTestId('schedule-description')
-        ).toHaveText(/\(UTC[+-]\d{2}:\d{2}\)$/);
+        ).toHaveText(/\(UTC([+-]\d{2}:\d{2})?\)$/);
 
         const deployResponse = page.waitForResponse(
           (response) =>
@@ -318,7 +318,7 @@ test.describe('Search Index Application', PLAYWRIGHT_BASIC_TEST_TAG_OBJ, () => {
         await toastNotification(page, 'Schedule saved successfully');
 
         await expect(page.getByTestId('cron-string')).toHaveText(
-          /\(UTC[+-]\d{2}:\d{2}\)$/
+          /\(UTC([+-]\d{2}:\d{2})?\)$/
         );
       });
 

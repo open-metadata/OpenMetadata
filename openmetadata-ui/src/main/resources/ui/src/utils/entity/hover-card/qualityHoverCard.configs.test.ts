@@ -325,7 +325,7 @@ describe('quality hover-card configs', () => {
           {
             id: 'schedule',
             label: 'label.schedule',
-            value: 'cron:30 6 * * * (UTC+00:00)',
+            value: 'cron:30 6 * * * (UTC)',
             tone: undefined,
           },
         ],

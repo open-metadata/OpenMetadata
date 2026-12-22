@@ -448,7 +448,7 @@ describe('service and hierarchy hover-card configs', () => {
         time: TESTED_AT,
       });
       expect(pillValues(view)).toEqual({
-        schedule: 'cron(0 5 * * *) (UTC+00:00)',
+        schedule: 'cron(0 5 * * *) (UTC)',
         state:
           'label.state-and-deployment{"state":"label.enabled","deployment":"label.deployed-lowercase"}',
         runner: 'collate-runner-1',
