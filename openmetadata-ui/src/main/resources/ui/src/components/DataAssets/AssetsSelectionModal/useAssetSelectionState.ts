@@ -201,6 +201,14 @@ export const useAssetSelectionState = ({
         setItems(page === 1 ? hits : (prevItems) => [...prevItems, ...hits]);
         setPageNumber(page);
         setAggregations(getAggregations(res?.aggregations));
+      } catch (err) {
+        // The listed assets answer an earlier search, so they must not stay
+        // selectable as if they matched this one.
+        if (page === 1) {
+          setItems([]);
+          setTotalCount(0);
+        }
+        showErrorToast(err as AxiosError);
       } finally {
         setIsLoading(false);
       }
