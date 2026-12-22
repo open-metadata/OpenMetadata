@@ -232,11 +232,16 @@ export const getTreeData = (
           wrap="wrap">
           <Box className="layout-column tw:block">
             <div className="execution-node-container">
-              {value.map((status: ViewDataInterface) => (
+              {value.map((status: ViewDataInterface, idx: number) => (
                 <Tooltip
                   arrow
                   excludeTriggerFromTabOrder
-                  key={`${status.timestamp}-${status.executionStatus}`}
+                  // Execution runs are append-only history (never reordered);
+                  // `status.key` (the run logical date) already separates
+                  // distinct runs, and the index only disambiguates same-run
+                  // retries whose run key and start minute collide.
+                  // eslint-disable-next-line react/no-array-index-key
+                  key={`${status.key}-${status.executionStatus}-${idx}`}
                   placement="top"
                   title={
                     <Box

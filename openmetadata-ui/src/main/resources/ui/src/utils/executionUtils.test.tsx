@@ -11,6 +11,9 @@
  *  limitations under the License.
  */
 
+import { Tooltip } from '@openmetadata/ui-core-components';
+import { render, screen } from '@testing-library/react';
+import { Fragment, isValidElement, type Key, type ReactNode } from 'react';
 import { MenuOptions } from '../constants/execution.constants';
 import { StatusType, Task } from '../generated/entity/data/pipeline';
 import { TreeNode } from '../interface/tree.interface';
@@ -441,6 +444,130 @@ describe('executionUtils', () => {
 
       expect(treeDataList).toEqual([]);
       expect(treeLabelList).toEqual([]);
+    });
+  });
+
+  describe('getTreeData badge (Tooltip) keys', () => {
+    // Walks the React element tree built by getTreeData and returns every
+    // <Tooltip> element's React key. The badge list lives inside each task
+    // node's `title`, so this bypasses rendering to check key uniqueness and
+    // format directly.
+    const collectTooltipKeys = (node: ReactNode): Key[] => {
+      if (Array.isArray(node)) {
+        return node.flatMap((child) => collectTooltipKeys(child));
+      }
+      if (!isValidElement(node)) {
+        return [];
+      }
+      const own: Key[] =
+        node.type === Tooltip && node.key != null ? [node.key] : [];
+
+      return [...own, ...collectTooltipKeys(node.props.children as ReactNode)];
+    };
+
+    const assertNoDuplicateKeyWarning = (consoleError: jest.SpyInstance) => {
+      // React 18 logs `console.error('Warning: Encountered two children with
+      // the same key, `%s`. ...', key, componentStack)` — match on the first
+      // arg so the assertion holds regardless of trailing-argument count.
+      const duplicateKeyWarnings = consoleError.mock.calls.filter(
+        ([msg]) => typeof msg === 'string' && msg.includes('same key')
+      );
+
+      expect(duplicateKeyWarnings).toHaveLength(0);
+    };
+
+    // Two distinct runs of `load` that both Failed and both start within the
+    // same calendar minute (09:30:00 and 09:30:40), plus a control run in the
+    // following minute. `formatDateTime` renders minute precision, so the two
+    // same-minute runs share a `status.timestamp` value — the collision the
+    // badge key must avoid.
+    const sameMinuteExecutions = [
+      {
+        timestamp: 1765843200000,
+        startTime: 1765843200000,
+        executionStatus: StatusType.Failed,
+        taskStatus: [{ name: 'load', executionStatus: StatusType.Failed }],
+      },
+      {
+        timestamp: 1765843260000,
+        startTime: 1765843240000,
+        executionStatus: StatusType.Failed,
+        taskStatus: [{ name: 'load', executionStatus: StatusType.Failed }],
+      },
+      {
+        timestamp: 1765843800000,
+        startTime: 1765843800000,
+        executionStatus: StatusType.Failed,
+        taskStatus: [{ name: 'load', executionStatus: StatusType.Failed }],
+      },
+    ];
+
+    it('renders one badge per run with no duplicate React key for same-minute, same-status runs', () => {
+      const consoleError = jest.spyOn(console, 'error').mockImplementation();
+      const viewData = getTreeViewData(sameMinuteExecutions, MenuOptions.all);
+      const { treeDataList } = getTreeData(makeTasks({ load: [] }), viewData);
+
+      render(
+        <div>
+          {treeDataList.map((node) => (
+            <Fragment key={node.key}>{node.title}</Fragment>
+          ))}
+        </div>
+      );
+
+      // The two same-minute runs format to an identical `status.timestamp`,
+      // so a timestamp-derived key would collide here.
+      expect(sameMinuteExecutions).toHaveLength(3);
+      // `StatusBadge` is the Tooltip trigger; it renders with aria-label
+      // "result". A dropped/repeated badge would surface as a length mismatch.
+      expect(screen.getAllByLabelText('result')).toHaveLength(3);
+
+      assertNoDuplicateKeyWarning(consoleError);
+
+      consoleError.mockRestore();
+    });
+
+    it('disambiguates same-run retries of a task (equal status.key) by index', () => {
+      // One execution retries task `load` twice with the same status. Every
+      // retry shares `status.key` (the run's logical date) and, since the
+      // execution has a single startTime, also shares `status.timestamp`. Only
+      // the array index can tell the badges apart.
+      const executions = [
+        {
+          timestamp: 1765843200000,
+          startTime: 1765843200000,
+          executionStatus: StatusType.Failed,
+          taskStatus: [
+            { name: 'load', executionStatus: StatusType.Failed },
+            { name: 'load', executionStatus: StatusType.Failed },
+            { name: 'load', executionStatus: StatusType.Successful },
+          ],
+        },
+      ];
+      const consoleError = jest.spyOn(console, 'error').mockImplementation();
+      const viewData = getTreeViewData(executions, MenuOptions.all);
+      const { treeDataList } = getTreeData(makeTasks({ load: [] }), viewData);
+
+      render(
+        <div>
+          {treeDataList.map((node) => (
+            <Fragment key={node.key}>{node.title}</Fragment>
+          ))}
+        </div>
+      );
+
+      expect(screen.getAllByLabelText('result')).toHaveLength(3);
+
+      assertNoDuplicateKeyWarning(consoleError);
+
+      const tooltipKeys = treeDataList.flatMap((node) =>
+        collectTooltipKeys(node.title)
+      );
+
+      expect(tooltipKeys).toHaveLength(3);
+      expect(new Set(tooltipKeys).size).toBe(tooltipKeys.length);
+
+      consoleError.mockRestore();
     });
   });
 });
