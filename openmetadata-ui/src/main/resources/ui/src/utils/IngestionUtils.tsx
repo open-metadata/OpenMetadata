@@ -215,7 +215,8 @@ const runStatusToneMap: Record<RunStatus, LogViewerStatusTone> = {
 export const getLogViewerStatusFromRunStatus = (
   runStatus: RunStatus
 ): LogViewerModalProps['status'] => ({
-  label: startCase(runStatus),
+  label:
+    runStatus === 'partial' ? t('label.partial-success') : startCase(runStatus),
   tone: runStatusToneMap[runStatus],
 });
 
@@ -227,7 +228,10 @@ export const getLogViewerStatusFromAgentStatus = (
   }
 
   const status: LogViewerModalProps['status'] = {
-    label: startCase(agentStatus),
+    label:
+      agentStatus === 'partial'
+        ? t('label.partial-success')
+        : startCase(agentStatus),
     tone: agentStatus ? agentStatusToneMap[agentStatus] : 'muted',
   };
 

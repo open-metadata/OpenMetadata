@@ -132,6 +132,12 @@ interface ProgressAggregate {
 
 type EntityProgress = NonNullable<StepSummary['progress']>[string];
 
+const getClassificationTable = (
+  steps: StepSummary[],
+  isDatabaseAutoClassification: boolean
+): EntityProgress | undefined =>
+  isDatabaseAutoClassification ? steps[0]?.progress?.Table : undefined;
+
 // The workflow's progress tracker is a process-wide singleton, so every step of a run carries an
 // identical copy of the whole per-entity-type map. Summing over steps would multiply the counts by
 // the number of steps, so collapse to one entry per entity type (highest wins, in case a straggling
@@ -173,16 +179,13 @@ const sumProgress = (
 
 const aggregateProgress = (
   steps: StepSummary[],
-  isDatabaseAutoClassification: boolean
+  tableProgress: EntityProgress | undefined
 ): ProgressAggregate => {
-  const table = isDatabaseAutoClassification
-    ? steps[0]?.progress?.Table
-    : undefined;
-  if (table?.processed !== undefined) {
+  if (tableProgress?.processed !== undefined) {
     return {
-      assets: table.processed,
-      target: table.total ?? 0,
-      eta: table.estimatedRemainingSeconds ?? null,
+      assets: tableProgress.processed,
+      target: tableProgress.total ?? 0,
+      eta: tableProgress.estimatedRemainingSeconds ?? null,
     };
   }
   const progressByEntity = collapseProgressByEntity(steps);
@@ -226,12 +229,9 @@ const aggregateStepTotals = (steps: StepSummary[]): StepTotalsAggregate => {
 
 const buildRunningAgentFields = (
   steps: StepSummary[],
-  isDatabaseAutoClassification: boolean
+  tableProgress: EntityProgress | undefined
 ): Pick<Agent, 'pct' | 'assets' | 'target' | 'eta'> => {
-  const { assets, target, eta } = aggregateProgress(
-    steps,
-    isDatabaseAutoClassification
-  );
+  const { assets, target, eta } = aggregateProgress(steps, tableProgress);
   const pct = target > 0 ? Math.round((assets / target) * 100) : 0;
 
   return { pct, assets, target, eta };
@@ -239,12 +239,9 @@ const buildRunningAgentFields = (
 
 const buildFinishedAgentFields = (
   steps: StepSummary[],
-  isDatabaseAutoClassification: boolean,
+  tableProgress: EntityProgress | undefined,
   endDate?: number
 ): Pick<Agent, 'pct' | 'assets' | 'target' | 'eta' | 'finishedAt'> => {
-  const tableProgress = isDatabaseAutoClassification
-    ? steps[0]?.progress?.Table
-    : undefined;
   const assets = tableProgress?.processed ?? aggregateStepTotals(steps).assets;
   const target =
     tableProgress?.processed !== undefined
@@ -302,7 +299,7 @@ const computeAgentProgressAndCounts = (
   latestStatus: PipelineStatus | undefined,
   uiStatus: UiAgentStatus,
   steps: StepSummary[],
-  isDatabaseAutoClassification: boolean
+  tableProgress: EntityProgress | undefined
 ): AgentProgressAndCounts => {
   let progressFields: AgentProgressAndCounts['progressFields'];
 
@@ -312,14 +309,11 @@ const computeAgentProgressAndCounts = (
     // pulled the deployment card's "% complete across all agents" up with it.
     progressFields = emptyAgentProgressFields();
   } else if (uiStatus === 'running') {
-    progressFields = buildRunningAgentFields(
-      steps,
-      isDatabaseAutoClassification
-    );
+    progressFields = buildRunningAgentFields(steps, tableProgress);
   } else {
     progressFields = buildFinishedAgentFields(
       steps,
-      isDatabaseAutoClassification,
+      tableProgress,
       latestStatus.endDate
     );
   }
@@ -344,20 +338,17 @@ const getPipelineUiStatus = (
   latestStatus: PipelineStatus | undefined,
   isDatabaseAutoClassification: boolean
 ): UiAgentStatus => {
-  const agentStatus = getAgentStatusLabelFromStatus(
-    latestStatus?.pipelineState
-  );
-  let uiStatus: UiAgentStatus = latestStatus?.pipelineState
-    ? toUiAgentStatus(agentStatus)
-    : 'none';
+  const pipelineState = latestStatus?.pipelineState;
   if (
     isDatabaseAutoClassification &&
-    latestStatus?.pipelineState === PipelineState.PartialSuccess
+    pipelineState === PipelineState.PartialSuccess
   ) {
-    uiStatus = 'partial';
+    return 'partial';
   }
 
-  return uiStatus;
+  return pipelineState
+    ? toUiAgentStatus(getAgentStatusLabelFromStatus(pipelineState))
+    : 'none';
 };
 
 export const mapPipelineToAgent = (
@@ -376,12 +367,16 @@ export const mapPipelineToAgent = (
     isDatabaseAutoClassification
   );
   const steps = latestStatus?.status ?? [];
+  const tableProgress = getClassificationTable(
+    steps,
+    isDatabaseAutoClassification
+  );
 
   const { progressFields, errors, warnings } = computeAgentProgressAndCounts(
     latestStatus,
     uiStatus,
     steps,
-    isDatabaseAutoClassification
+    tableProgress
   );
 
   return {
@@ -414,12 +409,9 @@ const sumStepField = (steps: StepSummary[], field: keyof StepSummary): number =>
 // Row counts are the same rows seen by each step, failures are per step — see `maxStepField`.
 const buildRunTotals = (
   steps: StepSummary[],
-  isDatabaseAutoClassification: boolean
+  tableProgress: EntityProgress | undefined
 ): RunTotals => ({
-  records:
-    (isDatabaseAutoClassification
-      ? steps[0]?.progress?.Table?.processed
-      : undefined) ?? maxStepField(steps, 'records'),
+  records: tableProgress?.processed ?? maxStepField(steps, 'records'),
   filtered: maxStepField(steps, 'filtered'),
   updated: maxStepField(steps, 'updated_records'),
   warnings: sumStepField(steps, 'warnings'),
@@ -489,6 +481,10 @@ export const mapPipelineStatusToRun = (
   isDatabaseAutoClassification = false
 ): AgentRun => {
   const steps = status.status ?? [];
+  const tableProgress = getClassificationTable(
+    steps,
+    isDatabaseAutoClassification
+  );
   const startedAtMillis = status.startDate ?? status.timestamp;
   const durationMs =
     status.endDate && status.startDate
@@ -503,7 +499,7 @@ export const mapPipelineStatusToRun = (
       ? customFormatDateTime(startedAtMillis, RUN_STARTED_AT_FORMAT)
       : '',
     durationMs,
-    totals: buildRunTotals(steps, isDatabaseAutoClassification),
+    totals: buildRunTotals(steps, tableProgress),
     steps: steps.map(mapStepSummaryToRunStep),
   };
 };

@@ -106,12 +106,13 @@ describe('Auto Classification recovery reporting', suiteTimeout(90_000), () => {
         .toHaveTextContent('Tables');
       await expect
         .element(page.getByTestId('agent-recovered-metric'))
-        .toHaveTextContent('90');
+        .toHaveTextContent(/^90\s*recovered$/);
 
       const trigger = page.getByRole('button', {
-        name: '90 recovered',
+        name: 'recovered',
         exact: true,
       });
+      await expect.element(trigger).toHaveAccessibleName('recovered');
       await networkIdle();
       if (interaction === 'hover') {
         await page.getByTestId('agent-assets-metric').hover();

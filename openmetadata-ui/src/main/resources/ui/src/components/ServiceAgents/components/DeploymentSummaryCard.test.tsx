@@ -145,6 +145,28 @@ describe('DeploymentSummaryCard', () => {
       );
     });
 
+    it('uses the sentence-case partial success suffix while other agents run', () => {
+      render(
+        <DeploymentSummaryCard
+          agents={[
+            buildAgent({
+              status: 'partial',
+              pipelineType: PipelineType.AutoClassification,
+            }),
+            buildAgent({
+              id: 'agent-2',
+              fqn: 'service.agent-2',
+              status: 'running',
+            }),
+          ]}
+        />
+      );
+
+      expect(
+        screen.getByTestId('deployment-summary-subtitle')
+      ).toHaveTextContent('1 label.partial-success-lowercase');
+    });
+
     it('should not call a deployment with stopped agents healthy', () => {
       render(
         <DeploymentSummaryCard

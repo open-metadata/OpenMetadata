@@ -25,7 +25,18 @@ import {
   getIngestionTypes,
   getSupportedPipelineTypes,
 } from './IngestionConfigUtils';
-import { getErrorPlaceHolder } from './IngestionUtils';
+import {
+  getErrorPlaceHolder,
+  getLogViewerStatusFromAgentStatus,
+  getLogViewerStatusFromRunStatus,
+} from './IngestionUtils';
+
+it('uses the localized partial success label and warning tone for both log entry points', () => {
+  const partialStatus = { label: 'label.partial-success', tone: 'warning' };
+
+  expect(getLogViewerStatusFromAgentStatus('partial')).toEqual(partialStatus);
+  expect(getLogViewerStatusFromRunStatus('partial')).toEqual(partialStatus);
+});
 
 const mockTheme = {
   primaryColor: '#000000',

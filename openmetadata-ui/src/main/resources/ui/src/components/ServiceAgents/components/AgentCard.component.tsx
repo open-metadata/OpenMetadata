@@ -235,10 +235,7 @@ const RecoveredTablesMetric: FC<{ agent: Agent }> = ({ agent }) => {
         <Tooltip
           title={t('message.classification-recovered-tables')}
           triggerClassName="tw:rounded-sm tw:focus-visible:outline-2 tw:focus-visible:outline-offset-2 tw:focus-visible:outline-brand">
-          <span>
-            <span className="tw:sr-only">{fmtNum(restored)} </span>
-            {t('label.recovered')}
-          </span>
+          <span>{t('label.recovered')}</span>
         </Tooltip>
       }
       value={fmtNum(restored)}
@@ -512,7 +509,8 @@ const AgentActionsBlock: FC<AgentActionsBlockProps> = ({
 
   return (
     <Box align="center" className="tw:shrink-0 tw:gap-2">
-      {isFailed && (
+      {(isFailed ||
+        (agent.isDatabaseAutoClassification && agent.status === 'partial')) && (
         <Button
           className="tw:font-semibold"
           color="primary"

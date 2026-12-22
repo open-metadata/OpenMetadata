@@ -170,7 +170,7 @@ function getSubtitle(
 
   const partialSuffix =
     counts.partial > 0
-      ? ` · ${counts.partial} ${t('label.partial-success')}`
+      ? ` · ${counts.partial} ${t('label.partial-success-lowercase')}`
       : '';
 
   return t('message.agents-deploy-progress', {
