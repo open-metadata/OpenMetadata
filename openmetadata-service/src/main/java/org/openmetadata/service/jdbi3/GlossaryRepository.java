@@ -42,10 +42,12 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.csv.CSVPrinter;
@@ -434,6 +436,9 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
     // True while no row of this import can have anything to keep or check; computed on the first
     // row and dropped as soon as a row names a property.
     private Boolean withoutProperties;
+    // Record numbers of the rows that reuse a term name, filled from the whole file on the first
+    // row.
+    private Set<Long> duplicateNameRows;
 
     GlossaryCsv(Glossary glossary, String user) {
       super(GLOSSARY_TERM, HEADERS, user);
@@ -458,11 +463,23 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
           (GlossaryTermRepository) Entity.getEntityRepository(GLOSSARY_TERM);
       CSVRecord csvRecord = getNextRecord(printer, csvRecords);
       if (csvRecord == null) return;
+      if (duplicateNameRows == null) {
+        duplicateNameRows =
+            rowsReusingNames(
+                csvRecords,
+                glossary.getFullyQualifiedName(),
+                fqn -> repository.findByNameOrNull(fqn, Include.ALL) != null);
+      }
+      if (duplicateNameRows.contains(csvRecord.getRecordNumber())) {
+        importFailure(
+            printer,
+            CatalogExceptionMessage.duplicateGlossaryTerm(
+                csvRecord.get(1), glossary.getFullyQualifiedName()),
+            csvRecord);
+        return;
+      }
       GlossaryTerm glossaryTerm = new GlossaryTerm().withGlossary(glossary.getEntityReference());
-      String glossaryTermFqn =
-          nullOrEmpty(csvRecord.get(0))
-              ? FullyQualifiedName.build(glossary.getFullyQualifiedName(), csvRecord.get(1))
-              : FullyQualifiedName.add(csvRecord.get(0), csvRecord.get(1));
+      String glossaryTermFqn = termFqn(glossary.getFullyQualifiedName(), csvRecord);
 
       // TODO add header
       // Handle parent GlossaryTerm with dependency resolution
@@ -533,6 +550,34 @@ public class GlossaryRepository extends EntityRepository<Glossary> {
       if (processRecord) {
         createEntity(printer, csvRecord, glossaryTerm, GLOSSARY_TERM);
       }
+    }
+
+    /**
+     * The record numbers of the rows that reuse the name of an earlier row, ignoring case, for a term
+     * that is neither that earlier one nor already stored. Read from the file alone before any row is
+     * imported, so a dry run and a real import reject the same rows.
+     */
+    public static Set<Long> rowsReusingNames(
+        List<CSVRecord> csvRecords, String glossaryFqn, Predicate<String> isStored) {
+      Map<String, String> firstFqnByName = new HashMap<>();
+      Set<Long> rows = new HashSet<>();
+      // The first record is the header
+      for (CSVRecord csvRecord : csvRecords.subList(1, csvRecords.size())) {
+        if (csvRecord.size() > 1 && !nullOrEmpty(csvRecord.get(1))) {
+          String fqn = termFqn(glossaryFqn, csvRecord);
+          String first = firstFqnByName.putIfAbsent(csvRecord.get(1).toLowerCase(Locale.ROOT), fqn);
+          if (first != null && !first.equals(fqn) && !isStored.test(fqn)) {
+            rows.add(csvRecord.getRecordNumber());
+          }
+        }
+      }
+      return rows;
+    }
+
+    private static String termFqn(String glossaryFqn, CSVRecord csvRecord) {
+      return nullOrEmpty(csvRecord.get(0))
+          ? FullyQualifiedName.build(glossaryFqn, csvRecord.get(1))
+          : FullyQualifiedName.add(csvRecord.get(0), csvRecord.get(1));
     }
 
     private boolean isWithoutProperties(GlossaryTermRepository repository) {

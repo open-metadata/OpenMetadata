@@ -1481,9 +1481,6 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       importFailure(resultsPrinter, violations, csvRecord);
       return;
     }
-    boolean trackedInBatch = false;
-    String trackedFqn = null;
-    T previousTrackedEntity = null;
     try {
       // Set FQN first so findMatchForImport can search by FQN
       repository.setFullyQualifiedName(entity);
@@ -1512,9 +1509,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
 
         // Track the entity for immediate lookup by subsequent CSV rows in the same batch BEFORE
         // prepareInternal
-        trackedFqn = entity.getFullyQualifiedName();
-        previousTrackedEntity = dryRunCreatedEntities.put(trackedFqn, entity);
-        trackedInBatch = true;
+        dryRunCreatedEntities.put(entity.getFullyQualifiedName(), entity);
         try {
           repository.prepareInternal(entity, isUpdate);
         } catch (EntityNotFoundException ex) {
@@ -1545,9 +1540,6 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         dryRunCreatedEntities.put(entity.getFullyQualifiedName(), entity);
       }
     } catch (Exception ex) {
-      if (trackedInBatch) {
-        restoreDryRunCreatedEntity(trackedFqn, previousTrackedEntity);
-      }
       failRow(csvRecord, ex.getMessage());
       return;
     }
@@ -1607,9 +1599,6 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
     }
 
     Response.Status responseStatus;
-    boolean trackedInBatch = false;
-    String trackedFqn = null;
-    T previousTrackedEntity = null;
     boolean skippedUnchanged = false;
     try {
       // Set FQN first so findMatchForImport can search by FQN
@@ -1642,9 +1631,7 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
 
         // Track the entity for immediate lookup by subsequent CSV rows in the same batch BEFORE
         // prepareInternal
-        trackedFqn = entity.getFullyQualifiedName();
-        previousTrackedEntity = dryRunCreatedEntities.put(trackedFqn, (T) entity);
-        trackedInBatch = true;
+        dryRunCreatedEntities.put(entity.getFullyQualifiedName(), (T) entity);
         try {
           repository.prepareInternal(entity, isUpdate);
         } catch (EntityNotFoundException ex) {
@@ -1672,9 +1659,6 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
         dryRunCreatedEntities.put(entity.getFullyQualifiedName(), (T) entity);
       }
     } catch (Exception ex) {
-      if (trackedInBatch) {
-        restoreDryRunCreatedEntity(trackedFqn, previousTrackedEntity);
-      }
       failRow(csvRecord, ex.getMessage());
       return;
     }
@@ -1693,14 +1677,6 @@ public abstract class EntityCsv<T extends EntityInterface<?>> {
       if (Boolean.TRUE.equals(importResult.getDryRun()) || skippedUnchanged) {
         importResult.withNumberOfRowsPassed(importResult.getNumberOfRowsPassed() + 1);
       }
-    }
-  }
-
-  private void restoreDryRunCreatedEntity(String fqn, T previous) {
-    if (previous == null) {
-      dryRunCreatedEntities.remove(fqn);
-    } else {
-      dryRunCreatedEntities.put(fqn, previous);
     }
   }
 

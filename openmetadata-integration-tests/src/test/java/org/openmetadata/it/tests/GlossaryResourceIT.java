@@ -1656,6 +1656,32 @@ public class GlossaryResourceIT extends BaseEntityIT<Glossary, CreateGlossary> {
     assertNotNull(client.glossaryTerms().getByName(g + ".validParent.validChild"));
   }
 
+  /** A name reused under another parent fails that row, in a dry run as in a real import. */
+  @Test
+  void importCsv_rejectsSameNameUnderAnotherParent(TestNamespace ns) {
+    OpenMetadataClient client = SdkClients.adminClient();
+    Glossary glossary = createEntity(createMinimalRequest(ns));
+    String g = glossary.getName();
+    String header = client.glossaries().exportCsv(g).lines().findFirst().orElse("");
+    String csv =
+        header
+            + "\n"
+            + csvRow(header, Map.of("name", "Rate"))
+            + csvRow(header, Map.of("name", "Loan"))
+            + csvRow(header, Map.of("parent", g + ".Loan", "name", "Rate"));
+
+    for (boolean dryRun : new boolean[] {true, false}) {
+      CsvImportResult result =
+          JsonUtils.readValue(client.glossaries().importCsv(g, csv, dryRun), CsvImportResult.class);
+
+      assertEquals(1, result.getNumberOfRowsFailed(), result.getImportResultsCsv());
+      assertTrue(
+          result.getImportResultsCsv().contains("A term with the name 'Rate' already exists"),
+          result.getImportResultsCsv());
+    }
+    assertNotNull(client.glossaryTerms().getByName(g + ".Rate"));
+  }
+
   /** A glossary's CSV export lists every term, each nested one with its parent's FQN. */
   @Test
   void exportCsv_listsEveryTermWithItsParent(TestNamespace ns) {

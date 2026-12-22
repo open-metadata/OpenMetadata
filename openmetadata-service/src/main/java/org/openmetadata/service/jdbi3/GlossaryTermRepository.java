@@ -27,7 +27,6 @@ import static org.openmetadata.service.Entity.FIELD_REVIEWERS;
 import static org.openmetadata.service.Entity.FIELD_TAGS;
 import static org.openmetadata.service.Entity.GLOSSARY;
 import static org.openmetadata.service.Entity.GLOSSARY_TERM;
-import static org.openmetadata.service.exception.CatalogExceptionMessage.duplicateGlossaryTerm;
 import static org.openmetadata.service.exception.CatalogExceptionMessage.invalidGlossaryTermMove;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusive;
 import static org.openmetadata.service.resources.tags.TagLabelUtil.checkMutuallyExclusiveForParentAndSubField;
@@ -1077,10 +1076,6 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
    */
   public void validateForDryRun(
       GlossaryTerm entity, Map<String, GlossaryTerm> dryRunCreatedEntities) {
-    // EntityCsv keeps new rows in memory until the batch is written, and a dry run never writes
-    // them, so the database count in checkDuplicateTerms cannot see an earlier row of this file.
-    rejectSameNameFromEarlierImportRow(entity, dryRunCreatedEntities);
-
     if (entity.getParent() == null) {
       return;
     }
@@ -1124,28 +1119,6 @@ public class GlossaryTermRepository extends EntityRepository<GlossaryTerm> {
         throw new IllegalArgumentException(invalidGlossaryTermMove(existingFqn, newParentFqn));
       }
     }
-  }
-
-  /**
-   * A name already used by an earlier row of this import, under a different parent, is the same
-   * duplicate POST and PUT reject. The same fully qualified name is that term listed again.
-   */
-  private void rejectSameNameFromEarlierImportRow(
-      GlossaryTerm entity, Map<String, GlossaryTerm> dryRunCreatedEntities) {
-    if (nullOrEmpty(entity.getName())
-        || entity.getGlossary() == null
-        || nullOrEmpty(entity.getGlossary().getFullyQualifiedName())) {
-      return;
-    }
-    GlossaryTerm earlier = findTermByNameInBatch(entity, dryRunCreatedEntities);
-    if (earlier == null
-        || Objects.equals(earlier.getFullyQualifiedName(), entity.getFullyQualifiedName())
-        || (!nullOrEmpty(entity.getFullyQualifiedName())
-            && findByNameOrNull(entity.getFullyQualifiedName(), Include.ALL) != null)) {
-      return;
-    }
-    throw new IllegalArgumentException(
-        duplicateGlossaryTerm(entity.getName(), entity.getGlossary().getFullyQualifiedName()));
   }
 
   /** Find a term with the same name in the current batch (dryRunCreatedEntities). */
