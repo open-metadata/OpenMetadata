@@ -59,6 +59,7 @@ class AgentSparqlTransportTest {
             Map.entry(AgentSparqlErrorCode.EXECUTION_TIMEOUT, 503),
             Map.entry(AgentSparqlErrorCode.RDF_REPOSITORY_UNAVAILABLE, 503),
             Map.entry(AgentSparqlErrorCode.PROJECTION_NOT_READY, 503),
+            Map.entry(AgentSparqlErrorCode.POLICY_FILTER_UNAVAILABLE, 503),
             Map.entry(AgentSparqlErrorCode.RDF_BACKEND_FAILURE, 500));
 
     assertEquals(AgentSparqlErrorCode.values().length, expected.size());

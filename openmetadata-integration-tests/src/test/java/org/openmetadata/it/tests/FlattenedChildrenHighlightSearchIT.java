@@ -30,9 +30,11 @@ import org.awaitility.Awaitility;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.ResourceAccessMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.openmetadata.it.factories.StorageServiceTestFactory;
 import org.openmetadata.it.util.SdkClients;
+import org.openmetadata.it.util.SharedResourceLocks;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.it.util.TestNamespaceExtension;
 import org.openmetadata.schema.api.data.CreateContainer;
@@ -63,10 +65,12 @@ import org.openmetadata.service.resources.settings.SettingsCache;
  * before the scrub runs — the scrub then removes the dead entry from the stored settings.
  *
  * <p>OpenSearch only: the original 500 never manifested on Elasticsearch (it degraded the bad
- * highlight to a 200). The test mutates the global SearchSettings, so it is marked {@link Isolated}.
+ * highlight to a 200). The test writes the global SearchSettings and puts them back, so it holds
+ * {@link SharedResourceLocks#SEARCH_SETTINGS} for writing, as every other settings writer does. The
+ * stale field it stores is inert, which is what it proves, so readers see no difference.
  */
 @Slf4j
-@Isolated
+@ResourceLock(value = SharedResourceLocks.SEARCH_SETTINGS, mode = ResourceAccessMode.READ_WRITE)
 @ExtendWith(TestNamespaceExtension.class)
 public class FlattenedChildrenHighlightSearchIT {
 

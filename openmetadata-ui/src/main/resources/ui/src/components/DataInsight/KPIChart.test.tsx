@@ -141,17 +141,71 @@ describe('Test KPIChart Component', () => {
     expect(props.legend).toBeUndefined();
   });
 
+  const kpi = (name: string, displayName: string) => ({
+    ...NUMBER_KPI,
+    id: `${name}-id`,
+    name,
+    fullyQualifiedName: name,
+    displayName,
+  });
+
+  const seriesNames = async (kpiList: typeof KPI_LIST) => {
+    await act(async () => {
+      render(<KPIChart {...mockProps} kpiList={kpiList} />, {
+        wrapper: MemoryRouter,
+      });
+    });
+
+    return lastLineProps().series.map((s: ChartSeries) => s.name);
+  };
+
+  it('labels each line by its display name, or its name when that is blank', async () => {
+    expect(
+      await seriesNames([
+        ...KPI_LIST,
+        kpi('empty-kpi', ''),
+        kpi('spaces-kpi', '   '),
+      ])
+    ).toEqual([KPI_LIST[0].displayName, 'empty-kpi', 'spaces-kpi']);
+  });
+
+  it('keeps the lines of KPIs that share a display name apart in the legend', async () => {
+    expect(
+      await seriesNames([
+        ...KPI_LIST,
+        kpi('number-kpi', 'Coverage'),
+        kpi('owner-kpi', 'Coverage'),
+      ])
+    ).toEqual([
+      KPI_LIST[0].displayName,
+      'Coverage (number-kpi)',
+      'Coverage (owner-kpi)',
+    ]);
+  });
+
+  it('labels every line by its name when a suffixed label matches another display name', async () => {
+    expect(
+      await seriesNames([
+        ...KPI_LIST,
+        kpi('literal-kpi', 'Coverage (owner-kpi)'),
+        kpi('number-kpi', 'Coverage'),
+        kpi('owner-kpi', 'Coverage'),
+      ])
+    ).toEqual([KPI_LIST[0].name, 'literal-kpi', 'number-kpi', 'owner-kpi']);
+  });
+
   it('formats percentage KPIs with % and number KPIs without', async () => {
     await act(async () => {
       render(<KPIChart {...mockProps} kpiList={[...KPI_LIST, NUMBER_KPI]} />, {
         wrapper: MemoryRouter,
       });
     });
-    const { tooltip } = lastLineProps();
-    const items = [KPI_LIST[0].name, NUMBER_KPI.name].map(
-      (name) =>
+    const { series, tooltip } = lastLineProps();
+    // Rows as the chart builds them: the series key and its legend label.
+    const items = series.map(
+      ({ key, name }: ChartSeries) =>
         ({
-          seriesKey: name,
+          seriesKey: key,
           name,
           value: 40,
           color: '#100000',

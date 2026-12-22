@@ -4,8 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.SQLException;
@@ -17,16 +19,40 @@ import org.jdbi.v3.core.Jdbi;
 import org.jdbi.v3.core.statement.SqlLogger;
 import org.jdbi.v3.core.statement.SqlStatements;
 import org.junit.jupiter.api.Test;
+import org.mockito.Mockito;
 import org.openmetadata.service.monitoring.RequestLatencyContext;
 
 /** Exactly-once is the probe's whole contract; these pin it, including under concurrency. */
 class SqlFailureProbeTest {
+
+  private static final String TEST_PATH = "/v1/test";
+  private static final String HTTP_POST = "POST";
+  private static final String OTHER_TEST_ID = "other-test-id";
+  private static final String INSERT_CHART_FRAGMENT = "insert into chart_entity";
+  private static final String INSERT_CHART_SQL = "insert into chart_entity (id) values (?)";
+  private static final String INJECTED_MESSAGE = "injected";
 
   private static Jdbi unconnectedJdbi() {
     return Jdbi.create(
         () -> {
           throw new UnsupportedOperationException("unit test: no database");
         });
+  }
+
+  private static Jdbi failingRegistrationJdbi() {
+    final Jdbi jdbi = Mockito.mock(Jdbi.class);
+    Mockito.when(jdbi.getConfig(SqlStatements.class))
+        .thenThrow(new IllegalStateException("logger registration failed"));
+    return jdbi;
+  }
+
+  private static void runWithRequestCorrelation(final String correlationId, final Runnable action) {
+    RequestLatencyContext.startRequest(TEST_PATH, HTTP_POST, TEST_PATH, correlationId);
+    try {
+      action.run();
+    } finally {
+      RequestLatencyContext.clearContext();
+    }
   }
 
   private static SqlFailureProbe probe(Jdbi jdbi, String fragment) {
@@ -147,7 +173,7 @@ class SqlFailureProbeTest {
     SqlLogger original = jdbi.getConfig(SqlStatements.class).getSqlLogger();
 
     try (var probe = probe(jdbi, "insert into chart_entity")) {
-      assertSame(probe, jdbi.getConfig(SqlStatements.class).getSqlLogger());
+      assertNotSame(original, jdbi.getConfig(SqlStatements.class).getSqlLogger());
     }
 
     assertSame(original, jdbi.getConfig(SqlStatements.class).getSqlLogger());
@@ -171,47 +197,131 @@ class SqlFailureProbeTest {
   }
 
   @Test
-  void forRequestsClaimsNothingOutsideARequest() {
-    Jdbi jdbi = unconnectedJdbi();
+  void forCallingThreadScopesInjectionToCallingThread() throws Exception {
+    final Jdbi jdbi = unconnectedJdbi();
     try (var probe =
-        SqlFailureProbe.forRequests(
-            jdbi,
-            "insert into chart_entity",
-            () -> new IllegalStateException("injected"),
-            ignored -> true)) {
-      assertFalse(
-          probe.claimInjection(null, "insert into chart_entity (id) values (?)"),
-          "no request in flight, so the probe must not spend itself");
-      assertFalse(probe.injected());
-
-      RequestLatencyContext.startRequest("/v1/test", "POST");
-      try {
-        assertTrue(probe.claimInjection(null, "insert into chart_entity (id) values (?)"));
-      } finally {
-        RequestLatencyContext.clearContext();
-      }
-      assertTrue(probe.injected());
+        SqlFailureProbe.forCallingThread(
+            jdbi, INSERT_CHART_FRAGMENT, () -> new IllegalStateException(INJECTED_MESSAGE))) {
+      final AtomicInteger otherThreadClaims = new AtomicInteger();
+      final Thread other =
+          new Thread(
+              () -> {
+                if (probe.claimInjection(null, INSERT_CHART_SQL)) {
+                  otherThreadClaims.incrementAndGet();
+                }
+              });
+      other.start();
+      other.join();
+      assertEquals(0, otherThreadClaims.get());
+      assertTrue(probe.claimInjection(null, INSERT_CHART_SQL));
     }
   }
 
   @Test
-  void forRequestsStillHonoursTheCallerPredicate() {
-    Jdbi jdbi = unconnectedJdbi();
+  void forRequestsIgnoresStatementsOutsideItsCorrelationId() {
+    final Jdbi jdbi = unconnectedJdbi();
     try (var probe =
         SqlFailureProbe.forRequests(
             jdbi,
-            "insert into chart_entity",
-            () -> new IllegalStateException("injected"),
+            INSERT_CHART_FRAGMENT,
+            () -> new IllegalStateException(INJECTED_MESSAGE),
+            ignored -> true)) {
+      assertFalse(
+          probe.claimInjection(null, INSERT_CHART_SQL),
+          "no request in flight, so the probe must not spend itself");
+      runWithRequestCorrelation(
+          OTHER_TEST_ID,
+          () ->
+              assertFalse(
+                  probe.claimInjection(null, INSERT_CHART_SQL),
+                  "another test's request must not consume this probe's injection"));
+      assertFalse(probe.injected());
+    }
+  }
+
+  @Test
+  void forRequestsClaimsMatchingCorrelationIdAndClearsScopeOnClose() {
+    final Jdbi jdbi = unconnectedJdbi();
+    try (var probe =
+        SqlFailureProbe.forRequests(
+            jdbi,
+            INSERT_CHART_FRAGMENT,
+            () -> new IllegalStateException(INJECTED_MESSAGE),
+            ignored -> true)) {
+      runWithRequestCorrelation(
+          TestRequestScope.currentId(),
+          () -> assertTrue(probe.claimInjection(null, INSERT_CHART_SQL)));
+      assertTrue(probe.injected());
+    }
+    assertNull(TestRequestScope.currentId());
+  }
+
+  @Test
+  void forRequestsRejectsNullJdbiWithoutOpeningScope() {
+    assertThrows(
+        NullPointerException.class,
+        () ->
+            SqlFailureProbe.forRequests(
+                null,
+                INSERT_CHART_FRAGMENT,
+                () -> new IllegalStateException(INJECTED_MESSAGE),
+                ignored -> true));
+    assertNull(
+        TestRequestScope.currentId(),
+        "failed argument validation must not leave TestRequestScope open on the thread");
+  }
+
+  @Test
+  void forRequestsReleasesScopeWhenRegistrationFails() {
+    assertThrows(
+        IllegalStateException.class,
+        () ->
+            SqlFailureProbe.forRequests(
+                failingRegistrationJdbi(),
+                INSERT_CHART_FRAGMENT,
+                () -> new IllegalStateException(INJECTED_MESSAGE),
+                ignored -> true));
+    assertNull(
+        TestRequestScope.currentId(),
+        "registration failure after TestRequestScope.open() must close the opened scope");
+  }
+
+  @Test
+  void forRequestsPreservesOuterScopeWhenRegistrationFails() {
+    try (var outer = TestRequestScope.open()) {
+      assertThrows(
+          IllegalStateException.class,
+          () ->
+              SqlFailureProbe.forRequests(
+                  failingRegistrationJdbi(),
+                  INSERT_CHART_FRAGMENT,
+                  () -> new IllegalStateException(INJECTED_MESSAGE),
+                  ignored -> true));
+      assertEquals(
+          outer.id(),
+          TestRequestScope.currentId(),
+          "failed inner probe must leave outer scope intact");
+    }
+    assertNull(
+        TestRequestScope.currentId(),
+        "closing outer scope must clear thread state once failed inner probe released its ref");
+  }
+
+  @Test
+  void forRequestsStillHonoursTheCallerPredicate() {
+    final Jdbi jdbi = unconnectedJdbi();
+    try (var probe =
+        SqlFailureProbe.forRequests(
+            jdbi,
+            INSERT_CHART_FRAGMENT,
+            () -> new IllegalStateException(INJECTED_MESSAGE),
             ignored -> false)) {
-      RequestLatencyContext.startRequest("/v1/test", "POST");
-      try {
-        assertFalse(
-            probe.claimInjection(null, "insert into chart_entity (id) values (?)"),
-            "a request is in flight but the caller's predicate rejects this statement — the point"
-                + " of the overload is that a concurrent request cannot consume the injection");
-      } finally {
-        RequestLatencyContext.clearContext();
-      }
+      runWithRequestCorrelation(
+          TestRequestScope.currentId(),
+          () ->
+              assertFalse(
+                  probe.claimInjection(null, INSERT_CHART_SQL),
+                  "a matching correlation ID must still respect the caller predicate"));
       assertFalse(probe.injected());
     }
   }

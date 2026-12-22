@@ -28,7 +28,10 @@ from ..features.database.pipelines import MetadataPipeline, ProfilerPipeline
 from ..features.database.profiles import column_has_metrics, table_has_row_count
 from ..runtime import expect
 from .baseline import (
+    NATIVE_INTEGER_COLUMN,
+    NATIVE_INTEGER_VALUE,
     NATIVE_TABLE,
+    NATIVE_VIEW,
     PARTITION_COLUMN,
     PARTITION_INTERVAL_YEARS,
     PARTITION_YEARS_INSIDE,
@@ -42,6 +45,9 @@ _PROFILED_TABLES = ("customers", "transactions", NATIVE_TABLE, PARTITIONED_TABLE
 # The connector groups a table's DML by the second it started in, so statements a
 # second apart stay distinct system-profile entries.
 _DML_SPACING_SECONDS = 1.5
+# v1's persons.bigint_col: a plain BIGINT SUM of these overflows, so only the profiler's cast keeps it exact.
+_INT64_MAX = 2**63 - 1
+_NEAR_MAX_BIGINTS = (*[_INT64_MAX] * 5, 9000000000000000007)
 
 
 def _only(*names):
@@ -71,6 +77,55 @@ def test_profiler_metrics(cli, redshift):
             max=750,
             mean=680,
             sum=3400,
+        )
+    )
+
+
+@pytest.mark.e2e_contract("profile.views")
+def test_profiler_profiles_views(cli, redshift):
+    """v1 profiled the owned view, because its schema include also turned on includeViews."""
+    filters = _only(NATIVE_VIEW)
+    cli.run(redshift.invocation(MetadataPipeline(), filters=filters))
+    expect.poll(redshift.table_query(NATIVE_VIEW)).satisfies(entity_exists)
+    cli.run(redshift.invocation(ProfilerPipeline(useStatistics=False, includeViews=True), filters=filters))
+    expect.poll(redshift.profile_query(NATIVE_VIEW)).satisfies(table_has_row_count(1))
+    expect.poll(redshift.profile_query(NATIVE_VIEW)).satisfies(
+        column_has_metrics(
+            NATIVE_INTEGER_COLUMN,
+            valuesCount=1,
+            nullCount=0,
+            min=NATIVE_INTEGER_VALUE,
+            max=NATIVE_INTEGER_VALUE,
+            sum=NATIVE_INTEGER_VALUE,
+        )
+    )
+
+
+@pytest.mark.e2e_contract("profile.sum.bigint-overflow")
+def test_profiler_sums_bigints_past_int64(cli, redshift):
+    """v1 seeded values near the BIGINT maximum; their sum and mean are exact only if the profiler widens first."""
+    table = "bigint_values"
+    owned = redshift.source.qualified
+    redshift.source.run(f"CREATE TABLE {owned}.{table} (id INTEGER NOT NULL, bigint_col BIGINT)")
+    rows = ", ".join(f"({index}, {value})" for index, value in enumerate(_NEAR_MAX_BIGINTS, start=1))
+    redshift.source.run(f"INSERT INTO {owned}.{table} (id, bigint_col) VALUES {rows}")
+    filters = _only(table)
+    cli.run(redshift.invocation(MetadataPipeline(), filters=filters))
+    expect.poll(redshift.table_query(table)).satisfies(entity_exists)
+    cli.run(
+        redshift.invocation(
+            ProfilerPipeline(useStatistics=False, metrics=[MetricType.valuesCount, MetricType.sum, MetricType.mean]),
+            filters=filters,
+        )
+    )
+    total = sum(_NEAR_MAX_BIGINTS)
+    # OM persists metrics as floats; the exact values are computed with Python integers.
+    expect.poll(redshift.profile_query(table)).satisfies(
+        column_has_metrics(
+            "bigint_col",
+            valuesCount=len(_NEAR_MAX_BIGINTS),
+            sum=pytest.approx(total, rel=1e-15),
+            mean=pytest.approx(total / len(_NEAR_MAX_BIGINTS), rel=1e-15),
         )
     )
 

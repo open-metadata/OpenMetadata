@@ -103,6 +103,7 @@ import org.openmetadata.service.search.SearchIndexRetryQueue;
 import org.openmetadata.service.search.SearchRepository;
 import org.openmetadata.service.search.SearchUtils;
 import org.openmetadata.service.search.lineage.LineageDomainFilter;
+import org.openmetadata.service.search.lineage.LineageVisibility;
 import org.openmetadata.service.search.lineage.SearchLineagePermissionFilter;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.policyevaluator.SubjectContext;
@@ -1154,15 +1155,8 @@ public class LineageRepository {
       SubjectContext subjectContext) {
     try {
       SearchLineageRequest request =
-          new SearchLineageRequest()
-              .withFqn(fqn)
-              .withEntityType(entityType)
-              .withRootId(rootId)
-              .withUpstreamDepth(upstreamDepth)
-              .withDownstreamDepth(downstreamDepth)
-              .withQueryFilter(queryFilter)
-              .withIncludeDeleted(deleted)
-              .withIsConnectedVia(isConnectedVia(entityType))
+          SearchRepository.exportRequest(
+                  fqn, upstreamDepth, downstreamDepth, queryFilter, deleted, entityType, rootId)
               .withStartTime(startTime)
               .withEndTime(endTime)
               .withDirection(null);
@@ -1176,18 +1170,16 @@ public class LineageRepository {
 
   public final String exportColumnImpactCsvAsync(
       ColumnImpactExportArgs args, UUID rootId, SubjectContext subjectContext) {
-    String fqn = args.getFqn();
     LineageDirection direction = args.getDirection();
     SearchLineageRequest request =
-        new SearchLineageRequest()
-            .withFqn(fqn)
-            .withEntityType(args.getEntityType())
-            .withRootId(rootId)
-            .withUpstreamDepth(direction == LineageDirection.UPSTREAM ? args.getDepth() : 0)
-            .withDownstreamDepth(direction == LineageDirection.DOWNSTREAM ? args.getDepth() : 0)
-            .withQueryFilter(args.getQueryFilter())
-            .withIncludeDeleted(false)
-            .withIsConnectedVia(isConnectedVia(args.getEntityType()))
+        SearchRepository.exportRequest(
+                args.getFqn(),
+                direction == LineageDirection.UPSTREAM ? args.getDepth() : 0,
+                direction == LineageDirection.DOWNSTREAM ? args.getDepth() : 0,
+                args.getQueryFilter(),
+                false,
+                args.getEntityType(),
+                rootId)
             .withStartTime(args.getStartTime())
             .withEndTime(args.getEndTime())
             .withDirection(direction)
@@ -2346,11 +2338,16 @@ public class LineageRepository {
               .withStartTime(startTime)
               .withEndTime(endTime)
               .withIncludeSourceFields(SearchUtils.getRequiredLineageFields(includeSourceFields));
+      LineageVisibility visibility =
+          SearchLineagePermissionFilter.visibilityFor(subjectContext, request);
+      // The page is cut from only what the caller may see, as getLineageByEntityCount does.
+      SearchLineageResult page =
+          visibility.isEverything()
+              ? Entity.getSearchRepository().searchLineageByEntityCount(request, subjectContext)
+              : Entity.getSearchRepository()
+                  .searchLineageByEntityCount(request, subjectContext, visibility);
       SearchLineageResult response =
-          SearchLineagePermissionFilter.filterPageFor(
-              subjectContext,
-              Entity.getSearchRepository().searchLineageByEntityCount(request, subjectContext),
-              request);
+          SearchLineagePermissionFilter.filterPageFor(subjectContext, page, request, visibility);
       String jsonResponse = JsonUtils.pojoToJson(response);
       JsonNode rootNode = JsonUtils.readTree(jsonResponse);
 

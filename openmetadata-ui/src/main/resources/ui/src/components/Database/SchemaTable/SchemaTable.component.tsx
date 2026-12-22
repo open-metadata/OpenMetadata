@@ -84,13 +84,18 @@ import { Suggestion, SuggestionType } from '../../../types/taskSuggestion';
 import { getLayoutGutter } from '../../../utils/common/layout.utils';
 import { getBulkEditButton } from '../../../utils/EntityBulkEdit/EntityBulkEditUtils';
 import { getFrequentlyJoinedColumns } from '../../../utils/EntityColumnUtils';
-import { getEntityName } from '../../../utils/EntityNameUtils';
+import {
+  getColumnDisplayName,
+  getEntityName,
+  getReadableColumnName,
+} from '../../../utils/EntityNameUtils';
 import { getEntityBulkEditPath } from '../../../utils/EntityPureUtils';
 import {
   highlightSearchArrayElement,
   highlightSearchText,
   renderHighlightedText,
 } from '../../../utils/EntitySearchUtils';
+import { toChildFieldSortBy } from '../../../utils/EntitySortUtils';
 import { getEntityColumnFQN } from '../../../utils/FeedUtilsPure';
 import { getDerivedPermissionFlags } from '../../../utils/PermissionDerivation';
 import { getEntityDetailsUrl } from '../../../utils/RouterUtils';
@@ -314,7 +319,7 @@ const SchemaTable = () => {
           limit: pageSize,
           offset: offset,
           fields: 'tags,customMetrics,extension',
-          sortBy: sortByParam,
+          sortBy: toChildFieldSortBy(sortByParam),
           sortOrder: sortOrderParam,
           ...columnFilterParams,
         });
@@ -382,7 +387,7 @@ const SchemaTable = () => {
           limit: pageSize,
           offset: offset,
           fields: 'tags,customMetrics,extension',
-          sortBy: sortByParam,
+          sortBy: toChildFieldSortBy(sortByParam),
           sortOrder: sortOrderParam,
         });
         if (!isLatest()) {
@@ -483,7 +488,7 @@ const SchemaTable = () => {
         ? getColumnPageForFqn(
             table?.columns ?? [],
             fqn,
-            sortBy,
+            toChildFieldSortBy(sortBy),
             sortOrder,
             pageSize
           )
@@ -861,7 +866,23 @@ const SchemaTable = () => {
 
   const renderDisplayName = useCallback(
     (name: Column['name'], record: Column) => {
-      const { displayName } = record;
+      const hasDisplayName = !isEmpty(record.displayName);
+      const primaryLabelClassName =
+        'm-b-0 d-block break-word cursor-pointer text-link-color';
+      // The display name leads when set; the column name stays as a secondary line.
+      const nameLabel = (
+        <Typography
+          className={
+            hasDisplayName ? 'm-b-0 d-block break-word' : primaryLabelClassName
+          }
+          color={hasDisplayName ? 'secondary' : undefined}
+          data-testid="column-name"
+          size={hasDisplayName ? 'text-xs' : undefined}>
+          {renderHighlightedText(
+            highlightSearchText(getReadableColumnName(name), searchText)
+          )}
+        </Typography>
+      );
 
       return (
         <div className="d-inline-flex flex-column hover-icon-group tw:max-w-full">
@@ -872,13 +893,17 @@ const SchemaTable = () => {
                 columnConstraint: record.constraint,
                 tableConstraints,
               })}
-              <Typography
-                className={classNames(
-                  'm-b-0 d-block break-word cursor-pointer text-link-color'
-                )}
-                data-testid="column-name">
-                {renderHighlightedText(highlightSearchText(name, searchText))}
-              </Typography>
+              {hasDisplayName ? (
+                <Typography
+                  className={primaryLabelClassName}
+                  data-testid="column-display-name">
+                  {renderHighlightedText(
+                    highlightSearchText(getEntityName(record), searchText)
+                  )}
+                </Typography>
+              ) : (
+                nameLabel
+              )}
             </div>
             <div className="d-flex items-center gap-2">
               {editDisplayNamePermission && (
@@ -905,15 +930,7 @@ const SchemaTable = () => {
               )}
             </div>
           </div>
-          {isEmpty(displayName) ? null : (
-            <Typography
-              className="m-b-0 d-block break-word"
-              data-testid="column-display-name">
-              {renderHighlightedText(
-                highlightSearchText(getEntityName(record), searchText)
-              )}
-            </Typography>
-          )}
+          {hasDisplayName ? nameLabel : null}
         </div>
       );
     },
@@ -1256,7 +1273,7 @@ const SchemaTable = () => {
           <ModalWithMarkdownEditor
             header={`${t('label.edit-entity', {
               entity: t('label.column'),
-            })}: "${getEntityName(editColumn)}"`}
+            })}: "${getColumnDisplayName(editColumn)}"`}
             placeholder={t('message.enter-column-description')}
             value={editColumn.description as string}
             visible={Boolean(editColumn)}
@@ -1271,7 +1288,7 @@ const SchemaTable = () => {
           entity={editColumnDisplayName}
           title={`${t('label.edit-entity', {
             entity: t('label.column'),
-          })}: "${editColumnDisplayName?.name}"`}
+          })}: "${getReadableColumnName(editColumnDisplayName?.name)}"`}
           visible={Boolean(editColumnDisplayName)}
           onCancel={() => setEditColumnDisplayName(undefined)}
           onSave={handleEditColumnData}
