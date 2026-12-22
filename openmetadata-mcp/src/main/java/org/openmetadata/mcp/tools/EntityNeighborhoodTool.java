@@ -27,6 +27,7 @@ import org.openmetadata.mcp.util.ResponseBudget;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.service.rdf.RdfRepository;
+import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.auth.CatalogSecurityContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
@@ -75,7 +76,8 @@ public class EntityNeighborhoodTool extends RdfMcpTool<EntityNeighborhoodTool.Ne
       String triples,
       List<Edge> edges,
       boolean truncated,
-      int byteCount) {
+      int byteCount,
+      String warning) {
     public Neighborhood {
       triples = Objects.requireNonNullElse(triples, "");
       edges = List.copyOf(edges);
@@ -111,22 +113,26 @@ public class EntityNeighborhoodTool extends RdfMcpTool<EntityNeighborhoodTool.Ne
         bounded.value(),
         fitEdges(read.edges(), bounded.value().length()),
         bounded.truncated(),
-        bounded.byteCount());
+        bounded.byteCount(),
+        accessWarning(read.accessExact()));
   }
 
-  private record GraphRead(String triples, List<Edge> edges) {}
+  private record GraphRead(String triples, List<Edge> edges, boolean accessExact) {}
 
   private static GraphRead readGraph(
       RdfRepository repository, String entityUri, int depth, int limit, AccessScope scope) {
+    SparqlReadResult triples = runConstruct(repository, entityUri, depth, limit, scope);
+    SparqlReadResult edges = readEdges(repository, entityUri, limit, scope);
     return new GraphRead(
-        runConstruct(repository, entityUri, depth, limit, scope),
-        fetchEdges(repository, entityUri, limit, scope));
+        triples.body(),
+        parseEdgeSummary(edges.body(), entityUri),
+        triples.exact() && edges.exact());
   }
 
-  private static String runConstruct(
+  private static SparqlReadResult runConstruct(
       RdfRepository repository, String entityUri, int depth, int limit, AccessScope scope) {
     try {
-      return repository.executeSparqlQueryDirect(
+      return repository.readSparqlQuery(
           buildConstructQuery(entityUri, repository.getBaseUri(), depth, limit),
           "text/turtle",
           scope);
@@ -146,17 +152,19 @@ public class EntityNeighborhoodTool extends RdfMcpTool<EntityNeighborhoodTool.Ne
         : edges.subList(0, ResponseBudget.fitWithin(edges, remaining).count());
   }
 
+  private static SparqlReadResult readEdges(
+      RdfRepository repository, String entityUri, int limit, AccessScope scope) {
+    return repository.readSparqlQuery(
+        buildSelectQuery(entityUri, repository.getBaseUri(), limit),
+        "application/sparql-results+json",
+        scope);
+  }
+
   /**
    * Returns the direct adjacency as a convenient summary. The CONSTRUCT payload remains the
    * authoritative multi-hop graph when a successful SELECT response cannot be parsed.
    */
-  private static List<Edge> fetchEdges(
-      RdfRepository repository, String entityUri, int limit, AccessScope scope) {
-    String selectJson =
-        repository.executeSparqlQueryDirect(
-            buildSelectQuery(entityUri, repository.getBaseUri(), limit),
-            "application/sparql-results+json",
-            scope);
+  private static List<Edge> parseEdgeSummary(String selectJson, String entityUri) {
     List<Edge> edges;
     try {
       edges = parseEdges(selectJson);

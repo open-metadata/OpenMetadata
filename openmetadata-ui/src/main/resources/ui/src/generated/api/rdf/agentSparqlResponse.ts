@@ -42,7 +42,14 @@ export interface Completeness {
     status:     CompletenessStatus;
 }
 
+/**
+ * SERVER_ROW_LIMIT: the server row limit cut the result. ACCESS_FILTER_INEXACT: the
+ * caller's access filter could not list the caller's access exactly, for example the
+ * members of a large team, so it may have left out rows the caller can see; it never adds
+ * rows the caller cannot see.
+ */
 export enum CompletenessReason {
+    AccessFilterInexact = "ACCESS_FILTER_INEXACT",
     ServerRowLimit = "SERVER_ROW_LIMIT",
 }
 
@@ -55,7 +62,9 @@ export enum RelativeTo {
 
 /**
  * COMPLETE: every row the submitted query selects is returned. TRUNCATED: the server row
- * limit cut the result. UNKNOWN: completeness could not be established.
+ * limit cut the result. UNKNOWN: completeness could not be established; with reason
+ * ACCESS_FILTER_INEXACT the caller's access filter may have hidden rows the caller can see,
+ * and the server row limit may also have cut the result.
  */
 export enum CompletenessStatus {
     Complete = "COMPLETE",

@@ -88,6 +88,11 @@ public abstract class ForwardingRdfStorage implements RdfStorageInterface {
   }
 
   @Override
+  public SparqlReadResult readSparqlQuery(String query, String format, AccessScope scope) {
+    return delegate().readSparqlQuery(query, format, scope);
+  }
+
+  @Override
   public void readQuery(
       final Query query, final long timeoutMillis, final Consumer<QueryExecution> reader) {
     delegate().readQuery(query, timeoutMillis, reader);

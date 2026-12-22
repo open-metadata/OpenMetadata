@@ -95,6 +95,7 @@ public class JenaFusekiStorage implements RdfStorageInterface {
   static final String KNOWLEDGE_GRAPH = "https://open-metadata.org/graph/knowledge";
   private static final String METADATA_GRAPH = "https://open-metadata.org/graph/metadata";
   private static final String OWNER_IN_TEAM_OPERATOR = "\"op\":\"OWNER_IN_TEAM\"";
+  private static final PushdownPlan<String> UNFILTERED_READ = new PushdownPlan<>(null, true);
   private static final String GRAPH_TRIPLE_COUNT_QUERY =
       "SELECT (COUNT(*) as ?count) WHERE { GRAPH ?graph { ?s ?p ?o } }";
 
@@ -1681,11 +1682,21 @@ public class JenaFusekiStorage implements RdfStorageInterface {
 
   @Override
   public String executeSparqlQuery(String sparqlQuery, String format, AccessScope scope) {
+    return readSparqlQuery(sparqlQuery, format, scope).body();
+  }
+
+  /**
+   * The read is exact when the Policy AST it sent is: a plan that refers to a team by its member
+   * digest, lists a lower bound of a team's members, or approximates a condition can only select
+   * fewer rows than the caller may see (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows).
+   */
+  @Override
+  public SparqlReadResult readSparqlQuery(String sparqlQuery, String format, AccessScope scope) {
     Objects.requireNonNull(scope, "scope");
     throwIfCircuitOpen("executeSparqlQuery");
-    String policyAstHeader = resolvePolicyAstHeader(scope);
+    PushdownPlan<String> policy = resolvePolicyPlan(scope);
     try {
-      String result = queryRetryingARefusedLeaf(sparqlQuery, format, scope, policyAstHeader);
+      SparqlReadResult result = queryRetryingARefusedLeaf(sparqlQuery, format, scope, policy);
       recordSuccess();
       return result;
     } catch (UnsupportedRdfSerializationException | RdfStorageUnsupportedException exception) {
@@ -1706,24 +1717,27 @@ public class JenaFusekiStorage implements RdfStorageInterface {
    * Re-probe it and, if it no longer advertises version 2, send this read again with the version 1
    * header; any other failure, or a refusal by a Fuseki that still advertises 2, is rethrown.
    */
-  private String queryRetryingARefusedLeaf(
-      String sparqlQuery, String format, AccessScope scope, String policyAstHeader) {
-    String result;
+  private SparqlReadResult queryRetryingARefusedLeaf(
+      String sparqlQuery, String format, AccessScope scope, PushdownPlan<String> policy) {
+    SparqlReadResult result;
     try {
-      result = runQuery(sparqlQuery, format, policyAstHeader);
+      result = runQuery(sparqlQuery, format, policy);
     } catch (RuntimeException refusal) {
-      if (!isRefusedLeaf(policyAstHeader, refusal) || !reprobeDropsOwnerInTeam()) {
+      if (!isRefusedLeaf(policy.query(), refusal) || !reprobeDropsOwnerInTeam()) {
         throw refusal;
       }
       LOG.warn("Fuseki no longer accepts the OWNER_IN_TEAM leaf; resending with version 1");
-      result = runQuery(sparqlQuery, format, resolvePolicyAstHeader(scope));
+      result = runQuery(sparqlQuery, format, resolvePolicyPlan(scope));
     }
     return result;
   }
 
-  private String runQuery(String sparqlQuery, String format, String policyAstHeader) {
-    return runWithTimeout(
-        () -> doExecuteSparqlQuery(sparqlQuery, format, policyAstHeader), "executeSparqlQuery");
+  private SparqlReadResult runQuery(
+      String sparqlQuery, String format, PushdownPlan<String> policy) {
+    String body =
+        runWithTimeout(
+            () -> doExecuteSparqlQuery(sparqlQuery, format, policy.query()), "executeSparqlQuery");
+    return new SparqlReadResult(body, policy.exact());
   }
 
   private static boolean isRefusedLeaf(String policyAstHeader, RuntimeException failure) {
@@ -1780,20 +1794,20 @@ public class JenaFusekiStorage implements RdfStorageInterface {
     return status;
   }
 
-  private String resolvePolicyAstHeader(AccessScope scope) {
-    String header = null;
+  /** The caller's Policy AST plan; a read the knowledge graph does not filter sends no header. */
+  private PushdownPlan<String> resolvePolicyPlan(AccessScope scope) {
+    PushdownPlan<String> plan = UNFILTERED_READ;
     if (KnowledgeGraphAccess.filtersFor(scope)) {
       if (!supportsPolicyAst()) {
         throw new RdfPolicyFilterUnavailableException();
       }
-      PushdownPlan<String> plan =
+      plan =
           ListAccess.forFuseki(
               scope.subjectOrNull(),
               List.of(MetadataOperation.VIEW_BASIC),
               writeCapabilities().supportsOwnerInTeam());
-      header = plan.query();
     }
-    return header;
+    return plan;
   }
 
   private QueryExecution openQueryExecution(Query query, String policyAstHeader) {

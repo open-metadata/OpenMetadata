@@ -44,6 +44,7 @@ import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.agent.AgentSparqlAudit;
+import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.AuthorizationException;
 import org.openmetadata.service.security.Authorizer;
 import org.openmetadata.service.security.DefaultAuthorizer;
@@ -99,7 +100,7 @@ class SparqlQueryToolAgentProfileTest {
     assertNull(result.completeness().reason());
     assertTrue(result.body().contains("\"completeness\""));
     ArgumentCaptor<AccessScope> scopeCaptor = ArgumentCaptor.forClass(AccessScope.class);
-    verify(repository).executeAssertedSparqlQuery(anyString(), eq(JSON), scopeCaptor.capture());
+    verify(repository).readAssertedSparqlQuery(anyString(), eq(JSON), scopeCaptor.capture());
     AccessScope.User userScope = assertInstanceOf(AccessScope.User.class, scopeCaptor.getValue());
     assertTrue(userScope.requiresUserPolicyPushdown());
     assertFalse(userScope.subject().isAdmin());
@@ -116,6 +117,30 @@ class SparqlQueryToolAgentProfileTest {
 
     assertEquals("TRUNCATED", result.completeness().status());
     assertEquals("SERVER_ROW_LIMIT", result.completeness().reason());
+  }
+
+  @Test
+  void aSelectUnderAnInexactAccessFilterSaysTheAnswerMayBeIncomplete() throws IOException {
+    final RdfRepository repository = enabledRepository();
+    when(repository.readAssertedSparqlQuery(anyString(), eq(JSON), any(AccessScope.class)))
+        .thenReturn(new SparqlReadResult(rows(3), false));
+
+    final SparqlQueryTool.Result result = run(repository, Map.of("query", SELECT_ALL));
+
+    assertEquals("UNKNOWN", result.completeness().status());
+    assertEquals("ACCESS_FILTER_INEXACT", result.completeness().reason());
+    assertEquals(RdfMcpTool.ACCESS_FILTER_INEXACT_WARNING, result.warning());
+    assertTrue(result.body().contains("\"ACCESS_FILTER_INEXACT\""));
+  }
+
+  @Test
+  void aSelectUnderAnExactAccessFilterCarriesNoWarning() throws IOException {
+    final RdfRepository repository = repositoryReturning(rows(3));
+
+    final SparqlQueryTool.Result result = run(repository, Map.of("query", SELECT_ALL));
+
+    assertEquals("COMPLETE", result.completeness().status());
+    assertNull(result.warning());
   }
 
   @Test
@@ -153,7 +178,7 @@ class SparqlQueryToolAgentProfileTest {
           assertTrue(rejected.getMessage().startsWith(code + ":"), query + " -> " + rejected);
         });
 
-    verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString(), any());
+    verify(repository, never()).readAssertedSparqlQuery(anyString(), anyString(), any());
     verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
     verify(repository, never()).executeSparqlQuery(anyString(), anyString());
   }
@@ -173,7 +198,7 @@ class SparqlQueryToolAgentProfileTest {
                         "SELECT * WHERE { SERVICE <https://x.example/sparql> { ?s ?p ?o } }")));
 
     assertTrue(blocked.getMessage().startsWith("FEDERATION_NOT_ALLOWED:"));
-    verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString(), any());
+    verify(repository, never()).readAssertedSparqlQuery(anyString(), anyString(), any());
     verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
   }
 
@@ -192,7 +217,7 @@ class SparqlQueryToolAgentProfileTest {
 
     assertTrue(inference.getMessage().contains("'inferenceLevel' must be 'none'"));
     assertTrue(format.getMessage().contains("'format' must be 'json'"));
-    verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString(), any());
+    verify(repository, never()).readAssertedSparqlQuery(anyString(), anyString(), any());
     verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
   }
 
@@ -259,7 +284,7 @@ class SparqlQueryToolAgentProfileTest {
                     .execute(grantedAuthorizer(), CALLER, Map.of("query", SELECT_ALL)));
 
     assertTrue(notReady.getMessage().startsWith("PROJECTION_NOT_READY:"));
-    verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString(), any());
+    verify(repository, never()).readAssertedSparqlQuery(anyString(), anyString(), any());
     verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
   }
 
@@ -275,7 +300,7 @@ class SparqlQueryToolAgentProfileTest {
                     .execute(grantedAuthorizer(), CALLER, Map.of("query", SELECT_ALL)));
 
     assertTrue(degraded.getMessage().contains("an administrator must run a full RdfIndexApp"));
-    verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString(), any());
+    verify(repository, never()).readAssertedSparqlQuery(anyString(), anyString(), any());
     verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
   }
 
@@ -303,8 +328,8 @@ class SparqlQueryToolAgentProfileTest {
   @Test
   void administratorsKeepConstructGraphAndInferenceOnTheExistingPath() throws IOException {
     final RdfRepository repository = enabledRepository();
-    when(repository.executeAssertedSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
-        .thenReturn("{}");
+    when(repository.readAssertedSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
+        .thenReturn(SparqlReadResult.of("{}"));
     final Authorizer administrator = grantedAuthorizer();
     RdfToolAuthorization.resolveCallersAs(subjects, true);
 
@@ -346,8 +371,8 @@ class SparqlQueryToolAgentProfileTest {
 
   private static RdfRepository repositoryReturning(final String selectJson) {
     final RdfRepository repository = enabledRepository();
-    when(repository.executeAssertedSparqlQuery(anyString(), eq(JSON), any(AccessScope.class)))
-        .thenReturn(selectJson);
+    when(repository.readAssertedSparqlQuery(anyString(), eq(JSON), any(AccessScope.class)))
+        .thenReturn(SparqlReadResult.of(selectJson));
     return repository;
   }
 

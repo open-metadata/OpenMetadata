@@ -91,6 +91,7 @@ import org.openmetadata.service.rdf.RdfRepository;
 import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.storage.JenaFusekiStorage;
 import org.openmetadata.service.rdf.storage.RdfPolicyFilterUnavailableException;
+import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.rdf.translator.JsonLdTranslator;
 import org.openmetadata.service.rdf.translator.ReferenceScope;
 import org.openmetadata.service.security.Authorizer;
@@ -404,8 +405,11 @@ class SparqlQueryToolPolicyPushdownTest {
     RdfRepository repository = mock(RdfRepository.class);
     when(repository.isEnabled()).thenReturn(true);
     when(repository.getBaseUri()).thenReturn(BASE_URI);
-    when(repository.executeSparqlQueryDirect(anyString(), anyString(), any(AccessScope.class)))
-        .thenAnswer(read -> queryFixtures(fixtures, read.getArgument(0), read.getArgument(2)));
+    when(repository.readSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
+        .thenAnswer(
+            read ->
+                SparqlReadResult.of(
+                    queryFixtures(fixtures, read.getArgument(0), read.getArgument(2))));
     return repository;
   }
 
@@ -479,10 +483,10 @@ class SparqlQueryToolPolicyPushdownTest {
     RdfRepository repository = mock(RdfRepository.class);
     when(repository.isEnabled()).thenReturn(true);
     when(repository.getConfig()).thenReturn(config);
-    when(repository.executeAssertedSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
+    when(repository.readAssertedSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
         .thenAnswer(
             inv ->
-                storage.executeSparqlQuery(
+                storage.readSparqlQuery(
                     inv.getArgument(0), inv.getArgument(1), inv.getArgument(2)));
     when(repository.executeAssertedSparqlQuery(anyString(), anyString()))
         .thenThrow(new AssertionError("Non-admin MCP query must not drop caller AccessScope"));

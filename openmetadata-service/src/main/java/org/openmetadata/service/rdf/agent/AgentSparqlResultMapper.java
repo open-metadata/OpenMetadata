@@ -26,23 +26,26 @@ import org.openmetadata.schema.api.rdf.AgentSparqlResponse;
 import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.utils.JsonUtils;
 import org.openmetadata.service.rdf.SparqlQueryLimits;
+import org.openmetadata.service.rdf.storage.SparqlReadResult;
 
 /**
  * Turns a backend SPARQL JSON result into the typed agent response. Completeness is judged against
  * the submitted query: an explicit LIMIT is honored as-is, while a server-limited query executed
- * one row past the limit so an extra row proves truncation.
+ * one row past the limit so an extra row proves truncation. A read whose access filter was not
+ * exact may lack rows the caller can see, so its completeness is unknown whatever the row count
+ * (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows).
  */
 final class AgentSparqlResultMapper {
   private static final int SERVER_ROW_LIMIT = SparqlQueryLimits.DEFAULT_RESULT_LIMIT;
 
-  AgentSparqlResponse toResponse(final String sparqlJson, final AgentSparqlQueryPlan plan) {
-    final AgentSparqlResponse response = parse(sparqlJson);
+  AgentSparqlResponse toResponse(final SparqlReadResult read, final AgentSparqlQueryPlan plan) {
+    final AgentSparqlResponse response = parse(read.body());
     final List<AgentSparqlBinding> bindings = response.getResults().getBindings();
     final boolean truncated = plan.isServerLimited() && bindings.size() > SERVER_ROW_LIMIT;
     if (truncated) {
       response.getResults().setBindings(List.copyOf(bindings.subList(0, SERVER_ROW_LIMIT)));
     }
-    return response.withMetadata(metadata(plan, truncated));
+    return response.withMetadata(metadata(plan, completeness(truncated, read.exact())));
   }
 
   private static AgentSparqlResponse parse(final String sparqlJson) {
@@ -59,9 +62,9 @@ final class AgentSparqlResultMapper {
   }
 
   private static AgentSparqlMetadata metadata(
-      final AgentSparqlQueryPlan plan, final boolean truncated) {
+      final AgentSparqlQueryPlan plan, final AgentSparqlCompleteness completeness) {
     return new AgentSparqlMetadata()
-        .withCompleteness(completeness(truncated))
+        .withCompleteness(completeness)
         .withEffectiveLimits(
             new AgentSparqlEffectiveLimits()
                 .withServerRowLimit(SERVER_ROW_LIMIT)
@@ -69,14 +72,31 @@ final class AgentSparqlResultMapper {
                 .withOutputBytesLimit(SparqlQueryLimits.MAX_OUTPUT_BYTES));
   }
 
-  private static AgentSparqlCompleteness completeness(final boolean truncated) {
+  private static AgentSparqlCompleteness completeness(
+      final boolean truncated, final boolean accessExact) {
+    final AgentSparqlCompleteness completeness;
+    if (!accessExact) {
+      completeness =
+          completeness(
+              AgentSparqlCompletenessStatus.UNKNOWN,
+              AgentSparqlCompletenessReason.ACCESS_FILTER_INEXACT);
+    } else if (truncated) {
+      completeness =
+          completeness(
+              AgentSparqlCompletenessStatus.TRUNCATED,
+              AgentSparqlCompletenessReason.SERVER_ROW_LIMIT);
+    } else {
+      completeness = completeness(AgentSparqlCompletenessStatus.COMPLETE, null);
+    }
+    return completeness;
+  }
+
+  private static AgentSparqlCompleteness completeness(
+      final AgentSparqlCompletenessStatus status, final AgentSparqlCompletenessReason reason) {
     return new AgentSparqlCompleteness()
-        .withStatus(
-            truncated
-                ? AgentSparqlCompletenessStatus.TRUNCATED
-                : AgentSparqlCompletenessStatus.COMPLETE)
+        .withStatus(status)
         .withRelativeTo(AgentSparqlCompletenessBasis.SUBMITTED_QUERY)
-        .withReason(truncated ? AgentSparqlCompletenessReason.SERVER_ROW_LIMIT : null);
+        .withReason(reason);
   }
 
   private static AgentSparqlException unreadableResult(final Throwable cause) {

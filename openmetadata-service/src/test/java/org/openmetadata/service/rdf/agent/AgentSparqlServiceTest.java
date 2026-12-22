@@ -71,6 +71,7 @@ import org.openmetadata.service.rdf.SparqlQueryExecutionGuard;
 import org.openmetadata.service.rdf.SparqlQueryLimits;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
 import org.openmetadata.service.rdf.storage.RdfStorageCircuitOpenException;
+import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.ImpersonationContext;
 import org.openmetadata.service.security.listaccess.AccessScope;
 import org.openmetadata.service.security.policyenforcement.PolicyEnforcement;
@@ -99,10 +100,10 @@ class AgentSparqlServiceTest {
 
   @Test
   void returnsTypedBindingsWithoutApplyingInference() {
-    when(repository.executeAssertedSparqlQuery(
-            anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
+    when(repository.readAssertedSparqlQuery(anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
         .thenReturn(
-            """
+            SparqlReadResult.of(
+                """
             {"head":{"vars":["s","label","count","blank","missing"]},
              "results":{"bindings":[{
                "s":{"type":"uri","value":"https://open-metadata.org/entity/table/1"},
@@ -110,7 +111,7 @@ class AgentSparqlServiceTest {
                "count":{"type":"literal","value":"3",
                         "datatype":"http://www.w3.org/2001/XMLSchema#integer"},
                "blank":{"type":"bnode","value":"b0"}}]}}
-            """);
+            """));
 
     AgentSparqlResponse response = execute(SELECT_ALL + " LIMIT 5");
 
@@ -132,10 +133,10 @@ class AgentSparqlServiceTest {
 
   @Test
   void returnsRdf12TripleTermsAndDirectionalLanguageLiterals() {
-    when(repository.executeAssertedSparqlQuery(
-            anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
+    when(repository.readAssertedSparqlQuery(anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
         .thenReturn(
-            """
+            SparqlReadResult.of(
+                """
             {"head":{"vars":["statement"]},
              "results":{"bindings":[{
                "statement":{"type":"triple","value":{
@@ -143,7 +144,7 @@ class AgentSparqlServiceTest {
                  "predicate":{"type":"uri","value":"urn:predicate"},
                  "object":{"type":"literal","value":"\u0642\u0637\u0629",
                            "xml:lang":"ar","its:dir":"rtl"}}}}]}}
-            """);
+            """));
 
     AgentSparqlResult result =
         readyService().execute("user", SELECT_ALL + " LIMIT 1", SYSTEM_SCOPE);
@@ -177,6 +178,37 @@ class AgentSparqlServiceTest {
 
     assertEquals(AgentSparqlCompletenessStatus.TRUNCATED, result.completeness().getStatus());
     assertEquals(AgentSparqlCompletenessReason.SERVER_ROW_LIMIT, result.completeness().getReason());
+  }
+
+  @Test
+  void aReadUnderAnInexactAccessFilterHasUnknownCompleteness() {
+    returnRows(2, false);
+
+    AgentSparqlResult result = readyService().execute("user", SELECT_ALL, SYSTEM_SCOPE);
+    AgentSparqlResponse response =
+        JsonUtils.readValue(new String(result.body()), AgentSparqlResponse.class);
+
+    assertEquals(2, response.getResults().getBindings().size());
+    assertEquals(AgentSparqlCompletenessStatus.UNKNOWN, result.completeness().getStatus());
+    assertEquals(
+        AgentSparqlCompletenessReason.ACCESS_FILTER_INEXACT, result.completeness().getReason());
+    assertEquals(result.completeness(), response.getMetadata().getCompleteness());
+  }
+
+  /** Paging past the server limit does not make up for rows the access filter may have hidden. */
+  @Test
+  void anInexactReadCutByTheServerLimitStillReportsTheInexactAccessFilter() {
+    returnRows(1_001, false);
+
+    AgentSparqlResponse response = execute(SELECT_ALL);
+
+    assertEquals(1_000, response.getResults().getBindings().size());
+    assertEquals(
+        AgentSparqlCompletenessStatus.UNKNOWN,
+        response.getMetadata().getCompleteness().getStatus());
+    assertEquals(
+        AgentSparqlCompletenessReason.ACCESS_FILTER_INEXACT,
+        response.getMetadata().getCompleteness().getReason());
   }
 
   @Test
@@ -253,7 +285,7 @@ class AgentSparqlServiceTest {
 
       assertEquals(AgentSparqlErrorCode.PROJECTION_NOT_READY, rejected.getCode());
       assertEquals(RdfProjectionState.DEGRADED, rejected.getProjectionState());
-      verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString(), any());
+      verify(repository, never()).readAssertedSparqlQuery(anyString(), anyString(), any());
       verify(repository, never()).executeAssertedSparqlQuery(anyString(), anyString());
 
       // Admin and system scopes do not rely on Policy AST pushdown, so a healthy pre-upgrade graph
@@ -388,7 +420,7 @@ class AgentSparqlServiceTest {
         AgentSparqlErrorCode.PROJECTION_NOT_READY,
         () -> service.execute("user", SELECT_ALL, SYSTEM_SCOPE));
     verify(repository)
-        .executeAssertedSparqlQuery(anyString(), eq(SPARQL_JSON), any(AccessScope.class));
+        .readAssertedSparqlQuery(anyString(), eq(SPARQL_JSON), any(AccessScope.class));
   }
 
   @Test
@@ -424,8 +456,7 @@ class AgentSparqlServiceTest {
 
   @Test
   void backendFailureMessagesDoNotLeakStorageDetails() {
-    when(repository.executeAssertedSparqlQuery(
-            anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
+    when(repository.readAssertedSparqlQuery(anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
         .thenThrow(new RuntimeException("http://admin:secret@fuseki:3030 exploded"));
 
     AgentSparqlException failure =
@@ -438,9 +469,8 @@ class AgentSparqlServiceTest {
 
   @Test
   void oversizedBackendResultIsAStructuredError() {
-    when(repository.executeAssertedSparqlQuery(
-            anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
-        .thenReturn("x".repeat(SparqlQueryLimits.MAX_OUTPUT_BYTES + 1));
+    when(repository.readAssertedSparqlQuery(anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
+        .thenReturn(SparqlReadResult.of("x".repeat(SparqlQueryLimits.MAX_OUTPUT_BYTES + 1)));
 
     assertCode(
         AgentSparqlErrorCode.RESULT_OUTPUT_LIMIT_EXCEEDED,
@@ -449,9 +479,8 @@ class AgentSparqlServiceTest {
 
   @Test
   void unreadableBackendResultIsABackendFailure() {
-    when(repository.executeAssertedSparqlQuery(
-            anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
-        .thenReturn("<html/>");
+    when(repository.readAssertedSparqlQuery(anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
+        .thenReturn(SparqlReadResult.of("<html/>"));
 
     assertCode(
         AgentSparqlErrorCode.RDF_BACKEND_FAILURE,
@@ -460,9 +489,8 @@ class AgentSparqlServiceTest {
 
   @Test
   void emptyJsonObjectIsAnUnreadableBackendResult() {
-    when(repository.executeAssertedSparqlQuery(
-            anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
-        .thenReturn("{}");
+    when(repository.readAssertedSparqlQuery(anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
+        .thenReturn(SparqlReadResult.of("{}"));
 
     assertCode(
         AgentSparqlErrorCode.RDF_BACKEND_FAILURE,
@@ -478,9 +506,8 @@ class AgentSparqlServiceTest {
             + "[{\"s\":{\"type\":\"literal\",\"value\":\"%s\"}}]}}";
     int padding = SparqlQueryLimits.MAX_OUTPUT_BYTES - 100 - template.length() + 2;
     String backend = template.formatted("v".repeat(padding));
-    when(repository.executeAssertedSparqlQuery(
-            anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
-        .thenReturn(backend);
+    when(repository.readAssertedSparqlQuery(anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
+        .thenReturn(SparqlReadResult.of(backend));
 
     assertCode(
         AgentSparqlErrorCode.RESULT_OUTPUT_LIMIT_EXCEEDED,
@@ -510,14 +537,13 @@ class AgentSparqlServiceTest {
   void propagatesImpersonationContextToExecutionGuardWorkerThreadAndClearsIt() {
     AtomicReference<String> seenOnWorker = new AtomicReference<>();
     AtomicReference<Thread> workerThread = new AtomicReference<>();
-    Answer<String> recordWorker =
+    Answer<SparqlReadResult> recordWorker =
         invocation -> {
           workerThread.set(Thread.currentThread());
           seenOnWorker.set(ImpersonationContext.getImpersonatedBy());
-          return "{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}";
+          return SparqlReadResult.of("{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[]}}");
         };
-    when(repository.executeAssertedSparqlQuery(
-            anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
+    when(repository.readAssertedSparqlQuery(anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
         .thenAnswer(recordWorker);
     SubjectContext nonAdmin =
         new SubjectContext(
@@ -553,8 +579,7 @@ class AgentSparqlServiceTest {
   }
 
   private void assertStorageFailure(RuntimeException failure, AgentSparqlErrorCode expected) {
-    when(repository.executeAssertedSparqlQuery(
-            anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
+    when(repository.readAssertedSparqlQuery(anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
         .thenThrow(failure);
 
     assertCode(expected, () -> readyService().execute("user", SELECT_ALL, SYSTEM_SCOPE));
@@ -571,18 +596,22 @@ class AgentSparqlServiceTest {
   private String executedQuery() {
     ArgumentCaptor<String> query = ArgumentCaptor.forClass(String.class);
     verify(repository)
-        .executeAssertedSparqlQuery(query.capture(), eq(SPARQL_JSON), any(AccessScope.class));
+        .readAssertedSparqlQuery(query.capture(), eq(SPARQL_JSON), any(AccessScope.class));
     return query.getValue();
   }
 
   private void returnRows(int rows) {
+    returnRows(rows, true);
+  }
+
+  private void returnRows(int rows, boolean accessExact) {
     String bindings =
         IntStream.range(0, rows)
             .mapToObj(index -> "{\"s\":{\"type\":\"uri\",\"value\":\"urn:row:" + index + "\"}}")
             .collect(Collectors.joining(","));
-    when(repository.executeAssertedSparqlQuery(
-            anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
-        .thenReturn("{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[" + bindings + "]}}");
+    String body = "{\"head\":{\"vars\":[\"s\"]},\"results\":{\"bindings\":[" + bindings + "]}}";
+    when(repository.readAssertedSparqlQuery(anyString(), eq(SPARQL_JSON), any(AccessScope.class)))
+        .thenReturn(new SparqlReadResult(body, accessExact));
   }
 
   private AgentSparqlService readyService() {

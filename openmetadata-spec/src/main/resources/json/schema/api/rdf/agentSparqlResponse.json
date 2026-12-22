@@ -58,15 +58,16 @@
       }
     },
     "completenessStatus": {
-      "description": "COMPLETE: every row the submitted query selects is returned. TRUNCATED: the server row limit cut the result. UNKNOWN: completeness could not be established.",
+      "description": "COMPLETE: every row the submitted query selects is returned. TRUNCATED: the server row limit cut the result. UNKNOWN: completeness could not be established; with reason ACCESS_FILTER_INEXACT the caller's access filter may have hidden rows the caller can see, and the server row limit may also have cut the result.",
       "type": "string",
       "javaType": "org.openmetadata.schema.api.rdf.AgentSparqlCompletenessStatus",
       "enum": ["COMPLETE", "TRUNCATED", "UNKNOWN"]
     },
     "completenessReason": {
+      "description": "SERVER_ROW_LIMIT: the server row limit cut the result. ACCESS_FILTER_INEXACT: the caller's access filter could not list the caller's access exactly, for example the members of a large team, so it may have left out rows the caller can see; it never adds rows the caller cannot see.",
       "type": "string",
       "javaType": "org.openmetadata.schema.api.rdf.AgentSparqlCompletenessReason",
-      "enum": ["SERVER_ROW_LIMIT"]
+      "enum": ["SERVER_ROW_LIMIT", "ACCESS_FILTER_INEXACT"]
     }
   },
   "properties": {

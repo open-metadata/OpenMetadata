@@ -21,6 +21,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 import org.openmetadata.schema.api.rdf.AgentSparqlCompleteness;
+import org.openmetadata.schema.api.rdf.AgentSparqlCompletenessReason;
 import org.openmetadata.schema.api.rdf.AgentSparqlErrorCode;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.RdfRepository;
@@ -80,7 +81,8 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
   /**
    * {@code warning} carries {@link RdfSparqlService.QueryResult#warning()}, which the REST endpoint
    * surfaces as the {@code X-OpenMetadata-Inference-Warning} header, so a qualified answer is never
-   * presented as authoritative. Null when the query ran as asked.
+   * presented as authoritative. For a non-administrator it says when the answer may be incomplete
+   * because the access filter was not exact. Null when the query ran as asked.
    *
    * <p>{@code completeness} is set only for non-administrators, whose body is the agent JSON. It is
    * repeated here because that JSON carries it at the end, where a bounded body cuts first.
@@ -179,8 +181,12 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
         body.value(),
         body.truncated(),
         body.byteCount(),
-        null,
+        accessWarning(hasExactAccess(result.completeness())),
         Completeness.of(result.completeness()));
+  }
+
+  private static boolean hasExactAccess(final AgentSparqlCompleteness completeness) {
+    return completeness.getReason() != AgentSparqlCompletenessReason.ACCESS_FILTER_INEXACT;
   }
 
   /**

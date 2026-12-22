@@ -29,6 +29,7 @@ import org.apache.jena.update.UpdateException;
 import org.apache.jena.update.UpdateFactory;
 import org.apache.jena.update.UpdateRequest;
 import org.openmetadata.service.rdf.federation.SparqlFederationGuard;
+import org.openmetadata.service.rdf.storage.SparqlReadResult;
 import org.openmetadata.service.security.listaccess.AccessScope;
 
 /** Coordinates guarded SPARQL reads and validated SPARQL updates. */
@@ -61,12 +62,15 @@ public final class RdfSparqlService {
 
   /**
    * Runs an already-validated SELECT as SPARQL JSON over asserted data only, leaving out triples
-   * that materialized inference rules derived.
+   * that materialized inference rules derived, and says whether the caller's access filter was
+   * exact.
    */
-  public String selectJsonWithoutInference(final String sparql, final AccessScope scope) {
+  public SparqlReadResult selectJsonWithoutInference(final String sparql, final AccessScope scope) {
     Objects.requireNonNull(scope, "scope");
-    String raw = repository.executeAssertedSparqlQuery(sparql, ResultFormat.JSON.mediaType, scope);
-    return SparqlQueryLimits.requireBoundedOutput(raw);
+    SparqlReadResult read =
+        repository.readAssertedSparqlQuery(sparql, ResultFormat.JSON.mediaType, scope);
+    SparqlQueryLimits.requireBoundedOutput(read.body());
+    return read;
   }
 
   public void update(final String sparql) {
