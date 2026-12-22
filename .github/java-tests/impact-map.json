@@ -676,7 +676,8 @@
         "*Security*IT",
         "User*IT",
         "*Sso*IT",
-        "*AdminOnly*IT"
+        "*AdminOnly*IT",
+        "ListCursorReadableRows*IT"
       ]
     },
     {
