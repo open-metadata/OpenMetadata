@@ -227,7 +227,7 @@ REDSHIFT_GET_SCHEMA_COLUMN_INFO = textwrap.dedent(
               null as "notnull",
               null as "comment",
               null as "adsrc",
-              null as "attnum",
+              col_num as "attnum",
               col_type as "format_type",
               null as "default",
               null as "schema_oid",
@@ -259,7 +259,7 @@ REDSHIFT_GET_SCHEMA_COLUMN_INFO = textwrap.dedent(
                null AS "notnull",
                null AS "comment",
                null AS "adsrc",
-               null AS "attnum",
+               columnnum AS "attnum",
                CASE
                  WHEN external_type = 'int' THEN 'integer'
                  ELSE
