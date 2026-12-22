@@ -8,6 +8,7 @@
     "source": "BuiltIn",
     "enabled": false,
     "assessmentCadence": "Quarterly",
+    "complianceFramework": "EU_AI_Act",
     "autoApply": {
       "assetTypes": ["aiApplication", "llmModel", "mcpServer"],
       "regions": ["EU"],

@@ -431,7 +431,9 @@ class OntologyShapeProposalAskIT extends BaseOntologyApprovalIT {
   private static void activateAs(
       final OpenMetadataClient activator, final TestNamespace ns, final Ontology ontology) {
     final OntologyRelease release = capture(ontology);
-    final var review = submit(ns, Entity.ONTOLOGY_RELEASE, release.getFullyQualifiedName());
+    // Only the requester or the deciding reviewer may publish a reviewed release first.
+    final var review =
+        submitAs(activator, ns, Entity.ONTOLOGY_RELEASE, release.getFullyQualifiedName());
     SdkClients.user1Client()
         .tasks()
         .resolve(review.getId().toString(), decision(TaskResolutionType.Approved));
