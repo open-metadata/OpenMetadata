@@ -371,7 +371,7 @@ public class TestDefinitionRepository extends EntityRepository<TestDefinition> {
   }
 
   @Override
-  protected void preDelete(TestDefinition entity, String deletedBy) {
+  protected void preDelete(TestDefinition entity, String deletedBy, boolean hardDelete) {
     // Prevent deletion of system test definitions
     if (entity.getProvider() == ProviderType.SYSTEM) {
       throw new BadRequestException(

@@ -22,6 +22,7 @@ export enum SidebarItem {
   DOMAIN = 'domain',
   DOMAINS_SECTION = 'domains-section',
   DATA_PRODUCT = 'data-product',
+  AI_REGISTRY = 'ai-registry',
   GOVERNANCE = 'governance',
   GLOSSARY = 'glossary',
   ONTOLOGY_EXPLORER = 'ontology-explorer',

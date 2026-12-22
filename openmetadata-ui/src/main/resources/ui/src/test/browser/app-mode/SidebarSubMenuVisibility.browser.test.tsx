@@ -62,6 +62,7 @@ const DEFAULT_NAV_KEYS = [
   'govern',
   'marketplace',
   'context-center',
+  'ai-registry',
   'lineage',
 ];
 

@@ -28,11 +28,17 @@ import org.apache.jena.vocabulary.RDF;
 import org.junit.jupiter.api.Test;
 import org.openmetadata.schema.EntityInterface;
 import org.openmetadata.schema.api.services.DatabaseConnection;
+import org.openmetadata.schema.entity.ai.AISkill;
+import org.openmetadata.schema.entity.ai.AISkillFile;
 import org.openmetadata.schema.entity.ai.LLMModel;
 import org.openmetadata.schema.entity.ai.ModelType;
 import org.openmetadata.schema.entity.data.Table;
 import org.openmetadata.schema.entity.services.DatabaseService;
+import org.openmetadata.schema.type.ChangeDescription;
 import org.openmetadata.schema.type.Column;
+import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.FieldChange;
+import org.openmetadata.service.Entity;
 import org.openmetadata.service.rdf.RdfUtils;
 
 class JsonLdTranslatorTest {
@@ -79,6 +85,59 @@ class JsonLdTranslatorTest {
             .toJsonLd(service);
 
     assertFalse(document.toString().contains("stored-secret"), document.toString());
+  }
+
+  @Test
+  void skillExportsIncludeDiscoveryMetadataAndOmitPackageAndHistory() {
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put("aiskill", Entity.AI_SKILL);
+    final var history =
+        new ChangeDescription()
+            .withFieldsUpdated(
+                List.of(new FieldChange().withName("instructions").withOldValue("former-body")));
+    final var target =
+        new EntityReference()
+            .withType(Entity.TABLE)
+            .withId(UUID.randomUUID())
+            .withName("reference-target");
+    final var skill =
+        new AISkill()
+            .withId(UUID.randomUUID())
+            .withName("catalog-skill")
+            .withFullyQualifiedName("catalog-skill")
+            .withInstructions("working-body")
+            .withFiles(List.of(new AISkillFile().withPath("appendix.md").withContent("file-body")))
+            .withChangeDescription(history)
+            .withIncrementalChangeDescription(history)
+            .withDataSources(List.of(target));
+    final var translator =
+        new JsonLdTranslator(new ObjectMapper(), BASE_URI, ignored -> Entity.AI_SKILL);
+    final String json = translator.toJsonLd(skill).toString();
+    assertTrue(json.contains("catalog-skill"), json);
+    for (final String value :
+        List.of("working-body", "file-body", "former-body", "appendix.md", "reference-target")) {
+      assertFalse(json.contains(value), json);
+    }
+    for (final Model model :
+        List.of(translator.toRdf(skill), translator.page(List.of(skill)).toRdf(skill))) {
+      try {
+        assertTrue(model.contains(null, null, "catalog-skill"));
+        for (final String field :
+            List.of(
+                "instructions",
+                "files",
+                "changeDescription",
+                "incrementalChangeDescription",
+                "usedByAgents",
+                "dataSources")) {
+          assertFalse(
+              model.contains(
+                  null, model.createProperty("https://open-metadata.org/ontology/" + field)),
+              field);
+        }
+      } finally {
+        model.close();
+      }
+    }
   }
 
   @Test

@@ -29,6 +29,8 @@ import java.util.function.Function;
 import java.util.stream.LongStream;
 import java.util.stream.Stream;
 import org.awaitility.Awaitility;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Named;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -42,6 +44,7 @@ import org.openmetadata.it.factories.DatabaseSchemaTestFactory;
 import org.openmetadata.it.factories.DatabaseServiceTestFactory;
 import org.openmetadata.it.factories.PipelineServiceTestFactory;
 import org.openmetadata.it.util.DenyPolicyPrincipals;
+import org.openmetadata.it.util.NamespaceCleanup;
 import org.openmetadata.it.util.SdkClients;
 import org.openmetadata.it.util.TestNamespace;
 import org.openmetadata.schema.api.data.CreatePipeline;
@@ -116,6 +119,7 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
   private static final String PIPELINE_METRICS_PATH = "/v1/pipelines/metrics";
   // 2100-01-01: the trend endpoints require a window, and this one covers every recorded run.
   private static final long AGGREGATE_WINDOW_END_TS = 4_102_444_800_000L;
+  private static final Duration CHANGE_EVENTS_TIMEOUT = Duration.ofSeconds(30);
 
   {
     supportsLineage = true;
@@ -128,17 +132,36 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
     supportsDataContract = true;
   }
 
+  private static final TestNamespace CLASS_NAMESPACE = new TestNamespace("PipelineResourceIT");
+  private static volatile PipelineService sharedService;
+
+  @BeforeAll
+  static void createSharedService() {
+    sharedService = PipelineServiceTestFactory.createAirflow(CLASS_NAMESPACE);
+  }
+
+  @AfterAll
+  static void deleteSharedService() {
+    sharedService = null;
+    NamespaceCleanup.deleteRoots(CLASS_NAMESPACE.drainTrackedRoots());
+  }
+
+  private PipelineService resolveService(TestNamespace ns) {
+    PipelineService service = sharedService;
+    return service != null && ns.belongsTo(PipelineResourceIT.class)
+        ? service
+        : PipelineServiceTestFactory.createAirflow(ns);
+  }
+
   // ===================================================================
   // ABSTRACT METHOD IMPLEMENTATIONS (Required by BaseEntityIT)
   // ===================================================================
 
   @Override
   protected CreatePipeline createMinimalRequest(TestNamespace ns) {
-    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
-
     CreatePipeline request = new CreatePipeline();
     request.setName(ns.prefix("pipeline"));
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
     request.setDescription("Test pipeline created by integration test");
 
     return request;
@@ -146,11 +169,9 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
 
   @Override
   protected CreatePipeline createRequest(String name, TestNamespace ns) {
-    PipelineService service = PipelineServiceTestFactory.createAirflow(ns);
-
     CreatePipeline request = new CreatePipeline();
     request.setName(name);
-    request.setService(service.getFullyQualifiedName());
+    request.setService(resolveService(ns).getFullyQualifiedName());
 
     return request;
   }
@@ -2228,12 +2249,17 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
         .pipelines()
         .addPipelineStatus(fqn, airflowRun(becomesFailedKey, StatusType.Failed, laterTaskStart));
 
+    // The server stores change events asynchronously, so the last one may land after its response.
+    List<JsonNode> events =
+        Awaitility.await("four change events for pipeline " + pipeline.getId())
+            .pollInterval(Duration.ofMillis(200))
+            .atMost(CHANGE_EVENTS_TIMEOUT)
+            .until(() -> pipelineUpdateEvents(client, pipeline.getId(), since), e -> e.size() >= 4);
     Map<ChangeEvent, Set<UUID>> written = new LinkedHashMap<>();
-    pipelineUpdateEvents(client, pipeline.getId(), since)
-        .forEach(
-            event ->
-                written.put(
-                    JsonUtils.convertValue(event, ChangeEvent.class), Set.of(UUID.randomUUID())));
+    events.forEach(
+        event ->
+            written.put(
+                JsonUtils.convertValue(event, ChangeEvent.class), Set.of(UUID.randomUUID())));
     assertEquals(4, written.size(), "every write is stored and emits its change event");
 
     List<Long> alerted =

@@ -15,7 +15,7 @@
  * The Status filter on a glossary's terms table, with nested terms. The
  * filter narrows the top level and search results only: expanding a row, or
  * Expand All, shows every child whatever its status. Which terms the server
- * returns for a status is GlossaryTermResourceIT's job.
+ * returns for a status is GlossaryTermSearchIT's job.
  */
 import { beforeEach, describe, expect, test } from 'vitest';
 import { page, userEvent } from 'vitest/browser';

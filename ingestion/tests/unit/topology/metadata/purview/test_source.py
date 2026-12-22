@@ -53,6 +53,7 @@ from metadata.ingestion.source.metadata.purview.models import (
     ClassicEntity,
     ClassicGlossary,
     ClassicTerm,
+    Contact,
     CriticalDataElement,
     DataColumn,
     ExternalLink,
@@ -2578,6 +2579,28 @@ def test_classic_aliases_that_repeat_the_name_or_each_other_become_one_synonym()
 
     (term,) = [record for record in created(source_obj) if isinstance(record, CreateGlossaryTermRequest)]
     assert [model_str(synonym) for synonym in term.synonyms] == ["REV"]
+
+
+def test_classic_term_with_a_term_template_is_migrated_with_its_contacts():
+    """A term's `attributes` holds term-template values, not Atlas attributes carrying contacts."""
+    source_obj = classic_source()
+    glossary = ClassicGlossary.model_validate({"guid": "g", "name": "Business", "terms": [{"termGuid": "t"}]})
+    source_obj.purview_client.get_classic_term.return_value = ClassicTerm.model_validate(
+        {
+            "guid": "t",
+            "name": "Gross Revenue",
+            "attributes": {"Finance_Term": {"SourceSystem": "Azure SQL"}},
+            "contacts": {"Owner": [{"id": "owner-id"}]},
+        }
+    )
+
+    errors = [record.left for record in source_obj._migrate_classic_glossary(glossary) if record.left]
+
+    assert errors == []
+    assert source_obj.classic_term_fqns == {"t": "Purview Classic - Business.Gross Revenue"}
+    assert source_obj._classic_contacts(source_obj.purview_client.get_classic_term.return_value) == {
+        "Owner": [Contact(id="owner-id")]
+    }
 
 
 def test_an_empty_classic_glossary_is_still_migrated():

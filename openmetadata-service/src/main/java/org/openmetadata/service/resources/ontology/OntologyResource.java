@@ -86,6 +86,7 @@ import org.openmetadata.schema.type.OntologyReleaseMember.MemberKind;
 import org.openmetadata.schema.type.OntologyState;
 import org.openmetadata.schema.utils.ResultList;
 import org.openmetadata.service.Entity;
+import org.openmetadata.service.exception.BadRequestException;
 import org.openmetadata.service.fernet.Fernet;
 import org.openmetadata.service.jdbi3.ListFilter;
 import org.openmetadata.service.jdbi3.OntologyAxiomRepository;
@@ -283,19 +284,34 @@ public class OntologyResource extends EntityResource<Ontology, OntologyRepositor
       @Context final SecurityContext securityContext,
       @PathParam("id") final UUID id,
       @Valid final ActivateOntologyRelease request) {
+    if (request == null) {
+      throw new BadRequestException("Activation request body is required");
+    }
+    final String caller = user(securityContext);
+    final var resourceContext = getResourceContextById(id);
     authorizer.authorize(
         securityContext,
-        new OperationContext(Entity.ONTOLOGY, MetadataOperation.EDIT_ALL),
-        getResourceContextById(id));
+        new OperationContext(Entity.ONTOLOGY, MetadataOperation.VIEW_BASIC),
+        resourceContext);
+    final Runnable requireEditAll =
+        () ->
+            authorizer.authorize(
+                securityContext,
+                new OperationContext(Entity.ONTOLOGY, MetadataOperation.EDIT_ALL),
+                resourceContext);
+    if (!releaseActivation.isDecidingReviewer(id, request.getReleaseId(), caller)) {
+      requireEditAll.run();
+    }
     final OntologyState state =
         releaseActivation.activate(
             id,
             request,
             new OntologyReleaseActivation.Access(
-                user(securityContext),
+                caller,
                 definition ->
-                    OntologyResourceAccess.requireView(authorizer, securityContext, definition)));
-    OntologyCheckReconcileQueue.instance().afterActivation(id, user(securityContext));
+                    OntologyResourceAccess.requireView(authorizer, securityContext, definition),
+                requireEditAll));
+    OntologyCheckReconcileQueue.instance().afterActivation(id, caller);
     return state;
   }
 

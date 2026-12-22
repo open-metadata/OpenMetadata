@@ -18,6 +18,7 @@ import {
   redirectToHomePage,
 } from '../../utils/common';
 import { waitForAllLoadersToDisappear } from '../../utils/entity';
+import { waitForResponseWithStatus } from '../../utils/waitHelpers';
 
 // Regression coverage for the Sentry N+1 on the Relations Graph tab.
 // Before: opening the tab on a term with cross-glossary relatedTerms fanned
@@ -89,7 +90,6 @@ test.describe('Glossary Relations Graph — N+1 regression guard', () => {
   }) => {
     test.slow();
     const perIdRequests: string[] = [];
-    const byIdsRequests: string[] = [];
 
     page.on('request', (request) => {
       const url = request.url();
@@ -97,14 +97,9 @@ test.describe('Glossary Relations Graph — N+1 regression guard', () => {
       // Path shape: /api/v1/glossaryTerms/<uuid>?fields=relatedTerms,...
       const perIdMatch =
         /\/api\/v1\/glossaryTerms\/[0-9a-f-]{36}\?fields=/.test(url);
-      // Match the new batch endpoint.
-      const byIdsMatch = /\/api\/v1\/glossaryTerms\/byIds\?/.test(url);
 
       if (perIdMatch && url.includes('relatedTerms')) {
         perIdRequests.push(url);
-      }
-      if (byIdsMatch) {
-        byIdsRequests.push(url);
       }
     });
 
@@ -112,31 +107,33 @@ test.describe('Glossary Relations Graph — N+1 regression guard', () => {
     await termInA.visitEntityPage(page);
     await waitForAllLoadersToDisappear(page);
 
-    // The new path's resolution loop calls /glossaryTerms/byIds once the
-    // initial paginated load finds termInB's Id missing from termInA's
-    // accumulated set. Using that response as the wait signal makes the
-    // test deterministic regardless of how long graph rendering takes.
-    const byIdsResponse = page.waitForResponse(
-      (response) => /\/api\/v1\/glossaryTerms\/byIds\?/.test(response.url()),
-      { timeout: 60_000 }
+    // The term-scoped graph loads the term's neighbourhood, cross-glossary
+    // terms included, from one paged relationsGraph call (#40924).
+    const relationsGraphResponse = waitForResponseWithStatus(
+      page,
+      (response) =>
+        response
+          .url()
+          .includes(
+            `/api/v1/glossaryTerms/${termInA.responseData.id}/relationsGraph`
+          ),
+      'ok'
     );
     await page.getByRole('tab', { name: 'Relations Graph' }).click();
     await expect(page.getByTestId('ontology-explorer')).toBeVisible();
-    await byIdsResponse;
+    const relationsGraph = await (await relationsGraphResponse).json();
     await waitForAllLoadersToDisappear(page);
 
-    // The old N+1 issued ≥8 of these. With the batch endpoint in place we
-    // expect zero. Allow 0 strictly — a non-zero count means somebody added
-    // a new per-Id resolution path or reverted the fix.
+    expect(
+      relationsGraph.nodes.map((node: { id: string }) => node.id),
+      'relationsGraph must return the cross-glossary related term'
+    ).toContain(termInB.responseData.id);
+
+    // The old N+1 issued ≥8 of these. Allow 0 strictly — a non-zero count
+    // means somebody added a per-Id resolution path back.
     expect(
       perIdRequests,
-      'Per-Id /glossaryTerms/{id}?fields=relatedTerms,... requests must be zero — use /glossaryTerms/byIds instead'
+      'Per-Id /glossaryTerms/{id}?fields=relatedTerms,... requests must be zero'
     ).toHaveLength(0);
-
-    // At least one batch call should be present, evidencing the new path.
-    expect(
-      byIdsRequests.length,
-      '/glossaryTerms/byIds should be called at least once when resolving cross-glossary related terms'
-    ).toBeGreaterThan(0);
   });
 });

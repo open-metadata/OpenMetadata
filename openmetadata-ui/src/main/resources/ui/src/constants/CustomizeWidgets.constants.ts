@@ -172,11 +172,11 @@ export const DUMMY_OWNER_LIST = [
   {
     name: 'Aaron Singh',
     type: EntityType.USER,
-    id: '123',
+    id: 'dummy-user-aaron-singh',
   },
   {
     name: 'Engineering',
     type: EntityType.TEAM,
-    id: '123',
+    id: 'dummy-team-engineering',
   },
 ];

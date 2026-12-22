@@ -7,7 +7,7 @@
 Before proceeding, ensure that you have installed the node and yarn with the versions given below.
 
 ```
-"node": ">=26.15.0",
+"node": ">=26.15.1",
 "yarn": "^4.18.1"
 ```
 
