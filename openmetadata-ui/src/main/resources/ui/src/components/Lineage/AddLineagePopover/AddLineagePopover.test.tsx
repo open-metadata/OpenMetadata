@@ -161,15 +161,23 @@ describe('AddLineagePopover', () => {
   });
 
   it.each([
-    [LineageDirection.Upstream, 'message.add-upstream-lineage-description'],
-    [LineageDirection.Downstream, 'message.add-downstream-lineage-description'],
+    [LineageDirection.Upstream, 'upstream'],
+    [LineageDirection.Downstream, 'downstream'],
   ])(
-    'shows the %s description as the header subtitle, not in the body',
-    (direction, description) => {
+    'shows the %s subtitle in the header and the full description in the body',
+    (direction, key) => {
       open(direction);
+      const banner = screen.getByRole('banner');
+      const description = screen.getByTestId('add-lineage-description');
 
-      expect(screen.getByRole('banner')).toHaveTextContent(description);
-      expect(screen.getByRole('main')).not.toHaveTextContent(description);
+      expect(banner).toHaveTextContent(`message.add-${key}-lineage-subtitle`);
+      expect(description).toHaveTextContent(
+        `message.add-${key}-lineage-description`
+      );
+      expect(screen.getByRole('main')).toContainElement(description);
+      expect(banner).not.toHaveTextContent(
+        `message.add-${key}-lineage-description`
+      );
     }
   );
 

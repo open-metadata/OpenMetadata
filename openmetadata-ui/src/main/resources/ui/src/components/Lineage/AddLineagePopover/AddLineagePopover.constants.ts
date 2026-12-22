@@ -11,13 +11,15 @@
  *  limitations under the License.
  */
 
-/** Translation keys for the drawer's title and description, per direction. */
+/** Translation keys for the drawer's title, subtitle and description, per direction. */
 export const UPSTREAM_COPY = {
   title: 'label.add-upstream',
+  subtitle: 'message.add-upstream-lineage-subtitle',
   description: 'message.add-upstream-lineage-description',
 };
 
 export const DOWNSTREAM_COPY = {
   title: 'label.add-downstream',
+  subtitle: 'message.add-downstream-lineage-subtitle',
   description: 'message.add-downstream-lineage-description',
 };

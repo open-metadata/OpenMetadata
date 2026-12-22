@@ -458,7 +458,7 @@ const AddLineagePopover = ({
 
   const { drawerHeader } = useDrawerHeader({
     title,
-    subtitle: t(copy.description),
+    subtitle: t(copy.subtitle),
     onClose: handleClose,
   });
 
@@ -502,6 +502,13 @@ const AddLineagePopover = ({
       onOpenChange={(isPanelOpen) => !isPanelOpen && handleClose()}>
       {drawerHeader}
       <SlideoutMenu.Content className="tw:gap-5" ref={contentRef}>
+        <Typography
+          as="p"
+          color="secondary"
+          data-testid="add-lineage-description"
+          size="text-sm">
+          {t(copy.description, { entity: currentName })}
+        </Typography>
         <LineageEdgePreview
           currentName={currentName}
           isUpstream={isUpstream}
