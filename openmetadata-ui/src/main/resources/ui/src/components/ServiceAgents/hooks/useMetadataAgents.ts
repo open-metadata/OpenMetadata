@@ -59,10 +59,7 @@ const TERMINAL_PIPELINE_STATES = new Set([
 
 type LiveProgress = Pick<Agent, AgentFields> &
   Partial<Pick<Agent, 'currentRunId' | 'errors' | 'warnings' | 'lastRunAt'>> & {
-    confirmation?: {
-      run: AgentRecentRun;
-      observedRunIds: string[];
-    };
+    confirmedRun?: AgentRecentRun;
   };
 
 const isTerminalAgentStatus = (status: Agent['status']): boolean =>
@@ -216,11 +213,10 @@ const trackRunEvent = (
 
 const overlayProgress = (
   base: Agent,
-  { confirmation, ...progress }: LiveProgress
+  { confirmedRun, ...progress }: LiveProgress
 ): Agent => {
   let { recentRuns } = base;
-  if (confirmation) {
-    const confirmedRun = confirmation.run;
+  if (confirmedRun) {
     recentRuns = recentRuns.map((run) =>
       run.id === confirmedRun.id ? confirmedRun : run
     );
@@ -268,53 +264,20 @@ const applyTerminalStatus = (
     { ...pipeline, pipelineStatuses: [status] },
     serviceCategory
   );
-  const listedRunIds =
-    pipeline.pipelineStatuses
-      ?.slice(0, RUN_HISTORY_LIMIT)
-      .filter(({ pipelineState }) => pipelineState !== PipelineState.Queued)
-      .flatMap(({ runId }) => (runId === undefined ? [] : [runId])) ?? [];
-  const observedRunIds = Array.from(
-    new Set([
-      ...listedRunIds,
-      ...(lastEvent.live?.confirmation?.observedRunIds ?? []),
-    ])
-  ).slice(0, RUN_HISTORY_LIMIT);
 
   lastEvent.live = {
     ...selectLiveProgress(terminal),
     lastRunAt: terminal.lastRunAt,
-    confirmation: { run: terminal.recentRuns[0], observedRunIds },
+    confirmedRun: terminal.recentRuns[0],
   };
 
   return overlayProgress(base, lastEvent.live);
-};
-
-const isLaterParentRun = (
-  runId: string,
-  startedAt: number | undefined,
-  terminal: PipelineStatus,
-  current: Agent,
-  lastEvent: LastRunEvent
-): boolean => {
-  const observedRunIds = lastEvent.live?.confirmation?.observedRunIds;
-  // The list can lead with an older run whose runner had a faster clock.
-  if (!observedRunIds || observedRunIds.includes(runId)) {
-    return false;
-  }
-  const isLater = (startedAt ?? -Infinity) > (terminal.timestamp ?? Infinity);
-
-  return (
-    runId !== terminal.runId &&
-    isLater &&
-    !isSupersededRun(current, lastEvent, runId)
-  );
 };
 
 const mergePipelineProgress = (
   base: Agent,
   pipeline: IngestionPipeline,
   serviceCategory: ServiceCategory,
-  current: Agent | undefined,
   lastEvent: LastRunEvent | undefined
 ): Agent => {
   if (!lastEvent?.live) {
@@ -330,24 +293,13 @@ const mergePipelineProgress = (
           live.currentRunId,
           lastEvent.sameRunDiscoveryAt
         );
-  if (!status) {
-    return overlayProgress(base, live);
+  // A different head may belong to an older run whose runner had a faster clock.
+  if (status && status === pipeline.pipelineStatuses?.[0]) {
+    lastEvent.live = undefined;
+
+    return base;
   }
-  const nextRunId = base.currentRunId;
-  const isHead = status === pipeline.pipelineStatuses?.[0];
-  if (
-    !isHead &&
-    current &&
-    nextRunId &&
-    isLaterParentRun(nextRunId, base.lastRunAt, status, current, lastEvent)
-  ) {
-    lastEvent.supersededRunIds = updateSupersededRunIds(
-      current,
-      lastEvent,
-      nextRunId
-    );
-    lastEvent.blocksCompletedRefresh = false;
-  } else if (!isHead) {
+  if (status) {
     return applyTerminalStatus(
       base,
       pipeline,
@@ -356,9 +308,8 @@ const mergePipelineProgress = (
       lastEvent
     );
   }
-  lastEvent.live = undefined;
 
-  return base;
+  return overlayProgress(base, live);
 };
 
 /**
@@ -418,9 +369,6 @@ export const useMetadataAgents = (
       ...pipelines,
       ...Array.from(discoveredPipelinesRef.current.values()),
     ];
-    const currentAgents = new Map(
-      agentsRef.current.map((agent) => [agent.fqn, agent])
-    );
     const nextAgents = merged.map((pipeline) => {
       const base = mapPipelineToAgent(pipeline, serviceCategory);
 
@@ -428,7 +376,6 @@ export const useMetadataAgents = (
         base,
         pipeline,
         serviceCategory,
-        currentAgents.get(base.fqn),
         lastRunEventRef.current.get(base.fqn)
       );
     });

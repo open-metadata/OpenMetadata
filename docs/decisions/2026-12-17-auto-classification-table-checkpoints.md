@@ -1,7 +1,7 @@
 # Auto Classification resumes from completed table checkpoints
 
 - **Status:** Accepted
-- **Revisions:** v1 2026-12-17 (initial) · v2 2026-12-22 (UI run history and replacement status) · v3 2026-12-22 (table-only API and shared status handling) · v4 2026-12-22 (live table totals)
+- **Revisions:** v1 2026-12-17 (initial) · v2 2026-12-22 (UI run history and replacement status) · v3 2026-12-22 (table-only API and shared status handling) · v4 2026-12-22 (live table totals) · v5 2026-12-22 (terminal result handoff)
 - **Deciders:** #39688 implementation owner
 - **Guard:** `IngestionPipelineCheckpointIT`, `test_classification_workflow.py`, `MetadataAgentsView.browser.test.tsx`, and `useMetadataAgents.test.ts`
 - **Related:** [#39688](https://github.com/open-metadata/OpenMetadata/issues/39688), [#39690](https://github.com/open-metadata/OpenMetadata/pull/39690)
@@ -91,3 +91,12 @@ Live progress counts tables when the fetcher hands them off or checkpoint lookup
 Each database contributes a rolling estimate that reconciles to the eligible tables it yielded
 or recovered. Incomplete discovery hides the total. The ETA uses fresh work for its processing
 rate. Checkpoint eligibility and the pipeline verdict use actual processing outcomes.
+
+## Amendment (v5, 2026-12-22)
+
+The classification UI retains one list of up to 100 superseded run IDs per pipeline to reject
+late progress. Parent refreshes can update a confirmed run from its matching terminal row.
+When that row appears first, the UI resumes using the parent status list. A successor event
+can hand off the view sooner. Runner timestamps cannot reliably order runs across hosts.
+A parent refresh whose list starts with a different run can leave the earlier run visible if
+the stream missed the successor. A page reload rebuilds the view from the persisted status list.

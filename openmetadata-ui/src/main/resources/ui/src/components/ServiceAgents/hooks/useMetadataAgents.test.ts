@@ -743,7 +743,7 @@ describe('classification status reconciliation', () => {
     });
   });
 
-  it('hands off to a newer parent head and rejects a late discovery from the confirmed run', async () => {
+  it('keeps a confirmed run until a live successor arrives and rejects late discovery for the superseded run', async () => {
     const terminal = pipeline('run-1', PipelineState.PartialSuccess, 97, {
       timestamp: 90,
       endDate: 100,
@@ -773,13 +773,31 @@ describe('classification status reconciliation', () => {
     });
 
     expect(result.current.agents[0]).toMatchObject({
-      status: 'running',
-      currentRunId: 'run-2',
-      assets: 12,
+      status: 'success',
+      currentRunId: 'run-1',
+      assets: 97,
     });
 
-    // The superseded run can no longer be identified from the latest list.
     rerender({ pipelines: [later] });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'success',
+      currentRunId: 'run-1',
+      assets: 97,
+    });
+
+    act(() => {
+      emit(ProgressUpdateType.Discovery, 111, 'run-2', 4);
+    });
+    rerender({ pipelines: [later] });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'running',
+      currentRunId: 'run-2',
+      assets: 4,
+      recentRuns: [],
+    });
+
     act(() => {
       emit(ProgressUpdateType.Discovery, 120, 'run-1', 0);
     });
@@ -787,7 +805,7 @@ describe('classification status reconciliation', () => {
     expect(result.current.agents[0].currentRunId).toBe('run-2');
   });
 
-  it('hands off when a queued successor starts while the stream misses it', async () => {
+  it('shows a successor missed by the stream when the hook mounts afresh', async () => {
     const terminal = pipeline('run-1', PipelineState.PartialSuccess, 97, {
       timestamp: 90,
       endDate: 100,
@@ -802,7 +820,7 @@ describe('classification status reconciliation', () => {
         ...(terminal.pipelineStatuses ?? []),
       ],
     });
-    const { result, rerender } = renderAgentsHook([pipeline()]);
+    const { result, rerender, unmount } = renderAgentsHook([pipeline()]);
     await act(async () => {
       emit(ProgressUpdateType.PipelineComplete, 101, 'run-1', 100);
     });
@@ -815,19 +833,24 @@ describe('classification status reconciliation', () => {
     const running = pipeline('run-2', PipelineState.Running, 12, {
       timestamp: 110,
     });
-    rerender({
-      pipelines: [
-        {
-          ...running,
-          pipelineStatuses: [
-            ...(running.pipelineStatuses ?? []),
-            ...(terminal.pipelineStatuses ?? []),
-          ],
-        },
+    const latest = {
+      ...running,
+      pipelineStatuses: [
+        ...(running.pipelineStatuses ?? []),
+        ...(terminal.pipelineStatuses ?? []),
       ],
-    });
+    };
+    rerender({ pipelines: [latest] });
 
     expect(result.current.agents[0]).toMatchObject({
+      status: 'success',
+      currentRunId: 'run-1',
+    });
+
+    unmount();
+    const reloaded = renderAgentsHook([latest]);
+
+    expect(reloaded.result.current.agents[0]).toMatchObject({
       status: 'running',
       currentRunId: 'run-2',
       assets: 12,
@@ -871,7 +894,7 @@ describe('classification status reconciliation', () => {
     });
   });
 
-  it('keeps the confirmed run when the parent repeats the targeted status list', async () => {
+  it('reconciles the confirmed run below the parent head', async () => {
     const fasterClock = pipeline('run-0', PipelineState.Success, 30, {
       timestamp: 120,
     });
@@ -905,6 +928,28 @@ describe('classification status reconciliation', () => {
       status: 'success',
       currentRunId: 'run-1',
       assets: 97,
+    });
+
+    const updated = pipeline('run-1', PipelineState.Failed, 98, {
+      timestamp: 90,
+      endDate: 110,
+    });
+    rerender({
+      pipelines: [
+        {
+          ...snapshot,
+          pipelineStatuses: [
+            ...(fasterClock.pipelineStatuses ?? []),
+            ...(updated.pipelineStatuses ?? []),
+          ],
+        },
+      ],
+    });
+
+    expect(result.current.agents[0]).toMatchObject({
+      status: 'failed',
+      currentRunId: 'run-1',
+      assets: 98,
     });
   });
 
