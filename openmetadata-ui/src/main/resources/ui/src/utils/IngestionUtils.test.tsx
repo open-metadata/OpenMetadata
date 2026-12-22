@@ -27,14 +27,12 @@ import {
 } from './IngestionConfigUtils';
 import {
   getErrorPlaceHolder,
-  getLogViewerStatusFromAgentStatus,
   getLogViewerStatusFromRunStatus,
 } from './IngestionUtils';
 
-it('uses the localized partial success label and warning tone for both log entry points', () => {
+it('uses the localized partial success label and warning tone for run logs', () => {
   const partialStatus = { label: 'label.partial-success', tone: 'warning' };
 
-  expect(getLogViewerStatusFromAgentStatus('partial')).toEqual(partialStatus);
   expect(getLogViewerStatusFromRunStatus('partial')).toEqual(partialStatus);
 });
 

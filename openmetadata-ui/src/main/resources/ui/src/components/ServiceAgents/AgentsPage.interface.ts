@@ -17,7 +17,6 @@ import { PipelineType } from '../../generated/entity/services/ingestionPipelines
 export type AgentStatus =
   | 'running'
   | 'success'
-  | 'partial'
   | 'failed'
   | 'stopped'
   | 'queued'

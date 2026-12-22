@@ -373,7 +373,7 @@ describe('classification status reconciliation', () => {
     expect(result.current.agents[0]).toMatchObject({
       assets: 100,
       errors: 2,
-      status: 'partial',
+      status: 'success',
     });
     expect(result.current.agents[1].status).toBe('running');
   });
@@ -434,7 +434,7 @@ describe('classification status reconciliation', () => {
       });
 
       expect(result.current.agents[0]).toMatchObject({
-        status: 'partial',
+        status: 'success',
         errors: 2,
       });
       expect(result.current.agents[1]).toMatchObject({
@@ -510,7 +510,7 @@ describe('classification status reconciliation', () => {
 
       expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(2);
       expect(result.current.agents[0]).toMatchObject({
-        status: 'partial',
+        status: 'success',
         assets: 97,
         recentRuns: [{ id: 'run-1', status: 'partial' }],
       });
@@ -700,7 +700,7 @@ describe('classification status reconciliation', () => {
       name: 'Renamed classification',
       enabled: false,
       currentRunId: 'run-1',
-      status: 'partial',
+      status: 'success',
       assets: 97,
       recentRuns: [
         { id: 'run-0', status: 'success' },
@@ -730,7 +730,7 @@ describe('classification status reconciliation', () => {
     });
 
     expect(result.current.agents[0]).toMatchObject({
-      status: 'partial',
+      status: 'success',
       assets: 97,
     });
 
@@ -808,7 +808,7 @@ describe('classification status reconciliation', () => {
     });
 
     expect(result.current.agents[0]).toMatchObject({
-      status: 'partial',
+      status: 'success',
       currentRunId: 'run-1',
     });
 
@@ -861,7 +861,7 @@ describe('classification status reconciliation', () => {
     });
 
     expect(result.current.agents[0]).toMatchObject({
-      status: 'partial',
+      status: 'success',
       currentRunId: 'run-1',
       assets: 97,
     });
@@ -894,7 +894,7 @@ describe('classification status reconciliation', () => {
     });
 
     expect(result.current.agents[0]).toMatchObject({
-      status: 'partial',
+      status: 'success',
       currentRunId: 'run-1',
       assets: 97,
     });
@@ -902,7 +902,7 @@ describe('classification status reconciliation', () => {
     rerender({ pipelines: [snapshot] });
 
     expect(result.current.agents[0]).toMatchObject({
-      status: 'partial',
+      status: 'success',
       currentRunId: 'run-1',
       assets: 97,
     });
@@ -922,7 +922,7 @@ describe('classification status reconciliation', () => {
     });
 
     expect(result.current.agents[0]).toMatchObject({
-      status: 'partial',
+      status: 'success',
       currentRunId: 'run-1',
       assets: 97,
     });
@@ -958,7 +958,7 @@ describe('classification status reconciliation', () => {
         assets: 100,
       });
       expect(result.current.agents[0]).toMatchObject({
-        status: 'partial',
+        status: 'success',
         currentRunId: 'run-1',
         assets: 97,
       });
@@ -979,7 +979,7 @@ describe('classification status reconciliation', () => {
       });
 
       expect(result.current.agents[0]).toMatchObject({
-        status: 'partial',
+        status: 'success',
         assets: 97,
       });
 
@@ -999,7 +999,7 @@ describe('classification status reconciliation', () => {
       expect(mockGetIngestionPipelineByFqn).toHaveBeenCalledTimes(1);
       expect(result.current.agents[0]).toMatchObject({
         currentRunId: 'run-1',
-        status: 'partial',
+        status: 'success',
         assets: 97,
       });
     }
@@ -1164,7 +1164,7 @@ describe('classification status reconciliation', () => {
       });
 
       expect(result.current.agents[0]).toMatchObject({
-        status: 'partial',
+        status: 'success',
         currentRunId: 'run-1',
         assets: 100,
       });
@@ -1186,7 +1186,7 @@ describe('classification status reconciliation', () => {
       });
 
       expect(result.current.agents[0]).toMatchObject({
-        status: 'partial',
+        status: 'success',
         currentRunId: 'run-1',
         assets: 100,
       });

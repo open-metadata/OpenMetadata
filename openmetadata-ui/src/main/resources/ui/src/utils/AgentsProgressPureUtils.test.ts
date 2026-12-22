@@ -427,10 +427,10 @@ describe('database Auto Classification progress', () => {
     ).toBe('running');
     expect(
       applyProgressToAgent(
-        { ...agent, status: 'partial' },
+        { ...agent, status: 'failed' },
         buildUpdate({ updateType: ProgressUpdateType.PipelineComplete })
       ).status
-    ).toBe('partial');
+    ).toBe('failed');
   });
 
   it('clears errors and warnings when a fresh run resets the card', () => {

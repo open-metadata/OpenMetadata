@@ -334,23 +334,6 @@ const isDatabaseClassification = (
     ? pipeline.service.type === 'databaseService'
     : serviceCategory === ServiceCategory.DATABASE_SERVICES);
 
-const getPipelineUiStatus = (
-  latestStatus: PipelineStatus | undefined,
-  isDatabaseAutoClassification: boolean
-): UiAgentStatus => {
-  const pipelineState = latestStatus?.pipelineState;
-  if (
-    isDatabaseAutoClassification &&
-    pipelineState === PipelineState.PartialSuccess
-  ) {
-    return 'partial';
-  }
-
-  return pipelineState
-    ? toUiAgentStatus(getAgentStatusLabelFromStatus(pipelineState))
-    : 'none';
-};
-
 export const mapPipelineToAgent = (
   pipeline: IngestionPipeline,
   serviceCategory?: ServiceCategory
@@ -362,10 +345,9 @@ export const mapPipelineToAgent = (
   const agentType = getAgentTypeFromPipelineType(pipeline.pipelineType);
   const { unit, verb } = getAgentUnitVerb(pipeline.pipelineType);
   const latestStatus = pipeline.pipelineStatuses?.[0];
-  const uiStatus = getPipelineUiStatus(
-    latestStatus,
-    isDatabaseAutoClassification
-  );
+  const uiStatus = latestStatus?.pipelineState
+    ? toUiAgentStatus(getAgentStatusLabelFromStatus(latestStatus.pipelineState))
+    : 'none';
   const steps = latestStatus?.status ?? [];
   const tableProgress = getClassificationTable(
     steps,

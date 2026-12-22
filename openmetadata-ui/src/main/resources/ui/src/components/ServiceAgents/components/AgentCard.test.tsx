@@ -163,30 +163,6 @@ describe('AgentCard', () => {
       });
     });
 
-    it.each([
-      [true, 'run-agent-button'],
-      [false, 'deploy-agent-button'],
-    ])(
-      'offers Diagnose for partial classification when deployed is %s',
-      (deployed, startButton) => {
-        const agent: Agent = {
-          ...baseAgent,
-          deployed,
-          isDatabaseAutoClassification: true,
-          pipelineType: PipelineType.AutoClassification,
-          status: 'partial',
-        };
-        renderCard(agent, permissions);
-
-        expect(screen.getByTestId('logs-button')).toBeEnabled();
-        expect(screen.getByTestId(startButton)).toBeEnabled();
-
-        fireEvent.click(screen.getByTestId('diagnose-button'));
-
-        expect(mockOnRunDetails).toHaveBeenCalledWith(agent);
-      }
-    );
-
     it('should disable the action controls once the status call reports it unreachable', () => {
       mockAirflowStatus.mockReturnValue({
         isAirflowAvailable: false,

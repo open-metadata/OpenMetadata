@@ -922,7 +922,8 @@ describe('database Auto Classification recovery', () => {
       const agent = mapPipelineToAgent(pipeline(processed));
 
       expect(agent.assets).toBe(processed);
-      expect(agent.status).toBe('partial');
+      expect(agent.status).toBe('success');
+      expect(agent.recentRuns).toEqual([{ id: 'run-1', status: 'partial' }]);
 
       const run = mapPipelineStatusToRun(
         pipeline(processed).pipelineStatuses?.[0] ?? {},

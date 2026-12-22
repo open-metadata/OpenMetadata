@@ -199,7 +199,6 @@ const agentStatusToneMap: Record<AgentStatus, LogViewerStatusTone> = {
   failed: 'error',
   success: 'success',
   stopped: 'warning',
-  partial: 'warning',
   queued: 'muted',
   none: 'muted',
 };
@@ -228,10 +227,7 @@ export const getLogViewerStatusFromAgentStatus = (
   }
 
   const status: LogViewerModalProps['status'] = {
-    label:
-      agentStatus === 'partial'
-        ? t('label.partial-success')
-        : startCase(agentStatus),
+    label: startCase(agentStatus),
     tone: agentStatus ? agentStatusToneMap[agentStatus] : 'muted',
   };
 

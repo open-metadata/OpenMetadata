@@ -66,7 +66,7 @@ type LiveProgress = Pick<Agent, AgentFields> &
   };
 
 const isTerminalAgentStatus = (status: Agent['status']): boolean =>
-  ['success', 'partial', 'failed', 'stopped'].includes(status);
+  ['success', 'failed', 'stopped'].includes(status);
 
 const isSupersededRun = (
   agent: Agent,

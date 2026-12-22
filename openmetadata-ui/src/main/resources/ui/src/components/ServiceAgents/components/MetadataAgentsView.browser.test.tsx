@@ -158,7 +158,7 @@ describe('Auto Classification recovery reporting', suiteTimeout(90_000), () => {
       .toHaveTextContent('2');
   });
 
-  it('shows partial success and completed tables in the card and fetched history', async () => {
+  it('shows completed tables on the card and preserves partial success in fetched history', async () => {
     const input = pipeline(PipelineState.PartialSuccess, 100);
     const requested: URL[] = [];
     worker.use(
@@ -181,7 +181,10 @@ describe('Auto Classification recovery reporting', suiteTimeout(90_000), () => {
 
     await expect
       .element(page.getByTestId('pipeline-status'))
-      .toHaveTextContent('Partial Success');
+      .toHaveTextContent(/^Success$/);
+    await expect
+      .element(page.getByTestId('diagnose-button'))
+      .not.toBeInTheDocument();
     await expect.element(page.getByText('98', { exact: true })).toBeVisible();
 
     await page.getByTestId('view-run-history-button').click();

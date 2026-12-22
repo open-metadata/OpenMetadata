@@ -509,8 +509,7 @@ const AgentActionsBlock: FC<AgentActionsBlockProps> = ({
 
   return (
     <Box align="center" className="tw:shrink-0 tw:gap-2">
-      {(isFailed ||
-        (agent.isDatabaseAutoClassification && agent.status === 'partial')) && (
+      {isFailed && (
         <Button
           className="tw:font-semibold"
           color="primary"

@@ -47,7 +47,6 @@ const STAT_VALUE_CLASS: Record<string, string> = {
 interface AgentCounts {
   done: number;
   failed: number;
-  partial: number;
   // Stopped runs ended without finishing: not queued, and not holding the banner in progress.
   stopped: number;
   queued: number;
@@ -76,11 +75,10 @@ function getAgentCounts(
   const running = activeAgents.filter((a) => a.status === 'running').length;
   const done = activeAgents.filter((a) => a.status === 'success').length;
   const failed = activeAgents.filter((a) => a.status === 'failed').length;
-  const partial = activeAgents.filter((a) => a.status === 'partial').length;
   const stopped = activeAgents.filter((a) => a.status === 'stopped').length;
-  const queued = total - done - running - failed - partial - stopped;
+  const queued = total - done - running - failed - stopped;
 
-  return { done, failed, partial, queued, running, stopped, total };
+  return { done, failed, queued, running, stopped, total };
 }
 
 // Assets ingested reflects only the Metadata agent — other agents count
@@ -132,8 +130,7 @@ function getOverallPercent(activeAgents: Agent[], total: number): number {
 function isAllDone(counts: AgentCounts): boolean {
   return (
     counts.running === 0 &&
-    counts.done + counts.failed + counts.partial + counts.stopped ===
-      counts.total
+    counts.done + counts.failed + counts.stopped === counts.total
   );
 }
 
@@ -147,9 +144,8 @@ function getStoppedSuffix(stopped: number, t: TFunction): string {
 
 function getAttentionSuffix(counts: AgentCounts, t: TFunction): string {
   const stoppedSuffix = getStoppedSuffix(counts.stopped, t);
-  const attention = counts.failed + counts.partial;
-  if (attention > 0) {
-    return ` · ${attention} ${t('label.need-attention')}${stoppedSuffix}`;
+  if (counts.failed > 0) {
+    return ` · ${counts.failed} ${t('label.need-attention')}${stoppedSuffix}`;
   }
 
   return stoppedSuffix || ` · ${t('message.everything-healthy')}`;
@@ -168,17 +164,12 @@ function getSubtitle(
     });
   }
 
-  const partialSuffix =
-    counts.partial > 0
-      ? ` · ${counts.partial} ${t('label.partial-success-lowercase')}`
-      : '';
-
   return t('message.agents-deploy-progress', {
     done: counts.done,
     failedSuffix: `${getFailedSuffix(counts.failed, t)}${getStoppedSuffix(
       counts.stopped,
       t
-    )}${partialSuffix}`,
+    )}`,
     queued: counts.queued,
     running: counts.running,
   });
