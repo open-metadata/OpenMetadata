@@ -360,3 +360,55 @@ describe('Classification › Create', () => {
     expect(tableFlashed).toBe(false);
   });
 });
+
+describe('Classification › Load error', () => {
+  test('a classification that fails to load keeps the side panel, and going back clears the error', async () => {
+    const loaded: Classification = {
+      ...classification,
+      id: '00000000-0000-4000-8000-0000000000c6',
+      name: 'PwLoaded',
+      fullyQualifiedName: 'PwLoaded',
+      termCount: 0,
+    };
+    const missing: Classification = {
+      ...loaded,
+      id: '00000000-0000-4000-8000-0000000000c7',
+      name: 'PwMissing',
+      fullyQualifiedName: 'PwMissing',
+    };
+    const notFound = `classification instance for ${missing.name} not found`;
+    const navItem = (name: string) =>
+      page.getByTestId('side-panel-classification').filter({ hasText: name });
+    const loadError = page.getByTestId('no-data-placeholder');
+
+    worker.use(
+      http.get('/api/v1/classifications', () =>
+        HttpResponse.json({ data: [loaded, missing], paging: { total: 2 } })
+      ),
+      http.get('/api/v1/classifications/name/:name', ({ params }) =>
+        params.name === missing.name
+          ? HttpResponse.json({ code: 404, message: notFound }, { status: 404 })
+          : HttpResponse.json(loaded)
+      ),
+      http.get('/api/v1/tags', () => HttpResponse.json(EMPTY_LIST))
+    );
+
+    await renderApp(`/tags/${loaded.name}`);
+
+    await expect
+      .element(page.getByTestId('entity-header-name'))
+      .toHaveTextContent(loaded.name);
+
+    await userEvent.click(navItem(missing.name));
+
+    await expect.element(loadError).toHaveTextContent(notFound);
+    await expect.element(navItem(loaded.name)).toBeVisible();
+
+    globalThis.history.back();
+
+    await expect
+      .element(page.getByTestId('entity-header-name'))
+      .toHaveTextContent(loaded.name);
+    await expect.element(loadError).not.toBeInTheDocument();
+  });
+});

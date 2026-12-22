@@ -94,6 +94,7 @@ const TagsPage = () => {
     useState<Classification>();
   const [editTag, setEditTag] = useState<Tag>();
   const [error, setError] = useState<string>('');
+  const [classificationError, setClassificationError] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [isClassificationLoading, setIsClassificationLoading] =
     useState<boolean>(false);
@@ -188,6 +189,7 @@ const TagsPage = () => {
 
   const fetchCurrentClassification = async (fqn: string) => {
     setIsClassificationLoading(true);
+    setClassificationError('');
     try {
       const currentClassification = await getClassificationByName(fqn, {
         fields: tagClassBase.getClassificationFields(),
@@ -217,7 +219,7 @@ const TagsPage = () => {
         })
       );
       showErrorToast(errMsg);
-      setError(errMsg);
+      setClassificationError(errMsg);
       setCurrentClassification(undefined);
     } finally {
       setIsClassificationLoading(false);
@@ -863,15 +865,17 @@ const TagsPage = () => {
     </Box>
   );
 
+  const renderLoadError = (message: string) => (
+    <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
+      <NoDataPlaceholder data-testid="no-data-placeholder" title={message} />
+    </div>
+  );
+
   if (isLoading) {
     return <Loader />;
   }
   if (error) {
-    return (
-      <div className="tw:relative tw:h-full tw:w-full tw:min-h-60 tw:rounded-xl tw:bg-surface">
-        <NoDataPlaceholder data-testid="no-data-placeholder" title={error} />
-      </div>
-    );
+    return renderLoadError(error);
   }
 
   return (
@@ -896,6 +900,7 @@ const TagsPage = () => {
           secondPanel={{
             children: (
               <>
+                {classificationError && renderLoadError(classificationError)}
                 <ClassificationDetails
                   classificationPermissions={classificationPermissions}
                   currentClassification={currentClassification}
