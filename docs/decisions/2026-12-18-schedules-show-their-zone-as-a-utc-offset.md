@@ -3,11 +3,11 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-18 (initial)
 - **Deciders:** Sweta Agarwalla
-- **Guard:** `DateTimeUtils.test.ts` (`getUtcOffsetLabel`, `withScheduleTimezone`,
+- **Guard:** `DateTimeUtils.test.ts` (`getUtcOffsetLabel`, `getScheduleZoneLabel`, `withScheduleTimezone`,
   `getScheduleDescriptionTexts`), `AppSchedule.test.tsx` (stored zone and UTC default),
   `ScheduleInterval.test.tsx` (no picker), `ScheduleIntervalStep.test.tsx` (a new pipeline sends
   no zone, an edited one resends its own), `AppScheduleEdit.test.tsx`, `AppInstall.test.tsx`,
-  `SearchIndexApplication.browser.test.tsx`
+  `CronExpressionBuilder.test.tsx`, `SearchIndexApplication.browser.test.tsx`
 - **Related:** ADR:2026-10-27-schedules-carry-an-iana-timezone (what is stored; its UI picker and
   browser-zone default are superseded here), open-metadata/OpenMetadata#38836
 
@@ -28,10 +28,15 @@ choosing it. How a deployment chooses its scheduling zone is a separate decision
 
 ## Decision
 
-- **Every schedule description ends with its zone as a UTC offset**, `At 12:00 AM (UTC+05:30)`,
-  written by `withScheduleTimezone(text, zone)`, which uses `getUtcOffsetLabel(zone)`. This applies
-  to the shared schedule text (ingestion list, agent cards), the `ScheduleInterval` preview, the app
-  Schedule tab's Schedule Interval line, and the app, ingestion pipeline and test suite hover cards.
+- **Every schedule description ends with the zone it runs in**, written by
+  `withScheduleTimezone(text, zone)`: plain `UTC` when the zone's offset today is zero,
+  `At 12:00 AM (UTC)`, and otherwise the offset, `At 12:00 AM (UTC+05:30)`
+  (`getScheduleZoneLabel`). `UTC+00:00` reads as noise next to a schedule; run times keep
+  `getUtcOffsetLabel`'s full offset. This applies to the shared schedule text (ingestion list,
+  agent cards), the `ScheduleInterval` preview, the app Schedule tab's Schedule Interval line, the
+  app, ingestion pipeline and test suite hover cards, and the governance workflow builder's
+  scheduled-trigger caption, which always reads `UTC`: a periodic trigger runs in the server zone,
+  and the server rejects a stored zone whose rules differ.
 - The offset is the zone's offset **now**. A zone with daylight saving shows the offset in force
   today; the stored value stays the IANA id, so the schedule itself still follows the zone's rules.
 - A zone Luxon cannot read is shown as written rather than dropped.
@@ -50,7 +55,10 @@ choosing it. How a deployment chooses its scheduling zone is a separate decision
 
 ## Consequences
 
-- A schedule and its run times read in the same notation.
+- A schedule and its run times read in the same notation, except that a schedule in UTC says plain
+  `UTC`. A run time is shown in the viewer's zone, so a schedule in UTC and its runs can show two
+  different zones side by side; both are labelled.
+- Two zones at offset zero today (UTC, and London in winter) both read `UTC`.
 - Two zones with the same offset today look the same, and with no picker the IANA id is no longer
   shown anywhere in the UI.
 - A schedule created in the UI before this change keeps the browser zone it was given, and nothing
