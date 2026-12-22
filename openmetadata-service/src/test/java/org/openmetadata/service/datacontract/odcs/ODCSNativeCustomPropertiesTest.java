@@ -102,6 +102,19 @@ class ODCSNativeCustomPropertiesTest {
   }
 
   @Test
+  void bindingTheSameNativeValueAgainRecordsItsOwnershipOnce() throws Exception {
+    DataContract contract = imported();
+    Map<String, Object> extension = Map.of("costCenter", "edited");
+    JsonNode once =
+        ODCSPreservedFields.bindNativeCustomProperties(
+            contract.getOdcsPreservedFields(), extension);
+
+    JsonNode twice = ODCSPreservedFields.bindNativeCustomProperties(once, extension);
+
+    assertEquals(once, twice);
+  }
+
+  @Test
   void mergesKeepOwnershipUnlessThatSourceCollectionIsReimported() throws Exception {
     DataContract original = imported();
     handler().apply(original, JSON.readTree(SOURCE), new ODCSImportIssues());
