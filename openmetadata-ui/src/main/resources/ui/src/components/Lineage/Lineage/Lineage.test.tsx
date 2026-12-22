@@ -26,6 +26,7 @@ import {
   getLineageDataByFQN,
   updateLineageEdge,
 } from '../../../rest/lineageAPI';
+import { showErrorToast } from '../../../utils/ToastUtils';
 import { Lineage } from './Lineage';
 import { useLineageHandlers } from './LineageHandlersContext';
 
@@ -100,6 +101,11 @@ const LineageWriteTrigger = () => {
     </>
   );
 };
+
+jest.mock('../../../utils/ToastUtils', () => ({
+  showErrorToast: jest.fn(),
+  showSuccessToast: jest.fn(),
+}));
 
 jest.mock('../../../rest/lineageAPI', () => ({
   getDataQualityLineage: jest.fn(),
@@ -375,7 +381,7 @@ describe('Lineage', () => {
 
       fireEvent.click(screen.getByTestId('trigger-edge-save'));
 
-      await waitFor(() => expect(updateLineageEdge).toHaveBeenCalled());
+      await waitFor(() => expect(showErrorToast).toHaveBeenCalled());
 
       expect(isCachedGraphInvalidated()).toBe(false);
     });
