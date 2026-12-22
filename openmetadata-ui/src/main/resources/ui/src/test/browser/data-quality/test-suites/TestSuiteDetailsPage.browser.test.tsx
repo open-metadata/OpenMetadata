@@ -498,12 +498,26 @@ describe('Bundle suite details (AI mode)', () => {
 
       await expect.element(tabList, { timeout: scaled(60_000) }).toBeVisible();
 
+      // Hit-testing alone cannot see a scrim the tabs paint through (or a transparent one), so
+      // compare the tab strip's rendered pixels before and after the modal opens.
+      const beforeModal = await page.screenshot({
+        element: tabList,
+        save: false,
+      });
+
       await userEvent.click(page.getByTestId('manage-button'));
       await userEvent.click(page.getByRole('menuitem', { name: /Rename/ }));
 
       const dialog = page.getByTestId('entity-name-modal');
 
       await expect.element(dialog.getByText('Edit Display Name')).toBeVisible();
+
+      const afterModal = await page.screenshot({
+        element: tabList,
+        save: false,
+      });
+
+      expect(afterModal).not.toBe(beforeModal);
 
       const tabs = tabList.element().getBoundingClientRect();
       const hit = document.elementFromPoint(

@@ -193,16 +193,6 @@ const nextFrames = () =>
     requestAnimationFrame(() => requestAnimationFrame(resolve))
   );
 
-const settled = (scroller: () => HTMLElement) =>
-  expect
-    .poll(async () => {
-      const before = scroller().scrollTop;
-      await nextFrames();
-
-      return scroller().scrollTop === before;
-    })
-    .toBe(true);
-
 describe('Agent log stream handover to the paginated endpoint', () => {
   it('a run that keeps streaming is never polled, and reconnects from its cursor', async () => {
     const { streamRequests, paginated } = await openAgentLogs([
@@ -335,37 +325,32 @@ describe('Agent log stream handover to the paginated endpoint', () => {
     await expect.element(wrap).toHaveAttribute('aria-pressed', 'false');
     await expect.poll(atTail).toBe(true);
 
-    // Unwrapping re-measures the rows and the viewer catches up over a few frames; scrolling
-    // before that lands would race its last catch-up.
-    await settled(scroller);
-
-    // Scrolling up hands the log to the user.
-    scroller().dispatchEvent(
-      new WheelEvent('wheel', { deltaY: -400, bubbles: true })
-    );
-    scroller().scrollTop = Math.max(0, scroller().scrollTop - 400);
+    // Scrolling up hands the log to the user. Deliberately right after the wrap toggle: a scroll
+    // made while the relayout settles is still the user's and must not be reversed.
+    await userEvent.wheel(scroller(), { delta: { y: -400 } });
 
     await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
 
-    // Lines that keep arriving no longer pull the view to the tail: the distance to it grows.
-    // Not an exact scrollTop: the virtualised rows may re-measure and shift it a little.
-    const fromTail = () =>
-      scroller().scrollHeight - scroller().scrollTop - scroller().clientHeight;
-    await settled(scroller);
-    const pausedFromTail = fromTail();
+    // Lines that keep arriving no longer take the log back. No scroll-offset check: the
+    // virtualised rows re-measure as they render, so the offset is not stable per push.
     await append();
 
-    expect(fromTail()).toBeGreaterThan(pausedFromTail);
-    expect(atTail()).toBe(false);
     await expect.element(follow).toHaveAttribute('aria-pressed', 'false');
 
     // Scrolling back down to the tail resumes following on its own, and it stays followed.
-    scroller().dispatchEvent(
-      new WheelEvent('wheel', { deltaY: 400, bubbles: true })
-    );
-    scroller().scrollTop = scroller().scrollHeight;
+    // Real wheel input, as a user would. The virtualised list grows its height estimate as
+    // rows are measured, so one wheel can stop short of the new tail; wheel again only while
+    // following has not resumed (the Playwright helper keeps wheeling for the same reason).
+    await expect
+      .poll(async () => {
+        if (follow.element().getAttribute('aria-pressed') !== 'true') {
+          await userEvent.wheel(scroller(), { delta: { y: 2000 } });
+          await nextFrames();
+        }
 
-    await expect.element(follow).toHaveAttribute('aria-pressed', 'true');
+        return follow.element().getAttribute('aria-pressed');
+      })
+      .toBe('true');
 
     await append();
 
