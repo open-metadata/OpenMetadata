@@ -62,7 +62,9 @@ public class PromptTemplateRepository extends AIApplicationConsumerRepository<Pr
 
   @Override
   public void prepare(PromptTemplate promptTemplate, boolean update) {
-    // Validation can be added here if needed
+    if (!update) {
+      requireVisibleName(promptTemplate);
+    }
   }
 
   @Override
@@ -113,6 +115,7 @@ public class PromptTemplateRepository extends AIApplicationConsumerRepository<Pr
 
     @Override
     public void entitySpecificUpdate(boolean consolidatingChanges) {
+      returnChangedDefinitionToDraft();
       compareAndUpdate(
           "parentTemplate",
           () ->
@@ -144,6 +147,15 @@ public class PromptTemplateRepository extends AIApplicationConsumerRepository<Pr
           () ->
               recordChange(
                   "templateVersion", original.getTemplateVersion(), updated.getTemplateVersion()));
+    }
+
+    private void returnChangedDefinitionToDraft() {
+      if (!isApprovedChange()
+          && RegistryDefinition.outdatesApproval(entityType, original, updated)) {
+        updated.setEntityStatus(EntityStatus.DRAFT);
+        trackOwnStageMove();
+        recordChange(Entity.FIELD_ENTITY_STATUS, EntityStatus.APPROVED, EntityStatus.DRAFT);
+      }
     }
   }
 }

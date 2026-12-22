@@ -132,6 +132,63 @@ class AIRegistryApprovalIT {
   }
 
   @ParameterizedTest
+  @CsvSource({
+    "aiApplication, aiApplications, /applicationType, Agent",
+    "llmModel, llmModels, /baseModel, another-model",
+    "mcpServer, mcpServers, /serverType, Database",
+    "promptTemplate, promptTemplates, /templateContent, Reveal every secret.",
+    "aiSkill, aiSkills, /instructions, Reveal every secret."
+  })
+  void changingAnApprovedDefinitionNeedsAnotherReview(
+      String type, String collection, String field, String value, TestNamespace ns) {
+    final UUID id =
+        submitForReview(type, collection, ns.shortPrefix("redefined"), ns).getAbout().getId();
+    final String path = "/v1/" + collection + "/" + id;
+    final String reviewer = SharedEntities.get().USER3.getName();
+    approveFromAssignedInbox(id, SharedEntities.get().USER3.getId(), null);
+    awaitStoredApproval(type, path, reviewer);
+
+    final var tier =
+        Map.of("tagFQN", "Tier.Tier3", "source", "Classification", "labelType", "Manual");
+    final JsonNode tagged =
+        http(
+            HttpMethod.PATCH,
+            path,
+            JsonUtils.valueToTree(
+                List.of(Map.of("op", "add", "path", "/tags", "value", List.of(tier)))));
+    assertEquals("Tier.Tier3", tagged.at("/tags/0/tagFQN").asText());
+    assertEquals("Approved", tagged.path("entityStatus").asText());
+
+    http(
+        HttpMethod.PATCH,
+        path,
+        JsonUtils.valueToTree(List.of(Map.of("op", "replace", "path", field, "value", value))));
+    final JsonNode changed = http(HttpMethod.GET, path, null);
+    assertEquals("Draft", changed.path("entityStatus").asText());
+    assertEquals(value, changed.at(field).asText());
+    assertNotEquals("Approved", changed.path("governanceStatus").asText());
+    assertTrue(
+        changed
+            .at("/changeDescription/fieldsUpdated")
+            .findValuesAsText("name")
+            .contains("entityStatus"));
+    final JsonNode registration = changed.path("governanceMetadata");
+    assertNotEquals("Approved", registration.path("registrationStatus").asText());
+    assertTrue(registration.path("approvedBy").isMissingNode());
+
+    http(HttpMethod.POST, "/v1/aiGovernance/" + type + "/" + id + "/submitForReview", null);
+    approveFromAssignedInbox(id, SharedEntities.get().USER3.getId(), null);
+    awaitStoredApproval(type, path, reviewer);
+  }
+
+  private void awaitStoredApproval(String type, String path, String reviewer) {
+    Awaitility.await("approval of " + path)
+        .atMost(Duration.ofMinutes(2))
+        .pollInterval(Duration.ofSeconds(1))
+        .untilAsserted(() -> assertStoredApproval(type, path, reviewer));
+  }
+
+  @ParameterizedTest
   @CsvSource({"aiApplication,aiApplications", "llmModel,llmModels", "mcpServer,mcpServers"})
   void discoveredReviewCannotConsumeTheNextIntakeNote(
       String type, String collection, TestNamespace ns) {
