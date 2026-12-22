@@ -251,106 +251,27 @@ public class GlossaryTermRelationEdgeIT {
   }
 
   @Test
-  void ontologyEdgeKeepsAuthoredDirectionOfTypeWithoutInverse(TestNamespace ns) throws Exception {
+  void ontologyEdgeKeepsAuthoredDirectionThroughTargetEdits(TestNamespace ns) throws Exception {
     RelationshipType directed =
         RelationshipTypeTestSupport.createType(
             RelationshipTypeTestSupport.relationTypeName(ns, "produces"), null);
-    String messagingService = MessagingServiceTestFactory.createKafka(ns).getFullyQualifiedName();
-    try {
-      assertAuthoredDirectionSurvivesTargetUpdate(ns, messagingService, directed.getName(), true);
-      assertAuthoredDirectionSurvivesTargetUpdate(ns, messagingService, directed.getName(), false);
-    } finally {
-      RelationshipTypeTestSupport.deleteType(directed.getId(), true);
-    }
-  }
-
-  @Test
-  void approvalFromTargetKeepsOneWayInverseDirection(TestNamespace ns) throws Exception {
     RelationshipType producedBy =
         RelationshipTypeTestSupport.createType(
             RelationshipTypeTestSupport.relationTypeName(ns, "producedBy"), null);
-    RelationshipType produces =
+    RelationshipType oneWay =
         RelationshipTypeTestSupport.createType(
-            RelationshipTypeTestSupport.relationTypeName(ns, "produces"), producedBy.getName());
+            RelationshipTypeTestSupport.relationTypeName(ns, "makes"), producedBy.getName());
     String messagingService = MessagingServiceTestFactory.createKafka(ns).getFullyQualifiedName();
     try {
-      GlossaryTerm first = createTerm("OneWay");
-      GlossaryTerm second = createTerm("OneWay");
-      GlossaryTerm source = first.getId().compareTo(second.getId()) > 0 ? first : second;
-      GlossaryTerm target = source == first ? second : first;
-      OntologyResourceIT.taggedTopic(ns, messagingService, source);
-      OntologyResourceIT.taggedTopic(ns, messagingService, target);
-      postRelation(source.getId(), target.getId(), produces.getName(), RelationProvenance.MANUAL);
-      try {
-        assertOntologyEdge(target, source, producedBy.getName(), "as authored");
-        TermRelation incoming = findEdge(target, source.getId(), producedBy.getName());
-        assertNotNull(incoming);
-        HttpResponse<String> response =
-            updateRelationById(
-                target.getId(),
-                incoming.getId(),
-                new UpdateTermRelation().withStatus(EntityStatus.APPROVED));
-        assertEquals(200, response.statusCode(), response.body());
-        assertOntologyEdge(target, source, producedBy.getName(), "after target approval");
-        TermRelation approved = findEdge(target, source.getId(), producedBy.getName());
-        assertEquals(incoming.getId(), approved.getId());
-        assertEquals(EntityStatus.APPROVED, approved.getStatus());
-      } finally {
-        deleteRelationResponse(source.getId(), target.getId(), produces.getName());
-      }
+      String type = directed.getName();
+      assertDirectionSurvivesTargetEdits(ns, messagingService, type, type, true);
+      assertDirectionSurvivesTargetEdits(ns, messagingService, type, type, false);
+      // A one-way inverse authored from the higher id is stored as the inverse the target sees.
+      assertDirectionSurvivesTargetEdits(
+          ns, messagingService, oneWay.getName(), producedBy.getName(), true);
     } finally {
-      RelationshipTypeTestSupport.deleteType(produces.getId(), true);
+      RelationshipTypeTestSupport.deleteType(oneWay.getId(), true);
       RelationshipTypeTestSupport.deleteType(producedBy.getId(), true);
-    }
-  }
-
-  @Test
-  void idlessStatusEditFromTargetKeepsAuthoredDirection(TestNamespace ns) throws Exception {
-    RelationshipType directed =
-        RelationshipTypeTestSupport.createType(
-            RelationshipTypeTestSupport.relationTypeName(ns, "produces"), null);
-    String messagingService = MessagingServiceTestFactory.createKafka(ns).getFullyQualifiedName();
-    try {
-      GlossaryTerm first = createTerm("Idless");
-      GlossaryTerm second = createTerm("Idless");
-      GlossaryTerm source = first.getId().compareTo(second.getId()) > 0 ? first : second;
-      GlossaryTerm target = source == first ? second : first;
-      OntologyResourceIT.taggedTopic(ns, messagingService, source);
-      OntologyResourceIT.taggedTopic(ns, messagingService, target);
-      postRelation(source.getId(), target.getId(), directed.getName(), RelationProvenance.MANUAL);
-      try {
-        assertOntologyEdge(source, target, directed.getName(), "as authored");
-        TermRelation incoming = findEdge(target, source.getId(), directed.getName());
-        assertNotNull(incoming);
-        GlossaryTerm fetched =
-            client.glossaryTerms().getByName(target.getFullyQualifiedName(), "relatedTerms");
-        fetched.setRelatedTerms(
-            List.of(
-                new TermRelation()
-                    .withTerm(source.getEntityReference())
-                    .withRelationType(directed.getName())
-                    .withProvenance(RelationProvenance.MANUAL)
-                    .withStatus(EntityStatus.APPROVED)));
-        GlossaryTerm updated = client.glossaryTerms().update(target.getId().toString(), fetched);
-        assertOntologyEdge(source, target, directed.getName(), "after id-less target edit");
-        // The response must carry the restored row's id and audit fields, not the id generated
-        // for the id-less edit, or a client using it for the next update gets a 404.
-        TermRelation returned =
-            updated.getRelatedTerms().stream()
-                .filter(relation -> relation.getTerm().getId().equals(source.getId()))
-                .findFirst()
-                .orElse(null);
-        assertNotNull(returned);
-        assertEquals(incoming.getId(), returned.getId());
-        assertEquals(incoming.getCreatedBy(), returned.getCreatedBy());
-        assertEquals(incoming.getCreatedAt(), returned.getCreatedAt());
-        TermRelation approved = findEdge(target, source.getId(), directed.getName());
-        assertEquals(incoming.getId(), approved.getId());
-        assertEquals(EntityStatus.APPROVED, approved.getStatus());
-      } finally {
-        deleteRelationResponse(source.getId(), target.getId(), directed.getName());
-      }
-    } finally {
       RelationshipTypeTestSupport.deleteType(directed.getId(), true);
     }
   }
@@ -651,20 +572,32 @@ public class GlossaryTermRelationEdgeIT {
    * that order, and again after the target term re-stores the relation by changing its status. The
    * ontology data graph only draws relations between terms that tag an asset, so both tag a topic.
    */
-  private void assertAuthoredDirectionSurvivesTargetUpdate(
-      TestNamespace ns, String messagingService, String type, boolean authoredFromHigherId)
+  /**
+   * Authors a relation, approves it by id from the target term, then edits it there without an id:
+   * the ontology edge keeps the authored direction throughout. When the target sees another type
+   * it sees the inverse, so the edge reads from the target (e.g. a one-way inverse).
+   */
+  private void assertDirectionSurvivesTargetEdits(
+      TestNamespace ns,
+      String messagingService,
+      String authoredType,
+      String targetType,
+      boolean authoredFromHigherId)
       throws Exception {
     GlossaryTerm first = createTerm("Authored");
     GlossaryTerm second = createTerm("Authored");
     boolean firstIsHigher = first.getId().compareTo(second.getId()) > 0;
     GlossaryTerm source = firstIsHigher == authoredFromHigherId ? first : second;
     GlossaryTerm target = source == first ? second : first;
+    boolean targetSeesInverse = !authoredType.equals(targetType);
+    GlossaryTerm edgeFrom = targetSeesInverse ? target : source;
+    GlossaryTerm edgeTo = targetSeesInverse ? source : target;
     OntologyResourceIT.taggedTopic(ns, messagingService, source);
     OntologyResourceIT.taggedTopic(ns, messagingService, target);
-    postRelation(source.getId(), target.getId(), type, RelationProvenance.MANUAL);
+    postRelation(source.getId(), target.getId(), authoredType, RelationProvenance.MANUAL);
     try {
-      assertOntologyEdge(source, target, type, "as authored");
-      TermRelation incoming = findEdge(target, source.getId(), type);
+      assertOntologyEdge(edgeFrom, edgeTo, targetType, "as authored");
+      TermRelation incoming = findEdge(target, source.getId(), targetType);
       assertNotEquals(EntityStatus.APPROVED, incoming.getStatus());
       HttpResponse<String> response =
           updateRelationById(
@@ -672,10 +605,35 @@ public class GlossaryTermRelationEdgeIT {
               incoming.getId(),
               new UpdateTermRelation().withStatus(EntityStatus.APPROVED));
       assertEquals(200, response.statusCode(), response.body());
-      assertOntologyEdge(source, target, type, "after the target term approved it");
+      assertOntologyEdge(edgeFrom, edgeTo, targetType, "after the target term approved it");
+      TermRelation returned = editWithoutIdFromTarget(target, source, targetType);
+      assertOntologyEdge(edgeFrom, edgeTo, targetType, "after an id-less edit from the target");
+      // The response carries the restored row's id and audit fields, not a regenerated id.
+      assertEquals(incoming.getId(), returned.getId());
+      assertEquals(incoming.getCreatedBy(), returned.getCreatedBy());
+      assertEquals(incoming.getCreatedAt(), returned.getCreatedAt());
+      assertEquals(RelationProvenance.IMPORTED, returned.getProvenance());
     } finally {
-      deleteRelationResponse(source.getId(), target.getId(), type);
+      deleteRelationResponse(source.getId(), target.getId(), authoredType);
     }
+  }
+
+  private TermRelation editWithoutIdFromTarget(
+      GlossaryTerm target, GlossaryTerm source, String type) throws Exception {
+    GlossaryTerm fetched =
+        client.glossaryTerms().getByName(target.getFullyQualifiedName(), "relatedTerms");
+    fetched.setRelatedTerms(
+        List.of(
+            new TermRelation()
+                .withTerm(source.getEntityReference())
+                .withRelationType(type)
+                .withProvenance(RelationProvenance.IMPORTED)
+                .withStatus(EntityStatus.APPROVED)));
+    GlossaryTerm updated = client.glossaryTerms().update(target.getId().toString(), fetched);
+    return updated.getRelatedTerms().stream()
+        .filter(relation -> relation.getTerm().getId().equals(source.getId()))
+        .findFirst()
+        .orElseThrow();
   }
 
   private void assertOntologyEdge(

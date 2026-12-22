@@ -4,9 +4,7 @@
 - **Revisions:** v1 2026-12-21 (initial)
 - **Deciders:** Ontology / Governance
 - **Guard:** `GlossaryTermRepositoryOntologyTest`, `TermRelationMetadataCodecTest`,
-  `GlossaryTermRelationEdgeIT#ontologyEdgeKeepsAuthoredDirectionOfTypeWithoutInverse`,
-  `#approvalFromTargetKeepsOneWayInverseDirection`,
-  `#idlessStatusEditFromTargetKeepsAuthoredDirection`
+  `GlossaryTermRelationEdgeIT#ontologyEdgeKeepsAuthoredDirectionThroughTargetEdits`
 - **Related:** #40842, #40843, ADR:2026-11-19-relationship-type-references-carry-their-name
 
 ## Context
