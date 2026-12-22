@@ -85,6 +85,8 @@ import org.openmetadata.service.Entity;
 public class RdfResourceIT {
 
   private static final String TABLE_RDF_TYPE = "dcat:Dataset";
+  // The projection writes asynchronously; RdfTestUtils waits as long for an entity to appear.
+  private static final Duration PROJECTION_TIMEOUT = Duration.ofSeconds(30);
   private static final String BASE_URI = "https://open-metadata.org/";
   private static final String OM_NS = BASE_URI + "ontology/";
   private static final String POLICY_FILTER_STATUS = "Knowledge Graph Policy Filter";
@@ -198,8 +200,8 @@ public class RdfResourceIT {
     Tables.delete(
         table.getId().toString(), java.util.Map.of("hardDelete", "true", "recursive", "true"));
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(10))
+    Awaitility.await("table " + table.getId() + " gone from the graph after its hard delete")
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(() -> RdfTestUtils.verifyEntityNotInRdf(table.getFullyQualifiedName()));
   }
@@ -219,8 +221,8 @@ public class RdfResourceIT {
 
     RdfTestUtils.verifyEntityInRdf(database, "dcat:Catalog");
     // The projection writes asynchronously, and these two checks do not wait on their own.
-    Awaitility.await("the database's service and owner edges")
-        .atMost(Duration.ofSeconds(30))
+    Awaitility.await("service and owner edges of database " + database.getId())
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(
             () -> {
@@ -301,8 +303,8 @@ public class RdfResourceIT {
     Table updated = Tables.update(table.getId().toString(), table);
     assertNotNull(updated);
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(10))
+    Awaitility.await("table " + updated.getId() + " updated in the graph")
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(() -> RdfTestUtils.verifyEntityUpdatedInRdf(updated));
   }
@@ -332,8 +334,8 @@ public class RdfResourceIT {
     String idColumnFqn = table.getFullyQualifiedName() + ".id";
     String emailColumnFqn = table.getFullyQualifiedName() + ".email";
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(15))
+    Awaitility.await("columns of table " + table.getId() + " typed as om:Column")
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(
             () -> {
@@ -365,8 +367,8 @@ public class RdfResourceIT {
     String emailFqn = table.getFullyQualifiedName() + ".email";
     String countryFqn = table.getFullyQualifiedName() + ".country";
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(15))
+    Awaitility.await("column properties of table " + table.getId())
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(
             () -> {
@@ -424,8 +426,8 @@ public class RdfResourceIT {
 
     String orderCustomerIdFqn = ordersTable.getFullyQualifiedName() + ".customer_id";
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(15))
+    Awaitility.await("foreign key of table " + ordersTable.getId())
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofMillis(500))
         .untilAsserted(
             () -> {
@@ -651,8 +653,8 @@ public class RdfResourceIT {
             .POST(HttpRequest.BodyPublishers.noBody())
             .build();
 
-    Awaitility.await()
-        .atMost(Duration.ofSeconds(15))
+    Awaitility.await("SHACL report for table " + table.getId())
+        .atMost(PROJECTION_TIMEOUT)
         .pollInterval(Duration.ofSeconds(1))
         .untilAsserted(
             () -> {
