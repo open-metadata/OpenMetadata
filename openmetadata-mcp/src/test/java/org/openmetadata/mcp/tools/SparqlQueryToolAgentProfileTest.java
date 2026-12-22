@@ -128,9 +128,24 @@ class SparqlQueryToolAgentProfileTest {
     final SparqlQueryTool.Result result = run(repository, Map.of("query", SELECT_ALL));
 
     assertEquals("UNKNOWN", result.completeness().status());
-    assertEquals("ACCESS_FILTER_INEXACT", result.completeness().reason());
+    assertNull(result.completeness().reason());
+    assertEquals(Boolean.FALSE, result.completeness().accessFilterExact());
     assertEquals(RdfMcpTool.ACCESS_FILTER_INEXACT_WARNING, result.warning());
-    assertTrue(result.body().contains("\"ACCESS_FILTER_INEXACT\""));
+    assertTrue(result.body().contains("\"accessFilterExact\""));
+  }
+
+  @Test
+  void aCutSelectUnderAnInexactAccessFilterReportsBoth() throws IOException {
+    final RdfRepository repository = enabledRepository();
+    when(repository.readAssertedSparqlQuery(anyString(), eq(JSON), any(AccessScope.class)))
+        .thenReturn(new SparqlReadResult(rows(1_001), false));
+
+    final SparqlQueryTool.Result result = run(repository, Map.of("query", SELECT_ALL));
+
+    assertEquals("TRUNCATED", result.completeness().status());
+    assertEquals("SERVER_ROW_LIMIT", result.completeness().reason());
+    assertEquals(Boolean.FALSE, result.completeness().accessFilterExact());
+    assertEquals(RdfMcpTool.ACCESS_FILTER_INEXACT_WARNING, result.warning());
   }
 
   @Test
@@ -140,6 +155,7 @@ class SparqlQueryToolAgentProfileTest {
     final SparqlQueryTool.Result result = run(repository, Map.of("query", SELECT_ALL));
 
     assertEquals("COMPLETE", result.completeness().status());
+    assertNull(result.completeness().accessFilterExact());
     assertNull(result.warning());
   }
 

@@ -112,7 +112,7 @@ public final class AgentSparqlService {
         executionGuard.execute(
             effectiveUser,
             ImpersonationContext.propagateResult(
-                () -> sparqlService.selectJsonWithoutInference(plan.executableSparql(), scope)));
+                () -> sparqlService.readJsonWithoutInference(plan.executableSparql(), scope)));
     final AgentSparqlResponse response = resultMapper.toResponse(read, plan);
     requireReadyProjection(scope);
     return new AgentSparqlResult(

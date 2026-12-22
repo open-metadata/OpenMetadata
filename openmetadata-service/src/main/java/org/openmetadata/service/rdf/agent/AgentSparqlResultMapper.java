@@ -32,7 +32,8 @@ import org.openmetadata.service.rdf.storage.SparqlReadResult;
  * Turns a backend SPARQL JSON result into the typed agent response. Completeness is judged against
  * the submitted query: an explicit LIMIT is honored as-is, while a server-limited query executed
  * one row past the limit so an extra row proves truncation. A read whose access filter was not
- * exact may lack rows the caller can see, so its completeness is unknown whatever the row count
+ * exact may lack rows the caller can see: it is flagged, and is unknown unless the server limit cut
+ * it
  * (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows).
  */
 final class AgentSparqlResultMapper {
@@ -74,29 +75,19 @@ final class AgentSparqlResultMapper {
 
   private static AgentSparqlCompleteness completeness(
       final boolean truncated, final boolean accessExact) {
-    final AgentSparqlCompleteness completeness;
-    if (!accessExact) {
-      completeness =
-          completeness(
-              AgentSparqlCompletenessStatus.UNKNOWN,
-              AgentSparqlCompletenessReason.ACCESS_FILTER_INEXACT);
-    } else if (truncated) {
-      completeness =
-          completeness(
-              AgentSparqlCompletenessStatus.TRUNCATED,
-              AgentSparqlCompletenessReason.SERVER_ROW_LIMIT);
+    final AgentSparqlCompletenessStatus status;
+    if (truncated) {
+      status = AgentSparqlCompletenessStatus.TRUNCATED;
+    } else if (accessExact) {
+      status = AgentSparqlCompletenessStatus.COMPLETE;
     } else {
-      completeness = completeness(AgentSparqlCompletenessStatus.COMPLETE, null);
+      status = AgentSparqlCompletenessStatus.UNKNOWN;
     }
-    return completeness;
-  }
-
-  private static AgentSparqlCompleteness completeness(
-      final AgentSparqlCompletenessStatus status, final AgentSparqlCompletenessReason reason) {
     return new AgentSparqlCompleteness()
         .withStatus(status)
         .withRelativeTo(AgentSparqlCompletenessBasis.SUBMITTED_QUERY)
-        .withReason(reason);
+        .withReason(truncated ? AgentSparqlCompletenessReason.SERVER_ROW_LIMIT : null)
+        .withAccessFilterExact(accessExact ? null : Boolean.FALSE);
   }
 
   private static AgentSparqlException unreadableResult(final Throwable cause) {

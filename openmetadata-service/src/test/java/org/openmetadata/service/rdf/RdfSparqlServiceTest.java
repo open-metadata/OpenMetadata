@@ -16,7 +16,6 @@ package org.openmetadata.service.rdf;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -55,8 +54,6 @@ class RdfSparqlServiceTest {
             .withStorageType(RdfConfiguration.StorageType.FUSEKI)
             .withMaterializedInferenceEnabled(true);
     var storage = mock(RdfStorageInterface.class);
-    when(storage.readSparqlQuery(anyString(), anyString(), any(AccessScope.class)))
-        .thenCallRealMethod();
     var repository = new RdfRepository(config, storage, mock(JsonLdTranslator.class));
     var scope =
         AccessScope.forUser(

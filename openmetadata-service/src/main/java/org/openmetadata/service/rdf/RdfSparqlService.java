@@ -62,10 +62,19 @@ public final class RdfSparqlService {
 
   /**
    * Runs an already-validated SELECT as SPARQL JSON over asserted data only, leaving out triples
-   * that materialized inference rules derived, and says whether the caller's access filter was
+   * that materialized inference rules derived.
+   */
+  public String selectJsonWithoutInference(final String sparql, final AccessScope scope) {
+    Objects.requireNonNull(scope, "scope");
+    String raw = repository.executeAssertedSparqlQuery(sparql, ResultFormat.JSON.mediaType, scope);
+    return SparqlQueryLimits.requireBoundedOutput(raw);
+  }
+
+  /**
+   * {@link #selectJsonWithoutInference} that also says whether the caller's access filter was
    * exact.
    */
-  public SparqlReadResult selectJsonWithoutInference(final String sparql, final AccessScope scope) {
+  public SparqlReadResult readJsonWithoutInference(final String sparql, final AccessScope scope) {
     Objects.requireNonNull(scope, "scope");
     SparqlReadResult read =
         repository.readAssertedSparqlQuery(sparql, ResultFormat.JSON.mediaType, scope);

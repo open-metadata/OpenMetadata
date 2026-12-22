@@ -14,10 +14,11 @@
 package org.openmetadata.service.rdf.storage;
 
 /**
- * The body of a SPARQL read and whether the access filter it ran under selects every row the
- * caller may see. A filter that is not exact never selects more than that, only possibly fewer, so
- * {@code exact == false} means the answer may be incomplete for this caller
- * (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows).
+ * The body of a SPARQL read and whether the access filter it ran under states the caller's access
+ * exactly. A filter that is not exact selects no more than the caller may see, possibly less, so
+ * {@code exact == false} means the answer may be incomplete for this caller. The graph filter has
+ * no reviewer override, so an exact read can still lack an entity the caller reaches only as its
+ * reviewer (ADR:2026-12-22-graph-reads-say-when-the-access-filter-may-hide-rows).
  */
 public record SparqlReadResult(String body, boolean exact) {
 

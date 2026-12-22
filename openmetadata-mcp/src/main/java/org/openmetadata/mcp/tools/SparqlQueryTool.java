@@ -21,7 +21,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 import org.openmetadata.schema.api.rdf.AgentSparqlCompleteness;
-import org.openmetadata.schema.api.rdf.AgentSparqlCompletenessReason;
 import org.openmetadata.schema.api.rdf.AgentSparqlErrorCode;
 import org.openmetadata.schema.api.rdf.RdfProjectionState;
 import org.openmetadata.service.rdf.RdfRepository;
@@ -108,14 +107,23 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
     }
   }
 
-  /** Whether the rows are every row the submitted query selects, and why not when they are not. */
+  /**
+   * Whether the rows are every row the submitted query selects, and why not when they are not.
+   * {@code accessFilterExact} is false when the access filter may have left rows out, and null when
+   * it was exact.
+   */
   @JsonInclude(JsonInclude.Include.NON_NULL)
-  public record Completeness(String status, String reason) {
+  public record Completeness(String status, String reason, Boolean accessFilterExact) {
+
+    public Completeness(final String status, final String reason) {
+      this(status, reason, null);
+    }
 
     static Completeness of(final AgentSparqlCompleteness completeness) {
       return new Completeness(
           completeness.getStatus().value(),
-          completeness.getReason() == null ? null : completeness.getReason().value());
+          completeness.getReason() == null ? null : completeness.getReason().value(),
+          completeness.getAccessFilterExact());
     }
   }
 
@@ -186,7 +194,7 @@ public class SparqlQueryTool extends RdfMcpTool<SparqlQueryTool.Result> {
   }
 
   private static boolean hasExactAccess(final AgentSparqlCompleteness completeness) {
-    return completeness.getReason() != AgentSparqlCompletenessReason.ACCESS_FILTER_INEXACT;
+    return !Boolean.FALSE.equals(completeness.getAccessFilterExact());
   }
 
   /**

@@ -30,9 +30,13 @@ complete.
   needs no response headers and Fuseki needs no change. Fuseki's `X-OpenMetadata-Policy-Inexact`
   is not read.
 - The agent SELECT response (`POST /v1/rdf/sparql/agent` and the MCP `sparql_query` tool for
-  non-administrators) reports completeness `UNKNOWN` with reason `ACCESS_FILTER_INEXACT` when the
-  filter was not exact. The reason takes precedence over `SERVER_ROW_LIMIT`: rows are still cut at
-  the server limit, and paging cannot make up for rows the filter may have hidden.
+  non-administrators) carries the signal in its own optional field,
+  `completeness.accessFilterExact`: `false` when the filter was not exact, absent when it was.
+  It is not a new `reason` value, for two reasons. A row-limit cut and an inexact filter can both
+  apply, and paging recovers the cut rows, so a cut answer stays `TRUNCATED` with
+  `SERVER_ROW_LIMIT`, exact or not. And a client built with the older schema refuses an unknown
+  enum value but can ignore an unknown field, so it can still read the answer. An answer that was
+  not cut and is not exact is `UNKNOWN` with no reason; otherwise it is `COMPLETE`.
 - The MCP `sparql_query`, `find_by_tag`, `entity_neighborhood` and `ontology_describe` answers set
   `warning` to one fixed sentence saying the answer may be incomplete for the caller when any read
   behind them had an inexact filter, and leave it null otherwise.
@@ -42,10 +46,14 @@ complete.
 
 ## Consequences
 
-An answer that may be partial is labelled as such, and an exact one is unchanged. The flag is
-conservative: a plan with the `OWNER_IN_TEAM` leaf is not exact even when the graph's members
-match the digest and Fuseki answers exactly, so a caller whose policy refers to a large team sees
-the label on every graph read. Reading Fuseki's inexact header instead would narrow it to the reads
-Fuseki actually narrowed, but needs a query client that exposes response headers. The plain
-`POST /v1/rdf/sparql` endpoint, the RDF graph and insight endpoints, and SQL-to-SPARQL do not
-report the flag yet; they read through the string method.
+An answer that may be partial is labelled as such, and an exact one serializes as before. The
+flag is conservative: a plan with the `OWNER_IN_TEAM` leaf is not exact even when the graph's
+members match the digest and Fuseki answers exactly, so a caller whose policy refers to a large
+team sees the label on every graph read. Reading Fuseki's inexact header instead would narrow it
+to the reads Fuseki actually narrowed, but needs a query client that exposes response headers. The
+plain `POST /v1/rdf/sparql` endpoint, the RDF graph and insight endpoints, and SQL-to-SPARQL are
+for administrators only, whose reads are not filtered and so are exact.
+
+Known gap: the graph filter is compiled without the reviewer override. A reviewer with no Allow
+rule for an entity they review can read it over REST while the graph filter leaves it out, and
+that read still counts as exact.
