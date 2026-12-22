@@ -10,8 +10,9 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderHook, waitFor } from '@testing-library/react';
-import { act } from 'react';
+import { act, ReactNode } from 'react';
 import { ResourceEntity } from '../../../../enums/permissions.enum';
 import {
   Severities,
@@ -169,12 +170,19 @@ jest.mock('../../../../utils/ToastUtils', () => ({
   showErrorToast: jest.fn(),
 }));
 
+const queryClient = new QueryClient();
+const wrapper = ({ children }: { children: ReactNode }) => (
+  <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
+);
+
 const renderIncidentHeaderHook = (isVersionPage = false) =>
-  renderHook(() =>
-    useTestCaseIncidentHeader({
-      fetchTaskCount: mockFetchTaskCount,
-      isVersionPage,
-    })
+  renderHook(
+    () =>
+      useTestCaseIncidentHeader({
+        fetchTaskCount: mockFetchTaskCount,
+        isVersionPage,
+      }),
+    { wrapper }
   );
 
 describe('useTestCaseIncidentHeader', () => {

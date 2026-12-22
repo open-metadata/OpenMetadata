@@ -13,6 +13,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { MOCK_TASK_DATA } from '../../../../mocks/TestCase.mock';
+import { getListTestCaseIncidentByStateId } from '../../../../rest/incidentManagerAPI';
 import {
   getTaskCounts,
   listTasks,
@@ -22,6 +23,7 @@ import {
   TaskStatusGroup,
 } from '../../../../rest/tasksAPI';
 import { renderWithQueryClient } from '../../../../test/unit/test-utils';
+import { showErrorToast } from '../../../../utils/ToastUtils';
 import { useActivityFeedProvider } from '../../../ActivityFeed/ActivityFeedProvider/ActivityFeedProvider';
 import TestCaseIncidentTab from './TestCaseIncidentTab.component';
 
@@ -39,6 +41,11 @@ jest.mock('../../../../rest/tasksAPI', () => ({
   getTaskById: (...args: unknown[]) => mockGetTaskById(...args),
   getTaskCounts: jest.fn().mockResolvedValue({}),
   listTasks: jest.fn(),
+}));
+
+jest.mock('../../../../rest/incidentManagerAPI', () => ({
+  ...jest.requireActual('../../../../rest/incidentManagerAPI'),
+  getListTestCaseIncidentByStateId: jest.fn().mockResolvedValue({ data: [] }),
 }));
 
 const expectTaskListRequest = (statusGroup: TaskStatusGroup) =>
@@ -287,6 +294,22 @@ describe('TestCaseIssueTab', () => {
       )
     );
     expectTaskListRequest(TaskStatusGroup.Open);
+  });
+
+  it('says so when the new status cannot be read for the page header', async () => {
+    const error = new Error('down');
+    (getListTestCaseIncidentByStateId as jest.Mock).mockRejectedValueOnce(
+      error
+    );
+    mockUseActivityFeedProviderValue.selectedTask = {
+      ...MOCK_TASK_DATA[0],
+      type: TaskEntityType.TestCaseResolution,
+    };
+    renderWithQueryClient(<TestCaseIncidentTab />);
+
+    fireEvent.click(await screen.findByTestId('ack-btn'));
+
+    await waitFor(() => expect(showErrorToast).toHaveBeenCalledWith(error));
   });
 
   it('switches between the open and closed lists', async () => {

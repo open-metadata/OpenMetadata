@@ -378,6 +378,21 @@ describe('Test case Incident tab', suiteTimeout(120_000), () => {
       .toBeVisible();
   });
 
+  // A severity edit changes the status record only, never the task.
+  test('a severity change in the page header reaches the open task panel', async () => {
+    await openIncidentTab();
+    const severityTile = panel().getByTestId(/-severity$/);
+
+    await userEvent.click(page.getByTestId('edit-severity-icon'));
+    await userEvent.click(
+      page.getByTestId('severity-select').getByRole('button')
+    );
+    await userEvent.click(page.getByRole('option', { name: 'Severity 1' }));
+    await userEvent.click(page.getByRole('button', { name: 'Save' }));
+
+    await expect.element(severityTile).toHaveTextContent('Severity 1');
+  });
+
   test('an Ack from the page header reaches the open task panel', async () => {
     let bodies: ResolveTask[] = [];
     const newStatus = statusRecord(0, TestCaseResolutionStatusTypes.New);

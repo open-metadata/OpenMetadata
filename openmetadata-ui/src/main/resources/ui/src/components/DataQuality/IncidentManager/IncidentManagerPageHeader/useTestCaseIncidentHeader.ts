@@ -10,6 +10,7 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
+import { useQueryClient } from '@tanstack/react-query';
 import { AxiosError } from 'axios';
 import { compare } from 'fast-json-patch';
 import { first, isEmpty, isUndefined, last } from 'lodash';
@@ -55,6 +56,7 @@ import { getTaskDisplayId } from '../../../../utils/TaskNavigationUtils';
 import { showErrorToast } from '../../../../utils/ToastUtils';
 import { useRequiredParams } from '../../../../utils/useRequiredParams';
 import { useFeedActions } from '../../../ActivityFeed/ActivityFeedProvider/useFeedActions';
+import { TASK_ABOUT_ENTITY_QUERY_KEY } from '../../../discovery/personal-space/InboxPage/useTaskAboutEntity';
 
 export interface UseTestCaseIncidentHeaderProps {
   fetchTaskCount: () => void;
@@ -140,6 +142,7 @@ export const useTestCaseIncidentHeader = ({
     fqn: string;
     dimensionKey?: string;
   }>();
+  const queryClient = useQueryClient();
   const { fetchUpdatedTask } = useFeedActions();
   const incidentTaskId = incidentTask?.id;
   const incidentStateId = getIncidentStateId(incidentTask ?? undefined);
@@ -151,11 +154,16 @@ export const useTestCaseIncidentHeader = ({
   const publishIncidentStatus = useCallback(
     (status: TestCaseResolutionStatus) => {
       addStatuses([status]);
+      // The open task panel reads severity and history from this query. A
+      // severity edit leaves the task untouched, so refetching it is not enough.
+      void queryClient.invalidateQueries({
+        queryKey: [TASK_ABOUT_ENTITY_QUERY_KEY],
+      });
       if (incidentTaskId) {
         void fetchUpdatedTask(incidentTaskId);
       }
     },
-    [addStatuses, fetchUpdatedTask, incidentTaskId]
+    [addStatuses, fetchUpdatedTask, incidentTaskId, queryClient]
   );
 
   const { ownerDisplayName, ownerRef } = useMemo(() => {

@@ -12,7 +12,7 @@
  */
 
 import { useQuery } from '@tanstack/react-query';
-import { compact, last, sortBy, uniqBy } from 'lodash';
+import { last, sortBy, uniqBy } from 'lodash';
 import { EntityType, TabSpecificField } from '../../../../enums/entity.enum';
 import { LineageDirection } from '../../../../generated/api/lineage/lineageDirection';
 import { Task } from '../../../../generated/entity/tasks/task';
@@ -71,21 +71,22 @@ const getAboutTarget = (task?: Task): TaskAboutTarget | undefined => {
 // severity tile; a failed read just leaves both to what the task itself records.
 // An incident migrated from a thread keeps its pre-upgrade records under the
 // payload's state id, while the workflow files later ones under the task id, so
-// both are read and merged. There are at most two ids, so one read each.
-const fetchIncidentStatuses = async (stateIds: string[]) => {
-  const reads = await Promise.all(
-    stateIds.map((stateId) =>
-      getListTestCaseIncidentByStateId(stateId)
-        .then((response) => response.data)
-        .catch(() => undefined)
+// both are read and merged. If either read fails, neither is shown: half a
+// history would look complete. There are at most two ids, so one read each.
+const fetchIncidentStatuses = (stateIds: string[]) =>
+  Promise.all(
+    stateIds.map((stateId) => getListTestCaseIncidentByStateId(stateId))
+  )
+    .then((reads) =>
+      sortBy(
+        uniqBy(
+          reads.flatMap(({ data }) => data),
+          'id'
+        ),
+        'timestamp'
+      )
     )
-  );
-  const statuses = compact(reads);
-
-  return statuses.length
-    ? sortBy(uniqBy(statuses.flat(), 'id'), 'timestamp')
-    : undefined;
-};
+    .catch(() => undefined);
 
 // A test case carries no tier of its own; the tier that matters is the tested
 // table's. Needs the test case's entity link, so it follows that fetch.
