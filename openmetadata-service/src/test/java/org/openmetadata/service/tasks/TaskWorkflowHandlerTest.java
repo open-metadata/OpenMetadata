@@ -33,6 +33,7 @@ import static org.mockito.Mockito.when;
 
 import jakarta.json.JsonPatch;
 import jakarta.ws.rs.core.Response;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -55,6 +56,7 @@ import org.openmetadata.schema.entity.tasks.Task;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.Column;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EntityStatus;
 import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.type.TagLabel;
@@ -72,6 +74,7 @@ import org.openmetadata.service.governance.workflows.WorkflowHandler;
 import org.openmetadata.service.governance.workflows.util.ChangePreviewUtils;
 import org.openmetadata.service.jdbi3.CollectionDAO;
 import org.openmetadata.service.jdbi3.EntityRepository;
+import org.openmetadata.service.jdbi3.TaskFormSchemaRepository;
 import org.openmetadata.service.jdbi3.TaskRepository;
 import org.openmetadata.service.jdbi3.WorkflowInstanceRepository;
 import org.openmetadata.service.security.ImpersonationContext;
@@ -934,6 +937,73 @@ class TaskWorkflowHandlerTest {
       entityMock.verify(
           () -> Entity.getEntity(any(EntityReference.class), anyString(), any(Include.class)),
           never());
+    }
+  }
+
+  /**
+   * A status request's approval is the stage move and nothing else (#41353): when the move cannot
+   * be written, the failure escapes before the task is resolved, so the task stays open. No API
+   * can make that write fail once the resolve call's own checks have passed (it re-reads the asset
+   * and its stage first), so this stays a unit test in this legacy class until the static {@code
+   * Entity} lookups have an interface.
+   */
+  @Test
+  void testStatusUpdateApprovalWhoseMoveFailsKeepsTheTaskOpen() {
+    Task task =
+        new Task()
+            .withId(UUID.randomUUID())
+            .withType(TaskEntityType.StatusUpdate)
+            .withAbout(
+                new EntityReference()
+                    .withId(UUID.randomUUID())
+                    .withType(Entity.TABLE)
+                    .withFullyQualifiedName("svc.db.schema.orders"))
+            .withPayload(Map.of("newStatus", "Deprecated", "reason", "Retired"));
+
+    InvocationTargetException thrown =
+        assertThrows(
+            InvocationTargetException.class, () -> applyEntityChangesWithFailingWrite(task));
+
+    assertEquals("write failed", thrown.getCause().getMessage());
+  }
+
+  private static void applyEntityChangesWithFailingWrite(Task task) throws Exception {
+    Table orders =
+        new Table()
+            .withId(task.getAbout().getId())
+            .withName("orders")
+            .withFullyQualifiedName(task.getAbout().getFullyQualifiedName())
+            .withEntityStatus(EntityStatus.DRAFT);
+    EntityRepository<?> tableRepository = mock(EntityRepository.class);
+    Mockito.doThrow(new IllegalStateException("write failed"))
+        .when(tableRepository)
+        .patch(any(), any(UUID.class), anyString(), any(), any(), anyString(), anyString());
+    EntityInterface.CANONICAL_ENTITY_NAME_MAP.put(Entity.TABLE, Entity.TABLE);
+    Method applyEntityChanges =
+        TaskWorkflowHandler.class.getDeclaredMethod(
+            "applyEntityChanges",
+            Task.class,
+            boolean.class,
+            String.class,
+            Object.class,
+            String.class);
+    applyEntityChanges.setAccessible(true);
+
+    try (MockedStatic<Entity> entityMock = Mockito.mockStatic(Entity.class)) {
+      entityMock
+          .when(() -> Entity.getEntityRepository(Entity.TABLE))
+          .thenAnswer(invocation -> tableRepository);
+      entityMock
+          .when(() -> Entity.getEntityRepository(Entity.TASK_FORM_SCHEMA))
+          .thenReturn(mock(TaskFormSchemaRepository.class));
+      entityMock
+          .when(() -> Entity.getEntityRepository(Entity.TASK))
+          .thenReturn(mock(TaskRepository.class));
+      entityMock
+          .when(() -> Entity.getEntity(any(EntityReference.class), anyString(), any(Include.class)))
+          .thenReturn(orders);
+      applyEntityChanges.invoke(
+          TaskWorkflowHandler.getInstance(), task, true, null, null, "approver");
     }
   }
 
