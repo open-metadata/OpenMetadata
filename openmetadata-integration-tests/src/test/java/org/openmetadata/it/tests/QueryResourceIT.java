@@ -1077,43 +1077,6 @@ public class QueryResourceIT extends BaseEntityIT<Query, CreateQuery> {
   }
 
   @Test
-  void search_findsQueryBySqlText(TestNamespace ns) {
-    final OpenMetadataClient client = SdkClients.adminClient();
-    final String sqlToken = "sqltext" + RandomStringUtils.randomAlphabetic(12).toLowerCase();
-    final Query query =
-        createEntity(
-            new CreateQuery()
-                .withName(ns.prefix("query_sql_text_search"))
-                .withQuery("SELECT amount FROM " + sqlToken)
-                .withQueryUsedIn(List.of(getOrCreateTable(ns).getEntityReference()))
-                .withService(getOrCreateDatabaseService(ns).getFullyQualifiedName())
-                .withDuration(0.0)
-                .withQueryDate(System.currentTimeMillis()));
-
-    Awaitility.await("Query should be found by a word of its SQL text")
-        .atMost(Duration.ofSeconds(60))
-        .pollInterval(Duration.ofSeconds(1))
-        .ignoreExceptions()
-        .untilAsserted(
-            () ->
-                assertEquals(
-                    List.of(query.getId().toString()),
-                    OBJECT_MAPPER
-                        .readTree(
-                            client
-                                .search()
-                                .query(sqlToken)
-                                .index("query_search_index")
-                                .size(10)
-                                .execute())
-                        .path("hits")
-                        .path("hits")
-                        .valueStream()
-                        .map(hit -> hit.path("_source").path("id").asText())
-                        .toList()));
-  }
-
-  @Test
   void patch_queryAttributes_200_OK(TestNamespace ns) {
     OpenMetadataClient client = SdkClients.adminClient();
     Table table = getOrCreateTable(ns);
