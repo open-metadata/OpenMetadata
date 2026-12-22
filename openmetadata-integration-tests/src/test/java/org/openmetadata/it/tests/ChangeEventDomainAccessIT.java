@@ -150,7 +150,7 @@ class ChangeEventDomainAccessIT {
   }
 
   @Test
-  void domainScopedBotSeesEarlierEventsOfItsOwnHardDeletedEntityOnly(TestNamespace ns) {
+  void domainScopedBotSeesOnlyTheDeleteEventOfItsOwnHardDeletedEntity(TestNamespace ns) {
     OpenMetadataClient admin = SdkClients.adminClient();
     Domain domainA = createDomain(admin, ns, "hist_a");
     Domain domainB = createDomain(admin, ns, "hist_b");
@@ -159,6 +159,14 @@ class ChangeEventDomainAccessIT {
     Table tableB = createDomainTable(admin, ns, "hist_b", domainB);
     BotHolder botA = createDomainBot(admin, ns, domainA);
     try {
+      // A follow event stores the table without its domains.
+      admin
+          .getHttpClient()
+          .execute(
+              HttpMethod.PUT,
+              "/v1/tables/" + tableB.getId() + "/followers",
+              botA.bot().getBotUser().getId(),
+              ChangeEvent.class);
       Map<String, String> hardDelete = Map.of("hardDelete", "true", "recursive", "true");
       admin.tables().delete(tableA.getId().toString(), hardDelete);
       admin.tables().delete(tableB.getId().toString(), hardDelete);
@@ -167,9 +175,9 @@ class ChangeEventDomainAccessIT {
       List<ChangeEvent> events = collectAllPages(botA.client(), "table", null, "table", since);
 
       assertEquals(
-          Set.of(EventType.ENTITY_CREATED, EventType.ENTITY_DELETED),
+          Set.of(EventType.ENTITY_DELETED),
           eventTypesOf(events, tableA.getId()),
-          "a deleted entity of the bot's domain is judged on its snapshot");
+          "only the delete event carries a full copy to judge a deleted entity on");
       assertTrue(
           eventTypesOf(events, tableB.getId()).isEmpty(), "bot-a must not see domain-b history");
     } finally {

@@ -38,6 +38,7 @@ import org.openmetadata.schema.entity.feed.Conversation;
 import org.openmetadata.schema.exception.JsonParsingException;
 import org.openmetadata.schema.type.ChangeEvent;
 import org.openmetadata.schema.type.EntityReference;
+import org.openmetadata.schema.type.EventType;
 import org.openmetadata.schema.type.MetadataOperation;
 import org.openmetadata.schema.type.TagLabel;
 import org.openmetadata.schema.utils.JsonUtils;
@@ -55,7 +56,7 @@ import org.openmetadata.service.security.policyevaluator.RowDecisionGate;
 /**
  * Keeps the change events a non-admin caller may read. Events of a type no rule of the caller can
  * refuse are kept unchecked (e.g. a bot granted ViewAll on All); the rest are checked as a read of
- * their entity, and an entity no longer stored is judged on the snapshot its event carries
+ * their entity, and an entity no longer stored is judged on the snapshot its delete event carries
  * (ADR:2026-11-03-a-listing-returns-only-rows-the-caller-may-read).
  */
 @Slf4j
@@ -171,9 +172,12 @@ public class ChangeEventVisibility {
     if (!events.isEmpty()) {
       final Set<UUID> viewable =
           viewPermissionFilter.viewableIds(securityContext, references(events));
-      final List<ChangeEvent> notViewable =
-          events.stream().filter(event -> !viewable.contains(event.getEntityId())).toList();
-      final Map<String, Set<UUID>> stored = storedByType(notViewable);
+      final List<ChangeEvent> deletesNotViewable =
+          events.stream()
+              .filter(event -> event.getEventType() == EventType.ENTITY_DELETED)
+              .filter(event -> !viewable.contains(event.getEntityId()))
+              .toList();
+      final Map<String, Set<UUID>> stored = storedByType(deletesNotViewable);
       events.stream()
           .filter(
               event ->
@@ -209,8 +213,11 @@ public class ChangeEventVisibility {
 
   private boolean isSnapshotReadable(
       SecurityContext securityContext, ChangeEvent event, Map<String, Set<UUID>> stored) {
+    // Only a hard delete's copy is loaded with domains, owners and tags; an earlier event may
+    // carry none (e.g. a follow or vote event), so it is not judged on its own copy.
     final boolean absent =
-        !stored.getOrDefault(event.getEntityType(), Set.of()).contains(event.getEntityId());
+        event.getEventType() == EventType.ENTITY_DELETED
+            && !stored.getOrDefault(event.getEntityType(), Set.of()).contains(event.getEntityId());
     final ResourceContextInterface snapshot = absent ? snapshotContext(event) : null;
     return snapshot != null
         && viewPermissionFilter.isPermitted(

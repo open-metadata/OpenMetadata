@@ -222,7 +222,35 @@ class ChangeEventVisibilityTest {
   }
 
   @Test
-  void everyEventOfAHardDeletedEntityIsJudgedOnItsSnapshot() {
+  void earlierEventOfAHardDeletedEntityIsHiddenEvenWithoutDomainsInItsCopy() {
+    final UUID domainB = UUID.randomUUID();
+    final UUID deletedId = UUID.randomUUID();
+    // A vote or follow event stores the entity as find() loads it: no domains, owners or tags.
+    final ChangeEvent vote =
+        event(deletedId, Entity.TABLE, EventType.ENTITY_UPDATED)
+            .withEntity(new Table().withId(deletedId).withName("t_b"));
+    final ChangeEvent hardDeleted =
+        event(deletedId, Entity.TABLE, EventType.ENTITY_DELETED)
+            .withDomains(List.of(domainB))
+            .withEntity(new Table().withId(deletedId).withName("t_b"));
+    repositories.put(Entity.TABLE, repository(Entity.TABLE));
+    when(viewPermissionFilter.viewableIds(eq(securityContext), anyList())).thenReturn(Set.of());
+    when(viewPermissionFilter.isPermitted(
+            eq(securityContext), eq(Entity.TABLE), eq(VIEW_BASIC), any()))
+        .thenAnswer(
+            invocation -> {
+              final ResourceContextInterface context = invocation.getArgument(3);
+              return context.getDomains() == null || context.getDomains().isEmpty();
+            });
+
+    final List<ChangeEvent> result =
+        visibility(false, type -> true).filter(securityContext, List.of(vote, hardDeleted));
+
+    assertTrue(result.isEmpty());
+  }
+
+  @Test
+  void onlyTheDeleteEventOfAHardDeletedEntityIsJudgedOnItsSnapshot() {
     final UUID domainA = UUID.randomUUID();
     final UUID deletedId = UUID.randomUUID();
     final UUID liveDeniedId = UUID.randomUUID();
@@ -251,7 +279,7 @@ class ChangeEventVisibilityTest {
         visibility(false, type -> true)
             .filter(securityContext, List.of(created, hardDeleted, liveDenied, noSnapshot));
 
-    assertEquals(List.of(created, hardDeleted), result);
+    assertEquals(List.of(hardDeleted), result);
     assertEquals(List.of(Entity.TABLE), storedIdQueries);
   }
 
