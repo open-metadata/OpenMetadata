@@ -11,7 +11,13 @@
  *  limitations under the License.
  */
 import { DataInsightChart } from '../../generated/api/dataInsight/kpi/createKpiRequest';
-import { buildKpiChartRows, getKPIChartType, KPIChartType } from './KPIUtils';
+import { Kpi } from '../../generated/dataInsight/kpi/kpi';
+import {
+  buildKpiChartRows,
+  filterChartOptions,
+  getKPIChartType,
+  KPIChartType,
+} from './KPIUtils';
 
 describe('buildKpiChartRows', () => {
   it('merges KPIs by day, sorted numerically, gaps as null', () => {
@@ -57,8 +63,24 @@ describe('getKPIChartType', () => {
   });
 
   it('has no type for a chart that is not a KPI chart', () => {
-    expect(
-      getKPIChartType('tier_coverage' as DataInsightChart)
-    ).toBeUndefined();
+    expect(getKPIChartType('tier_coverage')).toBeUndefined();
+  });
+});
+
+describe('filterChartOptions', () => {
+  it('offers only the charts no KPI uses yet, skipping a KPI with no chart', () => {
+    const kpis = [
+      {
+        dataInsightChart: {
+          fullyQualifiedName:
+            DataInsightChart.PercentageOfDataAssetWithOwnerKpi,
+        },
+      },
+      {},
+    ] as Kpi[];
+
+    expect(filterChartOptions(kpis).map(({ value }) => value)).toEqual([
+      KPIChartType.Description,
+    ]);
   });
 });

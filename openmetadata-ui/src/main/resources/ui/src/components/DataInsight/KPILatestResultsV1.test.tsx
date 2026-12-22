@@ -11,7 +11,7 @@
  *  limitations under the License.
  */
 import { findByTestId, render, screen, within } from '@testing-library/react';
-import { DateTime } from 'luxon';
+import { DateTime, Settings } from 'luxon';
 import { UIKpiResult } from '../../interface/data-insight.interface';
 import { KPIChartType } from '../../utils/KPI/KPIUtils';
 import KPILatestResultsV1 from './KPILatestResultsV1';
@@ -58,6 +58,12 @@ jest.mock('../../utils/DataInsightUtils', () => ({
 }));
 
 describe('KPILatestResultsV1', () => {
+  const realNow = Settings.now;
+
+  afterEach(() => {
+    Settings.now = realNow;
+  });
+
   it('Component. should render', async () => {
     render(<KPILatestResultsV1 kpiLatestResultsRecord={mockProps} />);
 
@@ -83,6 +89,8 @@ describe('KPILatestResultsV1', () => {
   });
 
   it('an unmet KPI gets the overdue info icon once its end day has passed, not during its last day', () => {
+    const now = DateTime.local(2026, 12, 22, 10);
+    Settings.now = () => now.toMillis();
     const unmet =
       mockProps['description-coverage-completed-description-fraction'];
     render(
@@ -90,11 +98,11 @@ describe('KPILatestResultsV1', () => {
         kpiLatestResultsRecord={{
           'ended-yesterday': {
             ...unmet,
-            endDate: DateTime.now().minus({ days: 1 }).endOf('day').toMillis(),
+            endDate: now.minus({ days: 1 }).endOf('day').toMillis(),
           },
           'ends-today-at-midnight': {
             ...unmet,
-            endDate: DateTime.now().startOf('day').toMillis(),
+            endDate: now.startOf('day').toMillis(),
           },
         }}
       />

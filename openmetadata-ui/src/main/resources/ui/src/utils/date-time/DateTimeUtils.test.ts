@@ -956,8 +956,18 @@ describe('DateTimeUtils', () => {
 });
 
 describe('getDaysRemaining', () => {
+  const NOW = DateTime.local(2026, 12, 22, 10).toMillis();
+  const realNow = Settings.now;
   const daysFromToday = (days: number, edge: 'startOf' | 'endOf') =>
-    DateTime.now().plus({ days })[edge]('day').toMillis();
+    DateTime.fromMillis(NOW).plus({ days })[edge]('day').toMillis();
+
+  beforeEach(() => {
+    Settings.now = () => NOW;
+  });
+
+  afterEach(() => {
+    Settings.now = realNow;
+  });
 
   it('counts the calendar days left before a future end date', () => {
     expect(getDaysRemaining(daysFromToday(2, 'startOf'))).toBe(2);

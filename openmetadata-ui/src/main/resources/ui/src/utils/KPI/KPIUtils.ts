@@ -45,7 +45,7 @@ export const KPIChartOptions = [
 
 export const filterChartOptions = (list: Kpi[]) => {
   const addedCharts = list.map(
-    (kpi) => kpi.dataInsightChart.fullyQualifiedName
+    (kpi) => kpi.dataInsightChart?.fullyQualifiedName
   );
 
   return KPIChartOptions.filter((option) => {
@@ -80,7 +80,7 @@ export const getDataInsightChartForKPI = (
   }
 };
 
-export const getKPIChartType = (kpiFQN: DataInsightChart) => {
+export const getKPIChartType = (kpiFQN?: string) => {
   switch (kpiFQN) {
     case DataInsightChart.PercentageOfDataAssetWithDescriptionKpi:
     case DataInsightChart.NumberOfDataAssetWithDescriptionKpi:

@@ -34,7 +34,6 @@ import {
   DI_STRUCTURE,
   GRAPH_HEIGHT,
 } from '../../constants/DataInsight.constants';
-import { DataInsightChart } from '../../generated/api/dataInsight/kpi/createKpiRequest';
 import {
   Kpi,
   KpiResult,
@@ -153,7 +152,7 @@ const KPIChart: FC<Props> = ({
                 endDate: kpi?.endDate,
                 displayName: kpi.displayName ?? kpiName,
                 chartType: getKPIChartType(
-                  kpi.dataInsightChart?.fullyQualifiedName as DataInsightChart
+                  kpi.dataInsightChart?.fullyQualifiedName
                 ),
               },
             };

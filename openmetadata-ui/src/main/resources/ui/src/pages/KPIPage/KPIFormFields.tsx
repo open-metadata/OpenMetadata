@@ -105,11 +105,11 @@ const KPIFormFields = ({ form, chartItems, isEditing }: KPIFormFieldsProps) => {
         }}>
         {({ field, fieldState }) => (
           <Select
-            isRequired
             data-testid="chartType"
             hint={fieldState.error?.message}
             isDisabled={isEditing}
             isInvalid={fieldState.invalid}
+            isRequired={!isEditing}
             items={chartItems}
             label={t('label.select-a-chart')}
             placeholder={t('label.select-a-chart')}
