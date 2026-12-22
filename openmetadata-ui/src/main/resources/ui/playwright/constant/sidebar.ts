@@ -31,7 +31,6 @@ export enum SidebarItem {
   LOGOUT = 'logout',
   METRICS = 'metrics',
   LINEAGE = 'lineage',
-  COLUMN_BULK_OPERATIONS = 'column-bulk-operations',
   DATA_MARKETPLACE = 'data-marketplace',
   WORKFLOWS = 'workflows',
   CONTEXT_CENTER = 'context-center',
@@ -70,10 +69,6 @@ export const SIDEBAR_LIST_ITEMS = {
     SidebarItem.DATA_MARKETPLACE_SECTION,
     SidebarItem.DATA_PRODUCT,
   ],
-  [SidebarItem.COLUMN_BULK_OPERATIONS]: [
-    SidebarItem.GOVERNANCE,
-    SidebarItem.COLUMN_BULK_OPERATIONS,
-  ],
   [SidebarItem.WORKFLOWS]: [SidebarItem.GOVERNANCE, SidebarItem.WORKFLOWS],
   [SidebarItem.ARTICLE]: [SidebarItem.CONTEXT_CENTER, SidebarItem.ARTICLE],
 
@@ -87,10 +82,10 @@ export const APP_MODE_SIDEBAR_DEFAULT_NAV_KEYS = [
   'explore',
   'connections',
   'observability',
-  'ai-registry',
   'govern',
   'marketplace',
   'context-center',
+  'ai-registry',
   'lineage',
 ];
 

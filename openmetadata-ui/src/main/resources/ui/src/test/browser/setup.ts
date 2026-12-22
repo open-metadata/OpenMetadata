@@ -14,16 +14,19 @@ import { initCoreI18n, toastQueue } from '@openmetadata/ui-core-components';
 import { afterAll, afterEach, beforeAll, expect } from 'vitest';
 import { cleanup } from 'vitest-browser-react';
 import { useGlobalSearchStore } from '../../components/platform/ai-shell/GlobalSearch/useGlobalSearchStore';
+import { useActiveModuleStore } from '../../components/platform/ai-shell/state/useActiveModule';
 import { usePersistentStorage } from '../../hooks/currentUserStore/useCurrentUserStore';
 import { useApplicationStore } from '../../hooks/useApplicationStore';
 import { useAppModeStore } from '../../hooks/useAppMode';
 import { useDomainStore } from '../../hooks/useDomainStore';
 import { useExploreCache } from '../../hooks/useExploreCache';
 import { useLineageStore } from '../../hooks/useLineageStore';
+import { usePersonalSpaceStore } from '../../hooks/usePersonalSpaceStore';
 import { useSearchStore } from '../../hooks/useSearchStore';
 import { resetSettingsHashForTests } from '../../hooks/useSettingsHash';
 import { queryClient } from '../../queryClient';
 import '../../styles/globalStyles';
+import { invalidateBootstrapRequest } from '../../utils/BootstrapRequestCache';
 import i18next from '../../utils/i18next/LocalUtil';
 import { swTokenStorage } from '../../utils/SwTokenStorage';
 import { recordImpact } from './impact';
@@ -88,7 +91,8 @@ if (__BROWSER_IMPACT__) {
 const runnerUrl = globalThis.location.href;
 const unhandledApiCalls: string[] = [];
 // App-wide stores pages write (signed-in user, domain, search, app mode,
-// lineage config, AI-mode search modal open state).
+// lineage config, AI-mode search modal open state, AI sidebar's active module,
+// open personal-space panel).
 // Files run in one page (`isolate: false`), so reset them between tests;
 // otherwise a test inherits e.g. the previous test's currentUser.
 const resetStores = () => {
@@ -99,6 +103,12 @@ const resetStores = () => {
   useAppModeStore.setState(useAppModeStore.getInitialState(), true);
   useLineageStore.setState(useLineageStore.getInitialState(), true);
   useGlobalSearchStore.setState(useGlobalSearchStore.getInitialState(), true);
+  useActiveModuleStore.setState(useActiveModuleStore.getInitialState(), true);
+  usePersonalSpaceStore.setState({
+    activePanel: null,
+    exitGuard: null,
+    suppressHashClear: false,
+  });
 };
 
 // msw 2 reads onUnhandledRequest and msw 3 onUnhandledFrame; Collate compiles
@@ -156,6 +166,9 @@ afterEach(async () => {
     // The app's singleton query client caches permissions under
     // permissionQueryKeys; a test signed in as another persona would read them.
     queryClient.clear();
+    // Settings are cached for the page load, and every test runs in the same
+    // page: the next test would read this test's settings instead of its own.
+    invalidateBootstrapRequest();
     // Toasts queue as module state whether or not a ToastProvider is mounted;
     // left over, they show in the next test that mounts one, over its rows.
     toastQueue.clear();

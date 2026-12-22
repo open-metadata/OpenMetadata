@@ -1406,28 +1406,6 @@ public class SubResourceAuthorizationIT {
     assertNotNull(adminGet(path));
   }
 
-  /** Column search walks every table, so it must leave out the tables the caller cannot view. */
-  @Test
-  void columnSearch_leavesOutTablesTheCallerCannotView(TestNamespace ns) {
-    DatabaseSchema schema = DatabaseSchemaTestFactory.createSimple(ns);
-    Table sensitive = createTable(ns, schema, "col_sensitive", List.of(piiSensitiveTag()));
-    Table open = createTable(ns, schema, "col_open", List.of());
-    OpenMetadataClient denied =
-        DenyPolicyPrincipals.clientDeniedWhen(
-            ns.shortPrefix("colsearch"),
-            "table",
-            MetadataOperation.VIEW_BASIC,
-            "matchAnyTag('" + PII_SENSITIVE + "')");
-    String path =
-        "/v1/columns/search?columnName=id&serviceName="
-            + encodeURIComponent(schema.getService().getName());
-
-    String deniedView = denied.getHttpClient().executeForString(HttpMethod.GET, path, null);
-    assertFalse(deniedView.contains(sensitive.getFullyQualifiedName()), deniedView);
-    assertTrue(deniedView.contains(open.getFullyQualifiedName()), deniedView);
-    assertTrue(adminGet(path).contains(sensitive.getFullyQualifiedName()));
-  }
-
   private static void assertAssetListingsDenied(
       TestNamespace ns, String resource, String byIdPath, String byNamePath) {
     OpenMetadataClient denied =
