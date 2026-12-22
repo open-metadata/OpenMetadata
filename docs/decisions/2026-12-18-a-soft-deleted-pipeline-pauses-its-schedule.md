@@ -32,13 +32,14 @@ CronWorkflow in a companion change). Each delete keeps one
 only goes up. Its pause reserves its own row as unknown, insert if absent and only when no later
 delete's row exists, then drops the rows of earlier deletes. Only the caller that reserved the row
 records PAUSED, and only while the row is still unknown, in one conditional update: a cascade's
-repeat pause, which finds the schedule paused by the first, or a pause running at the same time
-never records it, and a failed first attempt, which may still have been applied, stays unknown. Any
-pause of the delete that finds the schedule running records RUNNING. The restore reads the latest
-delete's row and skips the resume when it says the schedule was already paused, as for a DAG created
-with `pausePipeline` or paused by hand in Airflow; the row stays, so a repeated restore decides the
-same way. A runner that cannot tell (an older Airflow plugin or hybrid runner), or a row that cannot
-be read, leaves no evidence, and the restore resumes, as before this was recorded.
+repeat pause, which finds the schedule paused by the first, never records it, and it never replaces
+a RUNNING that a concurrent pause recorded, and a failed first attempt, which may still have been
+applied, stays unknown. Any pause of the delete that finds the schedule running records RUNNING. The
+restore reads the latest delete's row and skips the resume when it says the schedule was already
+paused, as for a DAG created with `pausePipeline` or paused by hand in Airflow; the row stays, so a
+repeated restore decides the same way. A runner that cannot tell (an older Airflow plugin or hybrid
+runner), or a row that cannot be read, leaves no evidence, and the restore resumes, as before this
+was recorded.
 
 A cascade runs the hooks again for pipelines already deleted or restored, so every runner must set
 the schedule from the flag it is given. Airflow and Argo already did; the Kubernetes client flipped
@@ -57,12 +58,15 @@ A soft-deleted pipeline stops running and stops recording failed statuses. A pip
 failed (runner down) keeps running as before, and its restore resumes a schedule that was never
 paused, which changes nothing. A restore that lands while the delete's first pause is still at the
 runner reads the row as unknown and resumes, so a schedule paused before the delete can end up
-running. A storage failure during the delete can leave an earlier delete's row; a pause still in
-flight when a hard delete lands can leave an orphan row. On Kubernetes, a toggle whose CronJob had
-drifted from the stored flag now follows the flag instead of flipping the CronJob. Deleting a
-service makes one runner call per pipeline on the request, as a hard delete already does; running
-them in the background would let a quick restore race the pause. A hybrid runner older than this
-change may still flip the schedule on a repeated call. A resume that fails on restore leaves the
-schedule paused while the pipeline shows as enabled, and a later delete then records it as paused;
-redeploying the pipeline fixes it. Pipelines soft-deleted before this change are not paused until
-they are restored or deleted again. A hard delete still removes the DAG.
+running. A concurrent pause whose reply was lost leaves no RUNNING, so the first pause can then
+record the pause it made; a pause from an earlier delete that lands after a quick restore and second
+delete can do the same. A late RUNNING from an earlier delete can bring back that delete's row;
+reads take the newest. A storage failure during the delete can leave an earlier delete's row; a
+pause still in flight when a hard delete lands can leave an orphan row. On Kubernetes, a toggle
+whose CronJob had drifted from the stored flag now follows the flag instead of flipping the CronJob.
+Deleting a service makes one runner call per pipeline on the request, as a hard delete already does;
+running them in the background would let a quick restore race the pause. A hybrid runner older than
+this change may still flip the schedule on a repeated call. A resume that fails on restore leaves
+the schedule paused while the pipeline shows as enabled, and a later delete then records it as
+paused; redeploying the pipeline fixes it. Pipelines soft-deleted before this change are not paused
+until they are restored or deleted again. A hard delete still removes the DAG.

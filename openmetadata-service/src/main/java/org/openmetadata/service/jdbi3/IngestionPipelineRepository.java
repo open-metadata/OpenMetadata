@@ -1243,7 +1243,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
    * Pauses the schedule and records what the runner found, once per delete. RUNNING always wins,
    * since a schedule found running was not paused before this delete. Only the caller that
    * reserved the row records PAUSED, and only while the row is still unknown, in one statement, so
-   * it never replaces a concurrent pause's RUNNING or records a pause another caller made.
+   * it never replaces a RUNNING that a concurrent pause recorded.
    * ADR:2026-12-18-a-soft-deleted-pipeline-pauses-its-schedule
    */
   private boolean pauseAndRemember(final IngestionPipeline pipeline) {
@@ -1400,7 +1400,7 @@ public class IngestionPipelineRepository extends EntityRepository<IngestionPipel
     double version;
     try {
       version = Double.parseDouble(key.substring(SCHEDULE_BEFORE_DELETE_EXTENSION.length() + 1));
-    } catch (NumberFormatException | IndexOutOfBoundsException e) {
+    } catch (NumberFormatException e) {
       version = Double.NEGATIVE_INFINITY;
     }
     return version;
