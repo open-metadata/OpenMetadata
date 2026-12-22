@@ -1761,6 +1761,7 @@
     "grid": "กริด",
     "group": "กลุ่ม",
     "group-by": "จัดกลุ่มตาม",
+    "group-by-layer": "จัดกลุ่มตามชั้น",
     "group-count_few": "<0>{{count}}</0> กลุ่ม",
     "group-count_many": "<0>{{count}}</0> กลุ่ม",
     "group-count_one": "<0>{{count}}</0> กลุ่ม",

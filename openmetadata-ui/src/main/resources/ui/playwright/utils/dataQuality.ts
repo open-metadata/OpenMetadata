@@ -10,13 +10,15 @@
  *  See the License for the specific language governing permissions and
  *  limitations under the License.
  */
-import { APIRequestContext, expect, Page } from '@playwright/test';
+import { APIRequestContext, expect, Page, Response } from '@playwright/test';
 import { ACTION_TIMEOUT } from '../constant/common';
 import { SidebarItem } from '../constant/sidebar';
+import { TableClass } from '../support/entity/TableClass';
 import { chooseSelectOption, uuid } from './common';
 import { waitForAllLoadersToDisappear } from './entity';
 import { expectScheduleFrequencySelected } from './scheduleInterval';
 import { sidebarClick } from './sidebar';
+import { submitTestCaseForm } from './testCases';
 import { waitForResponseWithStatus } from './waitHelpers';
 
 /**
@@ -70,11 +72,72 @@ export enum ObservabilityFeature {
   CUSTOM_METRIC = 'Custom Metric',
 }
 
+export const clickUpdateButton = async (page: Page) => {
+  const updateTestCaseResponse = page.waitForResponse(
+    (response: Response) =>
+      response.url().includes('/api/v1/dataQuality/testCases') &&
+      response.request().method() === 'PATCH'
+  );
+  await page.getByTestId('create-btn').click();
+  const response = await updateTestCaseResponse;
+
+  expect(response.status()).toBe(200);
+};
+
 export const selectAddObservabilityFeature = async (
   page: Page,
   featureName: ObservabilityFeature
 ) => {
   await page.getByRole('menuitemradio', { name: featureName }).click();
+};
+
+export const clickEditTestCaseButton = async (
+  page: Page,
+  testCaseName: string
+) => {
+  const testDefinitionResponse = page.waitForResponse(
+    '/api/v1/dataQuality/testDefinitions/*'
+  );
+  await page.getByTestId(`action-dropdown-${testCaseName}`).click();
+  await page.getByTestId(`edit-${testCaseName}`).click();
+  await testDefinitionResponse;
+};
+
+export const clickCreateTestCaseButton = async (
+  page: Page,
+  testCaseName: string
+) => {
+  await submitTestCaseForm(page);
+
+  const testCaseResponse = page.waitForResponse(
+    '/api/v1/dataQuality/testCases/search/list?*fields=*'
+  );
+  await page.getByRole('tab', { name: 'Data Quality' }).click();
+  await testCaseResponse;
+
+  await expect(page.getByTestId(testCaseName)).toBeVisible();
+};
+
+export const visitCreateTestCasePanelFromEntityPage = async (
+  page: Page,
+  table: TableClass
+) => {
+  await table.visitEntityPage(page);
+  const profileResponse = page.waitForResponse(
+    `/api/v1/tables/${encodeURIComponent(
+      table.entityResponseData?.['fullyQualifiedName'] ?? ''
+    )}/tableProfile/latest?includeColumnProfile=false`
+  );
+  await page.getByTestId('profiler').getByText('Data Observability').click();
+  await profileResponse;
+  await page.getByRole('tab', { name: 'Table Profile' }).click();
+
+  await page.getByTestId('profiler-add-table-test-btn').click();
+  const testCaseDoc = page.waitForResponse(
+    '/locales/en-US/OpenMetadata/TestCaseForm.md'
+  );
+  await selectAddObservabilityFeature(page, ObservabilityFeature.TEST_CASE);
+  await testCaseDoc;
 };
 
 export const addTestCaseToLogicalTestSuite = async (
@@ -337,6 +400,62 @@ export const fillAndSubmitBundleSuiteForm = async (
   const createResponse = page.waitForResponse('/api/v1/dataQuality/testSuites');
   await page.getByTestId('submit-button').click();
   await createResponse;
+};
+
+export const openAddToExistingBundleSuiteModal = async (page: Page) => {
+  await page.getByTestId('add-selected-to-bundle-suite').click();
+  const listResponse = page.waitForResponse(
+    '/api/v1/dataQuality/testSuites/search/list?*'
+  );
+  await page.getByTestId('add-to-existing-bundle-suite').click();
+  await listResponse;
+};
+
+export const selectExistingBundleSuite = async (
+  page: Page,
+  suiteName: string
+) => {
+  const modal = page.getByRole('dialog', {
+    name: 'Add test cases to Bundle Suite',
+  });
+
+  await expect(modal).toBeVisible();
+
+  const dropdownInput = modal.getByRole('combobox', { name: 'Bundle Suite' });
+  await dropdownInput.click();
+  await dropdownInput.fill(suiteName);
+
+  // Scope to the popover owned by this combobox: a generic listbox locator
+  // also matches other listboxes on the page (e.g. the header asset search).
+  await expect(dropdownInput).toHaveAttribute('aria-controls', /.+/);
+  const listboxId = (await dropdownInput.getAttribute('aria-controls')) ?? '';
+  const option = page
+    .locator(`[role="listbox"][id="${listboxId}"]`)
+    .getByRole('option', { name: suiteName });
+
+  await expect(option).toBeVisible();
+  await option.click();
+};
+
+export const submitAddToExistingBundleSuite = async (page: Page) => {
+  const modal = page.getByRole('dialog', {
+    name: 'Add test cases to Bundle Suite',
+  });
+
+  const addResponse = page.waitForResponse(
+    '/api/v1/dataQuality/testCases/logicalTestCases/bulk'
+  );
+
+  await modal.getByRole('button', { name: 'Add', exact: true }).click();
+  const response = await addResponse;
+
+  // The modal stays open on a rejected add, so without this the failure only
+  // surfaces further down as a confusing "URL never changed" timeout. Surface
+  // the server's reason instead.
+  expect(
+    response.ok(),
+    `Adding test cases to the Bundle Suite failed: ${response.status()} ${await response.text()}`
+  ).toBe(true);
 };
 
 export const verifyBundleSuitePageLoaded = async (

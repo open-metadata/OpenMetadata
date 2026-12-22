@@ -13,12 +13,13 @@
 
 import {
   Box,
-  Button,
   SlideoutMenu,
   Typography,
 } from '@openmetadata/ui-core-components';
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useDrawerFooter } from '../../components/common/atoms/drawer/useDrawerFooter';
+import { useDrawerHeader } from '../../components/common/atoms/drawer/useDrawerHeader';
 import DeprecatedFeatureBadge from '../../components/common/DeprecatedFeatureBadge/DeprecatedFeatureBadge';
 import { ENTITY_TYPE_LABEL_KEYS } from '../../utils/IntakeFormUtils';
 import IntakeFormDesignerBody, {
@@ -48,66 +49,61 @@ const IntakeFormDesignerModal = ({
         }),
       });
 
+  const { drawerHeader } = useDrawerHeader({
+    title: (
+      <Box align="center" gap={2}>
+        <Typography as="h4" size="text-md" weight="medium">
+          {title}
+        </Typography>
+        <DeprecatedFeatureBadge
+          description={t('message.intake-form-deprecated')}
+          featureName={t('label.intake-form-plural')}
+        />
+      </Box>
+    ),
+    onClose: onCancel,
+  });
+
+  const { drawerFooter } = useDrawerFooter({
+    secondaryButton: {
+      label: t('label.cancel'),
+      color: 'tertiary',
+      testId: 'intake-form-cancel',
+      onClick: onCancel,
+    },
+    primaryButton: {
+      label: initialValue?.id ? t('label.save') : t('label.create'),
+      testId: 'intake-form-submit',
+      onClick: () => bodyRef.current?.submit(),
+    },
+  });
+
   return (
     <SlideoutMenu
-      isDismissable
+      aria-label={title}
       className="tw:z-9999"
-      dialogClassName="tw:overflow-hidden!"
       isOpen={open}
+      variant="floating"
       width="75%"
       onOpenChange={(isOpenState) => {
         if (!isOpenState) {
           onCancel();
         }
       }}>
-      {() => (
-        <>
-          <SlideoutMenu.Header onClose={onCancel}>
-            <Box align="center" gap={2}>
-              <Typography size="text-lg" weight="semibold">
-                {title}
-              </Typography>
-              <DeprecatedFeatureBadge
-                description={t('message.intake-form-deprecated')}
-                featureName={t('label.intake-form-plural')}
-              />
-            </Box>
-          </SlideoutMenu.Header>
-
-          <SlideoutMenu.Content
-            className="tw:relative tw:min-h-0 tw:flex-1 tw:overflow-hidden! tw:p-0!"
-            data-testid="intake-form-designer-modal">
-            <div className="tw:absolute tw:inset-0 tw:overflow-y-auto tw:pt-0">
-              <IntakeFormDesignerBody
-                entityType={entityType}
-                initialValue={initialValue}
-                open={open}
-                ref={bodyRef}
-                onSubmit={onSubmit}
-              />
-            </div>
-          </SlideoutMenu.Content>
-
-          <SlideoutMenu.Footer>
-            <Box gap={3} justify="end">
-              <Button
-                color="tertiary"
-                data-testid="intake-form-cancel"
-                size="sm"
-                onClick={onCancel}>
-                {t('label.cancel')}
-              </Button>
-              <Button
-                color="primary"
-                data-testid="intake-form-submit"
-                size="sm"
-                onClick={() => bodyRef.current?.submit()}>
-                {initialValue?.id ? t('label.save') : t('label.create')}
-              </Button>
-            </Box>
-          </SlideoutMenu.Footer>
-        </>
-      )}
+      {drawerHeader}
+      {/* The designer body, shared with the Governance tab, pads its sides and bottom. */}
+      <SlideoutMenu.Content
+        className="tw:p-0 tw:pt-6 tw:md:px-0"
+        data-testid="intake-form-designer-modal">
+        <IntakeFormDesignerBody
+          entityType={entityType}
+          initialValue={initialValue}
+          open={open}
+          ref={bodyRef}
+          onSubmit={onSubmit}
+        />
+      </SlideoutMenu.Content>
+      {drawerFooter}
     </SlideoutMenu>
   );
 };
