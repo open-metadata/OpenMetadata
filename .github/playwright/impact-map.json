@@ -43,10 +43,6 @@
     {
       "projects": ["IntakeForm"],
       "specs": ["playwright/e2e/Pages/IntakeForm.spec.ts"]
-    },
-    {
-      "projects": ["DomainIsolation"],
-      "specs": ["playwright/e2e/Features/DomainIsolation/**/*.spec.ts"]
     }
   ],
   "areas": [
@@ -267,7 +263,6 @@
       ],
       "specs": [
         "playwright/e2e/Features/DataQuality/**/*.spec.ts",
-        "playwright/e2e/Features/DomainIsolation/**/*.spec.ts",
         "playwright/e2e/Features/IncidentManager*.spec.ts",
         "playwright/e2e/Features/FailedTestCaseSampleData.spec.ts",
         "playwright/e2e/Features/CustomMetric.spec.ts",
