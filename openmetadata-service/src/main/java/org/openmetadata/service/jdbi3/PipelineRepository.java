@@ -50,7 +50,6 @@ import java.util.Set;
 import java.util.UUID;
 import lombok.extern.slf4j.Slf4j;
 import org.apache.commons.lang3.tuple.Triple;
-import org.jdbi.v3.core.JdbiException;
 import org.jdbi.v3.core.statement.PreparedBatch;
 import org.jdbi.v3.sqlobject.transaction.Transaction;
 import org.openmetadata.schema.EntityInterface;
@@ -2673,13 +2672,13 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
     }
     try {
       loadImpactedAssets(byExtension);
-      summaries.forEach(
-          summary -> summary.setImpactedAssetsCount(summary.getImpactedAssets().size()));
-    } catch (JdbiException e) {
+    } catch (RuntimeException e) {
       // Preserve the summary endpoint's empty fallback without exposing a partial page of assets.
       LOG.error("Failed to load impacted assets for {} pipelines", summaries.size(), e);
       summaries.forEach(summary -> summary.setImpactedAssets(Collections.emptyList()));
     }
+    summaries.forEach(
+        summary -> summary.setImpactedAssetsCount(summary.getImpactedAssets().size()));
   }
 
   private void loadImpactedAssets(final Map<String, PipelineSummary> byExtension) {
@@ -2693,7 +2692,7 @@ public class PipelineRepository extends EntityRepository<Pipeline> {
           daoCollection
               .entityExtensionDAO()
               .listExtensionKeys(keys, afterExtension, afterId, EXTENSION_PAGE_SIZE);
-      if (!page.isEmpty()) {
+      if (!nullOrEmpty(page)) {
         appendImpactedAssets(page, byExtension);
         afterExtension = page.getLast().extension();
         afterId = page.getLast().id().toString();

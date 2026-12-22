@@ -1559,7 +1559,7 @@ public class PipelineResourceIT extends BaseEntityIT<Pipeline, CreatePipeline> {
         .toList();
   }
 
-  private Pipeline createPipelineNamed(PipelineService service, String name) {
+  private Pipeline createPipelineNamed(final PipelineService service, final String name) {
     return createEntity(
         new CreatePipeline().withName(name).withService(service.getFullyQualifiedName()));
   }
