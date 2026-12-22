@@ -18,7 +18,6 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.atLeastOnce;
 import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -27,14 +26,11 @@ import java.io.IOException;
 import java.util.UUID;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
-import org.mockito.MockedStatic;
 import org.openmetadata.schema.entity.data.RelationshipType;
 import org.openmetadata.schema.type.EntityReference;
 import org.openmetadata.schema.type.Include;
-import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.RelationshipTypeRepository;
 import org.openmetadata.service.search.SearchRepository;
-import org.openmetadata.service.seeding.SeedDataGate;
 
 class RelationshipTypeSeedLoaderTest {
   @ParameterizedTest(name = "seeding due: {0}")
@@ -43,19 +39,11 @@ class RelationshipTypeSeedLoaderTest {
       throws IOException {
     final RelationshipTypeRepository repository = mock(RelationshipTypeRepository.class);
     final SearchRepository search = mock(SearchRepository.class);
-    final SeedDataGate gate = mock(SeedDataGate.class);
     final RelationshipType stored =
         new RelationshipType().withId(UUID.randomUUID()).withName("stored");
     when(repository.findByNameOrNull(anyString(), eq(Include.ALL))).thenReturn(stored);
-    when(gate.shouldSeed()).thenReturn(seedingDue);
 
-    try (MockedStatic<Entity> entity = mockStatic(Entity.class);
-        MockedStatic<SeedDataGate> gates = mockStatic(SeedDataGate.class)) {
-      entity.when(Entity::getSearchRepository).thenReturn(search);
-      gates.when(SeedDataGate::getInstance).thenReturn(gate);
-
-      RelationshipTypeSeedLoader.load(repository);
-    }
+    RelationshipTypeSeedLoader.load(repository, search, seedingDue);
 
     verify(search, seedingDue ? atLeastOnce() : never())
         .updateEntity(any(EntityReference.class), eq(Include.ALL));

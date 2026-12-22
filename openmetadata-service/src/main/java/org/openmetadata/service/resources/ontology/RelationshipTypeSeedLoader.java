@@ -18,10 +18,9 @@ import org.openmetadata.common.utils.CommonUtil;
 import org.openmetadata.schema.entity.data.RelationshipType;
 import org.openmetadata.schema.type.Include;
 import org.openmetadata.schema.utils.JsonUtils;
-import org.openmetadata.service.Entity;
 import org.openmetadata.service.jdbi3.RelationshipTypeRepository;
 import org.openmetadata.service.ontology.RelationshipTypeIds;
-import org.openmetadata.service.seeding.SeedDataGate;
+import org.openmetadata.service.search.SearchRepository;
 
 final class RelationshipTypeSeedLoader {
   private static final String SEED_PATH = "json/data/ontology/relationshipTypes.json";
@@ -29,25 +28,32 @@ final class RelationshipTypeSeedLoader {
 
   private RelationshipTypeSeedLoader() {}
 
-  static void load(final RelationshipTypeRepository repository) throws IOException {
+  static void load(
+      final RelationshipTypeRepository repository,
+      final SearchRepository searchRepository,
+      final boolean seedingDue)
+      throws IOException {
     final String json =
         CommonUtil.getResourceAsStream(
             RelationshipTypeSeedLoader.class.getClassLoader(), SEED_PATH);
     final RelationshipType[] seeds = JsonUtils.readValue(json, RelationshipType[].class);
     for (final RelationshipType seed : seeds) {
-      createOrIndex(repository, seed);
+      createOrIndex(repository, searchRepository, seedingDue, seed);
     }
   }
 
   private static void createOrIndex(
-      final RelationshipTypeRepository repository, final RelationshipType seed) {
+      final RelationshipTypeRepository repository,
+      final SearchRepository searchRepository,
+      final boolean seedingDue,
+      final RelationshipType seed) {
     final RelationshipType existing = repository.findByNameOrNull(seed.getName(), Include.ALL);
     if (existing == null) {
       prepareSeed(seed);
       repository.create(null, seed);
-    } else if (SeedDataGate.getInstance().shouldSeed()) {
+    } else if (seedingDue) {
       // The 2.1.0 migration stores types in the database only, so search does not have them yet.
-      Entity.getSearchRepository().updateEntity(existing.getEntityReference(), Include.ALL);
+      searchRepository.updateEntity(existing.getEntityReference(), Include.ALL);
     }
   }
 
