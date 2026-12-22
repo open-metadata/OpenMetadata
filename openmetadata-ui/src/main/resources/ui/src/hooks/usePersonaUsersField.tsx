@@ -65,7 +65,7 @@ const fetchUserOptions = async (
           initials={character}
           size="xs"
           src={user.profile?.images?.image ?? undefined}
-          style={{ color, backgroundColor }}
+          style={{ color, backgroundColor }} // style-guard-allow: per-user avatar colour computed at runtime
         />
       ),
       value: {
