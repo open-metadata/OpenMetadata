@@ -369,6 +369,10 @@ jest.mock('../../../utils/EntityPureUtils', () => ({
   getEntityBulkEditPath: jest.fn(),
 }));
 jest.mock('../../../utils/EntityNameUtils', () => ({
+  getColumnDisplayName: jest.requireActual('../../../utils/EntityNameUtils')
+    .getColumnDisplayName,
+  getReadableColumnName: jest.requireActual('../../../utils/EntityNameUtils')
+    .getReadableColumnName,
   getEntityName: jest
     .fn()
     .mockImplementation(({ displayName, name }) => displayName || name || ''),
@@ -566,6 +570,28 @@ describe('Test EntityTable Component', () => {
     expect(columnNames[0].textContent).toBe('comments');
     expect(columnNames[1].textContent).toBe('products');
     expect(columnNames[2].textContent).toBe('platform');
+  });
+
+  it('should show a column name stored with reserved keywords as the source shows it', async () => {
+    (getTableColumnsByFQN as jest.Mock).mockResolvedValue({
+      data: [
+        {
+          ...mockColumns[0],
+          name: 'Order Total__reserved__x0b__USD',
+          fullyQualifiedName:
+            'service.db.schema.table."Order Total__reserved__x0b__USD"',
+        },
+      ],
+      paging: { total: 1 },
+    });
+    render(<SchemaTable />, {
+      wrapper: MemoryRouter,
+    });
+
+    const [columnName] = await screen.findAllByTestId('column-name');
+
+    expect(columnName.textContent).toBe('Order Total USD');
+    expect(screen.queryByTestId('column-display-name')).not.toBeInTheDocument();
   });
 
   it('should render column name & displayName for column if both presents', async () => {
