@@ -148,9 +148,11 @@ test.describe('Mention notifications in Notification Box', () => {
     const { apiContext, afterAction } = await performAdminLogin(browser);
 
     try {
-      await entity.delete(apiContext);
-      await user1.delete(apiContext);
-      await adminUser.delete(apiContext);
+      await Promise.allSettled([
+        entity.delete(apiContext),
+        user1.delete(apiContext),
+        adminUser.delete(apiContext),
+      ]);
     } finally {
       await afterAction();
     }

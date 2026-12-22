@@ -136,7 +136,7 @@ export const editDisplayName = async (page: Page, editedUserName: string) => {
       response.request().method() === 'PATCH'
   );
   await profileEditModal.getByRole('button', { name: 'Save' }).click();
-  await saveResponse;
+  expect((await saveResponse).ok()).toBeTruthy();
 
   await expect(profileEditModal).not.toBeVisible();
   await expect(page.getByTestId('user-display-name')).toContainText(

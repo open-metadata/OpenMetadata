@@ -71,9 +71,14 @@ test.describe(
 
     test.afterAll('Delete Kafka service', async ({ browser }) => {
       const { apiContext, afterAction } = await createNewPage(browser);
-      await kafkaService.delete(apiContext);
-      await roundTripService.delete(apiContext);
-      await afterAction();
+      try {
+        await Promise.allSettled([
+          kafkaService.delete(apiContext),
+          roundTripService.delete(apiContext),
+        ]);
+      } finally {
+        await afterAction();
+      }
     });
 
     test.beforeEach(async ({ page }) => {
