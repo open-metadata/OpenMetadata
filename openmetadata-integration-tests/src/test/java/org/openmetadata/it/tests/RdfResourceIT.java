@@ -73,9 +73,8 @@ import org.openmetadata.service.Entity;
  * Uses the Fuseki SPARQL endpoint to verify entity creation, updates, and deletion.
  *
  * <p>Runs alone in the rdf lane's isolated fork ({@link TestLane#SERIAL}): its waits give the
- * server's shared RDF live
- * write queue 10 seconds to deliver its own entities, which holds only while no other class's
- * writes queue ahead of them.
+ * server's shared RDF live write queue {@link #PROJECTION_TIMEOUT} to deliver its own entities,
+ * which holds only while no other class's writes queue ahead of them.
  *
  * <p>Migrated from: org.openmetadata.service.resources.rdf.RdfResourceTest
  */
