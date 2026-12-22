@@ -384,8 +384,9 @@ def test_struct_child_names_keep_old_space_stripping():
     quoted = ColumnTypeParser._parse_datatype_string("struct<`zip code`:int>")
     assert quoted["children"][0]["name"] == "zipcode"
 
-    # The display string keeps the source spacing even though child names do not.
-    assert parsed["dataTypeDisplay"] == ("struct<zip code:varchar,outer field:struct<inner field:double precision>>")
+    # Complex displays keep the historical formatting (spaces deleted), not a
+    # reconstruction from the parse.
+    assert parsed["dataTypeDisplay"] == ("struct<zipcode:varchar,outerfield:struct<innerfield:doubleprecision>>")
 
     array_multiword = ColumnTypeParser._parse_datatype_string(
         "array<struct<zip code:double precision,at:interval day to second>>"
@@ -409,11 +410,11 @@ def test_tab_in_quoted_struct_field_name_stays_distinct_from_space():
         ("zip\tcode", "INT"),
         ("zipcode", "DOUBLE"),
     ]
-    assert parsed["dataTypeDisplay"] == "struct<`zip\tcode`:int,`zip code`:double precision>"
+    assert parsed["dataTypeDisplay"] == "struct<`zip\tcode`:int,`zipcode`:double\tprecision>"
 
     array_parsed = ColumnTypeParser._parse_datatype_string("array<struct<`zip\tcode`:int,`zip code`:int>>")
     assert [c["name"] for c in array_parsed["children"]] == ["zip\tcode", "zipcode"]
-    assert array_parsed["dataTypeDisplay"] == "array<struct<`zip\tcode`:int,`zip code`:int>>"
+    assert array_parsed["dataTypeDisplay"] == "array<struct<`zip\tcode`:int,`zipcode`:int>>"
 
     nested = ColumnTypeParser._parse_datatype_string("struct<outer:struct<`zip\tcode`:int,`zip code`:int>>")
     assert [c["name"] for c in nested["children"][0]["children"]] == ["zip\tcode", "zipcode"]
@@ -426,52 +427,9 @@ def test_tab_in_quoted_struct_field_name_stays_distinct_from_space():
     assert [c["name"] for c in trailing["children"]] == ["a"]
 
 
-def test_nested_display_keeps_written_primitive_forms():
-    # Child displays come from the parse itself; primitive lengths, an empty
-    # nested struct, and parenthesis-style array/map still display as written
-    # rather than as their OM type.
-    parsed = ColumnTypeParser._parse_datatype_string(
-        "struct<a:struct<b:varchar(255)>,c:array<struct<d:varchar(32)>>,e:struct<>,f:array(int),g:map(varchar,int)>"
-    )
-    assert parsed["dataTypeDisplay"] == (
-        "struct<a:struct<b:varchar(255)>,c:array<struct<d:varchar(32)>>,e:struct<>,f:array(int),g:map(varchar,int)>"
-    )
-
-
-def test_nested_struct_in_name_type_form_keeps_wrapper():
-    # StarRocks/Doris print struct fields as `name TYPE`; a struct nested in
-    # a map value reaches the display builder in that form, and its
-    # struct<> wrapper must survive (full display string asserted).
-    parsed = ColumnTypeParser._parse_datatype_string("struct<a:map<varchar(10),struct<b int,c int>>>")
-    assert parsed["children"][0]["dataTypeDisplay"] == "map<varchar(10),struct<b:int,c:int>>"
-    assert parsed["dataTypeDisplay"] == "struct<a:map<varchar(10),struct<b:int,c:int>>>"
-
-    # The same wrapper loss applied to array/union elements and to a
-    # top-level name-TYPE struct; a known unnamed multi-word type stays unnamed.
-    assert ColumnTypeParser._type_display("array<struct<b int,c int>>") == "array<struct<b:int,c:int>>"
-    assert ColumnTypeParser._type_display("union<struct<b int>,int>") == "union<struct<b:int>,int>"
-    assert ColumnTypeParser._type_display("struct<b int,c double precision>") == ("struct<b:int,c:double precision>")
-    assert ColumnTypeParser._type_display("struct<int,double precision>") == "struct<int,double precision>"
-    assert ColumnTypeParser._type_display("struct<a map<varchar(10),struct<b int>>,c:int>") == (
-        "struct<a:map<varchar(10),struct<b:int>>,c:int>"
-    )
-    # A quoted field name keeps its spaces; only the name/type split colonizes.
-    assert ColumnTypeParser._type_display("struct<`zip code` int>") == "struct<`zip code`:int>"
-    # Unnamed types with mid-type precision or a spaced complex keyword are
-    # types, not name/type pairs.
-    assert ColumnTypeParser._type_display("struct<timestamp(6) without time zone>") == (
-        "struct<timestamp(6) without time zone>"
-    )
-    assert ColumnTypeParser._type_display("struct<array <int>>") == "struct<array<int>>"
-    assert ColumnTypeParser._type_display("struct<struct <b int>>") == "struct<struct<b:int>>"
-    # A space inside type parameters is not the name/type separator.
-    assert ColumnTypeParser._type_display("struct<decimal(10, 2)>") == "struct<decimal(10,2)>"
-    assert ColumnTypeParser._type_display("struct<enum('a', 'b')>") == "struct<enum('a','b')>"
-
-
 def test_array_of_record_and_row_keep_written_keyword():
-    # record<>/row<> elements map to STRUCT, but their display keeps the
-    # written keyword instead of being rewritten to struct<>.
+    # record<>/row<> elements map to STRUCT; the display is the raw type
+    # string, so it keeps the written keyword.
     record = ColumnTypeParser._parse_datatype_string("array<record<a:int>>")
     assert record["arrayDataType"] == "STRUCT"
     assert record["dataTypeDisplay"] == "array<record<a:int>>"

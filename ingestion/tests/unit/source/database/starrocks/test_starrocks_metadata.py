@@ -71,14 +71,16 @@ class TestParseComplexType:
         assert parsed is not None
         assert parsed["dataType"] == DataType.MAP.value
 
-    def test_struct_in_map_value_keeps_display_wrapper(self):
+    def test_struct_in_map_value_keeps_historical_display_formatting(self):
+        # Display formatting stays historical (spaces deleted); only the
+        # type lookup changes in this PR.
         parsed = parse_complex_column_type("struct<a map<varchar(10),struct<b int,c int>>>")
         assert parsed is not None
-        assert parsed["dataTypeDisplay"] == "struct<a:map<varchar(10),struct<b:int,c:int>>>"
+        assert parsed["dataTypeDisplay"] == "struct<a:map<varchar(10),struct<bint,cint>>>"
         child = parsed["children"][0]
         assert child["name"] == "a"
         assert child["dataType"] == DataType.MAP.value
-        assert child["dataTypeDisplay"] == "map<varchar(10),struct<b:int,c:int>>"
+        assert child["dataTypeDisplay"] == "map<varchar(10),struct<bint,cint>>"
 
     def test_array_of_primitive_keeps_element_type(self):
         parsed = parse_complex_column_type("array<bigint>")

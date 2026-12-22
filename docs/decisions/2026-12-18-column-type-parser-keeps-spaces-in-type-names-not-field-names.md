@@ -3,7 +3,8 @@
 - **Status:** Accepted
 - **Revisions:** v1 2026-12-18 (initial); v2 2026-12-21 (whitespace normalized
   after splitting field name from type, so a tab in a quoted name stays
-  distinct from a space)
+  distinct from a space); v3 2026-12-22 (complex `dataTypeDisplay` keeps
+  the historical formatting, no display reconstruction)
 - **Deciders:** ksaiharshavinay, IceS2 (split scope)
 - **Guard:** `test_multiword_type_names_are_not_unknown`,
   `test_multiword_struct_children_exact_types_and_unchanged_child_names`,
@@ -47,15 +48,12 @@ Multi-word types that have a mapped key resolve to that OpenMetadata type
 instead of UNKNOWN; unmapped spellings (for example `timestamp with local time
 zone`, `bit varying`, or `interval day(3) to second(6)`) stay UNKNOWN, as
 before. The first re-ingest records a `dataType` change and a new table version
-for affected columns, under the same name and FQN. The display string keeps the
-source spacing inside field names and normalized spacing inside type names
-(lowercased, type whitespace runs collapsed, spaces around structural
-punctuation in type parts removed), so a struct with spaced field names, and
-complex types such as `map<string,double precision>`, also get a new
-`dataTypeDisplay` (and a new table version) on re-ingest even when the resolved
-type does not change, and the displayed signature can show `zip code` while the
-child is still named `zipcode`. Nested child names keep the historical
-space-stripped form (`zip code` stays `zipcode`, including nested structs,
+for affected columns, under the same name and FQN. Complex
+`dataTypeDisplay` values keep the historical formatting (lowercased, spaces
+deleted, other whitespace kept) and are not reconstructed from the parse, so
+the type fix stays independent of display formatting and its edge cases around
+escaped identifiers. Nested child names keep the historical space-stripped
+form (`zip code` stays `zipcode`, including nested structs,
 arrays of structs, and backtick-quoted names; a tab in a quoted name is kept, so
 `zip<TAB>code` and `zip code` remain two distinct children), so connectors that
 store parser child names directly, and DuckDB, which restores the original field
