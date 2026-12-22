@@ -673,7 +673,7 @@ class K8sPipelineClientTest {
             .spec(new V1CronJobSpec().suspend(true));
     stubCronJobReadAndReplace(cronJob);
 
-    client.toggleIngestion(pipeline);
+    final PipelineServiceClientResponse response = client.toggleIngestion(pipeline);
 
     final ArgumentCaptor<V1CronJob> cronJobCaptor = ArgumentCaptor.forClass(V1CronJob.class);
     verify(batchApi).replaceNamespacedCronJob(any(), eq(NAMESPACE), cronJobCaptor.capture());
@@ -681,6 +681,7 @@ class K8sPipelineClientTest {
         cronJobCaptor.getValue().getSpec().getSuspend(),
         "Pausing an already paused CronJob must not resume it");
     assertFalse(pipeline.getEnabled());
+    assertEquals(false, response.getWasRunning(), "it reports the CronJob was already paused");
   }
 
   @Test
@@ -1943,7 +1944,7 @@ class K8sPipelineClientTest {
         .thenReturn(replaceCustomObjectRequest);
     when(replaceCustomObjectRequest.execute()).thenReturn(Map.of("status", "updated"));
 
-    clientWithOMJob.toggleIngestion(pipeline);
+    final PipelineServiceClientResponse response = clientWithOMJob.toggleIngestion(pipeline);
 
     final ArgumentCaptor<Object> cronOMJobCaptor = ArgumentCaptor.forClass(Object.class);
     verify(customObjectsApi)
@@ -1958,6 +1959,7 @@ class K8sPipelineClientTest {
     final Map<String, Object> replacedSpec =
         (Map<String, Object>) ((Map<String, Object>) cronOMJobCaptor.getValue()).get("spec");
     assertEquals(true, replacedSpec.get("suspend"), "a repeated pause must not resume it");
+    assertEquals(false, response.getWasRunning(), "it reports the CronOMJob was already paused");
   }
 
   @Test
