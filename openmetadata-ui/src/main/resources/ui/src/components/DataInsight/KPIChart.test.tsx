@@ -141,6 +141,23 @@ describe('Test KPIChart Component', () => {
     expect(props.legend).toBeUndefined();
   });
 
+  it('labels each line by its display name, or its name when that is empty', async () => {
+    await act(async () => {
+      render(
+        <KPIChart
+          {...mockProps}
+          kpiList={[...KPI_LIST, { ...NUMBER_KPI, displayName: '' }]}
+        />,
+        { wrapper: MemoryRouter }
+      );
+    });
+
+    expect(lastLineProps().series.map((s: ChartSeries) => s.name)).toEqual([
+      KPI_LIST[0].displayName,
+      NUMBER_KPI.name,
+    ]);
+  });
+
   it('formats percentage KPIs with % and number KPIs without', async () => {
     await act(async () => {
       render(<KPIChart {...mockProps} kpiList={[...KPI_LIST, NUMBER_KPI]} />, {

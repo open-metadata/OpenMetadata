@@ -331,6 +331,13 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
       'percentage_of_data_asset_with_owner_kpi',
       'owner-percentage',
     ],
+    // Only spaces is no display name either.
+    [
+      'Description KPI',
+      '   ',
+      'percentage_of_data_asset_with_description_kpi',
+      'description-percentage',
+    ],
   ])(
     'adds a %s named "%s" with a past start',
     async (chartLabel, displayName, chartName, kpiName) => {
@@ -368,9 +375,10 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
 
       await expect.poll(() => kpi.posts.length).toBe(1);
 
+      // A blank display name is left out, not stored as ''.
       expect(kpi.posts[0]).toEqual({
         name: kpiName,
-        displayName,
+        displayName: displayName.trim() || undefined,
         dataInsightChart: chartName,
         metricType: 'PERCENTAGE',
         targetValue: 100,
@@ -382,7 +390,7 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
       await expect.poll(currentUrl).toBe('/data-insights/kpi');
       await expect
         .element(kpiRow(kpi.posts[0].name))
-        .toHaveTextContent(displayName || kpiName);
+        .toHaveTextContent(displayName.trim() || kpiName);
     }
   );
 
@@ -426,6 +434,32 @@ describe('Data Insight page', suiteTimeout(150_000), () => {
 
     await expect.poll(currentUrl).toBe('/data-insights/kpi');
     await expect.element(kpiRow(OWNER_KPI.name)).toHaveTextContent(/50%/);
+  });
+
+  test("clearing a KPI's display name removes it and lists the KPI by name", async () => {
+    const { kpi } = serveDataInsight();
+    await openDataInsight('kpi');
+    await userEvent.click(
+      page.getByTestId(`edit-action-${OWNER_KPI.displayName}`)
+    );
+
+    const displayName = page.getByTestId('displayName');
+
+    await expect
+      .element(displayName, { timeout: scaled(30_000) })
+      .toHaveValue(OWNER_KPI.displayName);
+
+    await userEvent.fill(displayName, '');
+    await userEvent.click(page.getByTestId('submit-btn'));
+
+    await expect.poll(() => kpi.patches.length).toBe(1);
+
+    expect(kpi.patches[0]).toEqual([{ op: 'remove', path: '/displayName' }]);
+
+    await expect.poll(currentUrl).toBe('/data-insights/kpi');
+    await expect
+      .element(kpiRow(OWNER_KPI.name))
+      .toHaveTextContent(OWNER_KPI.name);
   });
 
   test("moves an existing KPI's start and end dates to past days", async () => {

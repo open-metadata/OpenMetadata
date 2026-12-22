@@ -184,11 +184,11 @@ const KPIChart: FC<Props> = ({
     () =>
       kpiNames.map((key, index) => ({
         key,
-        name: key,
+        name: getEntityName(kpiList.find((kpi) => kpi.name === key)) || key,
         color: chartColor(palette, index),
         seriesOption: { connectNulls: true, emphasis: { focus: 'series' } },
       })),
-    [kpiNames, palette]
+    [kpiNames, kpiList, palette]
   );
 
   const tooltip = useMemo(
