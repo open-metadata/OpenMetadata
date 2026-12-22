@@ -339,6 +339,11 @@ const GlossaryTermRelationSettingsPage = () => {
 
   const { drawerHeader } = useDrawerHeader({
     title: drawerTitle,
+    subtitle: t(
+      editingRelationshipType
+        ? 'message.relation-type-edit-drawer-subtitle'
+        : 'message.relation-type-add-drawer-subtitle'
+    ),
     onClose: closeForm,
   });
 
