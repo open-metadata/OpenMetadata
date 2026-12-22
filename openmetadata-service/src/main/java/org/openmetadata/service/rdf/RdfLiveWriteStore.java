@@ -45,6 +45,9 @@ public final class RdfLiveWriteStore {
   private static final int MAX_WRITES_PER_ENQUEUE = 500;
   private static final int LATER_COPY_WINDOW = 100;
   private static final long MAX_REFRESH_RETIRE_AGE_MILLIS = Duration.ofSeconds(60).toMillis();
+  private static final String MEMBERSHIP_ONLY =
+      "WHERE lane = " + RdfLiveWriteLane.MEMBERSHIP.code() + " ";
+  private static final String ANY_LANE = "";
   private static final String WRITER_LOCK =
       "SELECT id FROM rdf_live_write_guard WHERE id = 'drain-v2' FOR UPDATE";
   private static final String RECORD_ENQUEUED =
@@ -399,8 +402,9 @@ public final class RdfLiveWriteStore {
                   .one();
           // Writes held back by maintenance are late by design, not failing.
           final boolean lagging =
-              Stream.of(membershipHead(handle), oldest(handle))
-                      .anyMatch(head -> head != null && isLagging(head))
+              Stream.of(MEMBERSHIP_ONLY, ANY_LANE)
+                      .flatMap(where -> headAge(handle, where).stream())
+                      .anyMatch(this::isLagging)
                   && !RdfLiveWritePause.isPaused(handle, clock.millis());
           return unrepaired || lagging || compactionOverdue(handle);
         });
@@ -450,8 +454,19 @@ public final class RdfLiveWriteStore {
                 .one());
   }
 
-  private boolean isLagging(final Entry head) {
+  private boolean isLagging(final HeadAge head) {
     return head.attempts() > 0 || clock.millis() - head.createdAt() >= MAX_HEALTHY_LAG_MILLIS;
+  }
+
+  /** The age and attempts of the oldest write, without its payload: graph reads ask for them. */
+  private static Optional<HeadAge> headAge(final Handle handle, final String where) {
+    return handle
+        .createQuery(
+            "SELECT createdAt, attempts FROM rdf_live_write_queue " + where + "ORDER BY id LIMIT 1")
+        .map(
+            (result, context) ->
+                new HeadAge(result.getLong("createdAt"), result.getInt("attempts")))
+        .findOne();
   }
 
   private static Entry readyHead(final Handle handle, final long now) {
@@ -464,11 +479,11 @@ public final class RdfLiveWriteStore {
   }
 
   private static Entry membershipHead(final Handle handle) {
-    return head(handle, "WHERE lane = " + RdfLiveWriteLane.MEMBERSHIP.code() + " ");
+    return head(handle, MEMBERSHIP_ONLY);
   }
 
   private static Entry oldest(final Handle handle) {
-    return head(handle, "");
+    return head(handle, ANY_LANE);
   }
 
   private static Long oldestUnknownLaneId(final Handle handle) {
@@ -500,4 +515,6 @@ public final class RdfLiveWriteStore {
   }
 
   private record Entry(long id, String payload, long createdAt, int attempts, long nextAttemptAt) {}
+
+  private record HeadAge(long createdAt, int attempts) {}
 }

@@ -59,11 +59,12 @@ lagging and graph reads are refused (see Consequences).
   applies. A membership removal and a team's or user's delete remove triples without reading the
   database, so the older ordered write applies after them. Every ordered write that can state
   those triples reads the database when it applies: an entity update loads the entity, or deletes
-  it when it is gone or soft-deleted, and a relationship add checks the row and both ends. So it
-  projects the current state and cannot bring back what the database no longer holds. The ordered
-  lane never removes a membership edge, or the triples of a team or a user, without reading the
-  database. The reverse, an ordered write before an older membership write, is not safe, so it is
-  not allowed.
+  it when it is gone or soft-deleted, and a relationship add checks the row and both ends. The
+  entity load bypasses the in-process and Redis entity caches, since an asset's cached read bundle
+  can still name an owner whose delete was applied first. So it projects the current state and
+  cannot bring back what the database no longer holds. The ordered lane never removes a membership
+  edge, or the triples of a team or a user, without reading the database. The reverse, an ordered
+  write before an older membership write, is not safe, so it is not allowed.
 - Nothing else changes: the single writer and its fence, the enqueue lock, the 500-row enqueue
   chunks, the 100-write drain budget, retries, backoff, the maintenance wait and dead letters. The
   acknowledged watermark is still the lowest queued id minus one, so a row applied early never
